@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "allvoices"
+version: "1.0.0"
+name: "AllVoices"
+description: "Manage anonymous employee relations reports, workplace investigations, and HR cases in AllVoices."
+vendor:
+  name: "AllVoices"
+  domains:
+    - "allvoices.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ethics"
+  - "whistleblower"
+  - "employee-relations"
+tags:
+  - "allvoices"
+  - "case-management"
+  - "hotline"
+  - "investigations"
+docsUrl: "https://www.allvoices.co/integrations"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.allvoices.co/integrations"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

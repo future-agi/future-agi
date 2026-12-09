@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "builder-io"
+version: "1.0.0"
+name: "Builder.io"
+description: "Visual headless CMS for drag-and-drop storefront pages, sections, and audience-targeted content."
+vendor:
+  name: "Builder.io"
+  domains:
+    - "builder.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "visual-cms"
+  - "headless-cms"
+  - "digital-experience"
+tags:
+  - "visual-cms"
+  - "sections"
+  - "ab-testing"
+  - "targeting"
+docsUrl: "https://www.builder.io/c/docs/write-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.builder.io/c/docs/write-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

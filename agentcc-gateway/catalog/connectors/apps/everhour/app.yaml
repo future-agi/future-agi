@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "everhour"
+version: "1.0.0"
+name: "Everhour"
+description: "Integrated team time tracking, project budgets, and task estimates."
+vendor:
+  name: "Everhour"
+  domains:
+    - "everhour.com"
+    - "apiary.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "time-tracking"
+  - "budgeting"
+  - "resource-planning"
+tags:
+  - "everhour"
+  - "timesheets"
+  - "timers"
+  - "budgets"
+docsUrl: "https://everhour.docs.apiary.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://everhour.docs.apiary.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

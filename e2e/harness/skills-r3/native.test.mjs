@@ -6,7 +6,7 @@ import nativeSetup from './native-setup.mjs';
 const hash = 'a'.repeat(64); const commit = 'b'.repeat(40);
 function sample() {
   return { schema: 1,
-    environment: { kind: 'gcp', project: 'fagi-omega-staging', labels: { owner: 'synthetic', purpose: 'ctxhub-test' }, expires_at: new Date(Date.now() + 3600_000).toISOString() },
+    environment: { kind: 'gcp', project: process.env.CTXHUB_GCP_PROJECT || 'ctxhub-gcp-staging', labels: { owner: 'synthetic', purpose: 'ctxhub-test' }, expires_at: new Date(Date.now() + 3600_000).toISOString() },
     product: { base: commit, head: commit, tree: commit, dirty: false },
     sdk: { commit, wheel_sha256: hash, npm_sha256: hash },
     guest: { provider: 'e2b', template_digest: hash, runtime_digest: hash, source_read_only: true, context_read_only: true, outputs_separate: true, allowed_egress_roles: ['fake_provider', 'authenticated_ingestion'] },

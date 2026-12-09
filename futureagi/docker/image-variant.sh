@@ -17,10 +17,10 @@
 
 case "${IMAGE_VARIANT:=standard}" in
     standard)
-        # The groups that were base dependencies before the image-size split
-        # (pyproject.toml [project.optional-dependencies]), and pii: Presidio
-        # and spaCy's en_core_web_sm, which a project's PII redaction needs.
-        : "${EXTRAS:=sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii}"
+        # The pre-split groups (pyproject.toml [project.optional-dependencies]),
+        # lightweight dataset support, and pii: Presidio and spaCy's
+        # en_core_web_sm, which a project's PII redaction needs.
+        : "${EXTRAS:=sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,datasets,pii}"
         : "${FFMPEG_FLAVOR:=debian}"
         : "${WITH_GIT:=true}"
         : "${WITH_UV:=true}"
@@ -29,7 +29,7 @@ case "${IMAGE_VARIANT:=standard}" in
         : "${NLTK_DATA_PROFILE:=full}"
         ;;
     slim)
-        : "${EXTRAS:=none}"
+        : "${EXTRAS:=datasets}"
         : "${FFMPEG_FLAVOR:=minimal}"
         : "${WITH_GIT:=false}"
         : "${WITH_UV:=false}"

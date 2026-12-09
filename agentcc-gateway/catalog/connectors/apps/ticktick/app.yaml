@@ -1,0 +1,27 @@
+schema: "connector-manifest/v1#app"
+id: ticktick
+version: 1.0.1
+name: TickTick
+description: "Manage tasks and review your work in TickTick."
+vendor:
+  name: TickTick
+  domains: [ticktick.com]
+eeCategory: productivity
+group: other
+categories: [productivity, project-management]
+tags: [tasks]
+docsUrl: https://help.ticktick.com/articles/7438129581631995904
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#4772FA" d="M12 0C5.383 0 0 5.383 0 12s5.383 12 12 12 12-5.383 12-12h-2.7c0 5.128-4.172 9.3-9.3 9.3-5.128 0-9.3-4.172-9.3-9.3 0-5.128 4.172-9.3 9.3-9.3V0Zm7.4 2.583-7.505 9.371L8.388 9.08l-2.002 2.436 4.741 3.888a1.573 1.573 0 0 0 2.231-.233l8.504-10.617L19.4 2.583Z"/></svg>'
+  color: '#4772FA'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/ticktick.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://help.ticktick.com/articles/7438129581631995904
+    fetchedAt: 2026-11-09

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "tenable"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tenable/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-ApiKeys"
+      secret: true
+      label: "Tenable Vulnerability Mgmt API key"
+      help: "API credential from your Tenable Vulnerability Mgmt developer settings."
+      helpUrl: "https://developer.tenable.com/reference/navigate"
+  verify:
+    tool: "list_tenable_scans"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.tenable.com/reference/navigate"
+    format: "openapi-3"
+    sha256: "d62e101cd33533827429a2da18310c84fc4c142bb84c0c9f7f9e74adc50fd8e4"
+    licence: "Vendor API specification at tenable.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.tenable.com/reference/navigate"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

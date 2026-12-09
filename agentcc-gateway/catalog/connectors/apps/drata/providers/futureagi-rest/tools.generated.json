@@ -1,0 +1,146 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.drata.com/docs/openapi/",
+    "sha256": "b241e6af53679155a1744b23ea2d724f02b07c72d50d948254872e5b1b4e9500"
+  },
+  "tools": [
+    {
+      "name": "list_controls",
+      "title": "List Drata compliance controls",
+      "description": "List SOC 2 / HIPAA / ISO 27001 controls in Drata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.drata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_monitors",
+      "title": "List Drata automated monitors",
+      "description": "List continuous compliance check monitors and pass/fail results in Drata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkResultStatus": {
+            "type": "string",
+            "description": "Status",
+            "enum": [
+              "PASSED",
+              "FAILED",
+              "ERROR"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.drata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_personnel",
+      "title": "List Drata personnel compliance",
+      "description": "List employee security training and background-check compliance in Drata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/personnel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.drata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_evidence_library",
+      "title": "List Drata evidence library",
+      "description": "List external compliance evidence artifacts in Drata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/evidence-library"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.drata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

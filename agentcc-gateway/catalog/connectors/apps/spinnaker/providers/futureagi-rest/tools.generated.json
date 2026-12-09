@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://spinnaker.io/docs/reference/api/",
+    "sha256": "29b88bb0659cd4cc89eccf6a50aadeedd521f34536d1d1775c757c068037a78f"
+  },
+  "tools": [
+    {
+      "name": "list_spin_applications",
+      "title": "List Spinnaker spin applications",
+      "description": "Retrieve a paginated list of spin applications from Spinnaker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spin applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spin_application",
+      "title": "Get Spinnaker spin application",
+      "description": "Fetch full details for one Spinnaker spin application by app_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Spinnaker spin application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spin_pipelines",
+      "title": "List Spinnaker spin pipelines",
+      "description": "Retrieve a paginated list of spin pipelines from Spinnaker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications/{app_name}/pipelineConfigs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Spinnaker application name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spin pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spin_pipeline",
+      "title": "Get Spinnaker spin pipeline",
+      "description": "Fetch full details for one Spinnaker spin pipeline by pipeline_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications/{app_name}/pipelineConfigs/{pipeline_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Spinnaker application name"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Spinnaker spin pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spin_pipeline",
+      "title": "Create Spinnaker spin pipeline",
+      "description": "Create a new spin pipeline record in Spinnaker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/applications/{app_name}/pipelineConfigs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Spinnaker application name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "stages": {
+            "type": "array",
+            "description": "Deploy/bake/canary stages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name",
+          "name",
+          "stages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spin_pipeline",
+      "title": "Update Spinnaker spin pipeline",
+      "description": "Update fields on an existing Spinnaker spin pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/applications/{app_name}/pipelineConfigs/{pipeline_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Spinnaker application name"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Spinnaker spin pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "stages": {
+            "type": "array",
+            "description": "Deploy/bake/canary stages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spin_pipeline",
+      "title": "Delete Spinnaker spin pipeline",
+      "description": "Permanently delete a spin pipeline from Spinnaker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/applications/{app_name}/pipelineConfigs/{pipeline_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Spinnaker application name"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Spinnaker spin pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spin_canary_cfgs",
+      "title": "List Spinnaker spin canary cfgs",
+      "description": "Retrieve a paginated list of spin canary cfgs from Spinnaker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/canaryConfig"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spin canary cfgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spin_canary_cfg",
+      "title": "Get Spinnaker spin canary cfg",
+      "description": "Fetch full details for one Spinnaker spin canary cfg by config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/canaryConfig/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Spinnaker spin canary cfg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spin_canary_cfg",
+      "title": "Create Spinnaker spin canary cfg",
+      "description": "Create a new spin canary cfg record in Spinnaker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/canaryConfig"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Kayenta canary config name"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Canary judge metrics",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "name",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spin_canary_cfg",
+      "title": "Delete Spinnaker spin canary cfg",
+      "description": "Permanently delete a spin canary cfg from Spinnaker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/canaryConfig/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Spinnaker spin canary cfg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spin_server_groups",
+      "title": "List Spinnaker spin server groups",
+      "description": "Retrieve a paginated list of spin server groups from Spinnaker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications/{app_name}/serverGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spin server groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spin_server_group",
+      "title": "Get Spinnaker spin server group",
+      "description": "Fetch full details for one Spinnaker spin server group by server_group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications/{app_name}/serverGroups/{server_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "server_group_name": {
+            "type": "string",
+            "description": "Spinnaker spin server group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name",
+          "server_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_spin_pipeline",
+      "title": "Trigger Spinnaker delivery pipeline",
+      "description": "Start a Spinnaker application pipeline execution with artifact parameters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pipelines/{app_name}/{pipeline_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Pipeline trigger parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "app_name",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_spin_execution",
+      "title": "Cancel Spinnaker pipeline execution",
+      "description": "Abort an in-flight Spinnaker rollout pipeline execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/pipelines/{execution_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ULID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Cancellation reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_spin_execution",
+      "title": "Pause Spinnaker pipeline execution",
+      "description": "Pause a running Spinnaker deployment pipeline at the next stage gate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/pipelines/{execution_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ULID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "judge_spin_manual_stage",
+      "title": "Approve Spinnaker manual judgment",
+      "description": "Continue or stop a Spinnaker pipeline waiting on manual judgment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/pipelines/{execution_id}/stages/{stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ULID"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Stage ID"
+          },
+          "judgmentStatus": {
+            "type": "string",
+            "description": "continue or stop"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gate.spinnaker.io",
+        "required": [
+          "execution_id",
+          "stage_id",
+          "judgmentStatus"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

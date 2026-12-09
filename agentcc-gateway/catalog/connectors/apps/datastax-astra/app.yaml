@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "datastax-astra"
+version: "1.0.0"
+name: "DataStax Astra DB"
+description: "Provision DataStax Astra DB serverless Cassandra databases, keyspaces, CDC, and access lists."
+vendor:
+  name: "DataStax"
+  domains:
+    - "datastax.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "nosql"
+  - "cassandra"
+  - "databases"
+tags:
+  - "astra"
+  - "cassandra"
+  - "keyspaces"
+  - "serverless"
+docsUrl: "https://docs.datastax.com/en/astra-api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.datastax.com/en/astra-api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "parasail-io"
+version: "1.0.0"
+name: "Parasail"
+description: "Dedicated and batch LLM inference network optimized for high-volume workloads."
+vendor:
+  name: "Parasail"
+  domains:
+    - "parasail.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "batch-ai"
+  - "dedicated-gpu"
+tags:
+  - "parasail"
+  - "batch-inference"
+  - "llm"
+  - "gpu"
+docsUrl: "https://docs.parasail.io"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.parasail.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

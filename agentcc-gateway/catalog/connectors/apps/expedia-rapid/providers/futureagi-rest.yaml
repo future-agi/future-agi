@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "expedia-rapid"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/expedia-rapid/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Expedia Rapid API key"
+      help: "API credential from your Expedia Rapid developer settings."
+      helpUrl: "https://developers.expediagroup.com/rapid"
+  verify:
+    tool: "list_lodging_props"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.expediagroup.com/rapid"
+    format: "openapi-3"
+    sha256: "56002cdbea9f09a6e7f2d0aeba6605e396aa16af162a64730630c7dadf0e3e93"
+    licence: "Vendor API specification at expediagroup.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.expediagroup.com/rapid"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "great-expectations"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/great-expectations/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Great Expectations API key"
+      help: "API credential from your Great Expectations developer settings."
+      helpUrl: "https://docs.greatexpectations.io"
+  verify:
+    tool: "list_expectation_suites"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.greatexpectations.io"
+    format: "openapi-3"
+    sha256: "c32c81835f0e502072428821beb89d122f0598e185675d5d0f7931033b6d364d"
+    licence: "Vendor API specification at greatexpectations.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.greatexpectations.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

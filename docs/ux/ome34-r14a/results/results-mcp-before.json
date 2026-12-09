@@ -1,0 +1,1418 @@
+[
+  {
+    "item": 2,
+    "scenario": "ack-slow-read",
+    "build": "before",
+    "width": 1440,
+    "observed": {
+      "initial": {
+        "cardStatus": "Pending",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": true,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 1353,
+              "y": 121,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 344,
+              "y": 254,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 233,
+              "y": 310,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 314,
+              "y": 310,
+              "width": 56,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "firstBrowserResponse": 200,
+      "atCheckpoint": {
+        "elapsedMs": 31200,
+        "heldReadStarted": true,
+        "heldReadsUnreleased": 1,
+        "postCount": 1,
+        "cardStatus": "Pending",
+        "dialogText": "Approve tool call? Approving lets the agent call support-tools__search_docs again once the gateway rechecks status and expiry; it does not run the tool. Cancel Approve tool call",
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 1353,
+              "y": 121,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 344,
+              "y": 254,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 233,
+              "y": 310,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 314,
+              "y": 310,
+              "width": 56,
+              "height": 32
+            }
+          },
+          {
+            "text": "Close",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 1042,
+              "y": 387,
+              "width": 24,
+              "height": 24
+            }
+          },
+          {
+            "text": "Cancel",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 846,
+              "y": 483,
+              "width": 66,
+              "height": 32
+            }
+          },
+          {
+            "text": "Approve tool call",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": true,
+            "box": {
+              "x": 920,
+              "y": 483,
+              "width": 140,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "shot": "/srv/fleet/work/r14a/shots/i2-ack-slow-read-before-1440.png",
+      "retryAttempt": null,
+      "postCountWhileReadHeld": 1,
+      "afterReadRelease": {
+        "cardStatus": "Approved",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 1353,
+              "y": 121,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 344,
+              "y": 318,
+              "width": 106,
+              "height": 28
+            }
+          }
+        ],
+        "feedback": [
+          {
+            "text": "This request was already approved.",
+            "location": "page",
+            "box": {
+              "x": 216,
+              "y": 201,
+              "width": 1208,
+              "height": 48
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          },
+          {
+            "text": "Request approved",
+            "location": "toast",
+            "box": {
+              "x": 1104,
+              "y": 760,
+              "width": 320,
+              "height": 58
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          }
+        ]
+      },
+      "postCount": 1,
+      "posts": [
+        {
+          "decision": "approve",
+          "msToExpiryAtSubmit": 3598513,
+          "status": 200,
+          "mockRecordStatus": "approved",
+          "responseDelayMs": 0
+        }
+      ],
+      "listReads": [
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": true,
+          "result": "approved"
+        }
+      ]
+    },
+    "verdict_hint": "baseline: pending, no false timeout or repeat action"
+  },
+  {
+    "item": 2,
+    "scenario": "ack-slow-read",
+    "build": "before",
+    "width": 390,
+    "observed": {
+      "initial": {
+        "cardStatus": "Pending",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": true,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 303,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 402,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 33,
+              "y": 458,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 114,
+              "y": 458,
+              "width": 56,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "firstBrowserResponse": 200,
+      "atCheckpoint": {
+        "elapsedMs": 31202,
+        "heldReadStarted": true,
+        "heldReadsUnreleased": 1,
+        "postCount": 1,
+        "cardStatus": "Pending",
+        "dialogText": "Approve tool call? Approving lets the agent call support-tools__search_docs again once the gateway rechecks status and expiry; it does not run the tool. Cancel Approve tool call",
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 303,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 402,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 33,
+              "y": 458,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 114,
+              "y": 458,
+              "width": 56,
+              "height": 32
+            }
+          },
+          {
+            "text": "Close",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 320,
+              "y": 341,
+              "width": 24,
+              "height": 24
+            }
+          },
+          {
+            "text": "Cancel",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 124,
+              "y": 473,
+              "width": 66,
+              "height": 32
+            }
+          },
+          {
+            "text": "Approve tool call",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": true,
+            "box": {
+              "x": 198,
+              "y": 473,
+              "width": 140,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "shot": "/srv/fleet/work/r14a/shots/i2-ack-slow-read-before-390.png",
+      "retryAttempt": null,
+      "postCountWhileReadHeld": 1,
+      "afterReadRelease": {
+        "cardStatus": "Approved",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 303,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 466,
+              "width": 106,
+              "height": 28
+            }
+          }
+        ],
+        "feedback": [
+          {
+            "text": "This request was already approved.",
+            "location": "page",
+            "box": {
+              "x": 16,
+              "y": 349,
+              "width": 358,
+              "height": 48
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          },
+          {
+            "text": "Request approved",
+            "location": "toast",
+            "box": {
+              "x": 16,
+              "y": 60,
+              "width": 358,
+              "height": 49
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          }
+        ]
+      },
+      "postCount": 1,
+      "posts": [
+        {
+          "decision": "approve",
+          "msToExpiryAtSubmit": 3598819,
+          "status": 200,
+          "mockRecordStatus": "approved",
+          "responseDelayMs": 0
+        }
+      ],
+      "listReads": [
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": true,
+          "result": "approved"
+        }
+      ]
+    },
+    "verdict_hint": "baseline: pending, no false timeout or repeat action"
+  },
+  {
+    "item": 2,
+    "scenario": "ack-slow-read",
+    "build": "before",
+    "width": 360,
+    "observed": {
+      "initial": {
+        "cardStatus": "Pending",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": true,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 273,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 418,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 33,
+              "y": 474,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 114,
+              "y": 474,
+              "width": 56,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "firstBrowserResponse": 200,
+      "atCheckpoint": {
+        "elapsedMs": 31204,
+        "heldReadStarted": true,
+        "heldReadsUnreleased": 1,
+        "postCount": 1,
+        "cardStatus": "Pending",
+        "dialogText": "Approve tool call? Approving lets the agent call support-tools__search_docs again once the gateway rechecks status and expiry; it does not run the tool. Cancel Approve tool call",
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 273,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 418,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 33,
+              "y": 474,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 114,
+              "y": 474,
+              "width": 56,
+              "height": 32
+            }
+          },
+          {
+            "text": "Close",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 290,
+              "y": 309,
+              "width": 24,
+              "height": 24
+            }
+          },
+          {
+            "text": "Cancel",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": false,
+            "box": {
+              "x": 94,
+              "y": 441,
+              "width": 66,
+              "height": 32
+            }
+          },
+          {
+            "text": "Approve tool call",
+            "inDialog": true,
+            "inCard": false,
+            "enabled": false,
+            "busy": true,
+            "box": {
+              "x": 168,
+              "y": 441,
+              "width": 140,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "shot": "/srv/fleet/work/r14a/shots/i2-ack-slow-read-before-360.png",
+      "retryAttempt": null,
+      "postCountWhileReadHeld": 1,
+      "afterReadRelease": {
+        "cardStatus": "Approved",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 273,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 482,
+              "width": 106,
+              "height": 28
+            }
+          }
+        ],
+        "feedback": [
+          {
+            "text": "This request was already approved.",
+            "location": "page",
+            "box": {
+              "x": 16,
+              "y": 365,
+              "width": 328,
+              "height": 48
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          },
+          {
+            "text": "Request approved",
+            "location": "toast",
+            "box": {
+              "x": 16,
+              "y": 60,
+              "width": 328,
+              "height": 49
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          }
+        ]
+      },
+      "postCount": 1,
+      "posts": [
+        {
+          "decision": "approve",
+          "msToExpiryAtSubmit": 3598960,
+          "status": 200,
+          "mockRecordStatus": "approved",
+          "responseDelayMs": 0
+        }
+      ],
+      "listReads": [
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": true,
+          "result": "approved"
+        }
+      ]
+    },
+    "verdict_hint": "baseline: pending, no false timeout or repeat action"
+  },
+  {
+    "item": 4,
+    "scenario": "expiry-conflict",
+    "build": "before",
+    "width": 1440,
+    "observed": {
+      "initial": {
+        "cardStatus": "Pending",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": true,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 1353,
+              "y": 121,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 344,
+              "y": 254,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 233,
+              "y": 310,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 314,
+              "y": 310,
+              "width": 56,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "firstBrowserResponse": 409,
+      "atConflict": {
+        "cardStatus": "Expired",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 1353,
+              "y": 121,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 344,
+              "y": 352,
+              "width": 106,
+              "height": 28
+            }
+          }
+        ],
+        "feedback": [
+          {
+            "text": "The decision could not be confirmed, so refresh before you try again.",
+            "location": "page",
+            "box": {
+              "x": 216,
+              "y": 201,
+              "width": 1208,
+              "height": 48
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          }
+        ]
+      },
+      "shot": "/srv/fleet/work/r14a/shots/i4-expiry-conflict-before-1440.png",
+      "conflictResponse": {
+        "message": "This approval is no longer pending. Refresh the list."
+      },
+      "postCount": 1,
+      "posts": [
+        {
+          "decision": "approve",
+          "msToExpiryAtSubmit": 13319,
+          "status": 409,
+          "mockRecordStatus": "expired",
+          "responseDelayMs": 13519
+        }
+      ],
+      "listReads": [
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "expired"
+        }
+      ]
+    },
+    "verdict_hint": "baseline: generic conflict feedback"
+  },
+  {
+    "item": 4,
+    "scenario": "expiry-conflict",
+    "build": "before",
+    "width": 390,
+    "observed": {
+      "initial": {
+        "cardStatus": "Pending",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": true,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 303,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 402,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 33,
+              "y": 458,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 114,
+              "y": 458,
+              "width": 56,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "firstBrowserResponse": 409,
+      "atConflict": {
+        "cardStatus": "Expired",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 303,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 510,
+              "width": 106,
+              "height": 28
+            }
+          }
+        ],
+        "feedback": [
+          {
+            "text": "The decision could not be confirmed, so refresh before you try again.",
+            "location": "page",
+            "box": {
+              "x": 16,
+              "y": 349,
+              "width": 358,
+              "height": 58
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          }
+        ]
+      },
+      "shot": "/srv/fleet/work/r14a/shots/i4-expiry-conflict-before-390.png",
+      "conflictResponse": {
+        "message": "This approval is no longer pending. Refresh the list."
+      },
+      "postCount": 1,
+      "posts": [
+        {
+          "decision": "approve",
+          "msToExpiryAtSubmit": 12556,
+          "status": 409,
+          "mockRecordStatus": "expired",
+          "responseDelayMs": 12756
+        }
+      ],
+      "listReads": [
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "expired"
+        }
+      ]
+    },
+    "verdict_hint": "baseline: generic conflict feedback"
+  },
+  {
+    "item": 4,
+    "scenario": "expiry-conflict",
+    "build": "before",
+    "width": 360,
+    "observed": {
+      "initial": {
+        "cardStatus": "Pending",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": true,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 273,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 418,
+              "width": 106,
+              "height": 28
+            }
+          },
+          {
+            "text": "Approve",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 33,
+              "y": 474,
+              "width": 73,
+              "height": 32
+            }
+          },
+          {
+            "text": "Deny",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 114,
+              "y": 474,
+              "width": 56,
+              "height": 32
+            }
+          }
+        ],
+        "feedback": []
+      },
+      "firstBrowserResponse": 409,
+      "atConflict": {
+        "cardStatus": "Expired",
+        "dialogText": null,
+        "emptyStateVisible": false,
+        "noReplyVisible": false,
+        "retryVisible": false,
+        "retryEnabled": false,
+        "cardDecisionEnabled": false,
+        "alreadyDecidedVisible": false,
+        "expiryExplanationVisible": false,
+        "expiryNextStepVisible": false,
+        "controls": [
+          {
+            "text": "Refresh",
+            "inDialog": false,
+            "inCard": false,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 273,
+              "y": 253,
+              "width": 71,
+              "height": 32
+            }
+          },
+          {
+            "text": "Copy reference",
+            "inDialog": false,
+            "inCard": true,
+            "enabled": true,
+            "busy": false,
+            "box": {
+              "x": 144,
+              "y": 526,
+              "width": 106,
+              "height": 28
+            }
+          }
+        ],
+        "feedback": [
+          {
+            "text": "The decision could not be confirmed, so refresh before you try again.",
+            "location": "page",
+            "box": {
+              "x": 16,
+              "y": 365,
+              "width": 328,
+              "height": 58
+            },
+            "inViewport": true,
+            "overlaps": [
+              {
+                "control": "Refresh",
+                "inDialog": false,
+                "pixels": 0
+              },
+              {
+                "control": "Copy reference",
+                "inDialog": false,
+                "pixels": 0
+              }
+            ]
+          }
+        ]
+      },
+      "shot": "/srv/fleet/work/r14a/shots/i4-expiry-conflict-before-360.png",
+      "conflictResponse": {
+        "message": "This approval is no longer pending. Refresh the list."
+      },
+      "postCount": 1,
+      "posts": [
+        {
+          "decision": "approve",
+          "msToExpiryAtSubmit": 13028,
+          "status": 409,
+          "mockRecordStatus": "expired",
+          "responseDelayMs": 13231
+        }
+      ],
+      "listReads": [
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "pending"
+        },
+        {
+          "held": false,
+          "result": "expired"
+        }
+      ]
+    },
+    "verdict_hint": "baseline: generic conflict feedback"
+  }
+]

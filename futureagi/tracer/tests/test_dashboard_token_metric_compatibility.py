@@ -113,7 +113,11 @@ def test_registry_bound_token_metric_uses_native_column_and_keeps_identity(
 ):
     metric = _metric(name)
     instance, sql, _ = _build(builder, metric, _config())
-    assert f"sum({column}) AS value" in sql
+    attr_map = "attrs_number" if builder is DashboardQueryBuilderV2 else "span_attr_num"
+    ratio = f"{attr_map}['fi.sampling.ratio']"
+    string_map = "attrs_string" if builder is DashboardQueryBuilderV2 else "span_attr_str"
+    stamp = f"{string_map}['fi.sampling.ratio.validated'] = 'true'"
+    assert f"sum({column} / if({stamp} AND {ratio} > 0 AND {ratio} <= 1, {ratio}, 1.0)) AS value" in sql
     assert "custom_metric_attr_key" not in sql
     assert (
         "parent_span_id" not in sql

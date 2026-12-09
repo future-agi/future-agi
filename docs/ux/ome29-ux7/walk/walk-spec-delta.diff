@@ -1,0 +1,600 @@
+diff --git a/e2e/walks/rest/README.md b/e2e/walks/rest/README.md
+index 8855019eb..7a1ba0a89 100644
+--- a/e2e/walks/rest/README.md
++++ b/e2e/walks/rest/README.md
+@@ -1,6 +1,6 @@
+-# OME-29 REST connectors walk (r7)
++# OME-29 UX r7 REST connectors walk
+ 
+-Product head `7b84c0e8`, walk branch `ome-29/rest-walk-r7`. Test code only;
++Product frontend `729088038`, r8 harness `283341a7`. Test code only;
+ the harness lives in `e2e/walks/rest/`. No product or other e2e code is changed. The walk runs on the Standalone e2e stack
+ (`E2E_STACK=standalone`, Compose project `futureagi-e2e-standalone`,
+ `docker-compose.yml` + `e2e/stack/docker-compose.standalone-e2e.yml`, see
+@@ -24,14 +24,14 @@ e2e/walks/rest/build-images.sh           # or a subset: backend frontend collect
+ # 2. stack + readiness (bin/e2e wait_ready's checks)
+ e2e/walks/rest/up.sh
+ 
+-# 3. the whole r7 walk, steps 3–11 (extra args go to `playwright test`)
++# 3. the whole UX r7 walk, steps 3–11 (extra args go to `playwright test`)
+ e2e/walks/rest/run-walk.sh
+ 
+ # 4. stop (add -v to drop the volumes)
+ e2e/walks/rest/down.sh
+ ```
+ 
+-Screenshots land in `docs/ux/rest-connectors-walk-r8/` (r8: UX head `680c0373`, branch `ome-29/rest-walk-r8`) (written by the walk
++Screenshots land in `docs/ux/ome29-ux7/walk/` (UX r7 product `729088038` on the r8 harness) (written by the walk
+ config, `e2e/walks/rest/playwright.rest-walk.config.ts`, and its helpers in
+ `e2e/walks/rest/lib/`).
+ 
+@@ -173,7 +173,7 @@ REST_WALK_OUT="$out" REST_WALK_SHOTS_MANIFEST="$out/shots.jsonl" \
+ `REST_WALK_OUT` holds `results.json`, the HTML report, artifacts, and one
+ `notes-<spec-stem>.md` per spec. The manifest defaults to `shots.jsonl` there;
+ `REST_WALK_SHOTS_MANIFEST` independently overrides it. Use absolute paths
+-for overrides (the runner changes into `e2e/`). Screenshots share the r7
++for overrides (the runner changes into `e2e/`). Screenshots share the walk
+ folder safely because groups own disjoint step numbers. For a rehearsal, set
+ `REST_WALK_SHOTS_DIR` as well. The vendor journal is shared: take a sequence
+ baseline and filter the entries relevant to the action; do not reset it.
+diff --git a/e2e/walks/rest/lib/output.ts b/e2e/walks/rest/lib/output.ts
+index 123993416..fa2ac34da 100644
+--- a/e2e/walks/rest/lib/output.ts
++++ b/e2e/walks/rest/lib/output.ts
+@@ -9,7 +9,7 @@ export const WALK_OUT = process.env.REST_WALK_OUT
+   : join(REPO_ROOT, 'e2e', 'test-results', 'rest-walk');
+ export const SHOTS_DIR = process.env.REST_WALK_SHOTS_DIR
+   ? resolve(process.env.REST_WALK_SHOTS_DIR)
+-  : join(REPO_ROOT, 'docs', 'ux', 'rest-connectors-walk-r8');
++  : join(REPO_ROOT, 'docs', 'ux', 'ome29-ux7', 'walk');
+ export const SHOTS_MANIFEST = process.env.REST_WALK_SHOTS_MANIFEST
+   ? resolve(process.env.REST_WALK_SHOTS_MANIFEST)
+   : join(WALK_OUT, 'shots.jsonl');
+@@ -23,9 +23,9 @@ export function specNotes(specUrl: string, steps: string) {
+     path,
+     start() {
+       mkdirSync(WALK_OUT, { recursive: true });
+-      writeFileSync(path, `# REST walk r8 notes: ${steps}\n\n` +
++      writeFileSync(path, `# OME-29 UX r7 walk notes: ${steps}\n\n` +
+         `Spec: ${relative(REPO_ROOT, specPath)}\n\n` +
+-        `Product head 680c0373 (UX r6 on 7b84c0e8), branch ome-29/rest-walk-r8. Run started ${new Date().toISOString()}.\n\n`);
++        `Product frontend 729088038 on r8 harness 283341a7. Run started ${new Date().toISOString()}.\n\n`);
+     },
+     append(text: string) {
+       appendFileSync(path, `${text}\n`);
+diff --git a/e2e/walks/rest/lib/walk.ts b/e2e/walks/rest/lib/walk.ts
+index 00fe96315..dee9101b1 100644
+--- a/e2e/walks/rest/lib/walk.ts
++++ b/e2e/walks/rest/lib/walk.ts
+@@ -295,7 +295,7 @@ async function innerScrollHidden(page: Page): Promise<number> {
+ }
+ 
+ /**
+- * The walk's pictures of the page as it is now, in docs/ux/rest-connectors-walk-r8/:
++ * The walk's pictures of the page as it is now, in docs/ux/ome29-ux7/walk/:
+  *   step<NN>-<name>-1440-light.png  1440x900, light
+  *   step<NN>-<name>-390.png         390x844, light
+  *   step<NN>-<name>-dark.png        1440x900, dark
+@@ -521,15 +521,17 @@ export function approvalCard(page: Page, tool: string | RegExp): Locator {
+   return page.getByRole('article', { name });
+ }
+ 
+-/** The parts of a card: its arguments ("Review the arguments before sending"), and its buttons. */
++/** The parts of a card: the action preview, exact arguments, and decision buttons. */
+ export function cardParts(card: Locator) {
+   return {
+     summary: card.getByTestId('approval-call-summary'),
++    preview: card.getByRole('region', { name: 'Action preview', exact: true }),
++    exact: card.locator('details > summary').filter({ hasText: /^Exact arguments$/ }),
+     title: card.getByText('Review the arguments before sending', { exact: true }),
+     willSend: card.getByText('These are the arguments that will be sent.', { exact: true }),
+     argumentNames: card.getByTestId('approval-argument-name'),
+     argumentValues: card.getByTestId('approval-argument-value'),
+-    tooLarge: card.getByText("These arguments are too large to review here, so this request can't be approved here."),
++    tooLarge: card.getByText("The arguments exceed the review size limit, so this request can't be approved here."),
+     approve: card.getByRole('button', { name: 'Approve', exact: true }),
+     deny: card.getByRole('button', { name: 'Deny', exact: true }),
+   };
+diff --git a/e2e/walks/rest/playwright.rest-walk.config.ts b/e2e/walks/rest/playwright.rest-walk.config.ts
+index 14dc7336c..093fc6478 100644
+--- a/e2e/walks/rest/playwright.rest-walk.config.ts
++++ b/e2e/walks/rest/playwright.rest-walk.config.ts
+@@ -2,7 +2,7 @@
+ //
+ // One Chromium worker per invocation, no retries. Step groups can run in
+ // separate processes against the same stack using distinct REST_WALK_OUT paths.
+-// Screenshots go to docs/ux/rest-connectors-walk-r8/ through lib/walk.ts shoot().
++// Screenshots go to docs/ux/ome29-ux7/walk/ through lib/walk.ts shoot().
+ // Use run-walk.sh against the Standalone stack started by up.sh.
+ //
+ // baseURL is the Standalone frontend (E2E.appUrl, http://localhost:3100); the
+diff --git a/e2e/walks/rest/run-walk.sh b/e2e/walks/rest/run-walk.sh
+index 8ddcbaa1f..53bd0ca78 100755
+--- a/e2e/walks/rest/run-walk.sh
++++ b/e2e/walks/rest/run-walk.sh
+@@ -12,7 +12,7 @@
+ # FRONTEND_PORT, BACKEND_PORT and AGENTCC_GATEWAY_PORT lines. The config,
+ # e2e/walks/rest/playwright.rest-walk.config.ts, decides where results go
+ # (REST_WALK_OUT, default e2e/test-results/rest-walk/) and its shoot() writes
+-# the screenshots to docs/ux/rest-connectors-walk-r8/ by default.
++# the screenshots to docs/ux/ome29-ux7/walk/ by default.
+ # Playwright runs from e2e/ like `bin/e2e test`: e2e/node_modules/.bin/playwright
+ # when present (no yarn needed), else `yarn playwright`. Put Node >= 22.18
+ # on PATH before running this script.
+diff --git a/e2e/walks/rest/specs/g3-approvals.spec.ts b/e2e/walks/rest/specs/g3-approvals.spec.ts
+index 8ca0d5c51..776736429 100644
+--- a/e2e/walks/rest/specs/g3-approvals.spec.ts
++++ b/e2e/walks/rest/specs/g3-approvals.spec.ts
+@@ -5,9 +5,9 @@
+ // Mailjet with both parts), an agent key is minted, and the agent calls the send tools
+ // through the gateway (/mcp/v/<app>). The gateway holds each send for an approval
+ // (Redis from docker-compose.walk-rest-approvals.yml); the person decides on the
+-// Approvals tab. Shots: step06-* in docs/ux/rest-connectors-walk-r8/.
++// Approvals tab. Shots: step06-* in docs/ux/ome29-ux7/walk/.
+ import { request as pwRequest } from '@playwright/test';
+-import type { Locator, Page, Request, Route } from '@playwright/test';
++import type { Locator, Page, Request } from '@playwright/test';
+ import { ApiError } from '../../../lib/api-client';
+ import {
+   waitForAdd, API, PATHS,
+@@ -23,6 +23,7 @@ const notes = specNotes(import.meta.url, 'Step 6: Send asks before sending');
+ 
+ const MG_DOMAIN = 'mg.walk.example.test';
+ const MG_SEND_PATH = `/v3/${MG_DOMAIN}/messages`;
++const APPROVED = 'Approved · runs only when the agent calls again';
+ const MG_QUEUED = 'Queued. Thank you.';
+ 
+ /** The mock's journal after `since` (the journal is shared by every walk agent: never reset it). */
+@@ -205,8 +206,13 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+       const heading = page.getByRole('heading', { name: 'Tool approvals' });
+       await expect(heading).toBeVisible({ timeout: WAIT.ui });
+       await expect.soft(page).toHaveURL(/tab=approvals/);
++      const approvals = (await listApprovals(admin)).length;
++      if (approvals === 0) {
++        await expect(page.getByText('No approval requests', { exact: true })).toBeVisible();
++        await expect(page.getByText(/To choose which tools need approval, open/)).toBeVisible();
++      }
+       await shoot(page, 6, 'mailgun-send-approvals-link-landing', { scrollTo: heading });
+-      notes.append(`- Followed the drawer link: landed at ${new URL(page.url()).pathname}${new URL(page.url()).search}; approvals=${(await listApprovals(admin)).length}. See step06-mailgun-send-approvals-link-landing.`);
++      notes.append(`- Followed the drawer link: landed at ${new URL(page.url()).pathname}${new URL(page.url()).search}; approvals=${approvals}. Empty-state guidance links to Virtual servers. See step06-mailgun-send-approvals-link-landing.`);
+     } finally {
+       page.off('request', observe);
+       notes.append(`- Disabled drawer send: ${runPosts} browser POSTs to test-mcp-tool during the click/link probe.`);
+@@ -228,21 +234,30 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+ 
+     const card = await showCard(page, 'mailgun/send_message', declineSubject);
+     const parts = cardParts(card);
++    await expect(parts.preview).toContainText('Send an email to 1 recipient');
++    await expect(parts.title).toBeHidden();
++    await expect(card.getByText('Pending', { exact: true })).toBeVisible();
++    auditFields(notes, 'Mailgun decline action preview', await readableFields(parts.preview));
++    await shoot(page, 6, 'mailgun-send-pending-approval', { scrollTo: parts.preview });
++    await parts.exact.click();
+     await expect(parts.title).toBeVisible();
+     await expect(parts.willSend).toBeVisible();
+-    await expect(card.getByText('Pending', { exact: true })).toBeVisible();
+     // Every leaf is one argument row.
+     await expect(parts.argumentNames).toHaveText(names);
+     for (const leaf of [/domain_name$/, /from$/, /to\[0\]$/, /subject$/, /text$/]) {
+       expect(names.some((n) => leaf.test(n)), `leaf ${leaf} in ${names}`).toBe(true);
+     }
+     await expect(parts.argumentValues.filter({ hasText: `"${declineSubject}"` })).toHaveCount(1);
+-    await shoot(page, 6, 'mailgun-send-pending-approval', { scrollTo: parts.summary });
++    await shoot(page, 6, 'mailgun-send-pending-exact-arguments', { scrollTo: parts.summary });
+     auditFields(notes, 'Mailgun decline pending review', await approvalFields(parts.summary));
+ 
+     const dialog = await openDecision(page, card, 'deny');
+     await expect(dialog.getByTestId('approval-dialog-summary')).toContainText(declineSubject);
+-    await shoot(page, 6, 'mailgun-send-deny-confirm');
++    const denyParts = cardParts(dialog);
++    await expect(denyParts.preview).toContainText(declineSubject);
++    await expect(denyParts.title).toBeHidden();
++    auditFields(notes, 'Mailgun deny action preview', await readableFields(denyParts.preview));
++    await shoot(page, 6, 'mailgun-send-deny-confirm', { scrollTo: denyParts.preview });
+     auditFields(notes, 'Mailgun deny confirmation', await approvalFields(dialog));
+     const posted = await confirmDecision(page, dialog, 'deny');
+     notes.append(`- Deny decision POST: HTTP ${posted.status()}.`);
+@@ -276,27 +291,38 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+     await waitForRow(admin, id, (r) => r.call?.reason === 'recorded');
+     const card = await showCard(page, 'mailgun/send_message', approveSubject);
+     const parts = cardParts(card);
+-    await expect(parts.title).toBeVisible();
++    await expect(parts.preview).toContainText(approveSubject);
++    await expect(parts.title).toBeHidden();
++    auditFields(notes, 'Mailgun approve action preview', await readableFields(parts.preview));
+     await expect(parts.approve).toBeEnabled();
+     await shoot(page, 6, 'mailgun-send-2-pending-approval', { scrollTo: parts.summary });
+     auditFields(notes, 'Mailgun approve pending review', await approvalFields(parts.summary));
+ 
+     // Opening the dialog hides the background card from role-based locators.
++    await parts.exact.click();
++    await expect(parts.title).toBeVisible();
+     const names = await parts.argumentNames.allTextContents();
+     const values = await parts.argumentValues.allTextContents();
++    await parts.exact.click();
+     const dialog = await openDecision(page, card, 'approve');
+     const summary = dialog.getByTestId('approval-dialog-summary');
++    const dialogParts = cardParts(dialog);
++    await expect(dialogParts.preview).toContainText(approveSubject);
++    await expect(dialogParts.title).toBeHidden();
++    auditFields(notes, 'Mailgun approve confirmation action preview', await readableFields(dialogParts.preview));
++    await shoot(page, 6, 'mailgun-send-2-approve-confirm', { scrollTo: dialogParts.preview });
++    await dialogParts.exact.click();
+     await expect(summary.getByTestId('approval-argument-name')).toHaveText(names);
+     await expect(summary.getByTestId('approval-argument-value')).toHaveText(values);
+     await expect(summary).toContainText(approveSubject);
+     await expect(summary).toContainText(MG_DOMAIN);
+-    await shoot(page, 6, 'mailgun-send-2-approve-confirm');
++    await dialogParts.exact.click();
+     auditFields(notes, 'Mailgun approve confirmation', await approvalFields(summary));
+     const posted = await confirmDecision(page, dialog, 'approve');
+     notes.append(`- Approve decision POST: HTTP ${posted.status()}.`);
+     expect(posted.status()).toBeLessThan(300);
+     await expect(dialog).toBeHidden({ timeout: WAIT.ui });
+-    await expect(card.getByText('Approved', { exact: true })).toBeVisible({ timeout: WAIT.ui });
++    await expect(card.getByText(APPROVED, { exact: true })).toBeVisible({ timeout: WAIT.ui });
+     await card.scrollIntoViewIfNeeded();
+     await shoot(page, 6, 'mailgun-send-2-approved', { scrollTo: parts.summary });
+     auditFields(notes, 'Mailgun approved send summary', await approvalFields(parts.summary));
+@@ -310,7 +336,7 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+       await gotoApprovals(page);
+       const after = cardWith(page, 'mailgun/send_message', approveSubject);
+       await expect(after).toBeVisible({ timeout: WAIT.ui });
+-      const outcome = await after.getByText(/^(Used|Approved)$/, { exact: true }).innerText();
++      const outcome = await after.getByText(/^(Used|Approved · runs only when the agent calls again)$/, { exact: true }).innerText();
+       await shoot(page, 6, 'mailgun-send-2-after-approve-refused', { scrollTo: after });
+       notes.append(`- Approved retry refused: HTTP ${ran.status}; code=${ran.refusal?.code}; reason=${ran.refusal?.metadata?.reason}; card=${outcome}; mock POSTs=${sends.length}. See step06-mailgun-send-2-after-approve-refused.`);
+       expect.soft({ status: ran.status, error: ran.isError, code: ran.refusal?.code, sends: sends.length },
+@@ -377,6 +403,8 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+       await expect.soft(raw).toContainText(sends[0].summary.id);
+       await shoot(page, 6, 'mailgun-send-2-after-approve-raw', { scrollTo: raw });
+       auditFields(notes, 'Tool calls approved send raw result', jsonFields(await raw.innerText()));
++      const metadata = result.locator('pre[aria-label="Result metadata"]');
++      if (await metadata.isVisible()) auditFields(notes, 'Tool calls approved send raw metadata', jsonFields(await metadata.innerText()));
+     });
+ 
+     // The Tool calls list shows the successful retry distinct from the held calls.
+@@ -410,9 +438,12 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+     notes.append(`- Mailjet two-recipient request: API leaves=${JSON.stringify(names)}; see step06-mailjet-send-two-recipients.`);
+     const card = await showCard(page, 'mailjet/send_email', subject);
+     const parts = cardParts(card);
++    await expect(parts.preview).toContainText('Send an email to 2 recipients');
++    auditFields(notes, 'Mailjet two-recipient action preview', await readableFields(parts.preview));
++    await shoot(page, 6, 'mailjet-send-two-recipients', { scrollTo: parts.preview });
++    await parts.exact.click();
+     await expect(parts.title).toBeVisible();
+     const shown = await parts.argumentNames.allTextContents();
+-    await shoot(page, 6, 'mailjet-send-two-recipients', { scrollTo: parts.summary });
+     notes.append(`  - Mailjet card rendered ${shown.length} leaves: ${JSON.stringify(shown)}.`);
+     auditFields(notes, 'Mailjet two-recipient review', await approvalFields(parts.summary));
+     await expect.soft(parts.argumentNames).toHaveCount(5, { timeout: 5_000 });
+@@ -438,7 +469,7 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+     notes.append(`- Over-cap send (${Buffer.byteLength(big)} bytes in one field): ${JSON.stringify({ reason: row?.call?.reason, over_limit: row?.call?.over_limit, approvable: row?.call?.approvable })}.`);
+     await gotoApprovals(page);
+     const onTool = approvalCard(page, 'mailgun/send_message');
+-    const sizeMessage = /Too large to review here, so it can't be approved here/;
++    const sizeMessage = /The arguments exceed the review size limit, so this request can't be approved here\. Deny it, then ask the agent to make a new request with smaller arguments\./;
+     const callId = row?.call?.call_id;
+     const linked = callId != null ? onTool.filter({ has: page.locator(`a[href$="&call=${encodeURIComponent(callId)}"]`) }) : null;
+     const card = linked && await linked.count() ? linked : row?.call?.over_limit
+@@ -464,6 +495,8 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+     await waitForRow(admin, id, (r) => r.call?.reason === 'recorded');
+     const card = await showCard(page, 'mailgun/send_message', `Zero width ${run}`);
+     const parts = cardParts(card);
++    await parts.exact.click();
++    await expect(parts.title).toBeVisible();
+     const subjectValue = card.getByTestId('approval-argument')
+       .filter({ has: page.getByTestId('approval-argument-name').filter({ hasText: /subject$/ }) })
+       .getByTestId('approval-argument-value');
+@@ -478,81 +511,52 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+     auditFields(notes, 'Mailgun escaped-value review', await approvalFields(parts.summary));
+   });
+ 
+-  await walk('Changing the review binding withdraws confirmation while it is open', 'mailgun-send-changed-withdrawn', async () => {
++  await walk('A live changed-argument retry is refused and the original card stays pending', 'mailgun-send-changed-retry-original-card', async () => {
+     const subject = `Walk request changed ${run}`;
+-    const args = mailgunArgs(subject, 'Original synthetic arguments.');
++    const originalText = 'Original synthetic arguments.';
++    const args = mailgunArgs(subject, originalText);
+     const baseline = (await journalSince(0)).seq;
+     const id = await requestApproval('changed binding case', 'mailgun', 'send_message', args);
+     if (!id) return;
+     await waitForRow(admin, id, (r) => r.call?.reason === 'recorded');
+     const card = await showCard(page, 'mailgun/send_message', subject);
+-    const dialog = await openDecision(page, card, 'approve');
+-    const confirm = dialog.getByRole('button', { name: 'Approve tool call', exact: true });
+-    await expect(confirm).toBeEnabled({ timeout: 5_000 });
+-    await shoot(page, 6, 'mailgun-send-changed-before', { scrollTo: confirm });
+-    auditFields(notes, 'Mailgun opened change probe', await approvalFields(dialog));
+-
+-    // The REST gateway does not expose an edit for the original pending request.
+-    // First submit changed arguments with that real ID and observe the actual
+-    // gateway response; never approve or execute either request in this probe.
+-    if (!agentCtx) throw new Error('Agent setup did not complete');
+-    const retry = await callTool(agentCtx, {
+-      app: 'mailgun', tool: 'send_message', args: mailgunArgs(subject, 'Changed synthetic arguments.'), approvalId: id,
+-    });
+-    const original = (await listApprovals(admin)).find((r) => r.approval_id === id);
+-    const sends = mailgunSends((await journalSince(baseline, 'mailgun')).entries, subject);
+-    notes.append(`- Changed-arguments retry (live gateway): HTTP ${retry.status}; code=${retry.refusal?.code}; original request status=${original?.status ?? 'not listed'}; vendor POSTs=${sends.length}.`);
+-    expect.soft(retry.refusal?.code).toBe('approval_mismatch');
+-    expect.soft(original?.status).toBe('pending');
+-    expect.soft(sends).toHaveLength(0);
+-
+-    // Deliberately simulate a changed review binding on the returned copy of
+-    // this one real row. Do not change the gateway, intercept a write, or
+-    // claim the synthetic binding update as a live request mutation.
+-    const approvalRead = (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+-      && url.pathname === API.approvals;
+-    let refreshes = 0;
+     let decisions = 0;
+     const countDecisions = (request: Request) => {
+       if (request.method() === 'POST' && new URL(request.url()).pathname === API.decision(id)) decisions++;
+     };
+-    const changeNextRead = async (route: Route) => {
+-      if (route.request().method() !== 'GET') return route.fallback();
+-      const response = await route.fetch({ maxRedirects: 0 });
+-      if (!response.ok()) return route.fulfill({ response });
+-      const body: { result?: ApprovalRow[] } = await response.json();
+-      for (const row of body.result ?? []) {
+-        if (row.approval_id !== id || row.status !== 'pending' || !row.call?.fields?.length) continue;
+-        row.call.fields = row.call.fields.map((field) => field.name.endsWith('.text')
+-          ? { ...field, value: '"Changed synthetic arguments."' } : field);
+-        if (!row.call.fields.some((field) => field.value === '"Changed synthetic arguments."')) continue;
+-        refreshes++;
+-        // The review changed: it can't vouch for the original pending binding.
+-        row.call.approvable = false;
+-      }
+-      return route.fulfill({ response, json: body });
+-    };
+-    await page.route(approvalRead, changeNextRead);
+     page.on('request', countDecisions);
+     try {
+-      // Approvals polls while the dialog is open (normally every 5 s).
+-      const changed = dialog.getByText("This request changed and can't be approved here any more.", { exact: true });
+-      await expect.soft(changed).toBeVisible({ timeout: 12_000 });
+-      const withdrawn = await confirm.isDisabled({ timeout: 5_000 });
+-      expect.soft(withdrawn).toBe(true);
+-      expect.soft(refreshes).toBeGreaterThan(0);
+-      await shoot(page, 6, 'mailgun-send-changed-withdrawn', { scrollTo: confirm });
+-      notes.append(`- Controlled UI proof (one real row’s read-only browser response altered): changed refreshes=${refreshes}; warning=${await changed.isVisible()}; confirmation disabled=${withdrawn}. See step06-mailgun-send-changed-withdrawn.`);
++      const dialog = await openDecision(page, card, 'approve');
++      const confirm = dialog.getByRole('button', { name: 'Approve tool call', exact: true });
++      await expect(confirm).toBeEnabled({ timeout: 5_000 });
++      await shoot(page, 6, 'mailgun-send-changed-before', { scrollTo: confirm });
++      auditFields(notes, 'Mailgun opened change probe', await approvalFields(dialog));
++
++      if (!agentCtx) throw new Error('Agent setup did not complete');
++      const retry = await callTool(agentCtx, {
++        app: 'mailgun', tool: 'send_message', args: mailgunArgs(subject, 'Changed synthetic arguments.'), approvalId: id,
++      });
++      const original = (await listApprovals(admin)).find((r) => r.approval_id === id);
++      const sends = mailgunSends((await journalSince(baseline, 'mailgun')).entries, subject);
++      notes.append(`- Changed-arguments retry (live gateway): HTTP ${retry.status}; code=${retry.refusal?.code}; original request status=${original?.status ?? 'not listed'}; vendor POSTs=${sends.length}.`);
++      expect.soft(retry.status).toBe(200);
++      expect.soft(retry.isError).toBe(true);
++      expect.soft(retry.refusal?.code).toBe('approval_mismatch');
++      expect.soft(original?.status).toBe('pending');
++      expect.soft(sends).toHaveLength(0);
++
+       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+-      // The row's fields are no longer shown, so anchor on its newest tool card.
+-      const changedCard = approvalCard(page, 'mailgun/send_message').first();
+-      const approveCount = await cardParts(changedCard).approve.count();
+-      expect.soft(approveCount).toBe(0);
+-      await shoot(page, 6, 'mailgun-send-changed-card', { scrollTo: changedCard });
+-      notes.append(`  - After closing confirmation: Approve buttons on changed card=${approveCount}. See step06-mailgun-send-changed-card.`);
++      await gotoApprovals(page);
++      const originalCard = await showCard(page, 'mailgun/send_message', subject);
++      const parts = cardParts(originalCard);
++      await expect(originalCard.getByText('Pending', { exact: true })).toBeVisible();
++      await expect(parts.preview).toContainText(originalText);
++      await expect(parts.deny).toBeEnabled();
++      auditFields(notes, 'Mailgun original card after changed retry', await readableFields(parts.preview));
++      await shoot(page, 6, 'mailgun-send-changed-retry-original-card', { scrollTo: parts.preview });
++      notes.append('- The live mismatch cannot be shown on the original approval card: the APIs do not link the refused retry to the original row. The shot shows the real original pending card after the refusal; no responses were intercepted or altered.');
+     } finally {
+       page.off('request', countDecisions);
+-      await page.unroute(approvalRead, changeNextRead);
+       notes.append(`  - Approval decision POSTs during challenge=${decisions}.`);
+       expect.soft(decisions).toBe(0);
+     }
+@@ -570,7 +574,8 @@ test('step 6: a send asks before sending', async ({ rest }) => {
+     await expect(confirm).toBeEnabled({ timeout: 5_000 });
+     // Separate API client acts like a second reviewer while the browser dialog is open.
+     const decided = await decideApproval(admin, pending, 'deny');
+-    const warning = dialog.getByText('This request was already decided.', { exact: true });
++    const warning = dialog.getByText(/^This request was denied(?: by | at |\.)/);
++    if (decided.decided_by_name) await expect.soft(warning).toContainText(`by ${decided.decided_by_name}`, { timeout: 12_000 });
+     await expect.soft(warning).toBeVisible({ timeout: 12_000 });
+     const disabled = await confirm.isDisabled({ timeout: 5_000 });
+     await shoot(page, 6, 'mailgun-send-concurrent-decision', { scrollTo: confirm });
+diff --git a/e2e/walks/rest/specs/s1011-mobile-dark.spec.ts b/e2e/walks/rest/specs/s1011-mobile-dark.spec.ts
+index ad6ae385e..90eb22b70 100644
+--- a/e2e/walks/rest/specs/s1011-mobile-dark.spec.ts
++++ b/e2e/walks/rest/specs/s1011-mobile-dark.spec.ts
+@@ -211,8 +211,17 @@ test('step 11: mobile 390 and dark, connected list, drawers, Approvals and Tool
+     notes.append(`- step11-${base}: ${hasPending ? 'Pending approval card visible' : await empty.isVisible() ? 'No approval requests' : await unavailable.isVisible() ? 'Approval state could not be refreshed' : 'No pending card visible'}.`);
+     expect.soft(hasPending, 'Approvals should have a pending card').toBe(true);
+     await observe(notes, `step11-${base}: inspect approval arguments`, async () => {
+-      if (hasPending) await expect.soft(cardParts(card).title).toBeVisible({ timeout: 5_000 });
++      const parts = cardParts(card);
++      if (hasPending) {
++        await expect.soft(parts.preview).toBeVisible({ timeout: 5_000 });
++        await parts.exact.click();
++        await expect.soft(parts.title).toBeVisible({ timeout: 5_000 });
++      }
+       const fields = await approvalFields(card);
++      if (hasPending) {
++        recordCredentialFields(notes, 'Approvals action preview', await resultFields(parts.preview));
++        await parts.exact.click();
++      }
+       if (fields.length) recordCredentialFields(notes, 'Approvals readable arguments', fields);
+       else notes.append('- Approvals readable arguments: credential-like field count unavailable (no argument fields shown).');
+     });
+@@ -296,9 +305,15 @@ test('step 11: mobile 390 and dark, connected list, drawers, Approvals and Tool
+         await row.click({ timeout: 5_000 });
+         await expect(detail).toBeVisible({ timeout: 5_000 });
+         if (expected === 'held') {
+-          const held = detail.getByText('Held for approval', { exact: true });
++          const held = detail.getByText('Held for approval - not run', { exact: true });
++          const developer = detail.getByRole('button', { name: 'Developer details', exact: true });
++          const review = detail.getByRole('link', { name: 'Review approval', exact: true });
+           await expect.soft(held.first()).toBeVisible({ timeout: 5_000 });
+-          notes.append(`- ${view}: Held for approval chip ${await held.first().isVisible() ? 'visible' : 'not visible'}.`);
++          await expect.soft(developer).toHaveAttribute('aria-expanded', 'false');
++          await expect.soft(review).toHaveCount(0);
++          await expect.soft(detail.getByText('Request size', { exact: true })).toBeVisible();
++          await expect.soft(detail.getByText('Result size', { exact: true })).toBeVisible();
++          notes.append(`- ${view}: Held for approval - not run chip ${await held.first().isVisible() ? 'visible' : 'not visible'}; Developer details collapsed; live record shows ${await review.count()} Review approval links.`);
+         }
+         await expect(resultHeading.or(notReadable).first()).toBeVisible({ timeout: 10_000 });
+         if (await argumentText.isVisible()) {
+@@ -313,7 +328,8 @@ test('step 11: mobile 390 and dark, connected list, drawers, Approvals and Tool
+         }
+       });
+       if (!inspected) notes.append(`- ${view} readable Result: credential-like field count unavailable (detail could not be inspected).`);
+-      await shoot(page, 11, detailBase, await resultHeading.isVisible() ? { scrollTo: resultHeading } : {});
++      const detailFocus = expected === 'held' ? detail.getByText('Held for approval - not run', { exact: true }).first() : resultHeading;
++      await shoot(page, 11, detailBase, await detailFocus.isVisible() ? { scrollTo: detailFocus } : {});
+       if (await detail.isVisible()) await detail.getByRole('button', { name: 'Close', exact: true }).click();
+     }
+ 
+diff --git a/e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts b/e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts
+index 4169794b8..d008ebb71 100644
+--- a/e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts
++++ b/e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts
+@@ -64,6 +64,23 @@ async function runSelectedRead(page: Page, region: Locator, tool: string, path:
+       const body = await response?.json().catch(() => undefined);
+       notes.append(`  - Run refusal: ${body?.result?.error?.code ?? body?.result?.code ?? body?.code ?? 'no code'}; UI: ${(await result.getByRole('alert').allTextContents()).join(' ') || 'no alert text'}. No readable result or JSON toggle to audit.`);
+     } else {
++      if (tool === 'get_domain') {
++        const domainGroup = result.getByRole('button', { name: /^Domain · \d+ fields$/ });
++        await expect(domainGroup).toHaveAttribute('aria-expanded', 'false');
++        await domainGroup.click();
++        const created = result.locator('dt[title="created_at"]');
++        await expect(created).toHaveText('Created at');
++        for (const kind of ['Receiving', 'Sending']) {
++          const dns = result.getByRole('button', { name: `${kind} DNS records · 1 item`, exact: true });
++          await expect(dns).toHaveAttribute('aria-expanded', 'false');
++          await dns.click();
++          await expect(dns).toHaveAttribute('aria-expanded', 'true');
++        }
++        await expect(result.getByText('MX', { exact: true })).toBeVisible();
++        await expect(result.getByText('TXT', { exact: true })).toBeVisible();
++        await shoot(page, 5, `${state}-expanded-groups`, { scrollTo: domainGroup });
++        notes.append(`  - Domain and both DNS groups expanded; each DNS group had 1 item. Created at label keeps the created_at tooltip. See step05-${state}-expanded-groups.`);
++      }
+       const viewport = page.viewportSize();
+       const preview = result.locator('table, dl');
+       try {
+@@ -84,36 +101,27 @@ async function runSelectedRead(page: Page, region: Locator, tool: string, path:
+       }
+     }
+ 
+-    if (search && !failed) {
+-      await evidence(page, 5, `${state}-view-json`, notes, async () => {
+-        const toggle = result.getByRole('button', { name: 'View JSON', exact: true });
+-        const json = result.locator('pre[aria-label="Formatted result"]');
+-        await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 5_000 });
+-        await expect(json).toBeHidden();
+-        await toggle.click();
+-        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+-        await expect(json).toContainText(domain);
+-        await shoot(page, 5, `${state}-view-json`, { scrollTo: json });
+-        auditFields(notes, `${tool} View JSON payload`, jsonFields(await json.innerText()));
+-        await toggle.click();
+-      });
+-    }
+     if (!failed) {
+       await evidence(page, 5, `${state}-raw-json`, notes, async () => {
+         const raw = result.locator('pre[aria-label="Raw result"]');
+-        const toggle = result.getByRole('button', { name: 'Show raw result', exact: true });
++        const toggle = result.getByRole('button', { name: /^(Show|Hide) raw result$/ });
++        await expect(toggle).toHaveCount(1);
++        await expect(result.getByRole('button', { name: 'View JSON', exact: true })).toHaveCount(0);
+         await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 5_000 });
+         await expect(raw).toBeHidden();
+         await toggle.click();
++        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+         await expect(raw).toBeVisible();
++        await expect(raw).toContainText(domain);
++        const rawText = await raw.innerText();
++        const parsed = JSON.parse(rawText);
++        expect(parsed && typeof parsed === 'object', `${tool}: raw payload is an object, not escaped JSON`).toBe(true);
++        auditFields(notes, `${tool} raw result payload`, jsonFields(rawText));
++        const metadata = result.locator('pre[aria-label="Result metadata"]');
++        if (await metadata.isVisible()) auditFields(notes, `${tool} raw result metadata`, jsonFields(await metadata.innerText()));
+         await shoot(page, 5, `${state}-raw-json`, { scrollTo: raw });
+-        // Report payload fields here, not gateway envelope metadata (if any).
+-        let data: unknown = await raw.innerText();
+-        try {
+-          const envelope = JSON.parse(String(data));
+-          data = envelope?.structured_content ?? envelope?.structuredContent ?? envelope?.content ?? envelope?.result ?? envelope;
+-        } catch { /* Count a plain-text raw view too. */ }
+-        auditFields(notes, `${tool} raw result payload`, jsonFields(JSON.stringify(data)));
++        await toggle.click();
++        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+       });
+     }
+   } finally {
+diff --git a/e2e/walks/rest/specs/s79-shopify.spec.ts b/e2e/walks/rest/specs/s79-shopify.spec.ts
+index e9ecea03d..d91126840 100644
+--- a/e2e/walks/rest/specs/s79-shopify.spec.ts
++++ b/e2e/walks/rest/specs/s79-shopify.spec.ts
+@@ -1,13 +1,14 @@
+ // Step 9: Shopify shop host, clean and partial GraphQL results, then a held mutation.
+ import type { Page } from '@playwright/test';
+ import {
+-  APPS, WAIT, WALK_HOSTS, WALK_KEYS, approvalCard, cardParts, callTool, catalogApp, expect, gotoApprovals,
++  APPS, WAIT, WALK_HOSTS, WALK_KEYS, approvalCard, cardParts, callTool, catalogApp, expect, gotoApprovals, shoot,
+   gotoConnectors, mintAgentKey, openApp, pendingApproval, test, turnOnConnectorsApi, waitForAgentTools,
+   type ToolAnswer,
+ } from '../lib/walk';
+ import { specNotes } from '../lib/output';
+ import { journalSeq, journalSince } from './g1.helpers';
+ import { MUTATION_QUERY } from './g4.helpers';
++import { approvalFields, auditFields, readableFields } from './s56.r8-helpers';
+ import {
+   credentialCounts, fieldHint, pickTool, probeOffDomain, resultOutcome, runTool,
+   submitConnect, visibleText, walkEvidence, type Drawer,
+@@ -58,7 +59,10 @@ async function observeQuery(page: Page, drawer: Drawer, partial: boolean) {
+   expect.soft(hat && scarf, 'the readable item preview should show both products').toBe(true);
+   let partialNotes = '';
+   if (partial) {
+-    const warning = await result.getByRole('alert').filter({ hasText: /Access denied for orders field/i }).isVisible();
++    const ordersAlert = result.getByRole('alert').filter({ hasText: /Access denied for orders field/i });
++    const warning = await ordersAlert.isVisible();
++    const nextStep = ordersAlert.getByText(/Grant the required scope in the app.*Replace credentials|Check the query and retry just the fields that failed/);
++    await expect.soft(nextStep).toBeVisible();
+     let graph: any;
+     try { graph = JSON.parse(payload?.content?.find((part: { type?: string }) => part.type === 'text')?.text ?? 'null'); }
+     catch { graph = null; }
+@@ -70,7 +74,7 @@ async function observeQuery(page: Page, drawer: Drawer, partial: boolean) {
+     expect.soft(warning, 'the orders error should be visible alongside the product preview').toBe(true);
+     partialNotes = ` Mock GraphQL errors: ${vendor?.summary?.errors ?? '(not observed)'}. ` +
+       `Gateway result preserved products + null orders + ACCESS_DENIED: ${dataAndErrors}. ` +
+-      `Readable orders warning shown: ${warning}; warning and both rows visible in the same result: ${warning && hat && scarf}.`;
++      `Readable orders warning shown: ${warning}; warning and both rows visible in the same result: ${warning && hat && scarf}. Next step: “${await visibleText(nextStep)}”.`;
+   }
+   return { saw: `${summary}. Mock GraphQL HTTP ${vendor?.status ?? '(not observed)'}. ` +
+     `“${badge}” badge shown: ${statusBadge}; readable items: Walk Hat=${hat}, Walk Scarf=${scarf}.` +
+@@ -193,9 +197,17 @@ test('step 9: Shopify shop host, clean and partial queries, and the mutation car
+     }
+     const parts = cardParts(card);
+     const pending = await card.getByText('Pending', { exact: true }).isVisible();
++    await expect(parts.preview).toContainText("Create product 'Walk Mug'");
++    await expect(parts.preview).not.toContainText('myshopify.com');
++    await expect(parts.title).toBeHidden();
++    auditFields(notes, 'Shopify action preview', await readableFields(parts.preview));
++    await parts.exact.click();
+     const review = await parts.title.isVisible() && await parts.willSend.isVisible();
+     const exactArgs = (await parts.argumentNames.allTextContents()).join('') === 'body.query'
+-      && (await parts.argumentValues.allTextContents()).join('') === JSON.stringify(MUTATION_QUERY);
++      && (await parts.argumentValues.allTextContents()).join('') === MUTATION_QUERY;
++    auditFields(notes, 'Shopify exact arguments', await approvalFields(parts.summary));
++    if (review && exactArgs) await shoot(page, 9, 'shopify-mutation-exact-arguments', { scrollTo: parts.summary });
++    await parts.exact.click();
+     const controls = await parts.approve.isVisible() && await parts.deny.isVisible();
+     expect.soft(held && pending && review && exactArgs && controls, 'card shows a pending decision with the original query').toBe(true);
+     return { saw: `${summary} Card pending: ${pending}; review copy shown: ${review}; exact body.query shown: ${exactArgs}; Approve and Deny shown: ${controls}. ` +

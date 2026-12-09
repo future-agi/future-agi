@@ -1,10 +1,22 @@
+// Run waits for the column's pending saves. The run then saves the editor
+// once more and gets its stream address before it opens the socket. A save
+// that fails holds the run back: the run does not start, Run shows the save
+// error, and the next Run saves again.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderWithRouter } from "src/utils/test-utils";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderWithRouter,
+  screen,
+} from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { usePromptWorkbenchContext } from "../WorkbenchContext";
 import WorkbenchProvider from "../WorkbenchProvider";
+import SingleResult from "../Playground/OutputSection/SingleResult";
+import PromptActions from "../promptActions/PromptActions";
 
 const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
@@ -13,14 +25,44 @@ const mocks = vi.hoisted(() => ({
 vi.mock("src/hooks/useRestrictSimulateToEnvironments", () => ({
   useRestrictSimulateToEnvironments: () => false,
 }));
-vi.mock("src/components/snackbar", () => ({
+vi.mock("src/components/snackbar", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: mocks.notify,
   useSnackbar: () => ({ enqueueSnackbar: mocks.notify }),
+}));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({
+    role: "Owner",
+    user: { organization_role: "Owner" },
+  }),
+}));
+vi.mock("../hooks/use-prompt-versions", () => ({
+  usePromptVersions: () => ({ versions: [], refetch: vi.fn() }),
+}));
+vi.mock("src/utils/Mixpanel", () => ({
+  Events: {},
+  PropertyName: {},
+  trackEvent: vi.fn(),
+}));
+vi.mock("../VersionHistory/LabelDropdown/LabelSelectPopover", () => ({
+  default: () => null,
+}));
+vi.mock(
+  "src/sections/develop-detail/Common/SingleImageViewer/SingleImageContext",
+  () => ({ useSingleImageViewContext: () => ({ setImageUrl: vi.fn() }) }),
+);
+vi.mock("src/sections/common/RunSources/RunOnRowsButton", () => ({
+  default: () => null,
 }));
 vi.mock("src/utils/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 vi.mock("src/sections/workbench/createPrompt/hooks/usePromptStreamUrl", () => ({
-  usePromptStreamUrl: () => mocks.streamUrl,
+  // Each run asks for its stream address just before it opens the socket.
+  usePromptStreamUrl: () => async () => {
+    if (!mocks.streamUrl) throw new Error("No prompt stream address");
+    return mocks.streamUrl;
+  },
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -65,7 +107,7 @@ function Capture() {
   navigate = useNavigate();
   return null;
 }
-async function mount(isDraft = true) {
+async function mount(isDraft = true, caller = null) {
   axios.get.mockResolvedValue({
     data: {
       name: "Prompt",
@@ -86,6 +128,7 @@ async function mount(isDraft = true) {
           element={
             <WorkbenchProvider>
               <Capture />
+              {caller}
             </WorkbenchProvider>
           }
         />
@@ -114,17 +157,30 @@ async function startRun(index) {
   });
   return { run };
 }
-function sentVersions() {
+// Lets a dispatched run save the editor and open its socket.
+async function settle() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+async function sentVersions() {
+  await settle();
   sockets.forEach((socket) => socket.onopen());
   return sockets.map(
     (socket) => JSON.parse(socket.send.mock.calls[0][0]).version,
   );
 }
+const savedModels = () =>
+  axios.post.mock.calls.map(
+    ([, payload]) => payload.prompt_config[0].configuration.model,
+  );
 
 describe("Unit: Workbench save-before-run", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    axios.post.mockReset();
+    axios.post.mockResolvedValue({});
     mocks.streamUrl = "ws://test/ws/prompt-stream/";
     sockets = [];
     vi.stubGlobal(
@@ -167,12 +223,19 @@ describe("Unit: Workbench save-before-run", () => {
         save.resolve({});
         await run;
       });
-      expect(sentVersions()).toEqual(["v1"]);
+      expect(await sentVersions()).toEqual(["v1"]);
       expect(context.selectedVersions[0].isDraft).toBe(false);
+      // The run saves the same editor once more before it opens its stream.
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      expect(axios.post.mock.calls[1][1]).toMatchObject({
+        version: "v1",
+        is_run: false,
+        prompt_config: [{ configuration: { model: "selected" } }],
+      });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
-      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post).toHaveBeenCalledTimes(2);
     },
   );
 
@@ -191,7 +254,186 @@ describe("Unit: Workbench save-before-run", () => {
       save.resolve({});
       await run;
     });
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
+  });
+
+  function deferDraftCreation() {
+    const draft = deferred();
+    axios.post.mockImplementation((url) =>
+      String(url).endsWith("/add-new-draft/")
+        ? draft.promise
+        : Promise.resolve({}),
+    );
+    return draft;
+  }
+
+  async function waitOnSlowDraft() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4500);
+    });
+    expect(axios.post).toHaveBeenCalledWith(
+      "/prompts/prompt-1/add-new-draft/",
+      expect.any(Object),
+    );
+    expect(sockets).toHaveLength(0);
+  }
+
+  async function finishDraft(draft) {
+    await act(async () => {
+      draft.resolve({
+        data: { result: [{ template_version: "v2", is_draft: true }] },
+      });
+    });
+    expect(await sentVersions()).toEqual(["v2"]);
+  }
+
+  it("waits for a new draft before the header run starts", async () => {
+    await mount(false, <PromptActions />);
+    const draft = deferDraftCreation();
+    const run = screen.getByTestId("run-prompt");
+    expect(run).toBeEnabled();
+    // The editor and Run can dispatch before the header has rendered the
+    // draft request's pending state.
+    act(() => {
+      context.setModelConfigByIndex(0, (previous) => ({
+        ...previous,
+        model: "selected",
+      }));
+      fireEvent.click(run);
+    });
+    await waitOnSlowDraft();
+    await finishDraft(draft);
+  });
+
+  it("waits for a new draft before the output rerun starts", async () => {
+    await mount(
+      false,
+      <SingleResult
+        result={{
+          outputFormat: "string",
+          text: "previous output",
+          metadata: {
+            steps: [{ kind: "final", content: "previous output" }],
+            tools: ["lookup"],
+            toolChoice: "auto",
+          },
+        }}
+      />,
+    );
+    const draft = deferDraftCreation();
+    // No header is mounted, so after four seconds SingleResult calls the
+    // provider directly instead of clicking the header Run button.
+    fireEvent.click(screen.getByRole("button", { name: "Set Required" }));
+    await waitOnSlowDraft();
+    expect(context.promptGeneratingStatus).toEqual([true]);
+    await finishDraft(draft);
+  });
+
+  it("does not run when creating the draft fails", async () => {
+    await mount(false);
+    const draft = deferDraftCreation();
+    editModel("selected");
+    const { run } = await startRun();
+    await waitOnSlowDraft();
+    await act(async () => {
+      draft.reject(new Error("Draft unavailable"));
+    });
+    await run;
+    expect(sockets).toHaveLength(0);
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(context.promptGeneratingStatus).toEqual([false]);
+    expect(context.selectedVersions[0]).toMatchObject({
+      version: "v1",
+      isDraft: false,
+    });
+    expect(mocks.notify).toHaveBeenCalledWith("Draft unavailable", {
+      variant: "error",
+    });
+  });
+
+  it("waits for the newly added compare column to have a version", async () => {
+    await mount(false);
+    const draft = deferDraftCreation();
+    act(() => {
+      void context.addToCompare();
+    });
+    await startRun();
+    await waitOnSlowDraft();
+    await act(async () => {
+      draft.resolve({
+        data: { result: [{ template_version: "v2", is_draft: true }] },
+      });
+    });
+    expect(await sentVersions()).toEqual(["v1", "v2"]);
+  });
+
+  it("keeps a pending draft with its column when the preceding column is removed", async () => {
+    await mount(false);
+    act(() => context.applyCompare([savedVersion("v2", false)]));
+    const draft = deferDraftCreation();
+    editModel("edited", 1);
+    const { run } = await startRun(1);
+    const originalRunFinished = vi.fn();
+    void run.then(originalRunFinished);
+    await waitOnSlowDraft();
+
+    act(() => context.removeFromCompare(0));
+    act(() => context.applyCompare([savedVersion("v4", false)]));
+    expect(context.selectedVersions.map(({ version }) => version)).toEqual([
+      null,
+      "v4",
+    ]);
+
+    // The new column has a version and can run independently of the draft.
+    await startRun(1);
+    expect(await sentVersions()).toEqual(["v4"]);
+
+    await act(async () => {
+      draft.resolve({
+        data: { result: [{ template_version: "v3", is_draft: true }] },
+      });
+    });
+    expect(originalRunFinished).toHaveBeenCalledOnce();
+    expect(context.selectedVersions.map(({ version }) => version)).toEqual([
+      "v3",
+      "v4",
+    ]);
+    expect(context.promptGeneratingStatus).toEqual([false, true]);
+    expect(sockets).toHaveLength(1);
+
+    await startRun(0);
+    expect(await sentVersions()).toEqual(["v4", "v3"]);
+  });
+
+  it("drops a pending draft when History replaces its column", async () => {
+    await mount(false);
+    act(() => context.applyCompare([savedVersion("v2", false)]));
+    const draft = deferDraftCreation();
+    editModel("edited", 1);
+    const { run } = await startRun(1);
+    const originalRunFinished = vi.fn();
+    void run.then(originalRunFinished);
+    await waitOnSlowDraft();
+
+    act(() => context.applyCompare([savedVersion("v4", false)]));
+    await settle();
+    expect(originalRunFinished).toHaveBeenCalledOnce();
+    expect(context.promptGeneratingStatus).toEqual([false, false]);
+    expect(sockets).toHaveLength(0);
+    await startRun(1);
+    expect(await sentVersions()).toEqual(["v4"]);
+
+    await act(async () => {
+      draft.resolve({
+        data: { result: [{ template_version: "v3", is_draft: true }] },
+      });
+    });
+    expect(context.selectedVersions.map(({ version }) => version)).toEqual([
+      "v1",
+      "v4",
+    ]);
+    expect(context.promptGeneratingStatus).toEqual([false, true]);
+    expect(sockets).toHaveLength(1);
   });
 
   it("serializes an older in-flight save before the final model save", async () => {
@@ -222,7 +464,7 @@ describe("Unit: Workbench save-before-run", () => {
       last.resolve({});
       await run;
     });
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
   });
 
   it.each([true, false])(
@@ -238,6 +480,7 @@ describe("Unit: Workbench save-before-run", () => {
         save.reject(new Error("Save unavailable"));
         await run;
       });
+      await settle();
       expect(sockets).toHaveLength(0);
       expect(axios.post).toHaveBeenCalledTimes(1);
       expect(axios.post.mock.calls[0][1].is_run).toBe(false);
@@ -257,6 +500,7 @@ describe("Unit: Workbench save-before-run", () => {
     await act(async () => {
       await context.saveAndRun(0);
     });
+    await settle();
     expect(sockets).toHaveLength(0);
     expect(mocks.notify).toHaveBeenCalledWith("Save unavailable", {
       variant: "error",
@@ -265,12 +509,16 @@ describe("Unit: Workbench save-before-run", () => {
     await act(async () => {
       await context.saveAndRun(0);
     });
-    expect(axios.post).toHaveBeenCalledTimes(2);
-    expect(axios.post.mock.calls[1][1]).toMatchObject({
-      is_run: false,
-      prompt_config: [{ configuration: { model: "selected" } }],
-    });
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
+    // The retried save, then the run's own save of the editor: a Run of a
+    // draft saves twice on this line, so three posts in all.
+    expect(axios.post).toHaveBeenCalledTimes(3);
+    axios.post.mock.calls.slice(1).forEach(([, payload]) =>
+      expect(payload).toMatchObject({
+        is_run: false,
+        prompt_config: [{ configuration: { model: "selected" } }],
+      }),
+    );
   });
 
   it("drops a failed autosave once its column holds a committed version", async () => {
@@ -280,6 +528,7 @@ describe("Unit: Workbench save-before-run", () => {
     await act(async () => {
       await context.saveAndRun(0);
     });
+    await settle();
     // Restoring a committed version from history replaces the draft column.
     act(() =>
       context.setSelectedVersionByIndex(0, (previous) => ({
@@ -291,7 +540,7 @@ describe("Unit: Workbench save-before-run", () => {
       await context.saveAndRun(0);
     });
     expect(axios.post).toHaveBeenCalledTimes(1);
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
   });
 
   it("Stop during the save wait cancels the pending run", async () => {
@@ -309,6 +558,7 @@ describe("Unit: Workbench save-before-run", () => {
       save.resolve({});
       await run;
     });
+    await settle();
     expect(sockets).toHaveLength(0);
   });
 
@@ -323,19 +573,21 @@ describe("Unit: Workbench save-before-run", () => {
       first.resolve({});
       await run;
     });
-    expect(
-      axios.post.mock.calls.map(
-        ([, payload]) => payload.prompt_config[0].configuration.model,
-      ),
-    ).toEqual(["selected", "edited-during-wait"]);
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
+    // Then the run's own save of the same editor.
+    expect(savedModels()).toEqual([
+      "selected",
+      "edited-during-wait",
+      "edited-during-wait",
+    ]);
   });
 
   it("keeps flushing edits typed during each save until none is left", async () => {
     await mount();
     const saves = Array.from({ length: 7 }, deferred);
     axios.post.mockImplementation(
-      () => saves[axios.post.mock.calls.length - 1].promise,
+      () =>
+        saves[axios.post.mock.calls.length - 1]?.promise ?? Promise.resolve({}),
     );
     editModel("edit-0");
     const { run } = await startRun(0);
@@ -350,12 +602,12 @@ describe("Unit: Workbench save-before-run", () => {
       saves[saves.length - 1].resolve({});
       await run;
     });
-    expect(
-      axios.post.mock.calls.map(
-        ([, payload]) => payload.prompt_config[0].configuration.model,
-      ),
-    ).toEqual(saves.map((_, edit) => `edit-${edit}`));
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
+    // Every edit was saved in turn; the last save is the run's own.
+    expect(savedModels()).toEqual([
+      ...saves.map((_, edit) => `edit-${edit}`),
+      `edit-${saves.length - 1}`,
+    ]);
   });
 
   it("Stop on one column during Run all clears every column's spinner", async () => {
@@ -371,6 +623,7 @@ describe("Unit: Workbench save-before-run", () => {
       save.resolve({});
       await run;
     });
+    await settle();
     expect(sockets).toHaveLength(0);
     expect(context.promptGeneratingStatus).toEqual([false, false]);
   });
@@ -390,7 +643,7 @@ describe("Unit: Workbench save-before-run", () => {
       save.resolve({});
       await Promise.all([stopped, rerun]);
     });
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
     expect(context.promptGeneratingStatus).toEqual([true]);
   });
 
@@ -412,7 +665,7 @@ describe("Unit: Workbench save-before-run", () => {
       save.resolve({});
       await Promise.all([all, single]);
     });
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
     expect(context.promptGeneratingStatus).toEqual([true, false]);
   });
 
@@ -428,6 +681,7 @@ describe("Unit: Workbench save-before-run", () => {
       save.resolve({});
       await run;
     });
+    await settle();
     expect(sockets).toHaveLength(0);
     expect(context.selectedVersions.map(({ version }) => version)).toEqual([
       "v2",
@@ -479,6 +733,7 @@ describe("Unit: Workbench save-before-run", () => {
     await act(async () => {
       await context.saveAndRun(0);
     });
+    await settle();
     expect(sockets).toHaveLength(0);
     expect(mocks.notify).toHaveBeenCalledWith("Rate limit reached", {
       variant: "error",
@@ -495,6 +750,7 @@ describe("Unit: Workbench save-before-run", () => {
     await act(async () => {
       await context.saveAndRun(0);
     });
+    await settle();
     expect(sockets).toHaveLength(0);
     expect(context.promptGeneratingStatus).toEqual([false]);
     expect(mocks.notify).not.toHaveBeenCalled();
@@ -508,7 +764,7 @@ describe("Unit: Workbench save-before-run", () => {
         await context.saveAndRun(index);
       });
       expect(axios.post).not.toHaveBeenCalled();
-      expect(sentVersions()).toEqual(["v1"]);
+      expect(await sentVersions()).toEqual(["v1"]);
     },
   );
 
@@ -608,8 +864,9 @@ describe("Unit: Workbench save-before-run", () => {
         await run;
       });
       if (succeeds) {
-        expect(sentVersions()).toEqual(["v1", "v2"]);
+        expect(await sentVersions()).toEqual(["v1", "v2"]);
       } else {
+        await settle();
         expect(sockets).toHaveLength(0);
         expect(context.promptGeneratingStatus).toEqual([false, false]);
         expect(mocks.notify).toHaveBeenCalledWith("Second save failed", {
@@ -619,6 +876,22 @@ describe("Unit: Workbench save-before-run", () => {
     },
   );
 
+  it("a run replacing its own socket does not cancel a Run waiting for its save", async () => {
+    await mount();
+    const save = deferred();
+    axios.post.mockReturnValueOnce(save.promise);
+    editModel("selected");
+    const { run } = await startRun(0);
+    // A run opening its stream closes the column's earlier socket this way.
+    act(() => context.closeSocketByIndex("run-0", { stopWaitingRun: false }));
+    await act(async () => {
+      save.resolve({});
+      await run;
+    });
+    expect(await sentVersions()).toEqual(["v1"]);
+    expect(context.promptGeneratingStatus).toEqual([true]);
+  });
+
   it("flushes only the requested compare column", async () => {
     await mount(false);
     act(() => context.applyCompare([savedVersion("v2", true)]));
@@ -627,6 +900,6 @@ describe("Unit: Workbench save-before-run", () => {
       await context.saveAndRun(0);
     });
     expect(axios.post).not.toHaveBeenCalled();
-    expect(sentVersions()).toEqual(["v1"]);
+    expect(await sentVersions()).toEqual(["v1"]);
   });
 });

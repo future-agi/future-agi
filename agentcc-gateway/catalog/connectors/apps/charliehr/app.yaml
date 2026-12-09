@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "charliehr"
+version: "1.0.0"
+name: "CharlieHR"
+description: "Small-business HR platform managing team members, time off, and checklists."
+vendor:
+  name: "CharlieHR"
+  domains:
+    - "charliehr.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hris"
+  - "smb-hr"
+  - "time-off"
+tags:
+  - "charliehr"
+  - "uk-hr"
+  - "time-off"
+  - "onboarding"
+docsUrl: "https://docs.charliehr.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.charliehr.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ledgy"
+version: "1.0.0"
+name: "Ledgy"
+description: "European equity platform built for ESOPs, VSOPs, EMI options, and multi-country compliance."
+vendor:
+  name: "Ledgy"
+  domains:
+    - "ledgy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "equity"
+  - "cap-table"
+  - "europe"
+tags:
+  - "ledgy"
+  - "esop"
+  - "vsop"
+  - "europe-equity"
+docsUrl: "https://docs.ledgy.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ledgy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

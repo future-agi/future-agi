@@ -1,0 +1,34 @@
+$ /tmp/gl-bin/gitleaks version
+8.30.0
+# config-free: git mode on a --no-checkout clone (no .gitleaks.toml/.gitleaksignore in its working dir), and dir mode over git format-patch output in an empty directory (built-in rules only)
+# range 3d4c2846e03f6fe01975a6e65b40e399e5446569..70241ee95e618a13cce5fac5d757faea01dfef5d
+commits in range: 22
+git mode exit=0
+patches: 22, bytes: 8737843
+dir mode exit=0
+2:00PM INF 22 commits scanned.
+2:00PM INF scanned ~4976813 bytes (4.98 MB) in 800ms
+2:00PM INF no leaks found
+2:00PM INF scanned ~8737843 bytes (8.74 MB) in 3.17s
+2:00PM INF no leaks found
+findings git=0 dir=0
+
+# script
+#!/bin/bash
+# usage: gitleaks_range.sh <tip-sha> <outdir>
+set -u
+TIP=$1; OUT=$2; BASE=3d4c2846e03f6fe01975a6e65b40e399e5446569
+GL=/tmp/gl-bin/gitleaks
+mkdir -p "$OUT"
+SCR=$(mktemp -d /tmp/o30r3-gl.XXXX)
+git clone -q --no-checkout /srv/fleet/work/w1 "$SCR/repo"
+( cd "$SCR/repo" && ls -A | tr '\n' ' ' ; echo "<- working dir entries (no checkout, so no .gitleaks.toml or .gitleaksignore)" ) > "$OUT/git-mode-workdir.txt"
+echo "commits in range: $(git -C /srv/fleet/work/w1 rev-list --count $BASE..$TIP)" > "$OUT/summary.txt"
+$GL git "$SCR/repo" --log-opts="$BASE..$TIP" --no-banner --redact -v --report-format json --report-path "$OUT/git-mode.json" > "$OUT/git-mode.log" 2>&1; echo "git mode exit=$?" >> "$OUT/summary.txt"
+mkdir "$SCR/patches"; git -C /srv/fleet/work/w1 format-patch -q -o "$SCR/patches" $BASE..$TIP
+echo "patches: $(ls $SCR/patches | wc -l), bytes: $(cat $SCR/patches/* | wc -c)" >> "$OUT/summary.txt"
+( cd "$SCR/patches" && $GL dir . --no-banner --redact -v --report-format json --report-path "$OUT/dir-mode.json" > "$OUT/dir-mode.log" 2>&1 ); echo "dir mode exit=$?" >> "$OUT/summary.txt"
+grep -h -E "commits scanned|scanned ~|leaks found|no leaks" "$OUT/git-mode.log" "$OUT/dir-mode.log" >> "$OUT/summary.txt"
+echo "findings git=$(python3 -c "import json;print(len(json.load(open('$OUT/git-mode.json'))))") dir=$(python3 -c "import json;print(len(json.load(open('$OUT/dir-mode.json'))))")" >> "$OUT/summary.txt"
+rm -rf "$SCR"
+cat "$OUT/summary.txt"

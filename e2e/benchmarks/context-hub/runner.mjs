@@ -8,7 +8,8 @@ import { JOBS, getJob } from './jobs.mjs';
 // Approved environments: the GCP test project, E2B sandboxes, and a CI job's own
 // ephemeral Blacksmith runner (identified by runner label and Actions run).
 export function approvedEnvironment(value) {
-  if (value?.environment === 'gcp') return value.project === 'fagi-omega-staging';
+  const expectedProject = process.env.CTXHUB_GCP_PROJECT || 'ctxhub-gcp-staging';
+  if (value?.environment === 'gcp') return value.project === expectedProject;
   if (value?.environment === 'blacksmith') {
     return /^blacksmith-\d+vcpu-ubuntu-\d{4}$/.test(value.runner ?? '') && /^\d+$/.test(value.run_id ?? '');
   }

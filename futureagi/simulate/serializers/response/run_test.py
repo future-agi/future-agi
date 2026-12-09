@@ -145,23 +145,14 @@ class AddEvalConfigResponseSerializer(serializers.Serializer):
     )
 
 
-class RunUnfinishedReasonSerializer(serializers.Serializer):
-    reason = serializers.ChoiceField(choices=UnfinishedReason.choices, read_only=True)
-    count = serializers.IntegerField(read_only=True, min_value=1)
+class RunOutcomeSummaryResponseSerializer(serializers.Serializer):
+    total = serializers.IntegerField(read_only=True)
+    outcomes = serializers.DictField(child=serializers.IntegerField(), read_only=True)
+    measured = serializers.IntegerField(read_only=True)
+    pass_rate = serializers.FloatField(read_only=True, allow_null=True)
 
 
-class RunUnfinishedSerializer(serializers.Serializer):
-    count = serializers.IntegerField(read_only=True, min_value=1)
-    total = serializers.IntegerField(read_only=True, min_value=1)
-    reasons = RunUnfinishedReasonSerializer(many=True, read_only=True)
-    resumable = serializers.BooleanField(read_only=True)
-
-
-class TestExecutionItemResponseSerializer(
-    GradedPassFieldsSerializer,
-    TrialPassFieldsSerializer,
-    ScenarioSummaryFieldsSerializer,
-):
+class TestExecutionItemResponseSerializer(serializers.Serializer):
     """
     Response shape for a single item in GET /run-tests/{run_test_id}/executions/.
     Exactly matches the dict built in RunTestExecutionsView.get().
@@ -193,6 +184,7 @@ class TestExecutionItemResponseSerializer(
     failed_calls = serializers.IntegerField(read_only=True)
     pending_calls = serializers.IntegerField(read_only=True)
     completed_at = serializers.CharField(read_only=True, allow_null=True)
+    outcome_summary = RunOutcomeSummaryResponseSerializer(read_only=True, allow_null=True)
     outcome_passed = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_failed = serializers.IntegerField(
         read_only=True,
@@ -300,6 +292,7 @@ class RunTestExecutionResponseSerializer(serializers.Serializer):
     status = serializers.CharField(read_only=True)
     total_scenarios = serializers.IntegerField(read_only=True)
     total_calls = serializers.IntegerField(read_only=True)
+    skipped_dataset_row_count = serializers.IntegerField(read_only=True)
     scenario_ids = serializers.ListField(child=serializers.UUIDField(), read_only=True)
     max_credits = serializers.IntegerField(
         read_only=True, allow_null=True, required=False

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "publer"
+version: "1.0.0"
+name: "Publer"
+description: "Multi-channel social media scheduler supporting bulk queues, watermarks, and auto-recycling."
+vendor:
+  name: "Publer"
+  domains:
+    - "publer.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-scheduling"
+  - "publishing"
+  - "content-calendar"
+tags:
+  - "scheduling"
+  - "workspaces"
+  - "recycling"
+  - "social"
+docsUrl: "https://publer.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://publer.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

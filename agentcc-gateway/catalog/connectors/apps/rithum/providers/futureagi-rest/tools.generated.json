@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.channeladvisor.com/",
+    "sha256": "4169c82ac99cc95fd37294b889127a68ec92de9560143f4aad41b2747023f4e5"
+  },
+  "tools": [
+    {
+      "name": "list_ca_products",
+      "title": "List Rithum (ChannelAdvisor) ca products",
+      "description": "Retrieve a paginated list of ca products from Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_product",
+      "title": "Get Rithum (ChannelAdvisor) ca product",
+      "description": "Fetch full details for one Rithum (ChannelAdvisor) ca product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) ca product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_product",
+      "title": "Create Rithum (ChannelAdvisor) ca product",
+      "description": "Create a new ca product record in Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Master product SKU"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "buy_it_now_price": {
+            "type": "number",
+            "description": "Marketplace price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "sku",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ca_product",
+      "title": "Update Rithum (ChannelAdvisor) ca product",
+      "description": "Update fields on an existing Rithum (ChannelAdvisor) ca product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) ca product identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Master product SKU"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "buy_it_now_price": {
+            "type": "number",
+            "description": "Marketplace price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ca_product",
+      "title": "Delete Rithum (ChannelAdvisor) ca product",
+      "description": "Permanently delete a ca product from Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/Products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) ca product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ca_orders",
+      "title": "List Rithum (ChannelAdvisor) ca orders",
+      "description": "Retrieve a paginated list of ca orders from Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_order",
+      "title": "Get Rithum (ChannelAdvisor) ca order",
+      "description": "Fetch full details for one Rithum (ChannelAdvisor) ca order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) ca order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_order",
+      "title": "Create Rithum (ChannelAdvisor) ca order",
+      "description": "Create a new ca order record in Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_name": {
+            "type": "string",
+            "description": "Origin marketplace name"
+          },
+          "total_price": {
+            "type": "number",
+            "description": "Order total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "site_name",
+          "total_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ca_order",
+      "title": "Update Rithum (ChannelAdvisor) ca order",
+      "description": "Update fields on an existing Rithum (ChannelAdvisor) ca order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) ca order identifier"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Origin marketplace name"
+          },
+          "total_price": {
+            "type": "number",
+            "description": "Order total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ca_fulfillments",
+      "title": "List Rithum (ChannelAdvisor) ca fulfillments",
+      "description": "Retrieve a paginated list of ca fulfillments from Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Fulfillments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca fulfillments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_fulfillment",
+      "title": "Get Rithum (ChannelAdvisor) ca fulfillment",
+      "description": "Fetch full details for one Rithum (ChannelAdvisor) ca fulfillment by fulfillment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Fulfillments/{fulfillment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fulfillment_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) ca fulfillment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "fulfillment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_fulfillment",
+      "title": "Create Rithum (ChannelAdvisor) ca fulfillment",
+      "description": "Create a new ca fulfillment record in Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Fulfillments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Tracking ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "order_id",
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ca_fulfillment",
+      "title": "Update Rithum (ChannelAdvisor) ca fulfillment",
+      "description": "Update fields on an existing Rithum (ChannelAdvisor) ca fulfillment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Fulfillments/{fulfillment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fulfillment_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) ca fulfillment identifier"
+          },
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Tracking ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "fulfillment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dc_quantities",
+      "title": "List Rithum (ChannelAdvisor) dc quantities",
+      "description": "Retrieve a paginated list of dc quantities from Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Products({product_id})/DCQuantities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) product id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dc quantities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dc_quantity",
+      "title": "Get Rithum (ChannelAdvisor) dc quantity",
+      "description": "Fetch full details for one Rithum (ChannelAdvisor) dc quantity by dc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Products({product_id})/DCQuantities/{dc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) product id parameter"
+          },
+          "dc_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) dc quantity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id",
+          "dc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dc_quantity",
+      "title": "Update Rithum (ChannelAdvisor) dc quantity",
+      "description": "Update fields on an existing Rithum (ChannelAdvisor) dc quantity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Products({product_id})/DCQuantities/{dc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) product id parameter"
+          },
+          "dc_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) dc quantity identifier"
+          },
+          "distribution_center_id": {
+            "type": "integer",
+            "description": "DC ID"
+          },
+          "available_quantity": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id",
+          "dc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dc_quantity",
+      "title": "Delete Rithum (ChannelAdvisor) dc quantity",
+      "description": "Permanently delete a dc quantity from Rithum (ChannelAdvisor).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/Products({product_id})/DCQuantities/{dc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) product id parameter"
+          },
+          "dc_id": {
+            "type": "string",
+            "description": "Rithum (ChannelAdvisor) dc quantity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id",
+          "dc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ship_rithum_order",
+      "title": "Mark Rithum multichannel order shipped",
+      "description": "Push carrier tracking back to the originating marketplace through Rithum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Orders({order_id})/Ship"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Tracking number"
+          },
+          "shipping_carrier": {
+            "type": "string",
+            "description": "Carrier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "order_id",
+          "tracking_number",
+          "shipping_carrier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "adjust_rithum_inventory",
+      "title": "Adjust Rithum DC inventory quantity",
+      "description": "Push delta or absolute stock counts to a Rithum distribution center.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Products({product_id})/UpdateQuantity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "update_type": {
+            "type": "string",
+            "description": "Absolute or Relative"
+          },
+          "updates": {
+            "type": "array",
+            "description": "DC stock array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channeladvisor.com",
+        "required": [
+          "product_id",
+          "update_type",
+          "updates"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

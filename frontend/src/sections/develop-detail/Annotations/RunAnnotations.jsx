@@ -22,6 +22,7 @@ import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import logger from "src/utils/logger";
 import { useRunAnnotationsStore } from "../states";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { rightDrawerLayer } from "src/utils/drawerLayer";
 
 const RunAnnotationsForm = ({ onClose, setRenderAnnotationTable }) => {
   const { dataset } = useParams();
@@ -203,7 +204,7 @@ const RunAnnotationsForm = ({ onClose, setRenderAnnotationTable }) => {
     const mappedAnnoUserDataForm = annotationUserData.map(({ id, name }) => ({
       id: id,
       label: name,
-      img: "https://cdn-icons-png.flaticon.com/512/149/149071.png",
+      img: "/assets/icons/navbar/ic_user.svg",
     }));
 
     // Map annotation users with additional fields
@@ -394,10 +395,13 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
         sx: {
           height: "100vh",
           position: "fixed",
-          zIndex: 2,
+          // Below md above the app's top bar, so the title and Close show.
+          zIndex: (theme) => rightDrawerLayer(theme, 2),
           borderRadius: "8px",
           backgroundColor: "background.paper",
-          width: "640px",
+          // 640px; on a phone no wider than the screen, so the
+          // right-anchored drawer keeps its title in view.
+          width: "min(640px, 100vw)",
         },
       }}
       ModalProps={{

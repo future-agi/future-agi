@@ -1,0 +1,614 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.factset.com/api-catalog",
+    "sha256": "0b38a85a33f74c48ff76d847392b51303e25b9336a3ac70d2eba23c2539a189c"
+  },
+  "tools": [
+    {
+      "name": "list_fs_fundamentals",
+      "title": "List FactSet Open:FactSet fs fundamentals",
+      "description": "Retrieve a paginated list of fs fundamentals from FactSet Open:FactSet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-fundamentals/v2/fundamentals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Reporting currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs fundamentals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_fundamental",
+      "title": "Get FactSet Open:FactSet fs fundamental",
+      "description": "Fetch full details for one FactSet Open:FactSet fs fundamental by fs_fundamental_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-fundamentals/v2/fundamentals/{fs_fundamental_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Reporting currency"
+          },
+          "fs_fundamental_id": {
+            "type": "string",
+            "description": "FactSet Open:FactSet fs fundamental identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "fs_fundamental_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fs_fundamentals",
+      "title": "Search FactSet Open:FactSet fs fundamentals",
+      "description": "Search and filter FactSet Open:FactSet fs fundamentals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-fundamentals/v2/fundamentals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Reporting currency"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fs fundamentals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_estimates",
+      "title": "List FactSet Open:FactSet fs estimates",
+      "description": "Retrieve a paginated list of fs estimates from FactSet Open:FactSet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-estimates/v2/consensus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "periodicity": {
+            "type": "string",
+            "description": "ANN or QTR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs estimates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_estimate",
+      "title": "Get FactSet Open:FactSet fs estimate",
+      "description": "Fetch full details for one FactSet Open:FactSet fs estimate by fs_estimate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-estimates/v2/consensus/{fs_estimate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "periodicity": {
+            "type": "string",
+            "description": "ANN or QTR"
+          },
+          "fs_estimate_id": {
+            "type": "string",
+            "description": "FactSet Open:FactSet fs estimate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "fs_estimate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fs_estimates",
+      "title": "Search FactSet Open:FactSet fs estimates",
+      "description": "Search and filter FactSet Open:FactSet fs estimates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-estimates/v2/consensus/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "periodicity": {
+            "type": "string",
+            "description": "ANN or QTR"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fs estimates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_ownership",
+      "title": "List FactSet Open:FactSet fs ownership",
+      "description": "Retrieve a paginated list of fs ownership from FactSet Open:FactSet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-ownership/v1/fund-holdings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topn": {
+            "type": "string",
+            "description": "Top N holders"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs ownership per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_ownership_rec",
+      "title": "Get FactSet Open:FactSet fs ownership rec",
+      "description": "Fetch full details for one FactSet Open:FactSet fs ownership rec by fs_ownership_rec_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-ownership/v1/fund-holdings/{fs_ownership_rec_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topn": {
+            "type": "string",
+            "description": "Top N holders"
+          },
+          "fs_ownership_rec_id": {
+            "type": "string",
+            "description": "FactSet Open:FactSet fs ownership rec identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "fs_ownership_rec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fs_ownership",
+      "title": "Search FactSet Open:FactSet fs ownership",
+      "description": "Search and filter FactSet Open:FactSet fs ownership by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/factset-ownership/v1/fund-holdings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topn": {
+            "type": "string",
+            "description": "Top N holders"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fs ownership"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_portfolios",
+      "title": "List FactSet Open:FactSet fs portfolios",
+      "description": "Retrieve a paginated list of fs portfolios from FactSet Open:FactSet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/analytics/engines/pa/v3/portfolios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark": {
+            "type": "string",
+            "description": "Benchmark index ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs portfolios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_portfolio",
+      "title": "Get FactSet Open:FactSet fs portfolio",
+      "description": "Fetch full details for one FactSet Open:FactSet fs portfolio by fs_portfolio_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/analytics/engines/pa/v3/portfolios/{fs_portfolio_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark": {
+            "type": "string",
+            "description": "Benchmark index ID"
+          },
+          "fs_portfolio_id": {
+            "type": "string",
+            "description": "FactSet Open:FactSet fs portfolio identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "fs_portfolio_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_portfolio",
+      "title": "Create FactSet Open:FactSet fs portfolio",
+      "description": "Create a new fs portfolio record in FactSet Open:FactSet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/content/analytics/engines/pa/v3/portfolios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark": {
+            "type": "string",
+            "description": "Benchmark index ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Portfolio analytics group"
+          },
+          "holdings": {
+            "type": "array",
+            "description": "Security weight list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "name",
+          "holdings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fs_portfolio",
+      "title": "Delete FactSet Open:FactSet fs portfolio",
+      "description": "Permanently delete a fs portfolio from FactSet Open:FactSet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/content/analytics/engines/pa/v3/portfolios/{fs_portfolio_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark": {
+            "type": "string",
+            "description": "Benchmark index ID"
+          },
+          "fs_portfolio_id": {
+            "type": "string",
+            "description": "FactSet Open:FactSet fs portfolio identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "fs_portfolio_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_fs_pa_attribution",
+      "title": "Run FactSet Portfolio Attribution",
+      "description": "Compute Brinson-Fachler equity performance attribution vs benchmark.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/content/analytics/engines/pa/v3/calculations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "description": "Portfolio path"
+          },
+          "benchmark_id": {
+            "type": "string",
+            "description": "Benchmark ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "portfolio_id",
+          "benchmark_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fs_entity_matches",
+      "title": "Resolve FactSet Entity Identifiers",
+      "description": "Map company names, CUSIPs, ISINs, and LEIs to FactSet Entity IDs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/content/factset-concordance/v2/entity-match"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "array",
+            "description": "Company names or identifiers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fs_global_prices",
+      "title": "Fetch FactSet Global Prices",
+      "description": "Retrieve split-adjusted global equity pricing series from FactSet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/content/factset-prices/v1/prices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "description": "FactSet ticker IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factset.com",
+        "required": [
+          "ids",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

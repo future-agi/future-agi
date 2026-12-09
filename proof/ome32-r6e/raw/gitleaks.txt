@@ -1,0 +1,6 @@
+gitleaks 8.30.1
+1. gitleaks git --log-opts="bfab10e8..99b84570" (repo .gitleaks.toml): 3 commits scanned, ~7.36 KB, no leaks found, exit 0
+2. gitleaks stdin, built-in defaults, from /tmp (outside the repo), on git format-patch --stdout bfab10e8..99b84570 (18504 bytes): no leaks found, exit 0
+3. positive control: a random synthetic AWS-style key id generated in the pipe, --redact, never written: leaks found: 1, exit 1
+The final range including the RESULT commit is re-scanned before DONE; see the task result.
+4. gitleaks dir over proof/ome32-r6e/ (RESULT.md and raw/): no leaks found, exit 0

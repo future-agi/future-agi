@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.navan.com/",
+    "sha256": "c50bc62fbd24ef0e7b2fa34d378b3d5c142dad519bf1c09562cdd536476d03a5"
+  },
+  "tools": [
+    {
+      "name": "list_navan_bookings",
+      "title": "List Navan navan bookings",
+      "description": "Retrieve a paginated list of navan bookings from Navan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navan bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navan_booking",
+      "title": "Get Navan navan booking",
+      "description": "Fetch full details for one Navan navan booking by booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Navan navan booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_navan_bookings",
+      "title": "Search Navan navan bookings",
+      "description": "Search and filter Navan navan bookings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bookings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for navan bookings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travel_expenses",
+      "title": "List Navan travel expenses",
+      "description": "Retrieve a paginated list of travel expenses from Navan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travel expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travel_expense",
+      "title": "Get Navan travel expense",
+      "description": "Fetch full details for one Navan travel expense by transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Navan travel expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_travel_expenses",
+      "title": "Search Navan travel expenses",
+      "description": "Search and filter Navan travel expenses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for travel expenses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_travel_expense",
+      "title": "Update Navan travel expense",
+      "description": "Update fields on an existing Navan travel expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transactions/{transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Navan travel expense identifier"
+          },
+          "gl_code": {
+            "type": "string",
+            "description": "Assigned accounting GL code"
+          },
+          "flagged": {
+            "type": "boolean",
+            "description": "Policy audit flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_navan_users",
+      "title": "List Navan navan users",
+      "description": "Retrieve a paginated list of navan users from Navan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navan users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navan_user",
+      "title": "Get Navan navan user",
+      "description": "Fetch full details for one Navan navan user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Navan navan user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_navan_user",
+      "title": "Create Navan navan user",
+      "description": "Create a new navan user record in Navan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "department": {
+            "type": "string",
+            "description": "Employee department"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_navan_user",
+      "title": "Update Navan navan user",
+      "description": "Update fields on an existing Navan navan user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Navan navan user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "department": {
+            "type": "string",
+            "description": "Employee department"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_navan_user",
+      "title": "Delete Navan navan user",
+      "description": "Permanently delete a navan user from Navan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Navan navan user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travel_events",
+      "title": "List Navan travel events",
+      "description": "Retrieve a paginated list of travel events from Navan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travel events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travel_event",
+      "title": "Get Navan travel event",
+      "description": "Fetch full details for one Navan travel event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Navan travel event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_travel_event",
+      "title": "Create Navan travel event",
+      "description": "Create a new travel event record in Navan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Offsite or conference group travel title"
+          },
+          "budget_usd": {
+            "type": "number",
+            "description": "Per-attendee budget cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "name",
+          "budget_usd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_travel_event",
+      "title": "Update Navan travel event",
+      "description": "Update fields on an existing Navan travel event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Navan travel event identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Offsite or conference group travel title"
+          },
+          "budget_usd": {
+            "type": "number",
+            "description": "Per-attendee budget cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_travel_event",
+      "title": "Delete Navan travel event",
+      "description": "Permanently delete a travel event from Navan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Navan travel event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_navan_emissions",
+      "title": "Fetch Navan travel CO2 report",
+      "description": "Retrieve Scope 3 business travel carbon emissions across air, rail, and hotel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/sustainability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invite_event_traveler",
+      "title": "Invite attendee to Navan group trip",
+      "description": "Issue a policy-capped self-booking link for an offsite attendee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events/{event_id}/invitees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Navan event UUID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Attendee email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "event_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,743 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://signoz.io/docs/api/",
+    "sha256": "897f94b8376caf23488e144b75b651ce50eb592b55550f651a15fd95a9b48bcb"
+  },
+  "tools": [
+    {
+      "name": "list_signoz_rules",
+      "title": "List SigNoz signoz rules",
+      "description": "Retrieve a paginated list of signoz rules from SigNoz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum signoz rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_signoz_rule",
+      "title": "Get SigNoz signoz rule",
+      "description": "Fetch full details for one SigNoz signoz rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "SigNoz signoz rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_signoz_rule",
+      "title": "Create SigNoz signoz rule",
+      "description": "Create a new signoz rule record in SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "alertType": {
+            "type": "string",
+            "description": "METRIC_BASED_ALERT, LOGS_BASED_ALERT, or TRACES_BASED_ALERT"
+          },
+          "condition": {
+            "type": "object",
+            "description": "Threshold condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "alert",
+          "alertType",
+          "condition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_signoz_rule",
+      "title": "Update SigNoz signoz rule",
+      "description": "Update fields on an existing SigNoz signoz rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "SigNoz signoz rule identifier"
+          },
+          "alert": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "alertType": {
+            "type": "string",
+            "description": "METRIC_BASED_ALERT, LOGS_BASED_ALERT, or TRACES_BASED_ALERT"
+          },
+          "condition": {
+            "type": "object",
+            "description": "Threshold condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_signoz_rule",
+      "title": "Delete SigNoz signoz rule",
+      "description": "Permanently delete a signoz rule from SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "SigNoz signoz rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_signoz_dashboards",
+      "title": "List SigNoz signoz dashboards",
+      "description": "Retrieve a paginated list of signoz dashboards from SigNoz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum signoz dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_signoz_dashboard",
+      "title": "Get SigNoz signoz dashboard",
+      "description": "Fetch full details for one SigNoz signoz dashboard by dashboard_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dashboards/{dashboard_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_uuid": {
+            "type": "string",
+            "description": "SigNoz signoz dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "dashboard_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_signoz_dashboard",
+      "title": "Create SigNoz signoz dashboard",
+      "description": "Create a new signoz dashboard record in SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "widgets": {
+            "type": "array",
+            "description": "Panel widget configs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_signoz_dashboard",
+      "title": "Update SigNoz signoz dashboard",
+      "description": "Update fields on an existing SigNoz signoz dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/dashboards/{dashboard_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_uuid": {
+            "type": "string",
+            "description": "SigNoz signoz dashboard identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "widgets": {
+            "type": "array",
+            "description": "Panel widget configs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "dashboard_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_signoz_dashboard",
+      "title": "Delete SigNoz signoz dashboard",
+      "description": "Permanently delete a signoz dashboard from SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/dashboards/{dashboard_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_uuid": {
+            "type": "string",
+            "description": "SigNoz signoz dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "dashboard_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_signoz_channels",
+      "title": "List SigNoz signoz channels",
+      "description": "Retrieve a paginated list of signoz channels from SigNoz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum signoz channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_signoz_channel",
+      "title": "Get SigNoz signoz channel",
+      "description": "Fetch full details for one SigNoz signoz channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "SigNoz signoz channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_signoz_channel",
+      "title": "Create SigNoz signoz channel",
+      "description": "Create a new signoz channel record in SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Alert channel name"
+          },
+          "type": {
+            "type": "string",
+            "description": "slack, pagerduty, or webhook"
+          },
+          "config": {
+            "type": "object",
+            "description": "Channel settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_signoz_channel",
+      "title": "Delete SigNoz signoz channel",
+      "description": "Permanently delete a signoz channel from SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "SigNoz signoz channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_signoz_pipelines",
+      "title": "List SigNoz signoz pipelines",
+      "description": "Retrieve a paginated list of signoz pipelines from SigNoz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/logs/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum signoz pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_signoz_pipeline",
+      "title": "Get SigNoz signoz pipeline",
+      "description": "Fetch full details for one SigNoz signoz pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/logs/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "SigNoz signoz pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_signoz_pipeline",
+      "title": "Create SigNoz signoz pipeline",
+      "description": "Create a new signoz pipeline record in SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/logs/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Log processor pipeline name"
+          },
+          "filter": {
+            "type": "object",
+            "description": "Log match filter"
+          },
+          "processors": {
+            "type": "array",
+            "description": "Parser/grok processors",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "name",
+          "filter",
+          "processors"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_signoz_pipeline",
+      "title": "Delete SigNoz signoz pipeline",
+      "description": "Permanently delete a signoz pipeline from SigNoz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/logs/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "SigNoz signoz pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_signoz_range",
+      "title": "Run SigNoz v4 telemetry query",
+      "description": "Query OpenTelemetry metrics, logs, or traces using SigNoz query_range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/query_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          },
+          "end": {
+            "type": "integer",
+            "description": "End epoch ms"
+          },
+          "compositeQuery": {
+            "type": "object",
+            "description": "Builder or ClickHouse query spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "start",
+          "end",
+          "compositeQuery"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "test_signoz_channel",
+      "title": "Test SigNoz alert channel",
+      "description": "Send a synthetic test alert notification through a SigNoz channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/testChannel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Channel name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Channel type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signoz.io",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jumio"
+version: "1.0.0"
+name: "Jumio"
+description: "Enterprise identity proofing, eKYC, and AML transaction monitoring for regulated financial firms."
+vendor:
+  name: "Jumio"
+  domains:
+    - "jumio.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "aml"
+  - "identity-verification"
+tags:
+  - "jumio"
+  - "liveness"
+  - "kya"
+  - "onboarding"
+docsUrl: "https://docs.jumio.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.jumio.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

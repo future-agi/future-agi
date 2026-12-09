@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dose-spot"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dose-spot/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "DoseSpot API key"
+      help: "API credential from your DoseSpot developer settings."
+      helpUrl: "https://developers.dosespot.com/"
+  verify:
+    tool: "list_rx_patients"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.dosespot.com/"
+    format: "openapi-3"
+    sha256: "f9d87419d509b3b92406b456022ec904f0c949bf1444faf9f99313ac7a90011a"
+    licence: "Vendor API specification at dosespot.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.dosespot.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

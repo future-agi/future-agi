@@ -1,0 +1,34 @@
+# CloudConvert's hosted MCP server with MCP OAuth: the client discovers the
+# authorization server from https://mcp.cloudconvert.com and registers itself
+# dynamically (DCR). CloudConvert's docs say no API key is pasted into the
+# client, so OAuth is the only way in. EE takes only a declared oauth2 spec
+# with a pre-registered client, so it gets none. OSS is left out until
+# omega mcp login can register a client itself (DCR).
+schema: "connector-manifest/v1#provider"
+app: cloudconvert
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.cloudconvert.com
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://cloudconvert.com/docs/integrations/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://cloudconvert.com/docs/integrations/mcp-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

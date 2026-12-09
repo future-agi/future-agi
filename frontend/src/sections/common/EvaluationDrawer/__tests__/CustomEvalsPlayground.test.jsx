@@ -111,3 +111,26 @@ describe("Custom eval playground refused by the rate limit", () => {
     },
   );
 });
+
+describe("Custom eval playground while the code sandbox has no API token", () => {
+  it("names the setup cause in the panel with a link to the setup checks", async () => {
+    const shown =
+      "The code sandbox is not ready: its API token is not set. Set the same token, at least 32 characters, on the code-executor service and on every backend service. See INSTALLATION.md, Code evals and the sandbox.";
+    axios.post.mockRejectedValueOnce({
+      type: "validation_error",
+      ...refusal(
+        400,
+        "invalid",
+        "The code executor has no CODE_EXECUTOR_API_TOKEN (or one under 32 characters), so it refuses every code eval. Set the same token, at least 32 characters, on the code-executor service and on every backend service. See INSTALLATION.md, Code evals and the sandbox.",
+      ),
+    });
+    renderPlayground();
+    await evaluate();
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open setup checks" }),
+    ).toHaveAttribute("href", "/setup");
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "gerrit-code-review"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gerrit-code-review/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Gerrit Code Review API key"
+      help: "API credential from your Gerrit Code Review developer settings."
+      helpUrl: "https://gerrit-review.googlesource.com/Documentation/rest-api.html"
+  verify:
+    tool: "list_gerrit_changes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://gerrit-review.googlesource.com/Documentation/rest-api.html"
+    format: "openapi-3"
+    sha256: "bcb042cf81127917e733f1c1821b6ed914157bff7a3de2b430e1d23e5ed066e0"
+    licence: "Vendor API specification at gerritcodereview.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://gerrit-review.googlesource.com/Documentation/rest-api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

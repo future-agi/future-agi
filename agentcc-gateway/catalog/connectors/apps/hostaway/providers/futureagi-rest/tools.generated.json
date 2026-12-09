@@ -1,0 +1,729 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.hostaway.com/documentation",
+    "sha256": "9e4e39b121c6f259731f59fb4ba38c64c079a1ecc8ee8ea6be33871c86a03c44"
+  },
+  "tools": [
+    {
+      "name": "list_hw_listings",
+      "title": "List Hostaway hw listings",
+      "description": "Retrieve a paginated list of hw listings from Hostaway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hw listings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hw_listing",
+      "title": "Get Hostaway hw listing",
+      "description": "Fetch full details for one Hostaway hw listing by listing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Hostaway hw listing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hw_listing",
+      "title": "Create Hostaway hw listing",
+      "description": "Create a new hw listing record in Hostaway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/listings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rental unit name"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "name",
+          "country_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hw_listing",
+      "title": "Update Hostaway hw listing",
+      "description": "Update fields on an existing Hostaway hw listing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Hostaway hw listing identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rental unit name"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hw_listing",
+      "title": "Delete Hostaway hw listing",
+      "description": "Permanently delete a hw listing from Hostaway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Hostaway hw listing identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hw_reservations",
+      "title": "List Hostaway hw reservations",
+      "description": "Retrieve a paginated list of hw reservations from Hostaway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hw reservations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hw_reservation",
+      "title": "Get Hostaway hw reservation",
+      "description": "Fetch full details for one Hostaway hw reservation by reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Hostaway hw reservation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hw_reservation",
+      "title": "Create Hostaway hw reservation",
+      "description": "Create a new hw reservation record in Hostaway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_map_id": {
+            "type": "integer",
+            "description": "Hostaway listing ID"
+          },
+          "arrival_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD arrival"
+          },
+          "departure_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD departure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "listing_map_id",
+          "arrival_date",
+          "departure_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hw_reservation",
+      "title": "Update Hostaway hw reservation",
+      "description": "Update fields on an existing Hostaway hw reservation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Hostaway hw reservation identifier"
+          },
+          "listing_map_id": {
+            "type": "integer",
+            "description": "Hostaway listing ID"
+          },
+          "arrival_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD arrival"
+          },
+          "departure_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD departure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hw_reservation",
+      "title": "Delete Hostaway hw reservation",
+      "description": "Permanently delete a hw reservation from Hostaway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Hostaway hw reservation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hw_tasks",
+      "title": "List Hostaway hw tasks",
+      "description": "Retrieve a paginated list of hw tasks from Hostaway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hw tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hw_task",
+      "title": "Get Hostaway hw task",
+      "description": "Fetch full details for one Hostaway hw task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Hostaway hw task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hw_task",
+      "title": "Create Hostaway hw task",
+      "description": "Create a new hw task record in Hostaway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Cleaning or maintenance task"
+          },
+          "listing_map_id": {
+            "type": "integer",
+            "description": "Listing ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "title",
+          "listing_map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hw_task",
+      "title": "Update Hostaway hw task",
+      "description": "Update fields on an existing Hostaway hw task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Hostaway hw task identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Cleaning or maintenance task"
+          },
+          "listing_map_id": {
+            "type": "integer",
+            "description": "Listing ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hw_task",
+      "title": "Delete Hostaway hw task",
+      "description": "Permanently delete a hw task from Hostaway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Hostaway hw task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guest_reviews",
+      "title": "List Hostaway guest reviews",
+      "description": "Retrieve a paginated list of guest reviews from Hostaway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guest reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guest_review",
+      "title": "Get Hostaway guest review",
+      "description": "Fetch full details for one Hostaway guest review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Hostaway guest review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guest_review",
+      "title": "Update Hostaway guest review",
+      "description": "Update fields on an existing Hostaway guest review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Hostaway guest review identifier"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Public host review reply"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "block_calendar_dates",
+      "title": "Block Hostaway owner stay dates",
+      "description": "Mark calendar dates unavailable across Airbnb and Vrbo for maintenance or owners.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/listings/{listing_id}/calendar"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Hostaway listing ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD end"
+          },
+          "is_available": {
+            "type": "integer",
+            "description": "0 to block or 1 to open"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com",
+        "required": [
+          "listing_id",
+          "start_date",
+          "end_date",
+          "is_available"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_owner_statement",
+      "title": "Fetch Hostaway financial report",
+      "description": "Retrieve monthly payout splits, OTA commissions, and cleaning fees.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/financeCalculatedField"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_map_id": {
+            "type": "integer",
+            "description": "Listing ID filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hostaway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

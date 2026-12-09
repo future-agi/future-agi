@@ -205,7 +205,7 @@ def _task_paused(task_id) -> bool:
     return EvalTask.objects.filter(id=task_id, status=EvalTaskStatus.PAUSED).exists()
 
 
-def _run_entry_sync(entry_id: str) -> dict:
+def _run_entry_sync(entry_id: str, upstream_attempt: int = 1) -> dict:
     """Run one claimed entry's eval and record its terminal status.
 
     Delegates to the ``run_entry`` service, which executes the eval, writes the
@@ -242,7 +242,7 @@ def _run_entry_sync(entry_id: str) -> dict:
                 # Carried so the activity wrapper can log which task this run
                 # belonged to without ever naming the entry.
                 "task_id": str(entry.eval_task_id or ""),
-                "status": str(run_entry(entry)),
+                "status": str(run_entry(entry, upstream_attempt=upstream_attempt)),
             }
     finally:
         close_old_connections()
@@ -526,7 +526,8 @@ def _set_task_status_sync(
     filtered ``update`` touches the row only if it still holds that status, so a
     concurrent pause/delete is never clobbered. The lifecycle timestamp that goes
     with a status is stamped alongside it (``running`` → ``start_time``, terminal
-    ``completed``/``failed`` → ``end_time``).
+    ``completed``/``failed`` → ``end_time``). A continuous task keeps its
+    persisted floor across restarts: it is the lower bound for its whole history.
     """
     close_old_connections()
     try:
@@ -610,6 +611,32 @@ def _set_task_status_sync(
         close_old_connections()
 
 
+def _waiting_entry_seconds(task_id: str) -> float | None:
+    """Seconds until the earliest of the task's waiting entries is due, when
+    every undrained entry is a pending entry not yet due (waiting on an
+    in-flight upstream); otherwise None."""
+    from django.db.models import Min
+    from django.utils import timezone
+
+    from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+
+    now = timezone.now()
+    # Primary, as ``has_undrained_work``: the run activity set these waits
+    # moments ago and a lagging replica may not have them yet.
+    undrained = EvalLogger.objects.using("default").filter(
+        eval_task_id=str(task_id),
+        status__in=[EvalEntryStatus.PENDING, EvalEntryStatus.RUNNING],
+    )
+    if undrained.exclude(
+        status=EvalEntryStatus.PENDING, next_attempt_at__gt=now
+    ).exists():
+        return None
+    earliest = undrained.aggregate(due=Min("next_attempt_at"))["due"]
+    if earliest is None:
+        return None
+    return max((earliest - now).total_seconds(), 1.0)
+
+
 def _finalize_task_sync(task_id: str) -> dict:
     """Mark the task completed once the drain is fully done.
 
@@ -631,6 +658,7 @@ def _finalize_task_sync(task_id: str) -> dict:
                 "task_id": str(task_id),
                 "finalized": False,
                 "status": task.status or "",
+                "wait_seconds": _waiting_entry_seconds(task_id),
             }
         task.status = EvalTaskStatus.COMPLETED
         task.end_time = timezone.now()
@@ -640,6 +668,7 @@ def _finalize_task_sync(task_id: str) -> dict:
             "task_id": str(task_id),
             "finalized": True,
             "status": str(EvalTaskStatus.COMPLETED),
+            "wait_seconds": None,
         }
     finally:
         close_old_connections()
@@ -771,7 +800,7 @@ async def claim_eval_batch_activity(input: ClaimBatchInput) -> ClaimBatchOutput:
 async def run_eval_entry_activity(input: RunEntryInput) -> RunEntryOutput:
     async with Heartbeater():
         result = await otel_sync_to_async(_run_entry_sync, thread_sensitive=False)(
-            input.entry_id
+            input.entry_id, activity.info().attempt
         )
     logger.info(
         "eval_task_entry_run",
@@ -906,6 +935,7 @@ async def finalize_eval_task_activity(input: FinalizeInput) -> FinalizeOutput:
         task_id=result["task_id"],
         finalized=result["finalized"],
         status=result["status"],
+        wait_seconds=result.get("wait_seconds"),
     )
 
 

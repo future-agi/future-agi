@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sandboxes browser harness</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      // Playwright has already installed the clock at document start. Record
+      // the first Date.now() requested by the app, including module evaluation.
+      const harnessNow = Date.now;
+      Date.now = function () {
+        const now = harnessNow();
+        window.__sbxFirstClockSample ??= now;
+        return now;
+      };
+    </script>
+    <script type="module" src="./harness-entry.jsx"></script>
+  </body>
+</html>

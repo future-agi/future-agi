@@ -103,7 +103,7 @@ The [test execution reference fixture](../../scripts/update_rehearsal_test_execu
 | Service, mount, volume, profile, restart or storage-format change   | Update runtime/observer/backup/restore support and contract tests together  | Whether the rendered model agrees with the declared layout                |
 | New app, changed app label, migration module, squash or replacement | Coordinate fixed mapping/classifier changes and tests before support        | Unknown/unsupported layouts fail closed                                   |
 
-**History is immutable.** Add a new migration to change behavior. Do not delete, rename or modify an old migration's operations, dependencies or helpers. The only existing-file exemption is a first `UPDATE_SAFETY` assignment whose removal leaves the same module AST as the merge-base version. Existing declarations cannot be rewritten under that exemption.
+**History is immutable.** Add a new migration to change behavior. Do not delete, rename or modify an old migration's operations, dependencies or helpers, including `_`/`~` helper modules in a migrations package. There are two existing-file exemptions: a first `UPDATE_SAFETY` assignment whose removal leaves the same module AST as the merge-base version, and an exact reviewed edit listed in `deploy/update/migration-edit-reviews.json` (merge-base and new sha256 and a reason; see UPDATE_SAFETY.md). Existing declarations cannot be rewritten under either.
 
 **Small does not mean exempt from opaque-code review.** Every non-noop `RunPython`/`RunSQL` needs a declaration, even on small tables or for read-only payloads. Only exact Django forward-and-reverse noop pairs are exempt; a user-defined noop or missing reverse is not.
 
@@ -132,13 +132,13 @@ UPDATE_SAFETY = {
 - `risk_classes`: nonempty, duplicate-free list covering all detected risks. Allowed values: `type_change`, `not_null`, `volatile_default`, `index`, `constraint`, `data_migration`, `table_rewrite`, `clickhouse_rewrite`, `clickhouse_mutation`, `clickhouse_change`.
 - `tables`: nonempty, duplicate-free `postgres:table_name` / `clickhouse:table_name` list. Use unqualified physical names, not Django model names, `schema.table`, wildcards or made-up sentinels. Include reads/joins and unregistered small tables as well as writes.
 - `mitigation`: 30–2000 trimmed characters describing the actual implementation, not “safe migration”.
-- `reviewer`: the real reviewer's GitHub login, without `@`.
+- `reviewer`: the real reviewer's GitHub login, without `@`. The gate checks its syntax and refuses placeholder values (`PENDING*`, `TBD`, `TODO`, `OWNER`, `PLACEHOLDER`, `NONE`, `N/A`, `<...>`; case-insensitive): a syntax check plus a placeholder deny list, not an identity check.
 - `review`: a genuine `https://github.com/future-agi/future-agi/pull/<number>#discussion_r<comment-id>` permalink. A PR URL alone or an issue comment is not the accepted format.
 - `large_volume_rehearsal`: boolean `True`, a commitment to the applicable rehearsal. It is **not** evidence that the rehearsal passed and does not require every declared small table to have 100k rows.
 
 The gate validates syntax and detected coverage. It does not contact GitHub to prove that the reviewer approved the current code, and it cannot infer all tables touched by arbitrary Python/SQL. Human review must establish those facts. Never copy another migration's reviewer/permalink as approval for your change.
 
-Open the PR as a draft, obtain the real review discussion, then finalize the declaration and evidence before requesting completion. A pending review must remain visibly pending. See [0119](../../futureagi/tracer/migrations/0119_retire_deleted_eval_memberships.py) for a real format example, not transferable approval.
+Open the PR as a draft, obtain the real review discussion, then finalize the declaration and evidence before requesting completion. A pending review must remain visibly pending: when only the owner can give them, set `reviewer` and `review` both to exactly `PENDING-OWNER`. The gate then refuses the declaration as an **owner item**, names every such path (also for a reviewed edit, and with `"status": "owner_blocked"` in `--json`), and checks every other field as usual (coverage of the detected risks in `--django`, for a reviewed edit too); see [the pending form](UPDATE_SAFETY.md#migration-declarations-and-schema-risks). Before a production update, run the gate with `--base` set to the commit of the release production runs; it must pass. See [0119](../../futureagi/tracer/migrations/0119_retire_deleted_eval_memberships.py) for a real format example, not transferable approval.
 
 ## 5. Write migrations for real installations
 

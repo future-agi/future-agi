@@ -1,0 +1,6 @@
+package	pass	fail	skip
+github.com/futureagi/agentcc-gateway/internal/models	638	0	1
+github.com/futureagi/agentcc-gateway/internal/privacy	81	0	0
+github.com/futureagi/agentcc-gateway/internal/server	1961	0	1
+
+failing ids:

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "trm-labs"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/trm-labs/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "TRM Labs API key"
+      help: "API credential from your TRM Labs developer settings."
+      helpUrl: "https://documentation.trmlabs.com/"
+  verify:
+    tool: "list_trm_transfers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://documentation.trmlabs.com/"
+    format: "openapi-3"
+    sha256: "6c0671cf4b42891bf7f2228767d1a9081421497f0d13cd9995bfd89c4bd36eb6"
+    licence: "Vendor API specification at trmlabs.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://documentation.trmlabs.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

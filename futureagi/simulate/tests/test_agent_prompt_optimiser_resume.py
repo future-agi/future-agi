@@ -456,6 +456,7 @@ class TestResumeFlowIntegration:
 
         test_execution = TestExecution.objects.create(
             run_test=run_test,
+            agent_optimiser=agent_optimiser,
             status=TestExecution.ExecutionStatus.COMPLETED,
             simulator_agent=simulator_agent,
             agent_definition=agent_definition,
@@ -541,6 +542,7 @@ class TestResumeFlowIntegration:
 
         test_execution = TestExecution.objects.create(
             run_test=run_test,
+            agent_optimiser=agent_optimiser,
             status=TestExecution.ExecutionStatus.COMPLETED,
             simulator_agent=simulator_agent,
             agent_definition=agent_definition,

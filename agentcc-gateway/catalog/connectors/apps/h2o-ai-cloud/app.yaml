@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "h2o-ai-cloud"
+version: "1.0.0"
+name: "H2O AI Cloud"
+description: "Driverless AI automated feature engineering, scoring pipelines, and ML apps MCP."
+vendor:
+  name: "H2O.ai"
+  domains:
+    - "h2o.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "automl"
+  - "data-science"
+  - "mlops"
+tags:
+  - "h2o"
+  - "driverless-ai"
+  - "automl"
+  - "models"
+docsUrl: "https://docs.h2o.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.h2o.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

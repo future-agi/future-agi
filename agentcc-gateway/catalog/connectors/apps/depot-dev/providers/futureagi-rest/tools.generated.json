@@ -1,0 +1,653 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://depot.dev/docs/api",
+    "sha256": "5006d8784747e7f9e47c9f9cec05bac7e41e06009164da1ef4e7fa19cbd6b4ec"
+  },
+  "tools": [
+    {
+      "name": "list_depot_projects",
+      "title": "List Depot depot projects",
+      "description": "Retrieve a paginated list of depot projects from Depot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum depot projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_depot_project",
+      "title": "Get Depot depot project",
+      "description": "Fetch full details for one Depot depot project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Depot depot project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_depot_project",
+      "title": "Create Depot depot project",
+      "description": "Create a new depot project record in Depot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Depot project name"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "Build region (e.g. us-east-1)"
+          },
+          "cache_policy": {
+            "type": "object",
+            "description": "NVMe cache size GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "name",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_depot_project",
+      "title": "Update Depot depot project",
+      "description": "Update fields on an existing Depot depot project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Depot depot project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Depot project name"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "Build region (e.g. us-east-1)"
+          },
+          "cache_policy": {
+            "type": "object",
+            "description": "NVMe cache size GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_depot_project",
+      "title": "Delete Depot depot project",
+      "description": "Permanently delete a depot project from Depot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Depot depot project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_depot_builds",
+      "title": "List Depot depot builds",
+      "description": "Retrieve a paginated list of depot builds from Depot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Depot project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum depot builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_depot_build",
+      "title": "Get Depot depot build",
+      "description": "Fetch full details for one Depot depot build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Depot project ID"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "Depot depot build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_depot_tokens",
+      "title": "List Depot depot tokens",
+      "description": "Retrieve a paginated list of depot tokens from Depot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum depot tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_depot_token",
+      "title": "Create Depot depot token",
+      "description": "Create a new depot token record in Depot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "CI build token description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_depot_token",
+      "title": "Delete Depot depot token",
+      "description": "Permanently delete a depot token from Depot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Depot depot token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_depot_trust_policies",
+      "title": "List Depot depot trust policies",
+      "description": "Retrieve a paginated list of depot trust policies from Depot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/trust-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum depot trust policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_depot_trust_policy",
+      "title": "Get Depot depot trust policy",
+      "description": "Fetch full details for one Depot depot trust policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/trust-policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Depot depot trust policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id",
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_depot_trust_policy",
+      "title": "Create Depot depot trust policy",
+      "description": "Create a new depot trust policy record in Depot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/trust-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "provider": {
+            "type": "string",
+            "description": "github or buildkite"
+          },
+          "repository": {
+            "type": "string",
+            "description": "OIDC trusted org/repo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id",
+          "provider",
+          "repository"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_depot_trust_policy",
+      "title": "Delete Depot depot trust policy",
+      "description": "Permanently delete a depot trust policy from Depot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/trust-policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Depot depot trust policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id",
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_depot_cache",
+      "title": "Reset Depot BuildKit NVMe cache",
+      "description": "Wipe the persistent BuildKit SSD cache volume for a Depot project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/reset-cache"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_depot_build_steps",
+      "title": "Inspect Depot BuildKit build steps",
+      "description": "Retrieve per-layer BuildKit timing and cache hit status for a Docker build.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds/{build_id}/steps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "project_id",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_depot_runner_usage",
+      "title": "Fetch Depot GitHub runner metrics",
+      "description": "Retrieve vCPU minutes and cache utilization across Depot CI runners.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.depot.dev",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

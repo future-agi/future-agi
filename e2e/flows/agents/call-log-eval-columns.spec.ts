@@ -309,14 +309,14 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
       await expect(page.getByRole('tab', { name: 'Evals', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
     }, { timeout: UI_READY });
     await test.step('expand the per-span breakdown and its explanation', async () => {
-      const toggle = page.getByRole('button', { name: /^(Show per-span breakdown \(1\)|Hide per-span breakdown)$/ });
+      const toggle = page.getByRole('button', { name: /^(Show per-span breakdown · \d+ evals? (on 1 span|across \d+ spans)|Hide per-span breakdown)$/ });
       const breakdown = toggle.locator('..');
       await toggle.click();
       await expect(breakdown.getByText(evalName, { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(breakdown.getByText('0/1 passed', { exact: true })).toBeVisible({ timeout: UI_READY });
       // The bounded voice detail query supplies span_id, not the trace tree's enriched name.
       await expect(breakdown.getByText(seed.spanIds[1], { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(breakdown.getByText('fail', { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(breakdown.getByText('Fail', { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(breakdown.getByRole('button', { name: 'View span', exact: true })).toHaveCount(1, { timeout: UI_READY });
       await breakdown.getByRole('button', { name: 'Show explanation', exact: true }).click();
       await expect(breakdown.getByText(explanations[1], { exact: true })).toBeVisible({ timeout: UI_READY });

@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
+from accounts.services.hard_erase_issuance_entry import tool_issuance_entry
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
@@ -168,6 +169,7 @@ class InviteUsersTool(BaseTool):
     category = "users"
     input_model = InviteUsersInput
 
+    @tool_issuance_entry
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError, OperationalError, transaction
 
@@ -264,6 +266,7 @@ class InviteUsersTool(BaseTool):
             org_level = Level.MEMBER
             workspace_role = role
 
+        inviter_email = (inviter.email or "").lower().strip()
         results = []
         errors = []
 
@@ -274,6 +277,12 @@ class InviteUsersTool(BaseTool):
         while queue:
             address, may_retry = queue.pop(0)
             email = address.lower()
+            # Nobody changes their own access by inviting themselves.
+            if email == inviter_email:
+                errors.append(
+                    {"email": email, "error": get_error_message("CANNOT_INVITE_SELF")}
+                )
+                continue
             try:
                 # Every refusal below raises inside this block, so nothing
                 # written for the address before it, an account or the

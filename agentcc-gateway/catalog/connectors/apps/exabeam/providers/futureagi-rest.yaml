@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "exabeam"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/exabeam/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Exabeam Security Operations API key"
+      help: "API credential from your Exabeam Security Operations developer settings."
+      helpUrl: "https://developers.exabeam.com/"
+  verify:
+    tool: "list_exabeam_cases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.exabeam.com/"
+    format: "openapi-3"
+    sha256: "e57b19c1df7d84f87bcd00f0393dfa857f2e35414dc772cf3a835aa8cbe0ab30"
+    licence: "Vendor API specification at exabeam.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.exabeam.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

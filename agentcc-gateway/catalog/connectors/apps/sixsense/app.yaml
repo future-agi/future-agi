@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sixsense"
+version: "1.0.0"
+name: "6sense"
+description: "Revenue AI platform surfacing dark-funnel buyer intent, buying stages, and predictive scores."
+vendor:
+  name: "6sense"
+  domains:
+    - "6sense.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "abm"
+  - "buyer-intent"
+  - "revenue-ai"
+tags:
+  - "intent-data"
+  - "abm"
+  - "buying-stage"
+  - "enterprise"
+docsUrl: "https://support.6sense.com/hc/en-us/sections/360008456054-API-Documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.6sense.com/hc/en-us/sections/360008456054-API-Documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

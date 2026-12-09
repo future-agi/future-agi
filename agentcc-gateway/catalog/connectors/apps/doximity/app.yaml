@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "doximity"
+version: "1.0.0"
+name: "Doximity"
+description: "Verify US physician NPI credentials, send HIPAA eFaxes, and coordinate clinician Dialer workflows."
+vendor:
+  name: "Doximity"
+  domains:
+    - "doximity.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "healthcare"
+  - "clinician-network"
+  - "telehealth"
+tags:
+  - "doximity"
+  - "npi"
+  - "dialer"
+  - "efax"
+docsUrl: "https://www.doximity.com/developers"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.doximity.com/developers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

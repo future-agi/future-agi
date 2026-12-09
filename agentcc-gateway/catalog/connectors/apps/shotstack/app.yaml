@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shotstack"
+version: "1.0.0"
+name: "Shotstack"
+description: "Programmatically compose, edit, and cloud-render JSON timeline videos and GIFs on Shotstack."
+vendor:
+  name: "Shotstack"
+  domains:
+    - "shotstack.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "video"
+  - "programmatic-video"
+  - "rendering"
+tags:
+  - "shotstack"
+  - "timeline"
+  - "json-video"
+  - "render-farm"
+docsUrl: "https://shotstack.io/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://shotstack.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

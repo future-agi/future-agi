@@ -28,19 +28,26 @@ test('alert webhook API preserves actor scope and refuses invalid destinations',
   const snapshot = () => probe.pg<{ row: Record<string, unknown> }>(
     'SELECT to_jsonb(m) AS row FROM tracer_useralertmonitor m WHERE id=$1', [id]);
   const initial = await snapshot();
+  // Delivery credentials are write-only: the API reports a configured flag and
+  // never the URL; the exact stored value is read from Postgres.
   const read = await actors.send<{ result: Record<string, unknown> }>(owner, 'GET', `${target}details/`);
   expect(read.status).toBe(200);
-  expect(read.body.result.webhook_url).toBe(url);
+  expect(read.body.result.webhook_configured).toBe(true);
+  expect(read.body.result).not.toHaveProperty('webhook_url');
+  expect(JSON.stringify(read.body)).not.toContain(url);
+  expect(initial[0].row.webhook_url).toBe(url);
   for (const [label, actor, expected] of [
-    ['cross-org', actors.ownerB, 400],
-    ['cross-workspace', actors.withWorkspace(owner, actors.emptyWorkspace.id), 400],
+    // The scoped row is resolved before the body is read: out of scope is 404.
+    ['cross-org', actors.ownerB, 404],
+    ['cross-workspace', actors.withWorkspace(owner, actors.emptyWorkspace.id), 404],
     ['viewer', actors.viewer, 403],
   ] as const) {
     const response = await actors.send(actor, 'PATCH', target, { webhook_url: `${url}-${label}` });
     receipts.push({ case: label, response });
     expect(response.status).toBe(expected);
-    expect(response.body).toMatchObject({ status: false, detail: expected === 403
-      ? 'Write access denied to this workspace' : 'Unable to update alert. Please try again.' });
+    expect(response.body).toMatchObject(expected === 403
+      ? { status: false, detail: 'Write access denied to this workspace' }
+      : { status: false, type: 'not_found', detail: 'No UserAlertMonitor matches the given query.' });
     expect(JSON.stringify(response.body)).not.toContain(url);
     expect(await snapshot()).toEqual(initial);
   }
@@ -64,7 +71,8 @@ test('alert webhook API preserves actor scope and refuses invalid destinations',
   receipts.push({ case: 'member-update', response: member });
   expect(member.status).toBe(200);
   const final = await actors.send<{ result: Record<string, unknown> }>(owner, 'GET', `${target}details/`);
-  expect(final.body.result.webhook_url).toBe(`${url}-member`);
-  expect(final.body.result.is_mute).toBe(true);
+  expect(final.body.result).toMatchObject({ webhook_configured: true, is_mute: true });
+  expect(final.body.result).not.toHaveProperty('webhook_url');
+  expect((await snapshot())[0].row.webhook_url).toBe(`${url}-member`);
   await testInfo.attach('api-matrix', { contentType: 'application/json', body: JSON.stringify({ id, receipts }) });
 });

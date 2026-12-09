@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bandwidth"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bandwidth/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Bandwidth API key"
+      help: "API credential from your Bandwidth developer settings."
+      helpUrl: "https://dev.bandwidth.com/apis/"
+  verify:
+    tool: "list_bw_messages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dev.bandwidth.com/apis/"
+    format: "openapi-3"
+    sha256: "2dd49f99751de50e3d4dfc0e72b38d7ed2caa5caab653347a02d701433fb52f4"
+    licence: "Vendor API specification at bandwidth.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dev.bandwidth.com/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

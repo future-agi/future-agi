@@ -1,0 +1,33 @@
+go test -race -count=1 -json ./internal/privacy/... ./internal/models/... at 99b84570c773cf14f350644e8b573a09d28959c1: exit 0 (tenrun-meta.txt)
+test and subtest results:
+    759 pass
+      2 skip
+packages:
+pass github.com/futureagi/agentcc-gateway/internal/privacy
+pass github.com/futureagi/agentcc-gateway/internal/models
+skipped tests:
+TestRedactSecretEchoesTimeIsLinearInTheInput
+TestRedactSecretEchoesTimeBudget
+work gate under -race (256 KB -> 1 MB):
+replacer chain at 262144 bytes: work 2738335 (steps 700691, probes 5523, probe bytes 2037644), OK
+replacer chain at 1048576 bytes: work 10950815 (steps 2801939, probes 21907, probe bytes 8148876), OK
+replacer chain: work ratio 3.9991 (limit 4.2)
+replacer prefixes at 262144 bytes: work 2182443 (steps 1657719, probes 52, probe bytes 524724), OK
+replacer prefixes at 1048576 bytes: work 8719659 (steps 6622071, probes 52, probe bytes 2097588), OK
+replacer prefixes: work ratio 3.9954 (limit 4.2)
+replacer plain at 262144 bytes: work 266330 (steps 4147, probes 8, probe bytes 262183), OK
+replacer plain at 1048576 bytes: work 1065050 (steps 16435, probes 8, probe bytes 1048615), OK
+replacer plain: work ratio 3.9990 (limit 4.2)
+replacer leftward at 262144 bytes: work 1581168 (steps 1056770, probes 14, probe bytes 524398), OK
+replacer leftward at 1048576 bytes: work 6324336 (steps 4227074, probes 14, probe bytes 2097262), OK
+replacer leftward: work ratio 3.9998 (limit 4.2)
+replacer periodic at 262144 bytes: work 7884710 (steps 3690502, probes 48, probe bytes 4194208), OK
+replacer periodic at 1048576 bytes: work 31539110 (steps 14761990, probes 48, probe bytes 16777120), OK
+replacer periodic: work ratio 4.0000 (limit 4.2)
+replacer fan-left at 262144 bytes: work 7954712 (steps 6381399, probes 46, probe bytes 1573313), OK
+replacer fan-left at 1048576 bytes: work 31818008 (steps 25526103, probes 46, probe bytes 6291905), OK
+replacer fan-left: work ratio 3.9999 (limit 4.2)
+replacer fan-right at 262144 bytes: work 7954841 (steps 6381529, probes 47, probe bytes 1573312), OK
+replacer fan-right at 1048576 bytes: work 31818137 (steps 25526233, probes 47, probe bytes 6291904), OK
+replacer fan-right: work ratio 3.9998 (limit 4.2)
+earlier batches, same commands: 526ba673 race exit 0 (759 pass, 2 skip); 72a16e79 race exit 0 (759 pass, 2 skip)

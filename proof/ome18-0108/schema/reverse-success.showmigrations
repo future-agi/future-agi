@@ -1,0 +1,136 @@
+System check identified some issues:
+
+WARNINGS:
+?: (staticfiles.W004) The directory '/app/backend/staticfiles' in the STATICFILES_DIRS setting does not exist.
+model_hub.DatasetProperties.values: (fields.E010) ArrayField default should be a callable instead of an instance so that it's not shared between all field instances.
+	HINT: Use a callable instead, e.g., use `list` instead of `[]`.
+model_hub.OptimizeDataset.metrics: (fields.W340) null has no effect on ManyToManyField.
+tracer.EvalTask.evals: (fields.W340) null has no effect on ManyToManyField.
+usage.OrganizationBilling.organization: (fields.W342) Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.
+	HINT: ForeignKey(unique=True) is usually better served by a OneToOneField.
+usage.OrganizationSubscription.organization: (fields.W342) Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.
+	HINT: ForeignKey(unique=True) is usually better served by a OneToOneField.
+🧪 Test settings loaded successfully
+prism
+ [X] 0001_initial
+ [X] 0002_prismrequestlog_guardrail_results_and_more
+ [X] 0003_make_gateway_org_nullable
+ [X] 0004_prismorgconfig
+ [X] 0005_prismguardrailpolicy_and_more
+ [X] 0006_prismblocklist
+ [X] 0007_prismguardrailfeedback
+ [X] 0008_remaining_models
+ [X] 0009_prismorgconfig_cache
+ [X] 0010_prismorgconfig_rate_limiting
+ [X] 0011_org_config_category_e_fields
+ [X] 0012_shadow_experiments
+ [X] 0013_prismorgconfig_mcp
+ [X] 0014_prismorgconfig_a2a
+ [X] 0015_prismorgconfig_audit
+ [X] 0016_prismorgconfig_model_database
+ [X] 0017_prismorgconfig_model_map
+ [X] 0018_provider_credential_key_hash_admin_encrypt
+ [X] 0019_workspace_and_shadow_org_fields
+ [X] 0020_request_log_meta
+ [X] 0021_prismguardrailpolicy_encrypted_check_configs
+ [X] 0022_remove_prismgateway_organization_and_more
+ [X] 0023_alter_prismshadowexperiment_unique_together_and_more
+ [X] 0024_rename_prism_to_agentcc
+ [X] 0025_rename_indexes_and_related_name_alters
+ [X] 0026_clear_stuck_ui_guardrails_encrypted_configs
+ [X] 0027_request_log_metadata_gin
+ [X] 0028_drop_rejected_org_config_keys
+ [X] 0029_org_config_managed_models
+ [X] 0030_request_log_v2
+ [X] 0031_request_log_v2_indexes
+ [X] 0032_request_attempt
+ [X] 0033_managed_upstream_key
+ [X] 0034_request_outcome
+ [X] 0035_mcp_credential
+ [X] 0036_mcp_tool_call
+ [X] 0037_mcp_tool_revision
+ [X] 0038_mcp_approval
+ [X] 0039_mcp_registry
+ [X] 0040_mcp_oauth
+ [X] 0041_mcp_indexes
+ [X] 0042_delegated_grant
+ [X] 0043_attempt_hollow_request_log_evidence
+ [X] 0044_memory_forget
+ [X] 0045_org_config_tools_identity
+ [X] 0046_org_config_db_defaults
+ [X] 0047_encrypt_org_config_secrets
+ [X] 0048_r7_email_alert_state
+ [X] 0048_r7_batch_jobs
+ [X] 0049_merge_r7
+ [X] 0050_encrypt_org_config_secret_aliases
+ [X] 0051_encrypt_alert_channel_urls
+ [X] 0052_mcp_service_provisioning
+ [X] 0053_ee_agent_key_policy
+ [X] 0054_ee_agent_key_expiry_backfill
+ [X] 0055_ee_agent_key_mint_idempotency
+ [X] 0056_mcp_secrets_to_vault
+ [X] 0057_mcp_credential_origin
+ [X] 0052_auto_reload_consent
+ [X] 0029_request_log_unique_request_id
+ [X] 0071_merge_request_log_consent_and_mcp
+ [X] 0058_retire_ee_credentials
+ [X] 0072_api_key_ownership_immutable
+ [X] 0058_mcp_upstream_oauth
+ [X] 0059_mcp_connect_org_client
+ [X] 0060_mcp_connect_shared_mode
+ [X] 0061_mcp_personal_principal_cleanup
+ [X] 0062_mcp_cleanup_receipts
+ [X] 0063_mcp_credential_grant_revision
+ [X] 0064_mcp_vendor_connections
+ [X] 0065_mcp_vendor_optimistic_lifecycle
+ [X] 0066_mcp_vendor_cleanup_obligations
+ [X] 0067_mcp_vendor_retained_receipts
+ [X] 0068_mcp_vendor_connect_leases
+ [X] 0064_siem_export
+ [X] 0063_mcp_grant_org_only
+ [X] 0065_merge_mcp_adapters_siem
+ [X] 0069_merge_mcp_vendor_adapters_siem
+ [X] 0065_siem_hec
+ [X] 0070_merge_mcp_line_siem_hec
+ [X] 0071_mcp_connect_cancellation_generation
+ [X] 0052_cap_policy_activation
+ [X] 0053_cap_policy_revision
+ [X] 0073_merge_708j_round3
+ [X] 0074_api_key_provisioning_state
+ [X] 0075_webhook_credential_columns
+ [X] 0076_encrypt_webhook_credentials
+ [X] 0077_remove_webhook_plaintext
+ [X] 0075_w11_approval_lifecycle
+ [X] 0078_historical_key_revocations
+ [X] 0079_auto_reload_payment_method
+ [X] 0080_auto_reload_arming
+ [X] 0081_auto_reload_intent_exclusion
+ [X] 0082_auto_reload_credit_optional_threshold
+ [X] 0083_managed_credit_checkout_binding
+ [X] 0078_merge_w11_webhook_credentials
+ [X] 0079_merge_r8c_revocation_webhooks
+ [X] 0084_checkout_actor_identifier
+ [X] 0085_dispatch_claim
+ [X] 0086_merge_dispatch_claim_webhook_at_rest
+ [X] 0087_mcp_credential_oauth_resource
+ [X] 0088_mcp_shared_connect_generation
+ [X] 0089_normalize_two_key_org_period
+ [X] 0090_request_log_error_code
+ [X] 0091_request_log_error_source
+ [X] 0092_console_run_signer_key
+ [X] 0093_hosted_connect_end_users
+ [X] 0094_settled_entries_r21b
+ [X] 0095_settled_entries_publication_watermark_and_quarantine
+ [X] 0096_settled_entries_sweep_cursor
+ [X] 0097_deployment_grants
+ [X] 0098_deployment_grant_revoked_reason
+ [X] 0099_ee_agent_key_adopted_by
+ [X] 0100_ee_service_credential_lifetime
+ [X] 0101_used_assertion
+ [X] 0102_ee_agent_key_rotation
+ [X] 0103_settled_entries_r21d_revision
+ [X] 0104_hosted_connect_end_user_connection
+ [X] 0105_hosted_connect_browser_proof
+ [X] 0106_hosted_connect_db_defaults
+ [X] 0107_mcp_registration_host
+ [ ] 0108_mcp_upstream_client_per_app

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "convex-db"
+version: "1.0.0"
+name: "Convex"
+description: "Manage Convex reactive backend deployments, deploy keys, env variables, and snapshot exports."
+vendor:
+  name: "Convex"
+  domains:
+    - "convex.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "reactive-db"
+  - "baas"
+  - "databases"
+tags:
+  - "convex"
+  - "realtime"
+  - "typescript"
+  - "serverless"
+docsUrl: "https://docs.convex.dev/management-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.convex.dev/management-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

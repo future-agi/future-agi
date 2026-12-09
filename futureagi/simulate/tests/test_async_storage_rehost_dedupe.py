@@ -35,6 +35,9 @@ def test_repeated_rehost_reuses_detected_format_object_and_stored_size():
             return_value=False,
         ),
         patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
+        patch(
             "tfc.utils.storage_client.get_storage_client", return_value=storage_client
         ),
         patch(
@@ -90,6 +93,9 @@ def test_rehost_storage_key_isolated_by_provider():
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,
+        ),
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
         ),
         patch(
             "tfc.utils.storage_client.get_storage_client", return_value=storage_client

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "devrev"
+version: "1.0.0"
+name: "DevRev"
+description: "AI-native customer support platform connecting customer tickets directly to product issues."
+vendor:
+  name: "DevRev"
+  domains:
+    - "devrev.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "customer-support"
+  - "product-support"
+  - "cx"
+tags:
+  - "support-tickets"
+  - "rev-orgs"
+  - "plu"
+  - "escalations"
+docsUrl: "https://developer.devrev.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.devrev.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

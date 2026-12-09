@@ -1,0 +1,579 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.intrinio.com/documentation/api_v2",
+    "sha256": "9ac7638f5587b4b14bcbc227025b8bd6bd4ff89472763b841ce9d92a605b91ee"
+  },
+  "tools": [
+    {
+      "name": "list_intrinio_companies",
+      "title": "List Intrinio intrinio companies",
+      "description": "Retrieve a paginated list of intrinio companies from Intrinio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_fundamentals": {
+            "type": "boolean",
+            "description": "Filter covered issuers"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intrinio companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intrinio_company",
+      "title": "Get Intrinio intrinio company",
+      "description": "Fetch full details for one Intrinio intrinio company by intrinio_company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/{intrinio_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_fundamentals": {
+            "type": "boolean",
+            "description": "Filter covered issuers"
+          },
+          "intrinio_company_id": {
+            "type": "string",
+            "description": "Intrinio intrinio company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "intrinio_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_intrinio_companies",
+      "title": "Search Intrinio intrinio companies",
+      "description": "Search and filter Intrinio intrinio companies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_fundamentals": {
+            "type": "boolean",
+            "description": "Filter covered issuers"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for intrinio companies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_intrinio_fundamentals",
+      "title": "List Intrinio intrinio fundamentals",
+      "description": "Retrieve a paginated list of intrinio fundamentals from Intrinio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/fundamentals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intrinio fundamentals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intrinio_fundamental",
+      "title": "Get Intrinio intrinio fundamental",
+      "description": "Fetch full details for one Intrinio intrinio fundamental by intrinio_fundamental_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/fundamentals/{intrinio_fundamental_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "intrinio_fundamental_id": {
+            "type": "string",
+            "description": "Intrinio intrinio fundamental identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "intrinio_fundamental_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_intrinio_fundamentals",
+      "title": "Search Intrinio intrinio fundamentals",
+      "description": "Search and filter Intrinio intrinio fundamentals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/fundamentals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for intrinio fundamentals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_intrinio_securities",
+      "title": "List Intrinio intrinio securities",
+      "description": "Retrieve a paginated list of intrinio securities from Intrinio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/securities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active issues"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intrinio securities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intrinio_security",
+      "title": "Get Intrinio intrinio security",
+      "description": "Fetch full details for one Intrinio intrinio security by intrinio_security_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/securities/{intrinio_security_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active issues"
+          },
+          "intrinio_security_id": {
+            "type": "string",
+            "description": "Intrinio intrinio security identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "intrinio_security_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_intrinio_securities",
+      "title": "Search Intrinio intrinio securities",
+      "description": "Search and filter Intrinio intrinio securities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/securities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active issues"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for intrinio securities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_intrinio_bulk_dl",
+      "title": "List Intrinio intrinio bulk dl",
+      "description": "Retrieve a paginated list of intrinio bulk dl from Intrinio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bulk_downloads/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intrinio bulk dl per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intrinio_bulk_dl_item",
+      "title": "Get Intrinio intrinio bulk dl item",
+      "description": "Fetch full details for one Intrinio intrinio bulk dl item by intrinio_bulk_dl_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bulk_downloads/links/{intrinio_bulk_dl_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "intrinio_bulk_dl_item_id": {
+            "type": "string",
+            "description": "Intrinio intrinio bulk dl item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "intrinio_bulk_dl_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_intrinio_bulk_dl_item",
+      "title": "Create Intrinio intrinio bulk dl item",
+      "description": "Create a new intrinio bulk dl item record in Intrinio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bulk_downloads/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "description": "Bulk dataset tag"
+          },
+          "format": {
+            "type": "string",
+            "description": "csv or parquet"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "dataset",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_intrinio_bulk_dl_item",
+      "title": "Delete Intrinio intrinio bulk dl item",
+      "description": "Permanently delete a intrinio bulk dl item from Intrinio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/bulk_downloads/links/{intrinio_bulk_dl_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "intrinio_bulk_dl_item_id": {
+            "type": "string",
+            "description": "Intrinio intrinio bulk dl item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "intrinio_bulk_dl_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_intrinio_datapoint",
+      "title": "Fetch Intrinio Standardized Tag",
+      "description": "Retrieve a single standardized XBRL financial metric for a ticker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/{identifier}/data_point/{tag}/number"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Ticker or CIK"
+          },
+          "tag": {
+            "type": "string",
+            "description": "Standardized tag e.g. ebitda"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "identifier",
+          "tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_intrinio_unusual_opt",
+      "title": "Fetch Intrinio Unusual Options",
+      "description": "Query institutional sweep and block unusual options activity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/options/unusual_activity/{symbol}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Underlying ticker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_intrinio_zacks_est",
+      "title": "Fetch Intrinio Consensus Estimates",
+      "description": "Pull Zacks quarterly EPS and revenue consensus revisions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/zacks/eps_estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Ticker symbol"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-v2.intrinio.com",
+        "required": [
+          "identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

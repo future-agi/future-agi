@@ -17,14 +17,17 @@ const SCREENSHOT_PATH = "/tmp/alerts-smoke.png";
 
 async function main() {
   const auth = await createAuthenticatedContext();
-  const list = await auth.client.get(apiPath("/tracer/user-alerts/list_monitors/"), {
-    query: {
-      page_number: 0,
-      page_size: 10,
-      sort_by: "created_at",
-      sort_direction: "desc",
+  const list = await auth.client.get(
+    apiPath("/tracer/user-alerts/list_monitors/"),
+    {
+      query: {
+        page_number: 0,
+        page_size: 10,
+        sort_by: "created_at",
+        sort_direction: "desc",
+      },
     },
-  });
+  );
   const rows = asArray(list.table || list);
   assert(rows.length > 0, "Alerts preflight returned no rows.");
 
@@ -56,9 +59,11 @@ async function main() {
       localStorage.setItem("refreshToken", tokens.refresh || "");
       localStorage.setItem("rememberMe", "true");
       localStorage.setItem("initial-render", "done");
-      if (organizationId) sessionStorage.setItem("organizationId", organizationId);
+      if (organizationId)
+        sessionStorage.setItem("organizationId", organizationId);
       if (workspaceId) sessionStorage.setItem("workspaceId", workspaceId);
-      if (user?.id) sessionStorage.setItem("futureagi-current-user-id", user.id);
+      if (user?.id)
+        sessionStorage.setItem("futureagi-current-user-id", user.id);
     },
     {
       tokens: auth.tokens,
@@ -92,14 +97,17 @@ async function main() {
       (response) =>
         response.url().includes("/tracer/user-alerts/list_monitors/") &&
         response.status() < 400,
-      () => page.goto(`${APP_BASE}/dashboard/alerts`, { waitUntil: "domcontentloaded" }),
+      () =>
+        page.goto(`${APP_BASE}/dashboard/alerts`, {
+          waitUntil: "domcontentloaded",
+        }),
     );
     await page.waitForFunction(
       () => window.location.pathname === "/dashboard/alerts",
       { timeout: 30000 },
     );
     await expectVisibleText(page, "Alerts", { exact: true });
-    await expectVisibleText(page, "New Alert", { exact: true });
+    await expectVisibleText(page, "Create alert", { exact: true });
     await expectVisibleText(page, "Alert Type", { exact: true });
     await expectVisibleText(page, "Status", { exact: true });
     await expectVisibleText(page, "Last Triggered", { exact: true });
@@ -143,7 +151,9 @@ async function main() {
     await expectVisibleText(page, "Alert Rule Details", { exact: true });
     await expectVisibleText(page, "Condition 1", { exact: true });
     await expectVisibleText(page, "Emails sent to", { exact: true });
-    await expectVisibleText(page, detail.is_mute ? "Unmute" : "Mute", { exact: true });
+    await expectVisibleText(page, detail.is_mute ? "Unmute" : "Mute", {
+      exact: true,
+    });
     await expectVisibleText(page, "Duplicate", { exact: true });
     await expectVisibleText(page, "View Trace", { exact: true });
     await expectVisibleText(page, "Edit Rule", { exact: true });
@@ -152,7 +162,10 @@ async function main() {
 
     await page.screenshot({ path: SCREENSHOT_PATH, fullPage: true });
 
-    assert(apiFailures.length === 0, `Alert API failures: ${apiFailures.join("; ")}`);
+    assert(
+      apiFailures.length === 0,
+      `Alert API failures: ${apiFailures.join("; ")}`,
+    );
     assert(pageErrors.length === 0, `Page errors: ${pageErrors.join("; ")}`);
     assert(
       unexpectedMutations.length === 0,
@@ -257,7 +270,8 @@ async function clickVisibleRowText(page, text) {
       };
       return Array.from(document.querySelectorAll("body *")).some((element) => {
         if (!isVisible(element)) return false;
-        if (String(element.textContent || "").trim() !== expectedText) return false;
+        if (String(element.textContent || "").trim() !== expectedText)
+          return false;
         return Boolean(
           element.closest("tr,[role='row'],.MuiTableRow-root,[data-row-id]"),
         );
@@ -281,14 +295,22 @@ async function clickVisibleRowText(page, text) {
       (candidate) =>
         isVisible(candidate) &&
         String(candidate.textContent || "").trim() === expectedText &&
-        Boolean(candidate.closest("tr,[role='row'],.MuiTableRow-root,[data-row-id]")),
+        Boolean(
+          candidate.closest("tr,[role='row'],.MuiTableRow-root,[data-row-id]"),
+        ),
     );
-    const row = element.closest("tr,[role='row'],.MuiTableRow-root,[data-row-id]");
+    const row = element.closest(
+      "tr,[role='row'],.MuiTableRow-root,[data-row-id]",
+    );
     row.click();
   }, text);
 }
 
-async function expectVisibleText(page, text, { exact = false, timeout = 30000 } = {}) {
+async function expectVisibleText(
+  page,
+  text,
+  { exact = false, timeout = 30000 } = {},
+) {
   await page.waitForFunction(
     ({ text: expectedText, exact: exactMatch }) => {
       const normalized = (value) => String(value || "").trim();
@@ -328,7 +350,8 @@ async function expectNoVisibleText(page, text, { timeout = 30000 } = {}) {
         );
       };
       return !Array.from(document.querySelectorAll("body *")).some(
-        (element) => isVisible(element) && element.textContent?.includes(expectedText),
+        (element) =>
+          isVisible(element) && element.textContent?.includes(expectedText),
       );
     },
     { timeout },
@@ -348,7 +371,8 @@ function modifierKey() {
 }
 
 function browserExecutablePath() {
-  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH;
+  if (process.env.PUPPETEER_EXECUTABLE_PATH)
+    return process.env.PUPPETEER_EXECUTABLE_PATH;
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
   if (process.platform === "darwin") {
     return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-cloudwatch"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-cloudwatch/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "AWS CloudWatch API credential"
+      help: "Credential from your AWS CloudWatch developer dashboard."
+      helpUrl: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"
+  verify:
+    tool: "list_metrics"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"
+    format: "openapi-3"
+    sha256: "79ebbb6a30c8509c58181fc5225abb8407c4c78a022cf00772472952e943e683"
+    licence: "Vendor API specification at amazonaws.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

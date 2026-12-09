@@ -1,0 +1,221 @@
+// OME-403: WaitingForResultsPanel renders the working script commands and
+// published install line by default (SDK_RUN_COMMANDS_PUBLISHED = true), and
+// keeps the fallback Your code script guidance (with no PyPI dead-end copy and
+// no Run an experiment here action) when the publish switch is turned off.
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+} from "@tanstack/react-query";
+import axios from "src/utils/axios";
+
+const gate = vi.hoisted(() => ({ published: undefined }));
+vi.mock("../sdkRunner", async (importOriginal) => {
+  const real = await importOriginal();
+  const opts = () =>
+    gate.published === undefined ? undefined : { published: gate.published };
+  return {
+    ...real,
+    sdkCommandsAvailable: () => real.sdkCommandsAvailable(opts()),
+    sdkInstallInfo: () => real.sdkInstallInfo(opts()),
+  };
+});
+
+import WaitingForResultsPanel from "../WaitingForResultsPanel";
+
+const { store, navigate } = vi.hoisted(() => ({
+  store: {},
+  navigate: vi.fn(),
+}));
+vi.mock("react-router", () => ({
+  useNavigate: () => navigate,
+  useParams: () => ({ dataset: "dataset-1" }),
+}));
+vi.mock("../../states", () => ({
+  useRunExperimentStore: { getState: () => store },
+}));
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+  },
+  endpoints: {
+    develop: {
+      r4: { runActivity: (id) => `/model-hub/r4/runs/${id}/activity/` },
+      experiment: {
+        getExperimentDetails: (id) => `/model-hub/experiments/v2/${id}/`,
+      },
+    },
+  },
+}));
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/common/RunSources/SourceLogo", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/common/RunSources/PathTabs", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/common/Datasets/datasetKind", () => ({
+  useDatasetKind: () => ({ kind: "text" }),
+}));
+vi.mock("../ExperimentFormContext", () => ({
+  useExperimentForm: () => ({ evalCount: 0 }),
+}));
+/* eslint-disable react/prop-types */
+vi.mock("src/components/tooltip", () => ({
+  default: ({ children }) => <>{children}</>,
+}));
+vi.mock("src/sections/common/ux/CopyButton", () => ({
+  default: ({ value }) => (
+    <button type="button" data-testid="copy-command" data-value={value}>
+      Copy command
+    </button>
+  ),
+}));
+vi.mock("src/sections/common/RunSources/ScriptBlock", () => ({
+  default: ({ text }) => <pre>{text}</pre>,
+}));
+/* eslint-enable react/prop-types */
+
+const RUN = "94ef9494-49d7-4f1f-91a6-524e25442d66";
+const RUN_URL = `/model-hub/experiment-runs/${RUN}/`;
+const CODE_LOCAL = {
+  kind: "code",
+  framework: { id: "langchain" },
+  execution: { mode: "local" },
+  limits: { tries: 1 },
+};
+const envelope = (result) => ({ status: 200, data: { status: true, result } });
+let client;
+
+const tick = async (ms = 10) => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
+
+beforeEach(() => {
+  gate.published = undefined;
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  focusManager.setFocused(true);
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  store.launched = {
+    experimentId: "experiment-1",
+    datasetName: "Questions",
+    examples: 1,
+    trials: 1,
+    runs: [
+      { run_id: RUN, label: "#1", name: "LangChain", target_type: "external" },
+    ],
+    r4: [
+      {
+        entryId: "langchain",
+        kind: "code",
+        mode: "local",
+        arrival: null,
+        config: CODE_LOCAL,
+      },
+    ],
+  };
+  store.setLaunched = vi.fn((value) => {
+    store.launched = value;
+  });
+  const run = {
+    id: RUN,
+    status: "draft",
+    plan_size: 1,
+    completed_at: null,
+    item_counts: {
+      not_started: 1,
+      pending: 0,
+      running: 0,
+      completed: 0,
+      failed: 0,
+      skipped: 0,
+    },
+  };
+  axios.get.mockImplementation(async (url) => {
+    if (url === RUN_URL) return envelope(run);
+    if (url.startsWith(`${RUN_URL}items/?`))
+      return envelope({
+        run_id: RUN,
+        run_status: run.status,
+        items: [],
+        total: 0,
+        limit: 20,
+        offset: 0,
+        has_more: false,
+      });
+    throw new Error(`Unexpected read: ${url}`);
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  client.clear();
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
+});
+
+describe("WaitingForResultsPanel script command guidance", () => {
+  it("OME-403: renders the script commands and published install line by default with no Run an experiment here action", async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <WaitingForResultsPanel launched={store.launched} onDone={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await tick();
+
+    expect(screen.queryByTestId("run-command-unavailable")).toBeNull();
+    expect(screen.getByTestId("run-command-line").textContent).toContain(
+      "python run_and_upload.py --agent",
+    );
+    expect(
+      screen.getByTestId("run-install-line").querySelector("code")?.textContent,
+    ).toBe("pip install -U futureagi fi-instrumentation-otel requests");
+    expect(document.body.textContent).not.toMatch(/isn't on PyPI yet|\bPyPI\b/i);
+    expect(
+      screen.queryByRole("button", { name: /Run an experiment here/i }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  });
+
+  it("keeps only the Your code guidance on WaitingForResultsPanel when the publish switch is off", async () => {
+    gate.published = false;
+    render(
+      <QueryClientProvider client={client}>
+        <WaitingForResultsPanel launched={store.launched} onDone={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await tick();
+
+    const block = screen.getByTestId("run-command-unavailable");
+    expect(block.textContent).not.toMatch(/isn't on PyPI yet/i);
+    expect(block.textContent).not.toMatch(/\bPyPI\b/i);
+    expect(block.textContent).not.toMatch(/Run an experiment here/i);
+    expect(screen.queryByTestId("run-command-in-app-link")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Run an experiment here/i }),
+    ).toBeNull();
+
+    expect(block.textContent).toContain(
+      "pick Your code: its script needs Python 3 and the packages in its install line and uploads the results itself",
+    );
+    expect(
+      within(block).getByRole("link", { name: "How Your code works" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  });
+});

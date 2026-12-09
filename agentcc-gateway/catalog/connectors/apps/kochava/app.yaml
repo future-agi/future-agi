@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kochava"
+version: "1.0.0"
+name: "Kochava"
+description: "Omnichannel mobile and CTV attribution measurement, trackers, and analytics."
+vendor:
+  name: "Kochava"
+  domains:
+    - "kochava.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "mobile-attribution"
+  - "mmp"
+  - "omnichannel"
+tags:
+  - "kochava"
+  - "attribution"
+  - "trackers"
+  - "mmp"
+docsUrl: "https://support.kochava.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.kochava.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

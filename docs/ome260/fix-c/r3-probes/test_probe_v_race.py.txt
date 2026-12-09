@@ -1,0 +1,468 @@
+import base64
+import threading
+import time
+from datetime import timedelta
+from io import BytesIO
+
+import pytest
+from django.db import DatabaseError, connection
+from minio import Minio
+
+from model_hub.models.choices import CellStatus, DataTypeChoices, SourceChoices, StatusType
+from model_hub.models.develop_dataset import Cell, Column
+from model_hub.services import import_image_slots as claims
+from model_hub.tests.test_image_upload_worker_redrive import (
+    _Attempt,
+    _slot_claim,
+    _slot_state,
+    image_events,
+    image_objects,
+    import_slot,
+    pytestmark,
+)
+from model_hub.views.utils import hugginface
+from tfc.utils import storage, storage_client
+
+
+WAIT = 15
+
+
+def _png(color, size):
+    b = BytesIO()
+    storage.Image.new("RGB", size, color).save(b, format="PNG")
+    return b.getvalue()
+
+
+OLD = _png("red", (1, 1))
+NEW = _png("blue", (11, 13))
+
+
+def _source(data, column="image"):
+    return [{column: base64.b64encode(data).decode("ascii")}]
+
+
+def _attempt(slot, name):
+    worker = _Attempt(slot)
+    worker.name = name
+    worker.start()
+    return worker
+
+
+def _finish(*workers):
+    assert [w.finish(timeout=WAIT) for w in workers] == [None] * len(workers)
+
+
+def _cells(slot):
+    dataset, row, column = slot
+    return Cell.no_workspace_objects.filter(dataset=dataset, row=row, column=column)
+
+
+def _contents(url):
+    bucket = storage.UPLOAD_BUCKET_NAME
+    key = storage_client.extract_object_key(url, bucket)
+    response = storage.get_storage_client().get_object(bucket, key)
+    try:
+        return response.read()
+    finally:
+        response.close()
+        response.release_conn()
+
+
+def _sql(sql, params=()):
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        return cursor.fetchone()[0]
+
+
+def _db_time():
+    return _sql("SELECT clock_timestamp()")
+
+
+def _until(predicate, why, timeout=WAIT):
+    deadline = time.monotonic() + timeout
+    while not (value := predicate()):
+        assert time.monotonic() < deadline, why
+        time.sleep(0.01)
+    return value
+
+
+def _expired(expiry):
+    return _until(lambda: _db_time() >= expiry, "the claim did not expire")
+
+
+def _assert_settled(slot, image_events):
+    cell = _cells(slot).get(status=CellStatus.PASS.value)
+    receipt = _slot_claim(slot)
+    assert receipt.cell_id == cell.id and receipt.claim_token is None
+    assert receipt.published_at is not None
+    assert [event.event_id for event in image_events] == [str(receipt.event_id)]
+    assert image_events[0].amount == receipt.amount
+    return cell, receipt
+
+
+class _Gate:
+    def __init__(self):
+        self.paused = threading.Event()
+        self.resume = threading.Event()
+        self.thread = None
+        self.pid = None
+
+    def park(self, in_transaction=False):
+        assert self.thread is None
+        self.thread = threading.get_ident()
+        if in_transaction:
+            assert connection.in_atomic_block
+            self.pid = _sql("SELECT pg_backend_pid()")
+        self.paused.set()
+        if not self.resume.wait(WAIT * 2):
+            pytest.fail("worker never released from pause")
+
+
+@pytest.mark.parametrize("point", ["prepare", "put", "after_publish", "cell_create"])
+def test_expired_holder_resumes_after_takeover(
+    point, monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(DataTypeChoices.IMAGE.value)
+    monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", timedelta(seconds=1))
+    monkeypatch.setattr(
+        hugginface,
+        "load_hf_dataset_with_retries",
+        lambda *a, **k: _source(OLD if threading.current_thread().name == "first" else NEW),
+    )
+    gate = _Gate()
+    creates = []
+    puts = []
+    original_open = storage.Image.open
+    original_put = Minio.put_object
+    original_commit = claims.commit_cell
+    original_create = Cell.objects.create
+
+    def open_image(*a, **k):
+        if point == "prepare" and not gate.paused.is_set():
+            gate.park()
+        return original_open(*a, **k)
+
+    def put(client, *a, **k):
+        if point == "put" and not gate.paused.is_set():
+            gate.park(in_transaction=True)
+        result = original_put(client, *a, **k)
+        puts.append((threading.get_ident(), k["length"], gate.resume.is_set()))
+        return result
+
+    def commit(*a, **k):
+        if point == "after_publish" and not gate.paused.is_set():
+            assert not connection.in_atomic_block
+            gate.park()
+        return original_commit(*a, **k)
+
+    def create(*a, **k):
+        if point == "cell_create" and not gate.paused.is_set():
+            gate.park(in_transaction=True)
+        try:
+            result = original_create(*a, **k)
+        except DatabaseError:
+            creates.append((threading.get_ident(), "database disconnected"))
+            raise
+        creates.append((threading.get_ident(), "created"))
+        return result
+
+    monkeypatch.setattr(storage.Image, "open", open_image)
+    monkeypatch.setattr(Minio, "put_object", put)
+    monkeypatch.setattr(claims, "commit_cell", commit)
+    monkeypatch.setattr(Cell.objects, "create", create)
+
+    first = _attempt(slot, "first")
+    try:
+        assert gate.paused.wait(WAIT)
+        before = _slot_claim(slot)
+        assert before.claim_token is not None and before.cell_id is None
+        if point in {"after_publish", "cell_create"}:
+            assert before.published_at is not None
+        _expired(before.lease_expires_at)
+        second = _attempt(slot, "second")
+        _finish(second)
+        assert first.is_alive()
+        if gate.pid is not None:
+            assert not _sql("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = %s)", [gate.pid])
+        before_resume = _slot_state(slot, image_objects, image_events)
+        assert before_resume == (1, 1, 1, 1)
+        cell, receipt = _assert_settled(slot, image_events)
+        committed = _contents(cell.value)
+        assert committed == (NEW if point in {"prepare", "put"} else OLD)
+        if before.published_at is not None:
+            assert receipt.published_at == before.published_at
+    finally:
+        gate.resume.set()
+        _finish(first)
+    after_resume = _slot_state(slot, image_objects, image_events)
+    current = _contents(cell.value)
+    print(
+        f"{point}: {before_resume} -> {after_resume}; "
+        f"bytes={len(committed)}->{len(current)}; "
+        f"stale_puts={[size for t, size, resumed in puts if t == gate.thread and resumed]}; "
+        f"stale_cell_creates={[outcome for t, outcome in creates if t == gate.thread]}; "
+        f"published_amount={image_events[0].amount}"
+    )
+    assert after_resume == (1, 1, 1, 1)
+    final_cell, final_receipt = _assert_settled(slot, image_events)
+    assert (final_cell.id, final_receipt.published_at) == (cell.id, receipt.published_at)
+    assert current == committed, "a stale put replaced the committed cell's image bytes"
+
+
+def test_three_simultaneous_first_attempts(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(DataTypeChoices.IMAGE.value)
+    colors = {"one": OLD, "two": NEW, "three": _png("green", (4, 2))}
+    monkeypatch.setattr(
+        hugginface, "load_hf_dataset_with_retries",
+        lambda *a, **k: _source(colors[threading.current_thread().name]),
+    )
+    barrier = threading.Barrier(3, timeout=WAIT)
+    acquire = claims.acquire
+    arrived = []
+    winners = []
+
+    def acquire_together(*a, **k):
+        arrived.append(_sql("SELECT pg_backend_pid()"))
+        barrier.wait()
+        claim = acquire(*a, **k)
+        if claim is not None:
+            winners.append(claim.token)
+        return claim
+
+    monkeypatch.setattr(claims, "acquire", acquire_together)
+    workers = [_attempt(slot, name) for name in colors]
+    _finish(*workers)
+    state = _slot_state(slot, image_objects, image_events)
+    print(f"three first attempts: {state}; backends={len(set(arrived))}; winning claims={len(winners)}")
+    assert len(set(arrived)) == 3 and len(winners) == 1
+    assert state == (1, 1, 1, 1)
+    cell, receipt = _assert_settled(slot, image_events)
+    data = _contents(cell.value)
+    assert data in colors.values() and receipt.amount == len(data)
+
+
+@pytest.mark.parametrize("step", ["put", "cell_create"])
+def test_redelivery_arrives_while_first_step_crosses_lease_expiry(
+    step, monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(DataTypeChoices.IMAGE.value)
+    lease = timedelta(seconds=4)
+    monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", lease)
+    monkeypatch.setattr(
+        hugginface, "load_hf_dataset_with_retries",
+        lambda *a, **k: _source(OLD if threading.current_thread().name == "first" else NEW),
+    )
+    gate = _Gate()
+    acquire = claims.acquire
+    other_pid = []
+    completions = []
+
+    def delay_before_lock(original):
+        def call(*a, **k):
+            if not gate.paused.is_set():
+                expiry = _slot_claim(slot).lease_expires_at
+                _until(lambda: _db_time() >= expiry - lease / 2, "delay before row lock")
+            return original(*a, **k)
+        return call
+
+    def delay_inside_lock(original):
+        def call(*a, **k):
+            first = not gate.paused.is_set()
+            if first:
+                gate.park(in_transaction=True)
+                start = _db_time()
+            result = original(*a, **k)
+            if first:
+                completions.append((start, _db_time(), getattr(result, "pk", None)))
+            return result
+        return call
+
+    def track_arrival(*a, **k):
+        if gate.paused.is_set():
+            other_pid.append(_sql("SELECT pg_backend_pid()"))
+        return acquire(*a, **k)
+
+    if step == "put":
+        monkeypatch.setattr(storage.Image, "open", delay_before_lock(storage.Image.open))
+        monkeypatch.setattr(Minio, "put_object", delay_inside_lock(Minio.put_object))
+    else:
+        monkeypatch.setattr(claims, "commit_cell", delay_before_lock(claims.commit_cell))
+        monkeypatch.setattr(Cell.objects, "create", delay_inside_lock(Cell.objects.create))
+    monkeypatch.setattr(claims, "acquire", track_arrival)
+    first = _attempt(slot, "first")
+    second = None
+    try:
+        assert gate.paused.wait(WAIT)
+        expiry = _slot_claim(slot).lease_expires_at
+        _until(lambda: _db_time() >= expiry - timedelta(seconds=0.5), "start redelivery")
+        second = _attempt(slot, "second")
+        _until(
+            lambda: other_pid and _sql("SELECT %s = ANY(pg_blocking_pids(%s))", [gate.pid, other_pid[0]]),
+            "the redelivery never waited on the holder's lock",
+        )
+        observed_block_before_expiry = _db_time() < expiry
+        _expired(expiry + timedelta(milliseconds=100))
+        assert _sql("SELECT %s = ANY(pg_blocking_pids(%s))", [gate.pid, other_pid[0]])
+    finally:
+        gate.resume.set()
+        _finish(*([first, second] if second is not None else [first]))
+    assert observed_block_before_expiry
+    state = _slot_state(slot, image_objects, image_events)
+    cell, _ = _assert_settled(slot, image_events)
+    late_put = any(start > expiry for start, _, _ in completions)
+    late_cell = any(start > expiry and pk == cell.id for start, _, pk in completions)
+    elapsed = [
+        (round((start - expiry).total_seconds(), 3), round((end - expiry).total_seconds(), 3))
+        for start, end, _ in completions
+    ]
+    late_write = late_put if step == "put" else late_cell
+    print(f"arrival at expiry [{step}]: {state}; write start/end relative to expiry (s): {elapsed}; expired holder committed={late_write}")
+    assert state == (1, 1, 1, 1)
+    assert not late_write, f"the expired holder committed {step}"
+
+
+def test_redelivery_after_error_cell_while_first_import_still_running(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(DataTypeChoices.IMAGE.value)
+    storage.ensure_bucket(storage.get_storage_client(), storage.UPLOAD_BUCKET_NAME)
+
+    def source(*a, **k):
+        # A short/empty provider stream takes the real dataset fallback path.
+        return [] if threading.current_thread().name == "first" else _source(NEW)
+
+    gate = _Gate()
+    create = Cell.objects.create
+
+    def create_then_pause(*a, **k):
+        cell = create(*a, **k)
+        if cell.status == CellStatus.ERROR.value:
+            assert not connection.in_atomic_block
+            gate.park()
+        return cell
+
+    monkeypatch.setattr(hugginface, "load_hf_dataset_with_retries", source)
+    monkeypatch.setattr(Cell.objects, "create", create_then_pause)
+    first = _attempt(slot, "first")
+    try:
+        assert gate.paused.wait(WAIT)
+        before = _slot_state(slot, image_objects, image_events)
+        assert before == (1, 0, 0, 0) and _slot_claim(slot) is None
+        second = _attempt(slot, "second")
+        _finish(second)
+        assert first.is_alive()
+    finally:
+        gate.resume.set()
+        _finish(first)
+    state = _slot_state(slot, image_objects, image_events)
+    statuses = sorted(_cells(slot).values_list("status", flat=True))
+    print(f"redelivery after fallback error: {before} -> {state}; statuses={statuses}")
+    _assert_settled(slot, image_events)
+    assert state == (1, 1, 1, 1)
+
+
+def test_two_columns_of_one_row_progress_independently(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    a = import_slot(DataTypeChoices.IMAGE.value)
+    dataset, row, _ = a
+    other = Column.objects.create(
+        dataset=dataset, name="other_image", data_type=DataTypeChoices.IMAGE.value,
+        source=SourceChoices.OTHERS.value, status=StatusType.RUNNING.value,
+    )
+    b = dataset, row, other
+    both_columns = {**_source(OLD)[0], **_source(NEW, column="other_image")[0]}
+    monkeypatch.setattr(hugginface, "load_hf_dataset_with_retries", lambda *a, **k: [both_columns])
+    gate = _Gate()
+    put_object = Minio.put_object
+
+    def put(client, *a, **k):
+        if k["length"] == len(OLD):
+            gate.park(in_transaction=True)
+        return put_object(client, *a, **k)
+
+    monkeypatch.setattr(Minio, "put_object", put)
+    first = _attempt(a, "first column")
+    try:
+        assert gate.paused.wait(WAIT)
+        second = _attempt(b, "second column")
+        _finish(second)
+        assert first.is_alive()
+        assert _slot_state(b, image_objects, image_events) == (1, 1, 1, 1)
+        assert _cells(a).count() == 0
+        _assert_settled(b, image_events)
+    finally:
+        gate.resume.set()
+        _finish(first)
+    count_a, objects, events, distinct = _slot_state(a, image_objects, image_events)
+    state = count_a + _cells(b).count(), objects, events, distinct
+    print(f"same row different columns: {state}; second committed while first held its lock")
+    assert state == (2, 2, 2, 2)
+    for slot, expected in [(a, OLD), (b, NEW)]:
+        cell = _cells(slot).get(status=CellStatus.PASS.value)
+        receipt = _slot_claim(slot)
+        assert receipt.cell_id == cell.id and receipt.published_at is not None
+        assert _contents(cell.value) == expected
+        assert [event.amount for event in image_events if event.event_id == str(receipt.event_id)] == [len(expected)]
+
+
+def test_fallback_error_races_the_takeover_commit_after_a_timed_out_cell_step(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(DataTypeChoices.IMAGE.value)
+    monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", timedelta(seconds=1))
+    monkeypatch.setattr(hugginface, "load_hf_dataset_with_retries", lambda *a, **k: _source(NEW))
+    stale, winner = _Gate(), _Gate()
+    create = Cell.objects.create
+    create_failures = []
+    fallback_ids = []
+
+    def create_at_gate(*a, **k):
+        is_error = k["status"] == CellStatus.ERROR.value
+        is_first = not stale.paused.is_set()
+        if is_first:
+            stale.park(in_transaction=True)
+        elif not is_error:
+            winner.park(in_transaction=True)
+        try:
+            cell = create(*a, **k)
+        except DatabaseError:
+            create_failures.append(threading.get_ident())
+            raise
+        if is_error:
+            assert not connection.in_atomic_block
+            fallback_ids.append(cell.id)
+        return cell
+
+    monkeypatch.setattr(Cell.objects, "create", create_at_gate)
+    first = _attempt(slot, "stale")
+    second = None
+    try:
+        assert stale.paused.wait(WAIT)
+        receipt = _slot_claim(slot)
+        assert receipt.published_at is not None and receipt.cell_id is None
+        # Leave enough time for A to finish the dataset fallback while B is
+        # paused in its own live, correctly fenced slot transaction.
+        monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", timedelta(seconds=30))
+        _expired(receipt.lease_expires_at)
+        second = _attempt(slot, "takeover")
+        assert winner.paused.wait(WAIT)
+        assert _slot_claim(slot).claim_token != receipt.claim_token
+        assert not _sql("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = %s)", [stale.pid])
+        stale.resume.set()
+        _finish(first)
+        intermediate = _slot_state(slot, image_objects, image_events)
+        assert winner.thread is not None and second.is_alive()
+    finally:
+        stale.resume.set()
+        winner.resume.set()
+        _finish(*([first, second] if second is not None else [first]))
+    state = _slot_state(slot, image_objects, image_events)
+    statuses = sorted(_cells(slot).values_list("status", flat=True))
+    print(f"fallback during takeover cell step: {intermediate} -> {state}; statuses={statuses}; stale create disconnected={create_failures == [stale.thread]}; fallback create count={len(fallback_ids)}")
+    assert create_failures == [stale.thread]
+    _, final_receipt = _assert_settled(slot, image_events)
+    assert final_receipt.published_at == receipt.published_at
+    assert state == (1, 1, 1, 1)

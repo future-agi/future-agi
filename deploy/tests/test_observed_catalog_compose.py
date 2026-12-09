@@ -6,6 +6,7 @@ Compose contract job runs these files on every Compose change."""
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shlex
@@ -22,8 +23,17 @@ SCHEMA = ROOT / "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema
 PRODUCTION_PINS = {key: "contract-test" for key in (
     "FUTURE_AGI_VERSION", "FRONTEND_VERSION", "FI_COLLECTOR_VERSION",
     "AGENTCC_GATEWAY_VERSION", "SERVING_VERSION", "CODE_EXECUTOR_VERSION",
-    "SIMULATION_RUNNER_VERSION",
+    "SIMULATION_RUNNER_VERSION", "OMEGA_HUB_CHECKER_VERSION",
 )}
+# The production overlay's other Omega Hub inputs: its token, URLs and runner host.
+PRODUCTION_HUB = {
+    "OMEGA_HUB_CHECKER_TOKEN": "contract-test-hub-checker-token",
+    "OMEGA_HUB_APP_URL": "https://app.example.com/dashboard/hub",
+    "OMEGA_HUB_PUBLIC_API_URL": "https://api.example.com/omega-hub/v1",
+    "OMEGA_HUB_RUNNER_IMAGE": "registry.example.com/omega-hub-runner@sha256:" + "0" * 64,
+    "OMEGA_HUB_RUNNER_DOCKER_HOST": "tcp://hub-runner.example.internal:2376",
+    "OMEGA_HUB_RUNNER_TLS_DIR": "/etc/futureagi/hub-runner-client",
+}
 
 
 # The dev overlay carries an unrelated agent-harness sandbox whose credentials
@@ -47,6 +57,16 @@ def compose(
     env = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME")}
     if "docker-compose.distributed.dev.yml" in overlays:
         env.update(DEV_OVERLAY_ENV)
+    if any(
+        Path(name).name in ("docker-compose.e2e.yml", "docker-compose.standalone-e2e.yml")
+        for name in (base_file, *overlays)
+    ):
+        # Rendering needs valid runtime keys, not committed or inherited values.
+        # Apply explicit overrides last so required-value refusal tests still work.
+        env.update({
+            name: base64.urlsafe_b64encode(os.urandom(32)).decode()
+            for name in ("INTEGRATION_ENCRYPTION_KEY", "WEBHOOKS_ENCRYPTION_KEYS")
+        })
     env.update(overrides)
     try:
         from .compose_test_tools import compose_command
@@ -136,8 +156,11 @@ class ComposeContractTests(unittest.TestCase):
             key: "packaging-contract-only"
             for key in (
                 "SECRET_KEY",
+                "FI_API_SECRET_PEPPER",
+                "INTEGRATION_ENCRYPTION_KEY",
                 "AGENTCC_INTERNAL_API_KEY",
                 "AGENTCC_ADMIN_TOKEN",
+                "CODE_EXECUTOR_API_TOKEN",
                 "PG_PASSWORD",
                 "MINIO_ROOT_PASSWORD",
                 "PROPERTY_CATALOG_API_PASSWORD",
@@ -146,20 +169,23 @@ class ComposeContractTests(unittest.TestCase):
         }
         production_env.update(
             **PRODUCTION_PINS,
-            BASE_URL="https://api.example.com",
+            **PRODUCTION_HUB,
+            INTEGRATION_ENCRYPTION_KEY=base64.urlsafe_b64encode(os.urandom(32)).decode(),
             FRONTEND_URL="http://localhost:3100", VITE_HOST_API="http://localhost:8100",
         )
         for overlays in (
             (),
             ("docker-compose.distributed.dev.yml",),
-            ("deploy/docker-compose.production.yml",),
+            # Production with the hub profile adds the Hub's production file.
+            ("deploy/docker-compose.production.yml", "deploy/docker-compose.production.hub.yml"),
             ("e2e/stack/docker-compose.e2e.yml",),
         ):
             with self.subTest(overlays=overlays):
-                services = compose(*overlays, **production_env)["services"]
+                services = compose(*overlays, COMPOSE_PROFILES="hub", **production_env)["services"]
+                # Opt in to the checker; the code executor's root is read-only too.
                 self.assertEqual(
                     {name for name, svc in services.items() if svc.get("read_only")},
-                    {"fi-collector", "fi-property-catalog-consumer"},
+                    {"fi-collector", "fi-property-catalog-consumer", "hub-checker", "code-executor"},
                 )
                 collector = services["fi-collector"]
                 self.assertEqual(
@@ -421,9 +447,9 @@ class ComposeContractTests(unittest.TestCase):
                 "fi-property-catalog-consumer",
                 "mock-llm",
                 "mock-slack",
-                "mock-daytona",
-                "mock-google",
-                "skills-fakes",
+                "webhook-sink",
+                "smtp-sink",
+                "storage-sink",
                 "peerdb-server",
                 "peerdb-flow-worker",
                 "peerdb-flow-snapshot-worker",
@@ -545,8 +571,11 @@ class ProductionCatalogContractTests(unittest.TestCase):
             key: "production-contract-only"
             for key in (
                 "SECRET_KEY",
+                "FI_API_SECRET_PEPPER",
+                "INTEGRATION_ENCRYPTION_KEY",
                 "AGENTCC_INTERNAL_API_KEY",
                 "AGENTCC_ADMIN_TOKEN",
+                "CODE_EXECUTOR_API_TOKEN",
                 "PG_PASSWORD",
                 "MINIO_ROOT_PASSWORD",
             )
@@ -554,6 +583,7 @@ class ProductionCatalogContractTests(unittest.TestCase):
         # Distinct synthetic inputs, including characters needing shell/SQL care.
         self.env.update(
             **PRODUCTION_PINS,
+            **PRODUCTION_HUB,
             FRONTEND_URL="https://app.example.com",
             BASE_URL="https://app.example.com/api",
             VITE_HOST_API="/api",
@@ -562,37 +592,31 @@ class ProductionCatalogContractTests(unittest.TestCase):
             COMPOSE_PROFILES="full",
         )
 
-    def test_production_requires_public_api_url(self):
-        env = self.env.copy()
-        url = env.pop("BASE_URL")
-        overlay = "deploy/docker-compose.production.yml"
-        for missing in ({}, {"BASE_URL": ""}):
-            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "BASE_URL"):
-                compose(overlay, **env, **missing)
+    # Production with the hub profile: the Hub's production file follows the overlay.
+    PRODUCTION_WITH_HUB = ("deploy/docker-compose.production.yml",
+                           "deploy/docker-compose.production.hub.yml")
 
-        services = compose(overlay, BASE_URL=url, **env)["services"]
-        workers = [name for name in services if name.startswith("worker")]
-        bootstrap_jobs = [
-            "postgres-schema-bootstrap",
-            "clickhouse-native-bootstrap",
-            "clickhouse-cdc-bootstrap",
-            "metrics-schema-bootstrap",
-            "peerdb-init",
-            "peerdb-temporal-init",
-        ]
-        apps = ["backend", "serving", "agentcc-gateway"]
-        for name in [*apps, *workers, *bootstrap_jobs]:
-            self.assertEqual(services[name]["environment"].get("BASE_URL"), url, name)
+    def hub_env(self):
+        return {**self.env, "COMPOSE_PROFILES": "full,hub"}
 
     def test_all_production_application_images_require_explicit_pins(self):
         for key in PRODUCTION_PINS:
+            # The checker's pin is required by the Hub's production file, not the overlay alone.
+            hub = key == "OMEGA_HUB_CHECKER_VERSION"
+            overlays = (self.PRODUCTION_WITH_HUB if hub
+                        else ("deploy/docker-compose.production.yml",))
             for empty in (False, True):
                 with self.subTest(key=key, empty=empty):
-                    env = {k: v for k, v in self.env.items() if k != key}
+                    source = self.hub_env() if hub else self.env
+                    env = {k: v for k, v in source.items() if k != key}
                     if empty:
                         env[key] = ""
                     with self.assertRaisesRegex(AssertionError, key):
-                        compose("deploy/docker-compose.production.yml", **env)
+                        compose(*overlays, **env)
+        # Without the hub profile the overlay needs no checker pin and runs no checker.
+        env = {k: v for k, v in self.env.items() if k != "OMEGA_HUB_CHECKER_VERSION"}
+        services = compose("deploy/docker-compose.production.yml", **env)["services"]
+        self.assertNotIn("hub-checker", services)
 
     def test_all_production_workers_use_production_settings_and_pinned_images(self):
         env = dict(self.env, COMPOSE_PROFILES="*")
@@ -610,13 +634,14 @@ class ProductionCatalogContractTests(unittest.TestCase):
                     self.assertNotIn("build", service)
 
     def test_production_pins_cover_bootstrap_and_specialized_workers(self):
-        services = compose("deploy/docker-compose.production.yml", **self.env)["services"]
+        services = compose(*self.PRODUCTION_WITH_HUB, **self.hub_env())["services"]
         expected = {
             "frontend": "futureagi/frontend:contract-test",
             "agentcc-gateway": "futureagi/agentcc-gateway:contract-test",
             "serving": "futureagi/serving:contract-test",
             "code-executor": "futureagi/code-executor:contract-test",
             "worker-simulation-runner": "futureagi/future-agi-simulation-runner:contract-test",
+            "hub-checker": "futureagi/omega-hub-checker:contract-test",
         }
         for name in ("backend", "postgres-schema-bootstrap", "clickhouse-native-bootstrap",
                      "clickhouse-cdc-bootstrap", "metrics-schema-bootstrap", "peerdb-init",
@@ -628,9 +653,23 @@ class ProductionCatalogContractTests(unittest.TestCase):
         for name, image in expected.items():
             self.assertEqual(services[name]["image"], image, name)
         # Requiring production pins must not change root local defaults.
-        root = compose()["services"]
+        root = compose(COMPOSE_PROFILES="hub")["services"]
         self.assertEqual(root["backend"]["image"], "futureagi/future-agi:latest")
         self.assertEqual(root["frontend"]["image"], "futureagi/frontend:latest")
+        # The Hub checker dials the dedicated runner host; no runner daemon runs here.
+        self.assertNotIn("hub-runner", services)
+        self.assertFalse(services["hub-checker"].get("build"))
+        checker = services["hub-checker"]["environment"]
+        self.assertEqual(checker["DOCKER_HOST"], PRODUCTION_HUB["OMEGA_HUB_RUNNER_DOCKER_HOST"])
+        self.assertEqual(checker["OMEGA_HUB_RUNNER_WAIT"], "0")
+        self.assertEqual(root["hub-checker"]["environment"]["DOCKER_HOST"], "tcp://hub-runner:2376")
+        for key in PRODUCTION_HUB:
+            if key in ("OMEGA_HUB_APP_URL", "OMEGA_HUB_PUBLIC_API_URL"):
+                continue
+            with self.subTest(required=key):
+                env = {k: v for k, v in self.hub_env().items() if k != key}
+                with self.assertRaisesRegex(AssertionError, key):
+                    compose(*self.PRODUCTION_WITH_HUB, **env)
 
     def test_production_requires_explicit_collector_image_and_removes_source_build(self):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]

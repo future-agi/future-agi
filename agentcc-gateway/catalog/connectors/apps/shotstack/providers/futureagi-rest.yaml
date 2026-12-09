@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "shotstack"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/shotstack/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Shotstack API key"
+      help: "API credential from your Shotstack developer settings."
+      helpUrl: "https://shotstack.io/docs/api/"
+  verify:
+    tool: "list_timeline_renders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://shotstack.io/docs/api/"
+    format: "openapi-3"
+    sha256: "a2de5e0666e9da310409afcc0b98ea190c2e50037025511f6a0031896b61961c"
+    licence: "Vendor API specification at shotstack.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://shotstack.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

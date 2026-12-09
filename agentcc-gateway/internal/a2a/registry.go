@@ -8,8 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Agent represents a configured external A2A agent.
@@ -121,7 +119,7 @@ func (r *Registry) FetchCards(ctx context.Context) {
 			cardURL := a.URL + "/.well-known/agent.json"
 			req, err := http.NewRequestWithContext(ctx, "GET", cardURL, nil)
 			if err != nil {
-				slog.Warn("a2a: failed to create card request", "agent", a.Name, "error", models.RedactRequestError(err))
+				slog.Warn("a2a: failed to create card request", "agent", a.Name, "error", err)
 				return
 			}
 
@@ -129,8 +127,7 @@ func (r *Registry) FetchCards(ctx context.Context) {
 
 			resp, err := client.Do(req)
 			if err != nil {
-				slog.Warn("a2a: failed to fetch agent card", "agent", a.Name,
-					"url", models.RedactCredentials(cardURL), "error", models.RedactSecrets(err.Error()))
+				slog.Warn("a2a: failed to fetch agent card", "agent", a.Name, "url", cardURL, "error", err)
 				a.healthy.Store(false)
 				return
 			}

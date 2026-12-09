@@ -10,14 +10,24 @@ from django.db import close_old_connections
 
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_evals.grounded.wrapper import AnswerSimilarity
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
+from evaluations.charge_boundary import on_paid_call_failure, run_evaluator
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.run_settings import run_settings, usage_record_settings
+from evaluations.usage_step import (
+    UsageStep,
+    activity_workflow_run,
+    error_localizer_step,
+    step_event_id,
+)
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
+from model_hub.services.model_route import ModelRouteUnavailable
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -81,6 +91,10 @@ def run_eval_func(
     org,
     model=ModelChoices.TURING_LARGE.value,
     *args,
+    # The step this run evaluates, when the caller knows it (a composite's
+    # child on a cell or an Observe entry): its usage events are keyed to it,
+    # so a step a worker runs again is billed once.
+    usage_step: UsageStep | None = None,
     **kwargs,
 ):
     use_working_copy = bool(kwargs.get("use_working_copy", False))
@@ -206,8 +220,16 @@ def run_eval_func(
                 pass
         futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
         source = kwargs.get("source", "eval_playground")
+        # The New experiment wizard's card Test previews the run, so it scores
+        # and bills with the model the run uses, not as an editor pick.
+        wizard_test = (
+            isinstance(row_context, dict)
+            and row_context.get("source") == "experiment_create"
+        )
+        # The evaluator type is resolved above; there is no dataset metric binding.
         runner = EvaluationRunner(
-            eval_id,
+            user_eval_metric_id=None,
+            standalone_eval_type_id=eval_id,
             is_only_eval=is_only_eval,
             format_output=True,
             futureagi_eval=futureagi_eval,
@@ -216,19 +238,18 @@ def run_eval_func(
             protect=protect,
             organization_id=org.id,
             workspace_id=workspace.id if workspace else None,
-            use_working_copy=use_working_copy,
+            # A pinned composite child or jury seat runs its version.
+            version_number=kwargs.get("version_number"),
         )
-        # Ground-truth and feedback examples join the evaluator's message. A caller
-        # that measured that message before sending passes ``with_examples=False``,
-        # so what it measured is what is sent.
-        with_examples = kwargs.get("with_examples", True)
-        runner.examples_from_feedback = with_examples
+        # A composite link or jury seat that names its own model keeps it;
+        # the pinned version's model does not replace it.
+        runner.keep_selected_model = bool(kwargs.get("keep_selected_model"))
 
         source_config = {
             "reference_id": str(template.id),
             "is_futureagi_eval": futureagi_eval,
         }
-        source_config.update(config)
+        source_config.update(usage_record_settings(config))
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         source_config.update({"mappings": mappings, "source": "eval_playground"})
@@ -244,6 +265,11 @@ def run_eval_func(
         # versions is enabled; otherwise the legacy branch overlays its snapshot.
         runner._resolved_version = tracked_version if build_from_version else None
         runner.eval_template = template
+        runner.honour_selected_model = not wizard_test
+        # Only the playground request refuses a saved summary template it
+        # cannot use. The wizard card Test previews the run, and runs fall
+        # back to the concise summary.
+        runner.strict_summary = bool(kwargs.get("strict_summary")) and not wizard_test
         if "mapping" in data_config:
             data_config.pop("mapping")
 
@@ -255,8 +281,21 @@ def run_eval_func(
             runtime_config=config,
         )
 
+        # Attribute playground usage to the evaluator we actually constructed,
+        # only when the request picked a model. With none picked, the check and
+        # the log go by the template and the run's config, as the engine runs it.
+        attribute_playground_model = (
+            source == "eval_playground"
+            and not wizard_test
+            and bool(model)
+            and eval_id in {"CustomPromptEvaluator", "AgentEvaluator"}
+        )
+        if attribute_playground_model:
+            model = getattr(eval_instance, "model", None) or model
+
         if not mappings:
-            for key, value in config.items():
+            # Inputs taken from the settings are run settings.
+            for key, value in run_settings(config).items():
                 # Exclude "mapping" to avoid a self-reference cycle: the view
                 # passes `mappings` as a reference to `config["mapping"]`
                 # when no top-level mapping is provided; copying that key
@@ -324,7 +363,11 @@ def run_eval_func(
         if model:
             source_config.update({"model": str(model)})
         if config is not None:
-            source_config.update(config)
+            # The usage record holds the run settings.
+            source_config.update(usage_record_settings(config))
+        # Keep caller config precedence outside the repaired playground path.
+        if attribute_playground_model and model:
+            source_config.update({"model": str(model)})
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
 
@@ -345,7 +388,11 @@ def run_eval_func(
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
-            else _get_api_call_type(model, template=template, runtime_config=config)
+            else (
+                _get_api_call_type(model)
+                if attribute_playground_model
+                else _get_api_call_type(model, template=template, runtime_config=config)
+            )
         )
 
         # Pre-check: enforce free tier limits before running eval
@@ -420,25 +467,169 @@ def run_eval_func(
                 workspace_id=workspace.id if workspace else None,
             )
 
-        # Preprocess inputs for code evals that need external data (e.g. CLIP embeddings)
-        if _is_code_eval:
-            from evaluations.engine.preprocessing import preprocess_inputs
-
-            _run_kwargs = preprocess_inputs(template.name, _run_kwargs)
-
-        # Apply the shared empty-input rules so the playground (and
-        # every other caller of run_eval_func — composite children,
-        # protect, simulation) behaves the same way as the dataset path.
-        # The validator also normalizes kwargs for custom evals so the
-        # underlying engine doesn't raise "Missing required key" when
-        # the caller omits unmapped variables.
         from model_hub.utils.eval_input_validation import validate_eval_inputs
+        from tracer.services.eval_tasks.costs import (
+            billable_eval_cost,
+            composite_evaluator_cost,
+            ledger_fallback_id,
+            record_eval_cost,
+        )
+        from tracer.services.eval_tasks.entries import engine_cost_owner
 
-        partial_input_warning, _run_kwargs = validate_eval_inputs(template, _run_kwargs)
-        validate_eval_configuration(eval_id, eval_instance)
+        step_id = step_event_id(usage_step)
+        cost_event_id = (
+            step_id or ledger_fallback_id(usage_step) or str(uuid.uuid4())
+        )
 
-        eval_result = eval_instance.run(**_run_kwargs)
+        def record_unknown():
+            if engine_cost_owner() is not None:
+                record_eval_cost(None, billable_run_id=cost_event_id)
+
+        with on_paid_call_failure(record_unknown):
+            if _is_code_eval:
+                from evaluations.engine.preprocessing import preprocess_inputs
+
+                # Some preprocessors dispatch a model before input validation.
+                _run_kwargs = preprocess_inputs(template.name, _run_kwargs)
+            partial_input_warning, _run_kwargs = validate_eval_inputs(template, _run_kwargs)
+            validate_eval_configuration(eval_id, eval_instance)
+            eval_result = run_evaluator(eval_instance, _run_kwargs)
+
+        # The child returned: preserve its measured cost before any later
+        # formatting/logging error, even if EE did not create a usage log.
+        resolved_eval_cost = composite_evaluator_cost(
+            eval_instance,
+            model or getattr(template, "model", None) or ModelChoices.TURING_LARGE.value,
+        )
+        if resolved_eval_cost is None and isinstance(eval_instance, AnswerSimilarity):
+            # The concrete comparator is local; no provider cost is incurred.
+            resolved_eval_cost = {"total_cost": 0}
+        billable_cost = billable_eval_cost(resolved_eval_cost, eval_instance)
+        if engine_cost_owner() is not None:
+            record_eval_cost(billable_cost, billable_run_id=cost_event_id)
         end_time = time.time()
+
+        # Settle billing right after the ledger write, before formatting and
+        # the log write, so a failure there cannot skip the usage event.
+        # The emit only ever ran with a usage log row, so keep that guard.
+        if api_call_log_row is not None:
+            try:
+                try:
+                    from ee.usage.schemas.events import UsageEvent
+                except ImportError:
+                    UsageEvent = None
+                try:
+                    from ee.usage.services.config import BillingConfig
+                except ImportError:
+                    BillingConfig = None
+                try:
+                    from ee.usage.services.emitter import emit
+                except ImportError:
+                    emit = None
+                try:
+                    from ee.usage.utils.event_properties import token_usage_properties
+                except ImportError:
+
+                    def token_usage_properties(token_usage):
+                        return {}
+
+                billing_config = None
+                if BillingConfig is not None:
+                    billing_config = BillingConfig.get()
+                eval_cost = getattr(eval_instance, "cost", None) or {}
+                llm_cost = eval_cost.get("total_cost", 0)
+                per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else None
+                # A missing provider price leaves the ledger total unknown, but
+                # billing can still charge the completed run's known fee.
+                actual_cost = billable_cost.get("total_cost") if billable_cost else per_run_fee
+                _token_usage = getattr(eval_instance, "token_usage", {})
+
+                # Fallback cost for comparison logging and composite eval billing.
+                # Composite children can return token usage with a zero `cost`;
+                # in that case, charge model token pricing plus the per-run fee.
+                _fallback_cost = 0
+                _pricing_source = ""
+                try:
+                    from agentic_eval.core_evals.fi_utils.token_count_helper import (
+                        calculate_total_cost,
+                    )
+
+                    pricing_model = (
+                        model
+                        or getattr(template, "model", None)
+                        or ModelChoices.TURING_LARGE.value
+                    )
+                    _fallback = calculate_total_cost(pricing_model, _token_usage)
+                    _fallback_cost = _fallback.get("total_cost", 0)
+                    _pricing_source = _fallback.get("pricing_source", "")
+                except Exception:
+                    pass
+
+                is_composite_source = source in {
+                    "composite_eval",
+                    "composite_eval_adhoc",
+                    "composite_eval_dataset",
+                    "tracer_composite",
+                }
+                cost_properties = {}
+                resolved_llm_cost = (resolved_eval_cost or {}).get("total_cost")
+                if is_composite_source and not llm_cost and resolved_llm_cost:
+                    cost_properties = {
+                        "llm_cost_usd": str(resolved_llm_cost),
+                        "reported_llm_cost_usd": str(llm_cost),
+                        "llm_cost_source": "token_pricing",
+                        "pricing_source": _pricing_source,
+                    }
+
+                logger.info(
+                    "eval_cost_breakdown",
+                    template=template.name,
+                    model=model,
+                    llm_cost=cost_properties.get("llm_cost_usd", llm_cost),
+                    per_run_fee=per_run_fee,
+                    actual_cost=actual_cost,
+                    fallback_calculated_cost=_fallback_cost,
+                    llm_cost_source=cost_properties.get("llm_cost_source"),
+                    token_usage=getattr(eval_instance, "token_usage", {}),
+                )
+
+                credits = (
+                    billing_config.calculate_ai_credits(actual_cost)
+                    if billing_config and actual_cost is not None
+                    else 0
+                )
+
+                if (
+                    actual_cost is not None
+                    and emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                    and not _emit_jev_usage(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=step_id or str(api_call_log_row.log_id),
+                    )
+                ):
+                    emit(
+                        UsageEvent(
+                            event_id=cost_event_id,
+                            org_id=str(org.id),
+                            event_type=_get_billing_event_type(
+                                api_call_type, model, evaluator=eval_instance
+                            ),
+                            amount=credits,
+                            properties={
+                                "source": source,
+                                "source_id": str(template.id),
+                                "raw_cost_usd": str(actual_cost),
+                                **({"model": model} if attribute_playground_model else {}),
+                                **cost_properties,
+                                **token_usage_properties(_token_usage),
+                            },
+                        )
+                    )
+            except Exception:
+                pass  # Metering failure must not break the action
 
         response = {
             "data": eval_result.eval_results[0].get("data"),
@@ -504,125 +695,6 @@ def run_eval_func(
         api_call_log_row.status = APICallStatusChoices.SUCCESS.value
         api_call_log_row.save()
 
-        # Dual-write: emit usage event for new billing system (cost-based)
-        try:
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.config import BillingConfig
-            except ImportError:
-                BillingConfig = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-            try:
-                from ee.usage.utils.event_properties import token_usage_properties
-            except ImportError:
-
-                def token_usage_properties(token_usage):
-                    return {}
-
-            billing_config = None
-            if BillingConfig is not None:
-                billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
-            per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
-            actual_cost = llm_cost + per_run_fee
-            _token_usage = getattr(eval_instance, "token_usage", {})
-
-            # Fallback cost for comparison logging and composite eval billing.
-            # Composite children can return token usage with a zero `cost`;
-            # in that case, charge model token pricing plus the per-run fee.
-            _fallback_cost = 0
-            _pricing_source = ""
-            try:
-                from agentic_eval.core_evals.fi_utils.token_count_helper import (
-                    calculate_total_cost,
-                )
-
-                pricing_model = (
-                    model
-                    or getattr(template, "model", None)
-                    or ModelChoices.TURING_LARGE.value
-                )
-                _fallback = calculate_total_cost(pricing_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
-                _pricing_source = _fallback.get("pricing_source", "")
-            except Exception:
-                pass
-
-            is_composite_source = source in {
-                "composite_eval",
-                "composite_eval_adhoc",
-                "composite_eval_dataset",
-                "tracer_composite",
-            }
-            cost_properties = {}
-            if is_composite_source and not llm_cost and _fallback_cost:
-                actual_cost = Decimal(str(_fallback_cost)) + Decimal(str(per_run_fee))
-                cost_properties = {
-                    "llm_cost_usd": str(_fallback_cost),
-                    "reported_llm_cost_usd": str(llm_cost),
-                    "llm_cost_source": "token_pricing",
-                    "pricing_source": _pricing_source,
-                }
-
-            logger.info(
-                "eval_cost_breakdown",
-                template=template.name,
-                model=model,
-                llm_cost=cost_properties.get("llm_cost_usd", llm_cost),
-                per_run_fee=per_run_fee,
-                actual_cost=actual_cost,
-                fallback_calculated_cost=_fallback_cost,
-                llm_cost_source=cost_properties.get("llm_cost_source"),
-                token_usage=getattr(eval_instance, "token_usage", {}),
-            )
-
-            credits = (
-                billing_config.calculate_ai_credits(actual_cost)
-                if billing_config
-                else 0
-            )
-
-            billed: float | None = 0
-            if (
-                emit is not None
-                and UsageEvent is not None
-                and BillingEventType is not None
-            ):
-                billed = _emit_jev_usage_billed(
-                    eval_instance,
-                    org_id=str(org.id),
-                    run_id=str(api_call_log_row.log_id),
-                )
-                if billed is None:
-                    billed = credits
-                    emit(
-                        UsageEvent(
-                            org_id=str(org.id),
-                            event_type=_get_billing_event_type(
-                                api_call_type, model, evaluator=eval_instance
-                            ),
-                            amount=credits,
-                            properties={
-                                "source": source,
-                                "source_id": str(template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **cost_properties,
-                                **token_usage_properties(_token_usage),
-                            },
-                        )
-                    )
-            if on_billed is not None:
-                on_billed(billed)
-        except Exception:
-            pass  # Metering failure must not break the action
-
         output = _canonical_playground_output(
             value,
             response,
@@ -650,6 +722,11 @@ def run_eval_func(
                 mapping=mappings,
                 eval_explanation=response.get("reason"),
                 eval_config=config,
+                # Keyed to this run's step, so a retry that makes the task
+                # again is billed for its localization once.
+                usage_event_id=step_event_id(
+                    error_localizer_step(usage_step, "playground")
+                ),
             )
 
         return output
@@ -688,7 +765,11 @@ def run_eval_func(
                 error_type=type(e).__name__,
                 model=e.model_name,
             )
-        elif isinstance(e, (EvalConfigError, MissingProviderKeyError)):
+        elif isinstance(
+            e, (EvalConfigError, MissingProviderKeyError, ModelRouteUnavailable)
+        ):
+            # No stored key and no managed route for the model is the same
+            # missing key as MissingProviderKeyError: the user's to add.
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
@@ -871,6 +952,23 @@ def process_eval_for_single_row(
         close_old_connections()
 
 
+def _eval_func_task_step(log_id, template_id, model) -> UsageStep | None:
+    """The step a run_eval_func_task runs, as its usage events are keyed: the
+    log it evaluates for, the task's workflow run, and the template with its
+    model. A retry of the task is billed once, a new task again. None without
+    a log id or outside an activity: the run then gets fresh event ids."""
+    if not log_id:
+        return None
+    run = activity_workflow_run()
+    if run is None:
+        return None
+    return {
+        "evaluated": ("eval_func_task", str(log_id)),
+        "run": run,
+        "evaluator": (str(template_id), model),
+    }
+
+
 @temporal_activity(time_limit=3600, queue="tasks_s")
 def run_eval_func_task(
     mappings,
@@ -911,6 +1009,7 @@ def run_eval_func_task(
             kb_id=kb_id,
             workspace=workspace,
             input_data_types=input_data_types,
+            usage_step=_eval_func_task_step(log_id, template_id, model),
         )
 
         logger.info(f"Evaluation for feedback completed for {log_id}")

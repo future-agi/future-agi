@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: mapbox
+version: 1.0.0
+name: Mapbox
+description: "Search places, geocode addresses and plan routes with Mapbox maps and location data."
+vendor:
+  name: Mapbox
+  domains: [mapbox.com]
+eeCategory: developer
+group: other
+categories: [developer]
+tags: [search]
+docsUrl: https://docs.mapbox.com/location-ai/mcp-servers/mcp-server/
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.mapbox.com/location-ai/mcp-servers/mcp-server/
+    fetchedAt: 2026-11-21

@@ -17,19 +17,14 @@ from datetime import datetime
 from itertools import islice
 from typing import Any, NamedTuple
 
-from tfc.settings.skill_load_via import (
-    ALL_WORKSPACES,
-    SKILL_LOAD_VIA_VALUES,
-    parse_skill_load_via_denylist,
-    skill_load_via_denylist_digest,
-)
+from tracer.services.clickhouse.query_builders.ttft import TTFT_FILTER_EXPRESSION
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
     VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS,
     voice_conversation_root_expression,
 )
-from tracer.services.clickhouse.skill_replay_errors import (
-    SKILL_REPLAY_OVERFLOW_MESSAGE,
-    SkillReplayBudgetExceeded,
+from tracer.services.eval_quality import (
+    ch_eval_late_skip_expr,
+    ch_eval_not_assessed_expr,
 )
 from tracer.utils.constants import (
     LIST_OPS,
@@ -38,6 +33,7 @@ from tracer.utils.constants import (
     SPAN_ATTR_ALLOWED_OPS,
     FilterType,
 )
+from tracer.utils.input_output_search import validate_input_output_search
 
 # Skill scope lives in span attributes (an array, so it lands in the
 # attributes_extra JSON text); there is no dedicated spans column. The
@@ -740,13 +736,20 @@ def build_literal_text_predicate(
     filter_op: str,
     *,
     case_insensitive: bool,
+    null_as_empty: bool = False,
 ) -> str:
-    """Compile user text as a literal needle, never as a LIKE pattern."""
+    """Compile user text as a literal needle, never as a LIKE pattern.
+
+    ``null_as_empty`` treats a NULL haystack as ``''`` so ``not_contains``
+    keeps rows without a value on Nullable (legacy CDC) columns.
+    """
 
     if filter_op not in _LITERAL_TEXT_MATCH_OPS:
         raise ValueError(f"unsupported literal text operation: {filter_op!r}")
 
     haystack = f"toString({expression})"
+    if null_as_empty:
+        haystack = f"ifNull({haystack}, '')"
     needle = f"toString(%({param})s)"
     if case_insensitive:
         haystack = f"lowerUTF8({haystack})"
@@ -1111,6 +1114,10 @@ class ClickHouseFilterBuilder:
         "model": "model",
         "provider": "provider",
         "status": "status",
+        "status_message": "status_message",
+        # Hot columns (schema 028).
+        "environment": "environment",
+        "release": "release",
         "observation_type": "observation_type",
         "span_kind": "observation_type",
         "node_type": "observation_type",
@@ -1270,10 +1277,23 @@ class ClickHouseFilterBuilder:
         "call_status": "call.status",
     }
 
+    # Observe facets over plain string span attributes (row 62). The public
+    # id is a system field; the value lives in span_attr_str under the OTel
+    # key. An explicit SPAN_ATTRIBUTE request keeps the raw key unchanged.
+    SPAN_ATTR_STR_SYSTEM_MAP: dict[str, str] = {
+        "error_type": "error.type",
+    }
+
     # Provider-aware public voice strings live in the normalized map below.
     # Keep this legacy extension point for subclasses without routing any
     # canonical voice field through a less-specific expression.
     VOICE_SYSTEM_METRIC_STR_EXPRS: dict[str, str] = {}
+
+    # Numeric span system metrics read through an expression: the filter
+    # panel offers them by name, and spans store them under another key.
+    SPAN_SYSTEM_METRIC_EXPRS: dict[str, str] = {
+        "time_to_first_token": TTFT_FILTER_EXPRESSION,
+    }
 
     # Explicit public voice aliases always resolve to the same normalized
     # values returned by the voice-call list. Keeping this separate from the
@@ -1781,6 +1801,49 @@ class ClickHouseFilterBuilder:
     def _eval_choice_array_expr() -> str:
         """ClickHouse stores eval choices as a JSON string; parse before membership."""
         return "JSONExtract(output_str_list, 'Array(String)')"
+
+    def _eval_not_assessed_sql(self, eval_alias: str, window_sql: str) -> str:
+        """Not-assessed predicate for *eval_alias* rows (late span or late skip).
+
+        ``window_sql`` is the two-column subselect over the same eval rows
+        the caller matches, so the late-span lookup stays bounded by them.
+        The spans lookup takes the request's own project scope shape: the
+        bound ``project_ids`` tuple on org-scoped queries, the bound
+        ``project_id`` otherwise. A builder with no project scope reads no
+        spans at all (only the persisted late-skip branch applies), so it
+        never scans the spans table unscoped.
+        """
+        if self._org_scoped and self.project_ids is not None:
+            sql, params = ch_eval_not_assessed_expr(
+                eval_alias, window_sql, project_ids_param="project_ids"
+            )
+        elif self.project_ids:
+            sql, params = ch_eval_not_assessed_expr(
+                eval_alias, window_sql, project_param="project_id"
+            )
+        else:
+            sql, params = ch_eval_late_skip_expr(eval_alias)
+        self._params.update(params)
+        return sql
+
+    @staticmethod
+    def _eval_lifecycle_projection(eval_table: str, *, with_status: bool) -> str:
+        """Columns the not-assessed predicate reads from a collapsed eval row.
+
+        The v2 eval table has no ``status``/``skipped_reason``: they project
+        as empty, so only the late-span branch can apply there (a completed
+        row is never treated as a late skip).
+        """
+        columns = ["eval_scan.target_type AS target_type"]
+        if eval_table.endswith("_v2"):
+            columns.append("'' AS skipped_reason")
+            if with_status:
+                columns.append("'' AS status")
+        else:
+            columns.append("eval_scan.skipped_reason AS skipped_reason")
+            if with_status:
+                columns.append("eval_scan.status AS status")
+        return ", ".join(columns)
 
     @staticmethod
     def _eval_latest_state_columns(eval_table: str) -> tuple[str, str]:
@@ -3101,7 +3164,9 @@ class ClickHouseFilterBuilder:
         if (
             col_id in self.VOICE_SYSTEM_METRIC_EXPRS
             or col_id in self.VOICE_SYSTEM_METRIC_STR_MAP
+            or col_id in self.SPAN_ATTR_STR_SYSTEM_MAP
             or col_id in self.VOICE_SYSTEM_METRIC_STR_EXPRS
+            or col_id in self.SPAN_SYSTEM_METRIC_EXPRS
         ) and col_type == self.NORMAL:
             return self.SYSTEM_METRIC
 
@@ -3342,7 +3407,21 @@ class ClickHouseFilterBuilder:
                 filter_type, filter_op, filter_value
             )
 
-        if col_id in self.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS:
+        if col_id == "input_output":
+            needle = validate_input_output_search(filter_type, filter_op, filter_value)
+            param = self._next_param("input_output")
+            self._params[param] = needle
+            inner = (
+                "("
+                + " OR ".join(
+                    build_literal_text_predicate(
+                        column, param, "contains", case_insensitive=True
+                    )
+                    for column in ("input", "output")
+                )
+                + ")"
+            )
+        elif col_id in self.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS:
             expr = self.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS[col_id]
             inner = self._build_expr_condition(
                 expr,
@@ -3367,6 +3446,10 @@ class ClickHouseFilterBuilder:
             return self._build_span_attr_condition(
                 attr_key, "text", filter_op, filter_value
             )
+        elif col_id in self.SPAN_ATTR_STR_SYSTEM_MAP:
+            return self._build_span_attr_condition(
+                self.SPAN_ATTR_STR_SYSTEM_MAP[col_id], "text", filter_op, filter_value
+            )
         elif col_id in self.VOICE_SYSTEM_METRIC_STR_EXPRS:
             expr = self.VOICE_SYSTEM_METRIC_STR_EXPRS[col_id]
             inner = self._build_expr_condition(
@@ -3375,6 +3458,9 @@ class ClickHouseFilterBuilder:
                 filter_value,
                 case_insensitive=True,
             )
+        elif col_id in self.SPAN_SYSTEM_METRIC_EXPRS:
+            expr = self.SPAN_SYSTEM_METRIC_EXPRS[col_id]
+            inner = self._build_expr_condition(expr, filter_op, filter_value)
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = self.SYSTEM_METRIC_MAP[col_id]
             inner = self._build_column_condition(
@@ -3784,12 +3870,25 @@ class ClickHouseFilterBuilder:
 
     _CASE_INSENSITIVE_COLUMNS = {
         "status",
+        "status_message",
         "observation_type",
         "name",
         "trace_name",
         "model",
         "provider",
     }
+
+    # Text columns that are Nullable on the legacy CDC spans table but
+    # ``String DEFAULT ''`` on v2; literal text matches treat NULL as ''.
+    _NULLABLE_LEGACY_TEXT_COLUMNS = frozenset({"status_message"})
+
+    def _folded_text(self, column: str) -> str:
+        """Lower-cased text of ``column``; NULL reads as ``''`` on legacy
+        Nullable columns, so negated matches keep rows without a value."""
+        text = f"toString({column})"
+        if column in self._NULLABLE_LEGACY_TEXT_COLUMNS:
+            text = f"ifNull({text}, '')"
+        return f"lowerUTF8({text})"
 
     _NULLABLE_UUID_COLUMNS = frozenset(
         {
@@ -3963,6 +4062,7 @@ class ClickHouseFilterBuilder:
                 param,
                 filter_op,
                 case_insensitive=case_insensitive,
+                null_as_empty=column in self._NULLABLE_LEGACY_TEXT_COLUMNS,
             )
         elif filter_op == "between" and isinstance(filter_value, list):
             p_lo = self._next_param("lo")
@@ -3987,7 +4087,7 @@ class ClickHouseFilterBuilder:
             if case_insensitive:
                 values = [str(v).lower() for v in values]
                 self._params[param] = tuple(values)
-                return f"lowerUTF8(toString({column})) IN %({param})s"
+                return f"{self._folded_text(column)} IN %({param})s"
             self._params[param] = tuple(values)
             return f"{comparison_column} IN %({param})s"
         elif filter_op == "not_in":
@@ -4000,7 +4100,7 @@ class ClickHouseFilterBuilder:
             if case_insensitive:
                 values = [str(v).lower() for v in values]
                 self._params[param] = tuple(values)
-                return f"lowerUTF8(toString({column})) NOT IN %({param})s"
+                return f"{self._folded_text(column)} NOT IN %({param})s"
             self._params[param] = tuple(values)
             return f"{comparison_column} NOT IN %({param})s"
         else:
@@ -4009,7 +4109,7 @@ class ClickHouseFilterBuilder:
                 return "0 = 1"
             if case_insensitive and op in ("=", "!=") and isinstance(filter_value, str):
                 self._params[param] = filter_value.lower()
-                return f"lowerUTF8(toString({column})) {op} %({param})s"
+                return f"{self._folded_text(column)} {op} %({param})s"
             self._params[param] = filter_value
             return f"{comparison_column} {op} %({param})s"
 
@@ -4234,20 +4334,35 @@ class ClickHouseFilterBuilder:
                     "if(isFinite(eval_scan.output_float), "
                     "toUInt8(eval_scan.output_float >= 0.5), NULL)) AS output_bool"
                 )
+            lifecycle_columns = self._eval_lifecycle_projection(
+                eval_table, with_status=not self.eval_count_mode
+            )
+            scan_where = (
+                f"WHERE eval_scan.custom_eval_config_id IN %({param_cfg})s "
+                f"{eval_date_clause}"
+                f"{identity_clause}"
+                f"{candidate_filter} "
+            )
             collapsed = (
                 "SELECT eval_scan.id, eval_scan.trace_id, "
                 "eval_scan.observation_span_id, eval_scan.custom_eval_config_id, "
                 f"eval_scan.created_at, {bool_column}, "
                 "eval_scan.output_float, eval_scan.output_str, "
                 "eval_scan.output_str_list, eval_scan.error, "
-                f"{status_columns}{eval_live_projection} "
+                f"{status_columns}{lifecycle_columns}, {eval_live_projection} "
                 f"FROM {eval_table} AS eval_scan "
-                f"WHERE eval_scan.custom_eval_config_id IN %({param_cfg})s "
-                f"{eval_date_clause}"
-                f"{identity_clause}"
-                f"{candidate_filter} "
+                f"{scan_where}"
                 f"ORDER BY eval_scan.{eval_version_col} DESC "
                 "LIMIT 1 BY eval_scan.id"
+            )
+            # A late span's eval is not assessed: it never satisfies a value
+            # filter. The late-span lookup is bounded by the same candidate
+            # eval rows this subquery scans.
+            not_assessed = self._eval_not_assessed_sql(
+                "latest_eval",
+                "SELECT toString(eval_scan.trace_id), "
+                "ifNull(eval_scan.observation_span_id, '') "
+                f"FROM {eval_table} AS eval_scan {scan_where}",
             )
             selected_guard = ""
             if self.eval_count_mode:
@@ -4271,6 +4386,7 @@ class ClickHouseFilterBuilder:
                 f"{outer_col} {outer_operator} ("
                 f"SELECT {inner_select} FROM ({collapsed}) AS latest_eval "
                 f"WHERE {eval_not_deleted} "
+                f"AND NOT {not_assessed} "
                 f"{selected_guard}{error_clause} "
                 f"AND {match_condition})"
             )
@@ -4566,15 +4682,27 @@ class ClickHouseFilterBuilder:
             eval_project_clause = (
                 f"AND eval_scan.custom_eval_config_id IN %({project_config_param})s "
             )
-        span_window_clause = ""
-        if (
-            self.eval_relation_root_window is not None
-            and self.query_mode != self.QUERY_MODE_SPAN
-        ):
-            eval_date_clause, span_window_clause = self._has_eval_root_window_clauses()
+        lifecycle_columns = self._eval_lifecycle_projection(
+            eval_table, with_status=True
+        )
         if self.query_mode == self.QUERY_MODE_SPAN:
             candidate_filter = self._candidate_span_entity_filter(
                 "eval_scan.trace_id", "eval_scan.observation_span_id"
+            )
+            scan_where = (
+                "WHERE NOT isNull(eval_scan.trace_id) "
+                "AND eval_scan.trace_id != "
+                "toUUID('00000000-0000-0000-0000-000000000000') "
+                "AND notEmpty(toString(eval_scan.observation_span_id)) "
+                f"{eval_date_clause}"
+                f"{eval_project_clause}"
+                f"{candidate_filter} "
+            )
+            not_assessed = self._eval_not_assessed_sql(
+                "latest_eval",
+                "SELECT toString(eval_scan.trace_id), "
+                "ifNull(eval_scan.observation_span_id, '') "
+                f"FROM {eval_table} AS eval_scan {scan_where}",
             )
             return (
                 f"tuple(trace_id, id) {membership_op} ("
@@ -4583,54 +4711,49 @@ class ClickHouseFilterBuilder:
                 "toString(latest_eval.observation_span_id)) "
                 "FROM (SELECT eval_scan.id, eval_scan.trace_id, "
                 "eval_scan.observation_span_id, "
-                f"{eval_live_projection} "
+                f"{lifecycle_columns}, {eval_live_projection} "
                 f"FROM {eval_table} AS eval_scan "
-                "WHERE NOT isNull(eval_scan.trace_id) "
-                "AND eval_scan.trace_id != "
-                "toUUID('00000000-0000-0000-0000-000000000000') "
-                "AND notEmpty(toString(eval_scan.observation_span_id)) "
-                f"{eval_date_clause}"
-                f"{eval_project_clause}"
-                f"{candidate_filter} "
+                f"{scan_where}"
                 f"ORDER BY eval_scan.{eval_version_col} DESC "
                 "LIMIT 1 BY eval_scan.id) AS latest_eval "
                 f"INNER JOIN {self.table} AS sp "
                 "ON sp.trace_id = toString(latest_eval.trace_id) "
                 "AND sp.id = toString(latest_eval.observation_span_id) "
                 f"WHERE {eval_not_deleted} "
+                f"AND NOT {not_assessed} "
                 "AND sp.is_deleted = 0 "
                 f"AND {self._project_scope_predicate('sp')})"
             )
 
         candidate_filter = self._candidate_filter("eval_scan.trace_id")
-        # The join key is ``sp.trace_id = toString(latest_eval.trace_id)`` and
-        # the eval side is already limited to the candidate trace ids, so the
-        # same bare bound on the span side admits exactly the same rows. It
-        # lets the span read use the trace-id index instead of building its
-        # join side from every span the project ever retained, once per
-        # classifier batch.
-        span_candidate_clause = (
-            f"AND sp.trace_id IN %({self.candidate_ids_param})s "
-            if self.candidate_ids_param is not None
-            else ""
-        )
-        return (
-            f"trace_id {membership_op} ("
-            "SELECT DISTINCT toString(latest_eval.trace_id) "
-            "FROM (SELECT eval_scan.id, eval_scan.trace_id, "
-            f"{eval_live_projection} "
-            f"FROM {eval_table} AS eval_scan "
+        scan_where = (
             "WHERE NOT isNull(eval_scan.trace_id) "
             "AND eval_scan.trace_id != "
             "toUUID('00000000-0000-0000-0000-000000000000') "
             f"{eval_date_clause}"
             f"{eval_project_clause}"
             f"{candidate_filter} "
+        )
+        not_assessed = self._eval_not_assessed_sql(
+            "latest_eval",
+            "SELECT toString(eval_scan.trace_id), "
+            "ifNull(eval_scan.observation_span_id, '') "
+            f"FROM {eval_table} AS eval_scan {scan_where}",
+        )
+        return (
+            f"trace_id {membership_op} ("
+            "SELECT DISTINCT toString(latest_eval.trace_id) "
+            "FROM (SELECT eval_scan.id, eval_scan.trace_id, "
+            "eval_scan.observation_span_id, "
+            f"{lifecycle_columns}, {eval_live_projection} "
+            f"FROM {eval_table} AS eval_scan "
+            f"{scan_where}"
             f"ORDER BY eval_scan.{eval_version_col} DESC "
             "LIMIT 1 BY eval_scan.id) AS latest_eval "
             f"INNER JOIN {self.table} AS sp "
             "ON sp.trace_id = toString(latest_eval.trace_id) "
             f"WHERE {eval_not_deleted} "
+            f"AND NOT {not_assessed} "
             "AND sp.is_deleted = 0 "
             f"{span_candidate_clause}"
             f"{span_window_clause}"

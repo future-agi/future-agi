@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "microstrategy"
+version: "1.0.0"
+name: "MicroStrategy ONE"
+description: "Enterprise BI semantic graph, dossiers, HyperIntelligence cards, and cubes MCP."
+vendor:
+  name: "MicroStrategy"
+  domains:
+    - "microstrategy.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "enterprise-bi"
+  - "semantic-layer"
+  - "dashboards"
+tags:
+  - "microstrategy"
+  - "dossiers"
+  - "cubes"
+  - "bi"
+docsUrl: "https://www2.microstrategy.com/producthelp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www2.microstrategy.com/producthelp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "semaphore-ci"
+version: "1.0.0"
+name: "Semaphore CI"
+description: "Orchestrate Semaphore CI projects, workflows, promotion pipelines, and self-hosted agent types."
+vendor:
+  name: "Rendered Text"
+  domains:
+    - "semaphoreci.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "build-automation"
+  - "devtools"
+tags:
+  - "semaphore"
+  - "workflows"
+  - "promotions"
+  - "runners"
+docsUrl: "https://docs.semaphoreci.com/reference/api-v1alpha/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.semaphoreci.com/reference/api-v1alpha/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

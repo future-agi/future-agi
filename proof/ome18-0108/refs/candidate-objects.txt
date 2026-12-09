@@ -1,0 +1,42 @@
++ git -C /srv/fleet/work/w1 ls-tree 397e9f15c4a7c52e8c637480298abe20333cc248 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py futureagi/agentcc/hosted_migrations.py futureagi/entrypoint.sh
+100644 blob b577d3c94d673ee8d0ccc77c590b184173779553	futureagi/agentcc/hosted_migrations.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100755 blob 7681749d9e6ad489db86474398c6904c3d07192b	futureagi/entrypoint.sh
+exit=0
++ git -C /srv/fleet/work/w1 cat-file -t 31068b6a
+fatal: Not a valid object name 31068b6a
+exit=128
++ git -C /srv/fleet/work/w1 fetch origin 31068b6a
+fatal: couldn't find remote ref 31068b6a
+fatal: the remote end hung up unexpectedly
+exit=128
++ git -C /srv/fleet/work/w1 cat-file -t 31068b6a
+fatal: Not a valid object name 31068b6a
+exit=128
++ git -C /srv/fleet/work/w1 ls-tree 31068b6a -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py futureagi/agentcc/hosted_migrations.py futureagi/entrypoint.sh
+fatal: Not a valid object name 31068b6a
+exit=128
++ git -C /srv/fleet/work/w1 for-each-ref --contains 31068b6a --format=%\(refname\)\ %\(objectname\)
+error: malformed object name 31068b6a
+exit=129
++ git -C /srv/fleet/work/w1 rev-list --all | grep -E \^31068b6a ; counts from same walk
+reachable commits=2767 matches=0
++ git -C /srv/fleet/work/w1 rev-parse --disambiguate=31068b6a
++ git -C /srv/fleet/work/w1 cat-file -t 8400ed785222d5c66b5dcf73578557d4877af0cf
+fatal: git cat-file: could not get object info
+exit=128
++ git -C /srv/fleet/work/w1 fetch origin 8400ed785222d5c66b5dcf73578557d4877af0cf
+error: Server does not allow request for unadvertised object 8400ed785222d5c66b5dcf73578557d4877af0cf
+exit=1
++ git -C /srv/fleet/work/w1 cat-file -t 8400ed785222d5c66b5dcf73578557d4877af0cf
+fatal: git cat-file: could not get object info
+exit=128
++ git -C /srv/fleet/work/w1 ls-tree 8400ed785222d5c66b5dcf73578557d4877af0cf -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py futureagi/agentcc/hosted_migrations.py futureagi/entrypoint.sh
+fatal: not a tree object
+exit=128
++ git -C /srv/fleet/work/w1 for-each-ref --contains 8400ed785222d5c66b5dcf73578557d4877af0cf --format=%\(refname\)\ %\(objectname\)
+error: no such commit 8400ed785222d5c66b5dcf73578557d4877af0cf
+exit=129
++ git -C /srv/fleet/work/w1 rev-list --all | grep -E \^8400ed785222d5c66b5dcf73578557d4877af0cf ; counts from same walk
+reachable commits=2767 matches=0
++ git -C /srv/fleet/work/w1 rev-parse --disambiguate=8400ed785222d5c66b5dcf73578557d4877af0cf

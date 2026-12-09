@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "uptrace"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/uptrace/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Uptrace API key"
+      help: "API credential from your Uptrace developer settings."
+      helpUrl: "https://uptrace.dev/get/api.html"
+  verify:
+    tool: "list_uptrace_monitors"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://uptrace.dev/get/api.html"
+    format: "openapi-3"
+    sha256: "1587876e147490e5b369418ea670b5d8dcdc33b1df08e69a954b9fa2def920cd"
+    licence: "Vendor API specification at uptrace.dev"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://uptrace.dev/get/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

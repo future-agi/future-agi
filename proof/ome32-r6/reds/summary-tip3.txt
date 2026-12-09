@@ -1,0 +1,18 @@
+TIP 1ec23c84 RED matrix (plain / race)
+LEAK counts:
+first: 0/49 / 0/49
+rewrite: 0/14 / 0/14
+short: 0/18 / 0/18
+chained: 0/24 / 0/24
+anchors: 0/1432 / 0/1432 (including permutations)
+Memory by shape (plain / race):
+chain: PASS / PASS
+prefixes: PASS / PASS
+plain: PASS / PASS
+leftward: PASS / PASS
+periodic: PASS / PASS
+fan-left: PASS / PASS
+fan-right: PASS / PASS
+RED case status changes from P (ce968666) or the original baseline tables:
+None.
+Memory shapes added since P: fan-left, fan-right.

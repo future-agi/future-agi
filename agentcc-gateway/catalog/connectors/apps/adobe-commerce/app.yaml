@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-commerce"
+version: "1.0.0"
+name: "Adobe Commerce (Magento)"
+description: "Enterprise ecommerce platform managing store catalogs, carts, orders, and inventory sources."
+vendor:
+  name: "Adobe"
+  domains:
+    - "magento.com"
+    - "adobe.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+  - "storefront"
+  - "enterprise-retail"
+tags:
+  - "magento"
+  - "catalog"
+  - "orders"
+  - "carts"
+docsUrl: "https://developer.adobe.com/commerce/webapi/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.adobe.com/commerce/webapi/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

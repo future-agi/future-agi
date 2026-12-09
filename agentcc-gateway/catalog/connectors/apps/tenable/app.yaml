@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tenable"
+version: "1.0.0"
+name: "Tenable Vulnerability Mgmt"
+description: "Exposure management and Nessus cloud vulnerability scanning with VPR risk prioritization."
+vendor:
+  name: "Tenable"
+  domains:
+    - "tenable.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "vulnerability-mgmt"
+  - "security"
+  - "exposure"
+tags:
+  - "tenable"
+  - "nessus"
+  - "vpr"
+  - "assets"
+docsUrl: "https://developer.tenable.com/reference/navigate"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.tenable.com/reference/navigate"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

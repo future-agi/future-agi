@@ -1,0 +1,724 @@
+{
+  "area": "dataset-edit",
+  "arm": "base",
+  "seeds": {
+    "1440x900-light": {
+      "name": "Support QA 0-mx1d7ous-1",
+      "id": "b04a8009-8c81-4c14-b514-73ac8111f216",
+      "columns": [
+        {
+          "id": "16001ae3-1256-4238-87a3-e1117a7fdce6",
+          "name": "question",
+          "eval_tag": [],
+          "is_frozen": null,
+          "is_visible": true,
+          "data_type": "text",
+          "source_type": "text",
+          "origin_type": "OTHERS",
+          "source_id": null,
+          "average_score": null,
+          "order_index": 0,
+          "status": "Completed",
+          "metadata": {
+            "run_prompt": false,
+            "run_prompt_id": []
+          },
+          "choices_map": {},
+          "reason_column": false,
+          "is_numeric_eval": false,
+          "is_numeric_eval_percentage": false,
+          "role": "input"
+        },
+        {
+          "id": "4ab028fe-4e92-410a-9233-da3c6abc1b7b",
+          "name": "expected",
+          "eval_tag": [],
+          "is_frozen": null,
+          "is_visible": true,
+          "data_type": "text",
+          "source_type": "text",
+          "origin_type": "OTHERS",
+          "source_id": null,
+          "average_score": null,
+          "order_index": 1,
+          "status": "Completed",
+          "metadata": {
+            "run_prompt": false,
+            "run_prompt_id": []
+          },
+          "choices_map": {},
+          "reason_column": false,
+          "is_numeric_eval": false,
+          "is_numeric_eval_percentage": false,
+          "role": "expected"
+        }
+      ],
+      "rowIds": [
+        "e0e71e15-670c-47bb-9b83-a3e90b2ddfac",
+        "b8a3c300-235e-4ce0-aff3-5a1baf8d85dd",
+        "343fa208-27c2-4fd8-b8e4-aff9674fcde1"
+      ]
+    },
+    "390x844-light": {
+      "name": "Support QA 0-mx1d7ous-2",
+      "id": "96c7bb75-2bd8-47a8-9662-e6f22f51ce4e",
+      "columns": [
+        {
+          "id": "9bcb01c2-7db6-41ae-b41c-c95aaa99b9b8",
+          "name": "question",
+          "eval_tag": [],
+          "is_frozen": null,
+          "is_visible": true,
+          "data_type": "text",
+          "source_type": "text",
+          "origin_type": "OTHERS",
+          "source_id": null,
+          "average_score": null,
+          "order_index": 0,
+          "status": "Completed",
+          "metadata": {
+            "run_prompt": false,
+            "run_prompt_id": []
+          },
+          "choices_map": {},
+          "reason_column": false,
+          "is_numeric_eval": false,
+          "is_numeric_eval_percentage": false,
+          "role": "input"
+        },
+        {
+          "id": "e00a7bbe-6f75-43e1-952a-b5a2e481afaa",
+          "name": "expected",
+          "eval_tag": [],
+          "is_frozen": null,
+          "is_visible": true,
+          "data_type": "text",
+          "source_type": "text",
+          "origin_type": "OTHERS",
+          "source_id": null,
+          "average_score": null,
+          "order_index": 1,
+          "status": "Completed",
+          "metadata": {
+            "run_prompt": false,
+            "run_prompt_id": []
+          },
+          "choices_map": {},
+          "reason_column": false,
+          "is_numeric_eval": false,
+          "is_numeric_eval_percentage": false,
+          "role": "expected"
+        }
+      ],
+      "rowIds": [
+        "a2506a63-0d24-4aaf-919e-745ccd9f20dd",
+        "7229b669-713b-4fbb-9adc-32f66a6f7f47",
+        "920b23ee-7b49-4a81-b5f5-9907878298e8"
+      ]
+    },
+    "1440x900-dark": {
+      "name": "Support QA 0-mx1d7ous-3",
+      "id": "0b2eb07c-d490-43e8-a709-7dfb544e0ffd",
+      "columns": [
+        {
+          "id": "7c51dcd4-1d20-4f9b-8358-e3858df9d802",
+          "name": "question",
+          "eval_tag": [],
+          "is_frozen": null,
+          "is_visible": true,
+          "data_type": "text",
+          "source_type": "text",
+          "origin_type": "OTHERS",
+          "source_id": null,
+          "average_score": null,
+          "order_index": 0,
+          "status": "Completed",
+          "metadata": {
+            "run_prompt": false,
+            "run_prompt_id": []
+          },
+          "choices_map": {},
+          "reason_column": false,
+          "is_numeric_eval": false,
+          "is_numeric_eval_percentage": false,
+          "role": "input"
+        },
+        {
+          "id": "b77d390b-3def-4d10-85b8-c28a2a40929a",
+          "name": "expected",
+          "eval_tag": [],
+          "is_frozen": null,
+          "is_visible": true,
+          "data_type": "text",
+          "source_type": "text",
+          "origin_type": "OTHERS",
+          "source_id": null,
+          "average_score": null,
+          "order_index": 1,
+          "status": "Completed",
+          "metadata": {
+            "run_prompt": false,
+            "run_prompt_id": []
+          },
+          "choices_map": {},
+          "reason_column": false,
+          "is_numeric_eval": false,
+          "is_numeric_eval_percentage": false,
+          "role": "expected"
+        }
+      ],
+      "rowIds": [
+        "c37ec67e-27e9-4164-8102-f940da768b0b",
+        "bf0e8254-f729-4fa6-ad99-34f6d0193a81",
+        "098cce5a-d3bb-41c3-ac4f-2bfb5dc59eea"
+      ]
+    }
+  },
+  "issues": [],
+  "steps": [
+    {
+      "step": "01-datasets-list",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "Datasets landing",
+        "Dataset search",
+        "No matching datasets",
+        "Clear search",
+        "Seeded dataset visible again"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "01-datasets-list-1440x900-light-landing.png",
+        "01-datasets-list-1440x900-light-no-match.png",
+        "01-datasets-list-1440x900-light-search-cleared.png"
+      ]
+    },
+    {
+      "step": "02-open-grid",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/b04a8009-8c81-4c14-b514-73ac8111f216?tab=data",
+      "reached": [
+        "Dataset link or phone card",
+        "Open dataset",
+        "Dataset grid with seeded rows"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-open-grid-1440x900-light-grid-landing.png"]
+    },
+    {
+      "step": "03-edit-cell",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/b04a8009-8c81-4c14-b514-73ac8111f216?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Question cell editor",
+        "Cell editor closed",
+        "Review & save version",
+        "Save version dialog",
+        "Save version",
+        "Save version dialog closed",
+        "Updated text in grid"
+      ],
+      "observations": [
+        "Editor opened with \"Where is my order?\"",
+        "POST /model-hub/datasets/b04a8009-8c81-4c14-b514-73ac8111f216/versions/: HTTP 201",
+        "Saved question from table API: \"Where can I track my order?\""
+      ],
+      "toasts": ["Saved v1View history", "Saved v1"],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-edit-cell-1440x900-light-editing.png",
+        "03-edit-cell-1440x900-light-pending-edit.png",
+        "03-edit-cell-1440x900-light-review-version.png",
+        "03-edit-cell-1440x900-light-after-save.png"
+      ]
+    },
+    {
+      "step": "04-add-blank-row",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/b04a8009-8c81-4c14-b514-73ac8111f216?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Open Add rows",
+        "Add a blank row",
+        "Blank row count dialog or draft Row view",
+        "Close Row view",
+        "Row view closed",
+        "Review & save version",
+        "Save version dialog",
+        "Save version",
+        "Save version dialog closed",
+        "New row in grid"
+      ],
+      "observations": [
+        "POST /model-hub/datasets/b04a8009-8c81-4c14-b514-73ac8111f216/versions/: HTTP 201",
+        "Table API: 4 rows; 1 new row(s), values [[null,null]]"
+      ],
+      "toasts": [
+        "Added a blank row · unsaved until you save a versionUndoCtrl+Z",
+        "Added a blank row · unsaved until you save a version",
+        "Saved v2View history",
+        "Saved v2"
+      ],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-add-blank-row-1440x900-light-row-options.png",
+        "04-add-blank-row-1440x900-light-draft-row.png",
+        "04-add-blank-row-1440x900-light-review-version.png",
+        "04-add-blank-row-1440x900-light-after-add-row.png"
+      ]
+    },
+    {
+      "step": "05-add-column",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/b04a8009-8c81-4c14-b514-73ac8111f216?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Grid More actions",
+        "Add column",
+        "Add Columns type picker",
+        "Text column type",
+        "Column name field",
+        "Confirm Add Column",
+        "Add Column dialog closed",
+        "Added column header in grid"
+      ],
+      "observations": [
+        "POST /model-hub/develops/b04a8009-8c81-4c14-b514-73ac8111f216/add_static_column/: HTTP 200",
+        "Table API columns: question, expected, review_notes"
+      ],
+      "toasts": ["Column “review_notes” added"],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-add-column-1440x900-light-more-actions.png",
+        "05-add-column-1440x900-light-column-types.png",
+        "05-add-column-1440x900-light-column-form.png",
+        "05-add-column-1440x900-light-after-add-column.png",
+        "05-add-column-1440x900-light-new-column-in-grid.png"
+      ]
+    },
+    {
+      "step": "06-row-detail",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/b04a8009-8c81-4c14-b514-73ac8111f216?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Open first row from the grid",
+        "Row view with seeded row ID",
+        "Close Row view",
+        "Row view closed"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "06-row-detail-1440x900-light-row-detail.png",
+        "06-row-detail-1440x900-light-back-to-grid.png"
+      ]
+    },
+    {
+      "step": "07-cancel-edit",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/b04a8009-8c81-4c14-b514-73ac8111f216?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Question cell editor",
+        "Pressed Escape in cell editor",
+        "Cell editor closed after cancel"
+      ],
+      "observations": [
+        "Value before cancellation attempt: \"Can I change my address?\"",
+        "Pending changes visible after cancel: false",
+        "Question after cancel from table API: \"Can I change my address?\""
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "07-cancel-edit-1440x900-light-uncommitted-edit.png",
+        "07-cancel-edit-1440x900-light-after-cancel.png"
+      ]
+    },
+    {
+      "step": "01-datasets-list",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "Datasets landing",
+        "Dataset search",
+        "No matching datasets",
+        "Clear search",
+        "Seeded dataset visible again"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "01-datasets-list-390x844-light-landing.png",
+        "01-datasets-list-390x844-light-no-match.png",
+        "01-datasets-list-390x844-light-search-cleared.png"
+      ]
+    },
+    {
+      "step": "02-open-grid",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e?tab=data",
+      "reached": [
+        "Dataset link or phone card",
+        "Open dataset",
+        "Dataset grid with seeded rows"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-open-grid-390x844-light-grid-landing.png"]
+    },
+    {
+      "step": "03-edit-cell",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Question cell editor",
+        "Save the cell editor",
+        "Cell editor closed",
+        "Review & save version",
+        "Save version dialog",
+        "Save version",
+        "Save version dialog closed",
+        "Updated text in grid"
+      ],
+      "observations": [
+        "Editor opened with \"Where is my order?\"",
+        "POST /model-hub/datasets/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e/versions/: HTTP 201",
+        "Saved question from table API: \"Where can I track my order?\""
+      ],
+      "toasts": ["Saved v1View history", "Saved v1"],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-edit-cell-390x844-light-editing.png",
+        "03-edit-cell-390x844-light-pending-edit.png",
+        "03-edit-cell-390x844-light-review-version.png",
+        "03-edit-cell-390x844-light-after-save.png"
+      ]
+    },
+    {
+      "step": "04-add-blank-row",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Open Add rows",
+        "Add a blank row",
+        "Blank row count dialog or draft Row view",
+        "Close Row view",
+        "Row view closed",
+        "Review & save version",
+        "Save version dialog",
+        "Save version",
+        "Save version dialog closed",
+        "New row in grid"
+      ],
+      "observations": [
+        "POST /model-hub/datasets/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e/versions/: HTTP 201",
+        "Table API: 4 rows; 1 new row(s), values [[null,null]]"
+      ],
+      "toasts": [
+        "Added a blank row · unsaved until you save a versionUndoCtrl+Z",
+        "Added a blank row · unsaved until you save a version",
+        "Saved v2View history",
+        "Saved v2"
+      ],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-add-blank-row-390x844-light-row-options.png",
+        "04-add-blank-row-390x844-light-draft-row.png",
+        "04-add-blank-row-390x844-light-review-version.png",
+        "04-add-blank-row-390x844-light-after-add-row.png"
+      ]
+    },
+    {
+      "step": "05-add-column",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Grid More actions",
+        "Add column",
+        "Add Columns type picker",
+        "Text column type",
+        "Column name field",
+        "Confirm Add Column",
+        "Add Column dialog closed",
+        "Added column header in grid"
+      ],
+      "observations": [
+        "POST /model-hub/develops/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e/add_static_column/: HTTP 200",
+        "Table API columns: question, expected, review_notes"
+      ],
+      "toasts": ["Column “review_notes” added"],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-add-column-390x844-light-more-actions.png",
+        "05-add-column-390x844-light-column-types.png",
+        "05-add-column-390x844-light-column-form.png",
+        "05-add-column-390x844-light-after-add-column.png",
+        "05-add-column-390x844-light-new-column-in-grid.png"
+      ]
+    },
+    {
+      "step": "06-row-detail",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Open first row from the grid",
+        "Row view with seeded row ID",
+        "Close Row view",
+        "Row view closed"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "06-row-detail-390x844-light-row-detail.png",
+        "06-row-detail-390x844-light-back-to-grid.png"
+      ]
+    },
+    {
+      "step": "07-cancel-edit",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/96c7bb75-2bd8-47a8-9662-e6f22f51ce4e?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Question cell editor",
+        "Cancel the cell editor",
+        "Cell editor closed after cancel"
+      ],
+      "observations": [
+        "Value before cancellation attempt: \"Can I change my address?\"",
+        "Pending changes visible after cancel: false",
+        "Question after cancel from table API: \"Can I change my address?\""
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "07-cancel-edit-390x844-light-uncommitted-edit.png",
+        "07-cancel-edit-390x844-light-after-cancel.png"
+      ]
+    },
+    {
+      "step": "01-datasets-list",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "Datasets landing",
+        "Dataset search",
+        "No matching datasets",
+        "Clear search",
+        "Seeded dataset visible again"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "01-datasets-list-1440x900-dark-landing.png",
+        "01-datasets-list-1440x900-dark-no-match.png",
+        "01-datasets-list-1440x900-dark-search-cleared.png"
+      ]
+    },
+    {
+      "step": "02-open-grid",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/0b2eb07c-d490-43e8-a709-7dfb544e0ffd?tab=data",
+      "reached": [
+        "Dataset link or phone card",
+        "Open dataset",
+        "Dataset grid with seeded rows"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-open-grid-1440x900-dark-grid-landing.png"]
+    },
+    {
+      "step": "03-edit-cell",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/0b2eb07c-d490-43e8-a709-7dfb544e0ffd?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Question cell editor",
+        "Cell editor closed",
+        "Review & save version",
+        "Save version dialog",
+        "Save version",
+        "Save version dialog closed",
+        "Updated text in grid"
+      ],
+      "observations": [
+        "Editor opened with \"Where is my order?\"",
+        "POST /model-hub/datasets/0b2eb07c-d490-43e8-a709-7dfb544e0ffd/versions/: HTTP 201",
+        "Saved question from table API: \"Where can I track my order?\""
+      ],
+      "toasts": ["Saved v1View history", "Saved v1"],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-edit-cell-1440x900-dark-editing.png",
+        "03-edit-cell-1440x900-dark-pending-edit.png",
+        "03-edit-cell-1440x900-dark-review-version.png",
+        "03-edit-cell-1440x900-dark-after-save.png"
+      ]
+    },
+    {
+      "step": "04-add-blank-row",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/0b2eb07c-d490-43e8-a709-7dfb544e0ffd?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Open Add rows",
+        "Add a blank row",
+        "Blank row count dialog or draft Row view",
+        "Close Row view",
+        "Row view closed",
+        "Review & save version",
+        "Save version dialog",
+        "Save version",
+        "Save version dialog closed",
+        "New row in grid"
+      ],
+      "observations": [
+        "POST /model-hub/datasets/0b2eb07c-d490-43e8-a709-7dfb544e0ffd/versions/: HTTP 201",
+        "Table API: 4 rows; 1 new row(s), values [[null,null]]"
+      ],
+      "toasts": [
+        "Added a blank row · unsaved until you save a versionUndoCtrl+Z",
+        "Added a blank row · unsaved until you save a version",
+        "Saved v2View history",
+        "Saved v2"
+      ],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-add-blank-row-1440x900-dark-row-options.png",
+        "04-add-blank-row-1440x900-dark-draft-row.png",
+        "04-add-blank-row-1440x900-dark-review-version.png",
+        "04-add-blank-row-1440x900-dark-after-add-row.png"
+      ]
+    },
+    {
+      "step": "05-add-column",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/0b2eb07c-d490-43e8-a709-7dfb544e0ffd?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Grid More actions",
+        "Add column",
+        "Add Columns type picker",
+        "Text column type",
+        "Column name field",
+        "Confirm Add Column",
+        "Add Column dialog closed",
+        "Added column header in grid"
+      ],
+      "observations": [
+        "POST /model-hub/develops/0b2eb07c-d490-43e8-a709-7dfb544e0ffd/add_static_column/: HTTP 200",
+        "Table API columns: question, expected, review_notes"
+      ],
+      "toasts": ["Column “review_notes” added"],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-add-column-1440x900-dark-more-actions.png",
+        "05-add-column-1440x900-dark-column-types.png",
+        "05-add-column-1440x900-dark-column-form.png",
+        "05-add-column-1440x900-dark-after-add-column.png",
+        "05-add-column-1440x900-dark-new-column-in-grid.png"
+      ]
+    },
+    {
+      "step": "06-row-detail",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/0b2eb07c-d490-43e8-a709-7dfb544e0ffd?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Open first row from the grid",
+        "Row view with seeded row ID",
+        "Close Row view",
+        "Row view closed"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "06-row-detail-1440x900-dark-row-detail.png",
+        "06-row-detail-1440x900-dark-back-to-grid.png"
+      ]
+    },
+    {
+      "step": "07-cancel-edit",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/0b2eb07c-d490-43e8-a709-7dfb544e0ffd?tab=data",
+      "reached": [
+        "Dataset grid with seeded rows",
+        "Question cell editor",
+        "Pressed Escape in cell editor",
+        "Cell editor closed after cancel"
+      ],
+      "observations": [
+        "Value before cancellation attempt: \"Can I change my address?\"",
+        "Pending changes visible after cancel: false",
+        "Question after cancel from table API: \"Can I change my address?\""
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "07-cancel-edit-1440x900-dark-uncommitted-edit.png",
+        "07-cancel-edit-1440x900-dark-after-cancel.png"
+      ]
+    }
+  ]
+}

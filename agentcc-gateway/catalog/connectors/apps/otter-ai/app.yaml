@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "otter-ai"
+version: "1.0.0"
+name: "Otter.ai"
+description: "AI meeting transcription, live speaker highlights, folders, and action summaries."
+vendor:
+  name: "Otter.ai"
+  domains:
+    - "otter.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "meeting-notes"
+  - "transcription"
+  - "ai-assistant"
+tags:
+  - "otter"
+  - "transcripts"
+  - "meetings"
+  - "summaries"
+docsUrl: "https://otter.ai/help"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://otter.ai/help"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

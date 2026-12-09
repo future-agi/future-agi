@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "gainsight"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gainsight/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Accesskey"
+      secret: true
+      label: "Gainsight API key"
+      help: "API credential from your Gainsight developer settings."
+      helpUrl: "https://support.gainsight.com/gainsight_nxt/API_and_Developer_Docs/"
+  verify:
+    tool: "list_cs_companies"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.gainsight.com/gainsight_nxt/API_and_Developer_Docs/"
+    format: "openapi-3"
+    sha256: "00044b0f781a21d0a2cd2e49628117080402d3210d800fbe6a81667cb1b0d12a"
+    licence: "Vendor API specification at gainsight.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.gainsight.com/gainsight_nxt/API_and_Developer_Docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

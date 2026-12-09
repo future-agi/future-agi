@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "homebase-hr"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/homebase-hr/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Homebase API key"
+      help: "API credential from your Homebase developer settings."
+      helpUrl: "https://developers.joinhomebase.com"
+  verify:
+    tool: "list_hb_shifts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.joinhomebase.com"
+    format: "openapi-3"
+    sha256: "602f5c9b708d3379395ab43a56dee4e1c3ef4b0b7a9ba8a0dbacdf64a8eb3f8c"
+    licence: "Vendor API specification at joinhomebase.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.joinhomebase.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

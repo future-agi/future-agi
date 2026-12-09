@@ -9,18 +9,11 @@ from tfc.temporal.schedules.config import ScheduleConfig
 # Tracer schedules (migrated from Celery Beat)
 TRACER_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
-        schedule_id="sweep-feed-escalations",
-        activity_name="sweep_feed_escalations",
-        interval_seconds=300,
+        schedule_id="dispatch-export-schedules",
+        activity_name="dispatch_export_schedules",
+        interval_seconds=60,
         queue="tasks_s",
-        description="Confirm finding-volume escalation and recover quiet Feed issues",
-    ),
-    ScheduleConfig(
-        schedule_id="cleanup-derived-metric-snapshots",
-        activity_name="tracer.cleanup_derived_metric_snapshots",
-        interval_seconds=900,
-        queue="tasks_l",
-        description="Resume durable metric erasure and queued snapshot captures",
+        description="Queue due project exports to customer S3 destinations",
     ),
     ScheduleConfig(
         schedule_id="process-inline-evals",
@@ -97,6 +90,13 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=30,
         queue="default",
         description="Process external evaluation configs",
+    ),
+    ScheduleConfig(
+        schedule_id="drain-pending-import-chunk-receipts",
+        activity_name="drain_pending_import_chunk_receipts",
+        interval_seconds=60,
+        queue="tasks_s",
+        description="Publish stale pending dataset import chunk receipts",
     ),
     ScheduleConfig(
         schedule_id="fetch-observability-logs",

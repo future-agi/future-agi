@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import threading
 import warnings
-from typing import TYPE_CHECKING, List, Optional
+from collections.abc import Callable
+from typing import TYPE_CHECKING, List, Optional, cast
 
 import structlog
 
@@ -31,7 +32,7 @@ from simulate.services.types.chat import (
 )
 
 if TYPE_CHECKING:
-    pass
+    from simulate.services.futureagi_chat import FutureAGIChatService
 
 logger = structlog.get_logger(__name__)
 
@@ -235,6 +236,8 @@ class ChatServiceManager:
         self,
         session_id: str,
         messages: List[ChatMessage],
+        *,
+        persist_outcome: Callable[[SendMessageResult], None] | None = None,
     ) -> SendMessageResult:
         """Send message(s) to a chat session.
 
@@ -245,14 +248,18 @@ class ChatServiceManager:
         Returns:
             SendMessageResult with input/output messages and has_chat_ended flag.
         """
-        return self.engine.send_message(
-            SendMessageInput(
-                session_id=session_id,
-                messages=messages,
-                organization_id=self.organization_id,
-                workspace_id=self.workspace_id,
-            )
+        send = SendMessageInput(
+            session_id=session_id,
+            messages=messages,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
         )
+        if persist_outcome is None:
+            return self.engine.send_message(send)
+        if self.provider != ChatProviderChoices.FUTUREAGI:
+            raise ValueError("The chat provider cannot commit a local outcome")
+        engine = cast("FutureAGIChatService", self.engine)
+        return engine.send_message(send, persist_outcome=persist_outcome)
 
     async def send_message_async(
         self,

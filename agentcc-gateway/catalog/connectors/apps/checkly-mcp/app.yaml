@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "checkly-mcp"
+version: "1.0.0"
+name: "Checkly Synthetics MCP"
+description: "Remote MCP server for inspecting Checkly Playwright browser checks, API monitors, and alerts."
+vendor:
+  name: "Checkly"
+  domains:
+    - "checklyhq.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "synthetic-monitoring"
+  - "playwright"
+  - "mcp"
+tags:
+  - "checkly"
+  - "synthetics"
+  - "alerts"
+  - "mcp"
+docsUrl: "https://www.checklyhq.com/docs/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.checklyhq.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

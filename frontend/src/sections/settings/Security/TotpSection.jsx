@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
@@ -176,7 +176,7 @@ const TotpSection = ({ totp, onStatusChange }) => {
       />
 
       {/* Disable Confirmation Dialog */}
-      <Dialog
+      <ClosableDialog
         open={disableOpen}
         onClose={handleDisableClose}
         maxWidth={false}
@@ -237,7 +237,7 @@ const TotpSection = ({ totp, onStatusChange }) => {
             </Typography>
           </LoadingButton>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 };

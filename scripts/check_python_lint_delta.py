@@ -26,9 +26,12 @@ metadata. Changed head configs are checked separately with pinned Ruff's
 config discovery, even when no Python file changes; removals are also probed.
 Changing formatter settings and reformatting in one PR is judged against the
 trusted tip's formatter. Root configs are probed at the root even when a
-backend config shadows them. An in-scope config using `extend`, or one that
-cannot be parsed as TOML, stops the check even if a sibling shadows it,
-rather than following settings outside the committed overlay.
+backend config shadows them. An in-scope config may `extend` only another
+collected in-scope config, by a relative path inside the repository, and that
+config must not extend further: both are in the overlay, so the comparison
+covers the settings it inherits. Any other `extend`, or a config that cannot be
+parsed as TOML, stops the check even if a sibling shadows it, rather than
+following settings outside the committed overlay.
 
 Usage, from the repo root:
 
@@ -43,6 +46,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import secrets
 import subprocess
@@ -280,7 +284,8 @@ def ruff_section(path: str, data: bytes | None) -> object:
     try:
         tool = tomllib.loads(data.decode("utf-8-sig")).get("tool", {})
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        # Returned as raw bytes; reject_extended_configs stops on them.
+        # Returned as raw bytes; reject_extended_configs stops on them, on
+        # either side, before any extend is followed.
         return data
     if not isinstance(tool, dict):
         raise GateError(f"{path}: tool must be a table")
@@ -290,18 +295,63 @@ def ruff_section(path: str, data: bytes | None) -> object:
     return ruff
 
 
+def resolve_extend(path: str, settings: dict[str, dict | None]) -> str | None:
+    """Return the collected config that one config's `extend` names, or None.
+
+    settings maps every collected config to its Ruff settings (a pyproject's
+    [tool.ruff] table, a ruff.toml's top level), or None for a non-regular entry.
+    Ruff expands ~ and environment variables, then resolves the path from the
+    config's directory. Accept only a relative path without either, inside the
+    repository, to a collected config that does not extend further: the gate
+    overlays and compares that config too. Stop on anything else.
+    """
+    extend = (settings.get(path) or {}).get("extend")
+    if extend is None:
+        return None
+    if not isinstance(extend, str):
+        raise GateError(f"{path}: Ruff extend must be a string")
+    if PurePosixPath(extend).is_absolute() or "~" in extend or "$" in extend:
+        raise GateError(
+            f"{path}: Ruff extend {extend!r} must be a relative path without ~ or $"
+        )
+    # ".." only before any folder name: "a/../b" could cross a symlinked folder
+    # that Ruff resolves on disk while this check only normalizes text.
+    parts = [part for part in extend.split("/") if part not in ("", ".")]
+    first_name = next((i for i, part in enumerate(parts) if part != ".."), len(parts))
+    if ".." in parts[first_name:]:
+        raise GateError(f"{path}: Ruff extend {extend!r} may use .. only at its start")
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), extend))
+    if target == "." or target.split("/")[0] == "..":
+        raise GateError(
+            f"{path}: Ruff extend {extend!r} resolves outside the repository"
+        )
+    if settings.get(target) is None:
+        raise GateError(
+            f"{path}: Ruff extend {extend!r} resolves to {target}, which is not a "
+            "collected in-scope config; cannot compare referenced settings"
+        )
+    if "extend" in settings[target]:
+        raise GateError(
+            f"{path}: Ruff extend {extend!r} resolves to {target}, which also uses "
+            "extend; chained extends are not followed"
+        )
+    return target
+
+
 def reject_extended_configs(
     configs: dict[str, bytes | None], *, trusted: bool = False
 ) -> None:
-    """Stop on extend, and on any in-scope config that is not parseable TOML."""
+    """Stop on any in-scope config that is not parseable TOML, and on an extend
+    that resolve_extend does not accept."""
+    side = "trusted" if trusted else "head"
+    settings: dict[str, dict | None] = {}
     for path, content in configs.items():
         if content is None:
+            settings[path] = None
             continue
-        name = PurePosixPath(path).name
         # A config this check cannot read stops it on both sides, so the PR
         # that adds one fails its own check instead of every later PR.
-        side = "trusted" if trusted else "head"
-        if name == "pyproject.toml":
+        if PurePosixPath(path).name == "pyproject.toml":
             section = ruff_section(path, content)
             if isinstance(section, bytes):
                 raise GateError(f"{path}: {side} config is not parseable TOML")
@@ -310,10 +360,9 @@ def reject_extended_configs(
                 section = tomllib.loads(content.decode("utf-8-sig"))
             except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
                 raise GateError(f"{path}: {side} config is not parseable TOML") from exc
-        if isinstance(section, dict) and "extend" in section:
-            raise GateError(
-                f"{path}: Ruff config uses extend; cannot compare referenced settings"
-            )
+        settings[path] = section or {}
+    for path in configs:
+        resolve_extend(path, settings)
 
 
 def validate_changed_head_configs(

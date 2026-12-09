@@ -1,10 +1,9 @@
 from datetime import datetime, timedelta
 from typing import Any
 
+import structlog
 from django.db import transaction
 from django.db.models import Avg, Count, Max, Q
-
-import structlog
 
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import (
@@ -27,16 +26,42 @@ class TraceErrorAnalysisService:
     def save_analysis_result(
         self, trace_id: str, analysis_result: dict[str, Any]
     ) -> TraceErrorAnalysis:
-        """Save complete analysis result to database with new structure"""
+        """Save complete analysis result under the current durable owner."""
+        from tracer.services.analysis_result_binding import legacy_attempt
+
+        with legacy_attempt(self.project_id, trace_id):
+            return self._save_owned_result(trace_id, analysis_result)
+
+    def _save_owned_result(self, trace_id, analysis_result):
+        from ee.agenthub.traceerroragent.background_payload_reports import (
+            require_publication,
+        )
+
+        publication = analysis_result
+        analysis_result = require_publication(analysis_result)
         try:
             with transaction.atomic():
                 # Trace lives only in CH post-cutover; the service already knows
                 # its project (kept in PG). Store the raw trace_id (the FK is
                 # db_constraint=False) rather than a PG Trace object.
                 project = Project.objects.get(id=self.project_id)
+                from tracer.services.analysis_result_binding import current_attempt
+
+                if current_attempt() is not None:
+                    from ee.agenthub.traceerroragent.background_payload_consumers import (
+                        save_publication,
+                    )
+
+                    return save_publication(
+                        trace_id,
+                        project,
+                        publication,
+                        TraceErrorAnalysis,
+                        TraceErrorDetail,
+                    )
 
                 # Create main analysis record
-                analysis = TraceErrorAnalysis.objects.create(
+                analysis = TraceErrorAnalysis.drafts.create(
                     trace_id=trace_id,
                     project=project,
                     agent_version="1.0",
@@ -107,7 +132,7 @@ class TraceErrorAnalysisService:
 
                 # Save individual error details with new structure
                 for error in analysis_result.get("errors", []):
-                    TraceErrorDetail.objects.create(
+                    TraceErrorDetail.drafts.create(
                         analysis=analysis,
                         error_id=error.get("error_id"),
                         cluster_id=error.get("cluster_id"),
@@ -127,7 +152,7 @@ class TraceErrorAnalysisService:
                     )
 
                 for group in analysis_result.get("grouped_errors", []):
-                    AnalysisErrorGroup.objects.create(
+                    AnalysisErrorGroup.drafts.create(
                         analysis=analysis,
                         cluster_id=group.get("cluster_id"),
                         error_type=group.get("error_type"),
@@ -139,8 +164,11 @@ class TraceErrorAnalysisService:
                         trace_impact=group.get("trace_impact"),
                     )
 
-                # Update error patterns for semantic memory
-                self._update_error_patterns(analysis_result.get("errors", []))
+                # Legacy service calls retain their immediate pattern updates.
+                from tracer.services.analysis_result_binding import current_attempt
+
+                if current_attempt() is None:
+                    self._update_error_patterns(analysis_result.get("errors", []))
 
                 logger.info(
                     f"Saved analysis result for trace {trace_id} with {len(analysis_result.get('errors', []))} errors"
@@ -151,11 +179,22 @@ class TraceErrorAnalysisService:
             logger.error(f"Error saving analysis result: {str(e)}")
             raise
 
-    def _update_error_patterns(self, errors: list[dict]):
+    def _learn_published_result(self, analysis):
+        """Called only by the winning CAS, inside its publication transaction."""
+        from tracer.services.analysis_result_snapshot import materialize_analysis
+
+        # Read persisted immutable children, not the model's mutable draft dict
+        # or a fresh lookup through a possibly replaced lifecycle binding.
+        snapshot = materialize_analysis(analysis)
+        # The immutable published snapshot is the typed learning input. Do not
+        # turn it back into a permissive dictionary with evidence defaults.
+        self._update_error_patterns(snapshot._analysis_snapshot_details, strict=True)
+
+    def _update_error_patterns(self, errors: list[dict], *, strict=False):
         """Upsert error patterns for semantic memory with incremental merge."""
         try:
             for error in errors:
-                category_path = error.get("category", "")
+                category_path = error.category if strict else error.get("category", "")
                 parts = category_path.split(" > ") if category_path else []
                 if len(parts) >= 3:
                     _category, subcategory, specific_error = (
@@ -172,10 +211,18 @@ class TraceErrorAnalysisService:
                         None,
                     )
 
-                pattern_description = error.get("description", "")
-                recommendation = error.get("recommendation", "")
-                immediate_fix = error.get("immediate_fix", "")
-                root_causes = error.get("root_causes", [])
+                pattern_description = (
+                    error.description if strict else error.get("description", "")
+                )
+                recommendation = (
+                    error.recommendation if strict else error.get("recommendation", "")
+                )
+                immediate_fix = (
+                    error.immediate_fix if strict else error.get("immediate_fix", "")
+                )
+                root_causes = (
+                    error.root_causes if strict else error.get("root_causes", [])
+                )
 
                 defaults = {
                     "pattern_type": "error_pattern",
@@ -218,11 +265,15 @@ class TraceErrorAnalysisService:
                     )
         except Exception as e:
             logger.error(f"Error updating error patterns: {str(e)}")
+            if strict:
+                raise
 
     def get_analysis_by_trace(self, trace_id: str) -> TraceErrorAnalysis | None:
         """Get analysis result for a specific trace"""
         try:
-            return TraceErrorAnalysis.objects.filter(trace_id=trace_id).first()
+            from tracer.services.analysis_result_snapshot import read_analysis
+
+            return read_analysis(TraceErrorAnalysis.objects.filter(trace_id=trace_id))
         except Exception as e:
             logger.error(f"Error getting analysis for trace {trace_id}: {str(e)}")
             return None
@@ -232,11 +283,13 @@ class TraceErrorAnalysisService:
     ) -> list[TraceErrorAnalysis]:
         """Get recent analysis results"""
         try:
+            from tracer.services.analysis_result_snapshot import read_analyses
+
             cutoff_date = datetime.now() - timedelta(days=days)
             queryset = TraceErrorAnalysis.objects.filter(
                 project_id=self.project_id, analysis_date__gte=cutoff_date
             ).order_by("-analysis_date")[:limit]
-            return list(queryset)
+            return read_analyses(queryset)
         except Exception as e:
             logger.error(f"Error getting recent analyses: {str(e)}")
             return []
@@ -380,6 +433,8 @@ class TraceErrorAnalysisService:
     def search_analyses(self, filters: dict[str, Any]) -> list[TraceErrorAnalysis]:
         """Search analyses with filters"""
         try:
+            from tracer.services.analysis_result_snapshot import read_analyses
+
             queryset = TraceErrorAnalysis.objects.filter(project_id=self.project_id)
 
             # Apply filters
@@ -407,7 +462,7 @@ class TraceErrorAnalysisService:
             if filters.get("date_to"):
                 queryset = queryset.filter(analysis_date__lte=filters["date_to"])
 
-            return queryset.order_by("-analysis_date")
+            return read_analyses(queryset.order_by("-analysis_date"))
 
         except Exception as e:
             logger.error(f"Error searching analyses: {str(e)}")

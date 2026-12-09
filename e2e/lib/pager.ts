@@ -94,7 +94,7 @@ export function pagerButton(page: Page, name: string | RegExp) {
   return page.getByRole('button', { name }).filter({ visible: true });
 }
 
-/** Picks a results-per-page value from the pager's own select.
+/** Picks a rows-per-page value from the pager's own select.
  *
  * The select is disabled while the list is loading, and its root is a `<div>`,
  * so Playwright's actionability checks never see "disabled" — a click landing
@@ -105,7 +105,7 @@ export function pagerButton(page: Page, name: string | RegExp) {
  * the class is the only signal MUI gives for it. Retried as a unit: the list
  * can go back to loading between the check and the click. */
 export async function selectPageSize(page: Page, size: number | string): Promise<void> {
-  const select = page.locator('[aria-label="Results per page"]:visible');
+  const select = page.locator('[aria-label="Rows per page"]:visible');
   await expect(async () => {
     await expect(select).not.toHaveClass(/Mui-disabled/);
     await select.click();

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "dynamic-yield"
+version: "1.0.0"
+name: "Dynamic Yield"
+description: "Enterprise retail personalization engine powering product recommendations, search, and feeds."
+vendor:
+  name: "Mastercard"
+  domains:
+    - "dynamicyield.com"
+    - "dy-api.com"
+    - "dy.dev"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "retail-personalization"
+  - "merchandising"
+  - "ecommerce"
+tags:
+  - "personalization"
+  - "recommendations"
+  - "feeds"
+  - "retail"
+docsUrl: "https://dy.dev/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dy.dev/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

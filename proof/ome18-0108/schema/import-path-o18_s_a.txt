@@ -1,0 +1,2 @@
+🧪 Test settings loaded successfully
+/tmp/o18-schema-wt/futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py

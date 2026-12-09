@@ -1,0 +1,772 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.highlight.io/docs/general/company/open-source/hosting/self-host-enterprise",
+    "sha256": "16078966dc5dd126b38550098ac050051bcb4ea0df2ab1ef4b84889127cc64f7"
+  },
+  "tools": [
+    {
+      "name": "list_hl_projects",
+      "title": "List Highlight.io hl projects",
+      "description": "Retrieve a paginated list of hl projects from Highlight.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_project",
+      "title": "Get Highlight.io hl project",
+      "description": "Fetch full details for one Highlight.io hl project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Highlight.io hl project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl_project",
+      "title": "Create Highlight.io hl project",
+      "description": "Create a new hl project record in Highlight.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "verbose_id": {
+            "type": "string",
+            "description": "Project slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hl_project",
+      "title": "Update Highlight.io hl project",
+      "description": "Update fields on an existing Highlight.io hl project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Highlight.io hl project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "verbose_id": {
+            "type": "string",
+            "description": "Project slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hl_project",
+      "title": "Delete Highlight.io hl project",
+      "description": "Permanently delete a hl project from Highlight.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Highlight.io hl project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hl_error_groups",
+      "title": "List Highlight.io hl error groups",
+      "description": "Retrieve a paginated list of hl error groups from Highlight.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/error-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl error groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_error_group",
+      "title": "Get Highlight.io hl error group",
+      "description": "Fetch full details for one Highlight.io hl error group by error_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/error-groups/{error_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "error_group_id": {
+            "type": "string",
+            "description": "Highlight.io hl error group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "error_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hl_error_group",
+      "title": "Update Highlight.io hl error group",
+      "description": "Update fields on an existing Highlight.io hl error group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/error-groups/{error_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "error_group_id": {
+            "type": "string",
+            "description": "Highlight.io hl error group identifier"
+          },
+          "state": {
+            "type": "string",
+            "description": "OPEN, RESOLVED, or IGNORED"
+          },
+          "snoozed_until": {
+            "type": "string",
+            "description": "Optional ISO snooze time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "error_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hl_alerts",
+      "title": "List Highlight.io hl alerts",
+      "description": "Retrieve a paginated list of hl alerts from Highlight.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_alert",
+      "title": "Get Highlight.io hl alert",
+      "description": "Fetch full details for one Highlight.io hl alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Highlight.io hl alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl_alert",
+      "title": "Create Highlight.io hl alert",
+      "description": "Create a new hl alert record in Highlight.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "product_type": {
+            "type": "string",
+            "description": "Logs, Traces, Errors, or Sessions"
+          },
+          "query": {
+            "type": "string",
+            "description": "Highlight search filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "name",
+          "product_type",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hl_alert",
+      "title": "Update Highlight.io hl alert",
+      "description": "Update fields on an existing Highlight.io hl alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Highlight.io hl alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "product_type": {
+            "type": "string",
+            "description": "Logs, Traces, Errors, or Sessions"
+          },
+          "query": {
+            "type": "string",
+            "description": "Highlight search filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hl_alert",
+      "title": "Delete Highlight.io hl alert",
+      "description": "Permanently delete a hl alert from Highlight.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Highlight.io hl alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hl_dashboards",
+      "title": "List Highlight.io hl dashboards",
+      "description": "Retrieve a paginated list of hl dashboards from Highlight.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_dashboard",
+      "title": "Get Highlight.io hl dashboard",
+      "description": "Fetch full details for one Highlight.io hl dashboard by dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "dashboard_id": {
+            "type": "string",
+            "description": "Highlight.io hl dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl_dashboard",
+      "title": "Create Highlight.io hl dashboard",
+      "description": "Create a new hl dashboard record in Highlight.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Metric panel specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hl_dashboard",
+      "title": "Delete Highlight.io hl dashboard",
+      "description": "Permanently delete a hl dashboard from Highlight.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "dashboard_id": {
+            "type": "string",
+            "description": "Highlight.io hl dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hl_logs",
+      "title": "Search Highlight.io logs",
+      "description": "Query structured OpenTelemetry logs across services in Highlight.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Log filter query"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "query",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hl_traces",
+      "title": "Search Highlight.io traces",
+      "description": "Find distributed OpenTelemetry spans by latency, service, and status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/traces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Trace filter query"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highlight.io",
+        "required": [
+          "project_id",
+          "query",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -22,6 +22,7 @@ from tracer.utils.adapters.base import (
     first_not_none,
     flatten_input_messages,
     flatten_output_messages,
+    guess_provider,
     parse_json_attr,
     register_adapter,
     set_io_value,
@@ -61,9 +62,17 @@ _SYSTEM_PROVIDER_MAP = {
 _PROMPT_RE = re.compile(r"^gen_ai\.prompt\.(\d+)\.(.+)$")
 _COMPLETION_RE = re.compile(r"^gen_ai\.completion\.(\d+)\.(.+)$")
 
-# Tool span input/output sources, first present key first
-_TOOL_INPUT_KEYS = ("gen_ai.tool.call.arguments",)
-_TOOL_OUTPUT_KEYS = ("gen_ai.tool.call.result", "anthropic.tool_result.content")
+# A provider named by any of these keys is never replaced by a fallback.
+_PROVIDER_KEYS = (
+    "gen_ai.system",
+    "gen_ai.provider.name",
+    "llm.system",
+    "llm.vendor",
+    "llm.provider",
+)
+# LangChain's ls_provider run metadata is used only up to this length
+# (fi-collector parity: the copy must stay inside its fixed row budget).
+_LS_PROVIDER_MAX_LEN = 32
 
 
 def _extract_indexed_messages(
@@ -301,6 +310,17 @@ class OtelGenAIAdapter(BaseTraceAdapter):
             if model:
                 attributes[SpanAttributes.LLM_MODEL_NAME] = model
             provider = _SYSTEM_PROVIDER_MAP.get(system, system or "")
+            if not any(attributes.get(k) for k in _PROVIDER_KEYS):
+                # No provider named: LangChain's ls_provider run metadata,
+                # else the model's prefix.
+                ls_provider = attributes.get("ls_provider")
+                if (
+                    isinstance(ls_provider, str)
+                    and 0 < len(ls_provider.encode("utf-8")) <= _LS_PROVIDER_MAX_LEN
+                ):
+                    provider = ls_provider.lower()
+                elif model:
+                    provider = guess_provider(str(model))
             if provider:
                 attributes[SpanAttributes.LLM_PROVIDER] = provider
                 attributes[SpanAttributes.LLM_SYSTEM] = provider

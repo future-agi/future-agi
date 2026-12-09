@@ -15,6 +15,13 @@ from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from typing import Any
 
+from tracer.services.eval_quality import (
+    SKIP_REASON,
+    is_not_assessed,
+    not_assessed_count,
+    not_assessed_marker,
+)
+
 _NON_COMPLETED_STATUSES = frozenset({"pending", "running", "skipped", "errored"})
 
 
@@ -37,6 +44,17 @@ def _is_error(row: Mapping[str, Any]) -> bool:
     )
 
 
+class NotAssessedKey(str):
+    """The typed key of a not-assessed count inside a count cell. A plain
+    string with the same text is an ordinary choice label."""
+
+
+# The not-assessed rule lives in tracer.services.eval_quality.
+_is_not_assessed = is_not_assessed
+_not_assessed_count = not_assessed_count
+_not_assessed_marker = not_assessed_marker
+
+
 def _is_completed(row: Mapping[str, Any]) -> bool:
     """Whether a row is eligible as a completed eval result.
 
@@ -45,7 +63,11 @@ def _is_completed(row: Mapping[str, Any]) -> bool:
     completed score.
     """
 
-    return not _is_error(row) and _row_status(row) not in _NON_COMPLETED_STATUSES
+    return (
+        not _is_not_assessed(row)
+        and not _is_error(row)
+        and _row_status(row) not in _NON_COMPLETED_STATUSES
+    )
 
 
 def _stable_log_id(row: Mapping[str, Any]) -> str:
@@ -212,13 +234,19 @@ def count_mode_cell(
     Count cells intentionally differ from the detail rollup: a rerun counts
     here every time, while detail later selects just one completed row per
     physical span.  Lifecycle/error markers are only emitted when no completed
-    row is available for the config.
+    row is available for the config. Late rows never contribute a result or
+    lifecycle/error fallback. Only an all-late cell carries omission metadata;
+    completed cells retain their existing value shape. Omission counts measure
+    distinct targets/configs rather than the completed-attempt counting above.
     """
 
     materialized = list(rows)
-    completed = [row for row in materialized if _is_completed(row)]
+    eligible = [row for row in materialized if not _is_not_assessed(row)]
+    if materialized and not eligible:
+        return _not_assessed_marker(_not_assessed_count(materialized))
+    completed = [row for row in eligible if _is_completed(row)]
     if not completed:
-        return _marker(materialized)
+        return _marker(eligible)
 
     kind = _output_kind(output_type)
     if kind == "PASS_FAIL":
@@ -310,7 +338,13 @@ def _eval_projection(
     output_type = _config_get(config, "output_type") or _config_get(config, "output")
     declared = _config_get(config, "choices") or []
     choices_map = _config_get(config, "choices_map") or {}
-    successful_rows = [row for row in selected if row is not None]
+    # Keep omitted identities for accounting/config discovery, but never let
+    # their stale outputs, explanations or lifecycle states enter the display.
+    not_assessed_count = _not_assessed_count(fallback_rows)
+    fallback_rows = [row for row in fallback_rows if not _is_not_assessed(row)]
+    successful_rows = [
+        row for row in selected if row is not None and _is_completed(row)
+    ]
     span_rows = [_span_row(row, output_type) for row in successful_rows]
     selected_span_ids = {row["span_id"] for row in span_rows}
 
@@ -339,6 +373,8 @@ def _eval_projection(
         for label in (span["value"] if isinstance(span["value"], list) else [])
     ]
     aggregate = count_mode_cell(successful_rows, output_type, declared, choices_map)
+    if not_assessed_count and not fallback_rows:
+        aggregate = _not_assessed_marker(not_assessed_count)
     if aggregate is None:
         aggregate = {}
     projection = {
@@ -357,6 +393,7 @@ def _eval_projection(
         "choices_map": _choices_map_with_unknowns(choices_map, observed),
         "aggregate": aggregate,
         "spans": span_rows,
+        "not_assessed_count": not_assessed_count,
     }
     if span_rows and all(row["error"] for row in span_rows):
         projection["error"] = True
@@ -440,6 +477,8 @@ def count_column_metadata(
 
     target_type_values: dict[str, set[str]] = defaultdict(set)
     for row in eval_rows:
+        if _is_not_assessed(row):
+            continue
         config_id = str(row.get("eval_config_id") or "")
         target_type = row.get("target_type")
         if config_id and target_type in {"span", "trace"}:
@@ -461,6 +500,8 @@ def count_column_metadata(
                 continue
             labels = observed.setdefault(config_id, [])
             for label in cell:
+                if isinstance(label, NotAssessedKey):
+                    continue
                 if label not in labels:
                     labels.append(label)
     return target_types, observed

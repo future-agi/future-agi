@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gimp-mcp"
+version: "1.0.0"
+name: "GIMP Photo Local MCP"
+description: "Script local GIMP image layers, color grading, and batch raster exports over stdio MCP."
+vendor:
+  name: "GIMP Team"
+  domains:
+    - "gimp.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "imaging"
+  - "photo-editing"
+  - "mcp-local"
+tags:
+  - "gimp"
+  - "xcf"
+  - "filters"
+  - "stdio"
+docsUrl: "https://docs.gimp.org/en/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gimp.org/en/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

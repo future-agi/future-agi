@@ -1,0 +1,138 @@
+# Linear's MCP server with OAuth from its own authorization server, which
+# registers clients dynamically or by a client ID metadata document. Its
+# clients are not Linear OAuth applications, so it is its own client group.
+schema: "connector-manifest/v1#provider"
+app: linear
+id: mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.linear.app/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.linear.app/authorize
+    tokenUrl: https://mcp.linear.app/token
+    scopes: [read, write]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://mcp.linear.app/token
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd, dcr]
+    clientGroup: linear-mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://linear.app/docs/mcp
+    fetchedAt: 2026-10-20
+  - fact: transport.variant
+    url: https://linear.app/docs/mcp
+    fetchedAt: 2026-10-20
+  - fact: auth.kind
+    url: https://linear.app/docs/mcp
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.linear.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.linear.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.scopes
+    url: https://mcp.linear.app/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.pkce
+    url: https://mcp.linear.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.revocation.url
+    url: https://mcp.linear.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.registration
+    url: https://mcp.linear.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.registration
+    url: https://linear.app/docs/mcp
+    fetchedAt: 2026-10-20
+# OSS: excluded: OSS's linear server signs in with this URL's token provider (api-key), since
+# omega mcp login cannot complete this OAuth sign-in (its public client is not proven).
+x-omega: { oss: exclude, ee: exclude }
+
+# Webhook descriptors do not provision a webhook or reuse MCP OAuth credentials.
+# Evidence: https://linear.app/developers/webhooks (fetchedAt 2026-11-16).
+# "Linear provides webhooks which allow you to receive HTTP push notifications whenever data is created, updated or removed."
+# Linear-Delivery: "A UUID (v4) that uniquely identifies this payload"
+# Linear-Event: "The Entity type which triggered this event: Issue, Comment etc"
+# "This header contains a hex-encoded HMAC-SHA256 signature of the raw body contents, signed using the webhook’s signing secret."
+# /id and /type name our header adapter view, not fields in the vendor body.
+# These are entity streams, not invented issue.created/comment.created wire types.
+triggers:
+  events:
+    - event: Issue
+      description: "Data change notifications for issues."
+      delivery: webhook
+      signature:
+        scheme: "hmac-sha256"
+        header: "Linear-Signature"
+        prefix: ""
+        format: "raw"
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: "headers"
+        eventIdHeader: "Linear-Delivery"
+        eventTypeHeader: "Linear-Event"
+      sources:
+        - { fact: event, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: description, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: delivery, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.scheme, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.header, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.prefix, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.format, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdPointer, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypePointer, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.identitySource, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdHeader, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypeHeader, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+    - event: Comment
+      description: "Data change notifications for issue comments."
+      delivery: webhook
+      signature:
+        scheme: "hmac-sha256"
+        header: "Linear-Signature"
+        prefix: ""
+        format: "raw"
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: "headers"
+        eventIdHeader: "Linear-Delivery"
+        eventTypeHeader: "Linear-Event"
+      sources:
+        - { fact: event, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: description, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: delivery, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.scheme, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.header, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.prefix, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: signature.format, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdPointer, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypePointer, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.identitySource, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdHeader, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypeHeader, url: https://linear.app/developers/webhooks, fetchedAt: 2026-11-16 }

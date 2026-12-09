@@ -1,0 +1,243 @@
++ find /srv/fleet/logs /srv/fleet/state -maxdepth 2 -type f with secret-looking files omitted
+3625	/srv/fleet/logs/metrics.jsonl
+266	/srv/fleet/logs/supervisor.log
+1195297	/srv/fleet/logs/w1.jsonl
+106	/srv/fleet/logs/w1.stderr.log
+5	/srv/fleet/state/operator.cursor
+123	/srv/fleet/state/usage.json
+318	/srv/fleet/state/w1.json
+Omitted by credential/configuration filter: w1.settings.json. Query below selects only projected record fields and matching lines; it never emits raw JSON, agent prompts, thought text, tool command input, or env values.
+
++ jq compact metadata fields of /srv/fleet/logs/metrics.jsonl /srv/fleet/state/usage.json /srv/fleet/state/w1.json
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T03:53:15Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T03:54:15Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T03:55:15Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T03:56:15Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T03:57:15Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T03:58:16Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T03:59:16Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:00:16Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:01:16Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:02:16Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:03:16Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:04:16Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:05:17Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:06:17Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:07:17Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:08:18Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:09:18Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/logs/metrics.jsonl","fields":["load1","mem_avail_mb","mem_total_mb","t","workers"],"time":"2026-11-28T04:10:18Z","session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/state/usage.json","fields":["w1"],"time":null,"session":null,"agent":null,"restarts":null,"workers":null}
+{"file":"/srv/fleet/state/w1.json","fields":["agent_id","cost_done","restarts","session_id","usage","wf_fb_told","wf_told"],"time":null,"session":"a349201d-4928-4ff0-bd1f-5e6bac6069c9","agent":"nikhil-mbp/nikhil-mbp-o18-decl-dd99/w1","restarts":0,"workers":null}
+
++ wc -l /srv/fleet/logs/w1.jsonl /srv/fleet/logs/supervisor.log /srv/fleet/logs/w1.stderr.log /srv/fleet/state/operator.cursor
+    728 /srv/fleet/logs/w1.jsonl
+      4 /srv/fleet/logs/supervisor.log
+      1 /srv/fleet/logs/w1.stderr.log
+      0 /srv/fleet/state/operator.cursor
+    733 total
+
++ grep safe extracts of supervisor and stderr operational logs, branch-or-tip or activity terms
+
++ jq -r from /srv/fleet/logs/w1.jsonl: task/system summaries and tool_result/text fields; filter by branch regex or relevant image/deploy regex
+31	user		397e9f15c4a7c52e8c637480298abe20333cc248
+36	user		# Old-code-safety row: prism (agentcc) 0108_mcp_upstream_client_per_app (gwc2197 hosted connect r8)
+36	user		- **Migration:** commit 431d16ebee2d1fdc7f443c7d99668d1c05e64362 (gwaudit-repo.git; r8 head a2f1e67e). Author "Future AGI <oss@futureagi.com>", not nik13: flag at the fold gate.
+36	user		- **Reverse migration:** fails once two apps at one issuer have registered (re-adding the unconditional UNIQUE collides). An image-only rollback never runs it.
+36	user		**But the image rollback is NOT clean, because of the FK** (blocks-rollback, verified 3x):
+36	user		- **Conditional:** if AGENTCC_MCP_CONNECT_CALLBACK_URL is deployed with path exactly /connect/callback/ (not read by DSX; a deploy-config question), old :727, :867 and :888 can pick, lock or overwrite an app's client (lowest pk, unordered .first()).
+36	user		- Old agentcc/hosted_migrations.py:59-68 validate_plan refuses ("Unknown applied prism migration; applied-state review required") once prism 0108 is applied but absent on disk.
+36	user		- **After 0108, before any image rollback:**
+36	user		- r8 adds prism 0108 but leaves `RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")` (a2f1e67e agentcc/hosted_migrations.py:36).
+36	user		- phase_targets then raises "Hosted phase contract does not match this image's prism graph", so hosted deploys cannot run schema, backfill or check with r8.
+36	user		- Fix: move it to ("prism", "0108_mcp_upstream_client_per_app"), plus the test that pins it.
+36	user		- **AS WRITTEN: r8 is NOT image-rollback-clean.** The FK hazard, plus the RELEASE_BOUNDARY forward bug, keep it OUT under RL's rule.
+36	user		  - (i) 0108, or a follow-up migration in the same image, adds RunSQL that drops the Django FK and re-adds it as `FOREIGN KEY (app_organization_id) REFERENCES accounts_organization(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED`, with reverse SQL. Pre-read R4 then expects 'c', and old-code org deletes cascade in the DB.
+36	user		    - never run forget_upstream_client with the hosted redirect on old code;
+36	user		- (i) and (ii) need a gwc2197 commit + proof + fi-sec read. If they aren't in by RL's 22:00Z line, r8 stays out and nothing else changes.
+44	user		397e9f15c Future AGI | test: the 0108 dispatch qualifier and its registry reason say the swap validates existing rows and puts referential triggers on the organization table
+44	user		b026a77a2 Future AGI | test: the 0108 foreign key swap and the old-image erase probe are classified SQL sites, 0108 is listed after the bridge, and the 0108 reverse/re-apply test reports its own failure
+44	user		657e35f32 Future AGI | fix(agentcc): per-app upstream clients cascade with their organization in the database; hosted phases accept 0108
+44	user		971637080 Future AGI | test(agentcc): the previous image's organization erase runs from its own connection
+44	user		5ae44580a Future AGI | test(agentcc): per-app upstream clients go with their organization in the database, and the hosted phases accept 0108
+44	user		a2f1e67e8 Future AGI | docs(ux): hosted connect end-user walk screenshots for every step at 1440 and 390, light and dark, round 8
+44	user		95fb3dcac Future AGI | test(hosted-connect): the walk expects the app-named vendor consent with its mark, permissions and neutral return address, the new page lines, and shoots every step at 1440 and 390 in light and dark; the developer app's proof-failed page gives the likely cause and a support link
+44	user		431d16ebe Future AGI | feat(hosted-connect): the vendor's consent screen names the developer's app: an end user's sign-in registers the app's own client as "<App> (via Future AGI)" with its site, its mark and the requested scopes, returning to a neutral /connect/callback/ (the old callback keeps working); the success page can name the account that signed in, and a declined sign-in can try again while its link is open
+44	[line omitted by credential filter]
+44	user		deploy
+44	user		docker-compose.dev.yml
+44	user		docker-compose.distributed.dev.yml
+44	user		docker-compose.distributed.yml
+44	user		docker-compose.frontend.yml
+44	user		docker-compose.yml
+44	user		e2e
+46	user		* docs/ome-18-update-safety-0108 397e9f15c [origin/docs/ome-18-update-safety-0108] test: the 0108 dispatch qualifier and its registry reason say the swap validates existing rows and puts referential triggers on the organization table
+46	user		397e9f15c4a7c52e8c637480298abe20333cc248\trefs/heads/docs/ome-18-update-safety-0108
+46	user		+# After a rollback, the previous image's Organization hard erase does not know
+46	user		# After a rollback, the previous image's Organization hard erase does not know
+62	user		 docs/ux/hosted-connect-end-user-walk-r8/STEPS.md   |  93 ++++++++
+62	user		 e2e/FLOWS.md                                       |  15 +-
+62	user		 e2e/lib/hosted-connect.ts                          |  29 ++-
+67	user		"""The per-app upstream client's organization reference survives an image rollback.
+67	user		previous image, that image's Organization hard erase does not know the field, so
+67	user		        f"confdeltype is {deltype!r}, not 'c' (CASCADE): the previous image's "
+67	user		        redirect_uri="https://connect.synthetic.example.test/connect/callback/",
+67	user		    issuer = "https://vendor.synthetic.example.test"
+67	user		    # The previous image's erase reaches the database from its own process,
+67	user		    # native connection to the test database, outside this process's Django
+67	user		    except Exception as error:  # reported on the test's own failure, never raised
+67	user		        # The failure itself is what the test reports. Cleanup only puts the
+67	user		                f"the test database is left without {TABLE}.{COLUMN}"
+67	user		commit 397e9f15c4a7c52e8c637480298abe20333cc248
+67	user		    test: the 0108 dispatch qualifier and its registry reason say the swap validates existing rows and puts referential triggers on the organization table
+67	user		docker
+67	user		docker-compose.dev.yml
+67	user		docker-compose.harness.yml
+67	user		docker-compose.observability.dev.yml
+67	user		docker-compose.observability.yml
+67	user		docker-compose.peerdb.yml
+67	user		docker-compose.sdk-test.yml
+67	user		docker-compose.test-serving.yml
+67	user		docker-compose.test.yml
+67	user		docker-compose.yml
+67	user		requirements-test.txt
+70	user		# Test infrastructure services
+70	user		# Usage: docker compose -f docker-compose.test.yml -p futureagi-test up -d
+70	user		# Test ports are in 15xxx-19xxx range to avoid collision with development ports
+70	user		  test-db:
+70	user		    image: postgres:16-alpine
+70	user		      test: ["CMD-SHELL", "pg_isready -U test_user -d test_tfc"]
+70	user		  test-redis:
+70	user		    image: redis:7-alpine
+70	user		      test: ["CMD", "redis-cli", "ping"]
+70	user		  test-clickhouse:
+70	user		    # 25.3-alpine matches the production CH 25.3 path. Bumped 2026-05-27
+70	user		    image: clickhouse/clickhouse-server:25.3-alpine
+70	user		      # Provides macros (shard=01, replica=test-01) and an embedded
+70	user		      - ./.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro
+70	user		      test:
+70	user		  test-minio:
+70	user		    # Frozen build of the last community MinIO release (upstream images are
+70	user		    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+70	user		      test: ["CMD", "mc", "ready", "local"]
+70	user		    name: futureagi-test-network
+70	user		CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES
+70	user		IMAGE   ID             DISK USAGE   CONTENT SIZE   EXTRA
+70	user		3:.PHONY: help test test-unit test-integration test-watch test-shell clean lint format mypy mypy-baseline-sync pre-commit-install pre-commit pre-commit-all check-all
+70	user		8:\t@echo "Tests (uses bin/test):"
+70	user		9:\t@echo "  test            Run all tests"
+70	user		10:\t@echo "  test-unit       Run unit tests"
+70	user		11:\t@echo "  test-integration Run integration tests"
+70	user		12:\t@echo "  test-watch      Watch mode"
+70	user		13:\t@echo "  test-shell      Open test shell"
+70	user		20:\t@echo "  check-all       Run lint + mypy + tests (pre-PR gate)"
+70	user		27:\t@echo "Or use bin/test directly for more options:"
+70	user		28:\t@echo "  bin/test help"
+70	user		30:# Tests - delegate to bin/test
+70	user		31:test:
+70	user		32:\t@bin/test
+70	user		34:test-unit:
+70	user		35:\t@bin/test unit
+70	user		37:test-integration:
+70	user		38:\t@bin/test integration
+70	user		40:test-watch:
+70	user		41:\t@bin/test watch
+70	user		43:test-shell:
+70	user		44:\t@bin/test shell
+70	user		81:\t@test -x .venv/bin/mypy || { echo "No .venv/bin/mypy here; run: uv sync --frozen --extra dev" >&2; exit 2; }
+70	user		90:\t@test -x .venv/bin/mypy || { echo "No .venv/bin/mypy here; run: uv sync --frozen --extra dev" >&2; exit 2; }
+70	user		99:# pre-commit is pinned in requirements-test.txt / pyproject.toml.
+70	user		110:check-all: lint mypy test
+70	user		114:\t@rm -rf htmlcov/ .pytest_cache/ .coverage test-reports/
+70	user		116:\t@bin/test down 2>/dev/null || true
+79	user		# Test runner script
+79	user		# Usage: bin/test [options] [pytest-args]
+79	user		COMPOSE_FILE="docker-compose.test.yml"
+79	user		COMPOSE_PROJECT="futureagi-test"
+79	user		# Test environment variables
+79	user		export DJANGO_SETTINGS_MODULE=tfc.settings.test
+79	user		# CH-backed tests: use the compose sidecar (docker-compose.test.yml), not the
+79	user		export TEST=1
+79	user		    echo "Usage: bin/test [command] [options]"
+79	user		    echo "  (none)        Run all tests"
+79	user		    echo "  unit          Run unit tests only"
+79	user		    echo "  integration   Run integration tests"
+79	user		    echo "  app <name>    Run tests for specific app"
+79	user		    echo "  stress        Run the stress suite (manual only; rebuilds CH default DB)"
+79	user		    echo "  changed       Run tests for changed files only"
+79	user		    echo "  up            Start test services"
+79	user		    echo "  down          Stop test services"
+79	user		    echo "  reset         Reset test database"
+79	user		    echo "  -k <pattern>  Run tests matching pattern"
+79	user		    echo "  bin/test                     # Run all tests"
+79	user		    echo "  bin/test unit                # Run unit tests"
+79	user		    echo "  bin/test app model_hub       # Run model_hub tests"
+79	user		    echo "  bin/test -x -v               # Stop on failure, verbose"
+79	user		    echo "  bin/test --no-services unit  # Unit tests without services"
+79	user		Status: Downloaded newer image for postgres:16-alpine
+79	user		docker.io/library/postgres:16-alpine
+96	user		397e9f15c4a7c52e8c637480298abe20333cc248 refs/heads/docs/ome-18-update-safety-0108
+96	user		397e9f15c4a7c52e8c637480298abe20333cc248 refs/remotes/origin/docs/ome-18-update-safety-0108
+96	user		397e9f15c4a7c52e8c637480298abe20333cc248 refs/remotes/origin/lane/gateway-connectors-2197/hosted-connect-0108-fix
+96	user		8b1ad5c750a633d28e0e4b3f805567d242d6294f refs/remotes/origin/lane/gateway-connectors-2197/hosted-connect-ux-r10
+96	user		308b025f5f6e8f5e5ec2d0916759defcbe4e554b refs/remotes/origin/lane/gateway-connectors-2197/hosted-connect-ux-r11
+96	user		a2f1e67e81ab805a81f8b7300a19fb318756fac2 refs/remotes/origin/lane/gateway-connectors-2197/hosted-connect-ux-r8
+96	user		954aa5686048d2fb2fbd60209423f1dd89c72286 refs/remotes/origin/lane/gateway-connectors-2197/hosted-connect-ux-r9
+96	user		6c96201a23188eacec20f19155f9af974316b830 refs/remotes/origin/lane/gateway-connectors-2197/lens-hc-r10
+96	user		2b53e72990c4413e84d7a402744afcc99a0bc716 refs/remotes/origin/lane/gateway-connectors-2197/lens-hc-r11
+96	user		aab68b5a1d60347f087a4f3e29f056b9c50dd40e refs/remotes/origin/lane/gateway-connectors-2197/lens-hc-r8
+96	user		f7a969b57de4def97768e86012542242b61c2136 refs/remotes/origin/lane/gateway-connectors-2197/lens-hc-r9
+96	user		3d4c2846e03f6fe01975a6e65b40e399e5446569 refs/remotes/origin/ome-30/hosted-connect-r12-finish
+96	user		9d05a4e92b0a50b90b83ce720271f87737a1cfb1 refs/remotes/origin/ome-30/hosted-connect-r13
+96	user		a977791d3daff29b9a88808caa389b9f1172185f refs/remotes/origin/ome-30/hosted-connect-ux-r12
+96	user		ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d refs/remotes/origin/ome-30/lens-fin
+96	user		0435d7e9245df83fedf66f7c3934152dfe15fedb refs/remotes/origin/ome-30/lens-hc-r12
+96	user		355e7822c03878d32e3a7194fd5703814fbddecf refs/remotes/origin/ome-30/lens-hc-r13
+102	system	task_started	git rev-parse 431d16eb:$M 397e9f15:$M; git log --all --format='%H %an %s' --find-object=$(git rev-parse 431d16eb:$M) | cut -c1-120; echo; git log --all --format='%H %an %s' -- $M | cut -c1-140
+102	system	task_started	echo; for c in 31068b6a 8400ed785222d5c66b5dcf73578557d4877af0cf; do git rev-parse --verify -q $c^{commit} || echo "MISSING $c"; done
+103	system	task_notification	git rev-parse 431d16eb:$M 397e9f15:$M; git log --all --format='%H %an %s' --find-object=$(git rev-parse 431d16eb:$M) | cut -c1-120; echo; git log --all --format='%H %an %s' -- $M | cut -c1-140
+103	system	task_notification	echo; for c in 31068b6a 8400ed785222d5c66b5dcf73578557d4877af0cf; do git rev-parse --verify -q $c^{commit} || echo "MISSING $c"; done
+104	user		746f95bff038e887604ec12acafd754c0722023c nik13 fix(agentcc): per-app upstream clients cascade with their organization in
+104	user		657e35f32a70e5dc55842b0bf780a790919fa6e8 Future AGI fix(agentcc): per-app upstream clients cascade with their organizati
+104	user		431d16ebee2d1fdc7f443c7d99668d1c05e64362 Future AGI feat(hosted-connect): the vendor's consent screen names the develope
+104	user		746f95bff038e887604ec12acafd754c0722023c nik13 fix(agentcc): per-app upstream clients cascade with their organization in the database; hoste
+104	user		657e35f32a70e5dc55842b0bf780a790919fa6e8 Future AGI fix(agentcc): per-app upstream clients cascade with their organization in the database; 
+104	user		431d16ebee2d1fdc7f443c7d99668d1c05e64362 Future AGI feat(hosted-connect): the vendor's consent screen names the developer's app: an end user
+104	user		MISSING 31068b6a
+104	user		MISSING 8400ed785222d5c66b5dcf73578557d4877af0cf
+115	user		3d4c2846e03f6fe01975a6e65b40e399e5446569 refs/remotes/origin/ome-30/hosted-connect-r12-finish
+115	user		9d05a4e92b0a50b90b83ce720271f87737a1cfb1 refs/remotes/origin/ome-30/hosted-connect-r13
+115	user		a977791d3daff29b9a88808caa389b9f1172185f refs/remotes/origin/ome-30/hosted-connect-ux-r12
+115	user		ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d refs/remotes/origin/ome-30/lens-fin
+115	user		0435d7e9245df83fedf66f7c3934152dfe15fedb refs/remotes/origin/ome-30/lens-hc-r12
+115	user		355e7822c03878d32e3a7194fd5703814fbddecf refs/remotes/origin/ome-30/lens-hc-r13
+115	user		746f95bff038e887604ec12acafd754c0722023c 4cca67540ce0201e28b35513f18681a0e9caed03 nik13 fix(agentcc): per-app upstream clients cascade with their organization in the database; hosted phases accept 010
+115	user		4cca67540ce0201e28b35513f18681a0e9caed03 668e4889037d1049f7cc52e1d346aeaf736ba3c8 nik13 test(agentcc): the previous image's organization erase runs from its own connection
+115	user		668e4889037d1049f7cc52e1d346aeaf736ba3c8 308b025f5f6e8f5e5ec2d0916759defcbe4e554b nik13 test(agentcc): per-app upstream clients go with their organization in the database, and the hosted phases accept
+115	user		error: Server does not allow request for unadvertised object 8400ed785222d5c66b5dcf73578557d4877af0cf
+115	user		== gwaudit-repo
+120	user		fatal: '/srv/git/gwaudit-repo.git' does not appear to be a git repository
+176	system	task_started	cd /srv/fleet/work/w1/futureagi; docker compose -f docker-compose.test.yml -p o18 up -d 2>&1 | tail -3; git diff --stat a2f1e67e 397e9f15 -- '*/migrations/*'; sed -n 1,80p agentcc/hosted_migrations.py
+177	system	task_notification	cd /srv/fleet/work/w1/futureagi; docker compose -f docker-compose.test.yml -p o18 up -d 2>&1 | tail -3; git diff --stat a2f1e67e 397e9f15 -- '*/migrations/*'; sed -n 1,80p agentcc/hosted_migrations.py
+178	user		 Container o18-test-clickhouse-1  Started
+178	user		 Container o18-test-minio-1  Started
+178	user		 Container o18-test-redis-1  Started
+178	user		never names those columns. That does not let previous-image processes keep
+178	user		the previous backend image is at zero, and an operator count of running
+178	user		previous-image processes printed 0. The webhook fence is part of the same
+178	user		# The single prism leaf this image installs: the hosted phases refuse an
+178	user		# image whose prism graph ends anywhere else. A new prism migration moves it.
+178	user		            "Hosted phase contract does not match this image's prism graph: "
+178	user		            f"the image's prism leaf is {', '.join(name for _, name in prism_leaves) or 'none'}. "
+197	user		    test: the 0108 foreign key swap and the old-image erase probe are classified SQL sites, 0108 is listed after the bridge, and the 0108 reverse/re-apply test reports its own failure
+197	user		      FK test's organization DELETE is test-database-only SQL, sent on the checked
+197	user		    - test_migration_bridge_offline: AFTER_BRIDGE lists prism 0108.
+197	user		    test: the 0108 foreign key swap and the old-image erase probe are classified SQL sites, 0108 is listed after the bridge, and the 0108 reverse/re-apply test reports its own failure
+197	user		      FK test's organization DELETE is test-database-only SQL, sent on the checked
+197	user		    - test_migration_bridge_offline: AFTER_BRIDGE lists prism 0108.
+197	user		         'in-memory sqlite3 in a unit test, never the Django cursor or Postgres: test_collector_sql_selection opens sqlite3.connect(":memory:") and builds this table only there.',
+197	user		+        "Test probe on the pytest test database: a second native psycopg connection (autocommit) deletes one test-seeded synthetic organization by id, as the previous image's hard erase reaches PostgreSQL without knowing app_organization, to show the deferred cascading foreign key lets that commit and takes the organization's own per-app upstream clients. Not application SQL; it never passes through the Django cursor.",
+209	user		🧪 Test settings loaded successfully
+209	user		  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/apps/registry.py", line 124, in populate
+356	assistant		Status so far: claimed #18520, branch `docs/ome-18-update-safety-0108` pushed at 397e9f15, remedy SQL drafted, base Postgres migrating, workflow running. Checking the base migration:
+377	user		736727ea94411699233724d1eeca393d01bd6427 nik13 <oss@futureagi.com> / nik13 <oss@futureagi.com>

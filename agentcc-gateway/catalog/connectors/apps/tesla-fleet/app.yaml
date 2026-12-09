@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tesla-fleet"
+version: "1.0.0"
+name: "Tesla Fleet"
+description: "Manage commercial Tesla EV fleets, Powerwall energy sites, charging billing, and vehicle commands."
+vendor:
+  name: "Tesla"
+  domains:
+    - "tesla.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "connected-vehicles"
+  - "energy-iot"
+  - "ev-fleet"
+tags:
+  - "tesla"
+  - "powerwall"
+  - "supercharger"
+  - "telemetry"
+docsUrl: "https://developer.tesla.com/docs/fleet-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.tesla.com/docs/fleet-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: elevenlabs
+version: 1.0.1
+name: ElevenLabs
+description: "Create and manage voice agents, review conversations and generate speech in ElevenLabs."
+vendor:
+  name: ElevenLabs
+  domains: [elevenlabs.io]
+eeCategory: developer
+group: other
+categories: [developer, voice-ai]
+tags: [voice, agents, text-to-speech]
+docsUrl: https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#000000" d="M4.6035 0v24h4.9317V0zm9.8613 0v24h4.9317V0z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M4.6035 0v24h4.9317V0zm9.8613 0v24h4.9317V0z"/></svg>'
+  color: '#000000'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/elevenlabs.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp
+    fetchedAt: 2026-11-19
+  - fact: description
+    url: https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp
+    fetchedAt: 2026-11-19

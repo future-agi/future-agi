@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "frontify"
+version: "1.0.0"
+name: "Frontify"
+description: "Manage brand guidelines, design libraries, creative templates, and governance in Frontify."
+vendor:
+  name: "Frontify"
+  domains:
+    - "frontify.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "branding"
+  - "dam"
+  - "design-systems"
+tags:
+  - "frontify"
+  - "guidelines"
+  - "brand-portal"
+  - "templates"
+docsUrl: "https://developer.frontify.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.frontify.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

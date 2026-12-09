@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "seam-iot"
+version: "1.0.0"
+name: "Seam"
+description: "Unify smart locks, PIN access codes, mobile keys, and thermostats across brands via Seam."
+vendor:
+  name: "Seam"
+  domains:
+    - "seam.co"
+    - "getseam.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "smart-locks"
+  - "proptech-hardware"
+tags:
+  - "seam"
+  - "access-codes"
+  - "thermostats"
+  - "yale"
+docsUrl: "https://docs.seam.co/latest/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.seam.co/latest/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

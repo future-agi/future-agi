@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "soda-cloud"
+version: "1.0.0"
+name: "Soda Cloud"
+description: "Data reliability platform running SodaCL quality checks and incident tracking."
+vendor:
+  name: "Soda Data"
+  domains:
+    - "soda.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-quality"
+  - "data-observability"
+  - "testing"
+tags:
+  - "soda"
+  - "sodacl"
+  - "data-quality"
+  - "checks"
+docsUrl: "https://docs.soda.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.soda.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

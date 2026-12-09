@@ -1,0 +1,98 @@
+Fleet Board task_get result excerpts, transcribed verbatim in relevant parts. These are reported build/test events, not registry or production records. Only excerpts applicable to migration/build provenance are retained.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16478}
+status: done
+DONE. Branch lane/gateway-connectors-2197/hosted-connect-ux-r8, head a2f1e67e (pushed; no force, no merges, author+committer Future AGI except 3 fold patches keeping their original author).
+Tests (isolated Postgres/Redis/ClickHouse/MinIO; shared test DB name made concurrent runs collide, so isolated per run):
+Walk: Standalone stack built at the tip code (bin/e2e build standalone + mcpmock, E2E_HOSTED_CONNECT=1 W08, fresh down -v), first-time org admin; CON-E2E-001 passed, CON-E2E-002 (preview off restart) passed. 40 shots: steps 1,2,3,4,6,7,8,9,10,11 each at 1440-light, 390-light, 1440-dark, 390-dark; step 5 = the 390/dark shots of all pages; STEPS.md lists file names only.
+Local-only harness workarounds (not committed): standalone link-canary host ports 28084/28085 clash with otlp-sink/siem-sink (moved to 28094/28095 in the scratch walk tree); built code-executor-base locally (registry 429).
+Scratch worktrees, containers and stack removed.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16481}
+status: done
+Branch: lane/gateway-connectors-2197/lens-hc-r8, created from the walk head a2f1e67e8 and pushed (not forced). One commit, aab68b5a1, author Future AGI <oss@futureagi.com>. It adds only docs/ux/LENS-HOSTED-CONNECT-R8.md.
+Agents saw only the 40 PNGs and the STEPS.md file-name list.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16630}
+status: done
+Branch lane/gateway-connectors-2197/hosted-connect-ux-r9, head 954aa5686048d2fb2fbd60209423f1dd89c72286.
+Walk: standalone stack built at tip 76d2ded10 with bin/e2e build standalone + mcpmock, W08, E2E_HOSTED_CONNECT=1. CON-E2E-001 passed (1.4 min, fresh org per actor). CON-E2E-002 then passed after restarting with E2E_HOSTED_CONNECT_PREVIEW=false.
+- code-executor-base:v1.1.2 is not on Docker Hub, so I built it locally from Dockerfile.base.
+- After the mcpmock image was rebuilt, the stack's DB still held upstream clients registered with the old mock. I cleared agentcc_mcp_upstream_client on the throwaway e2e DB before the final walk.
+Cleanup: scratch worktree removed, e2e stack and test services down.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16631}
+status: done
+Branch lane/gateway-connectors-2197/lens-hc-r9 @ f7a969b5, based on walk head 954aa568. One commit (Future AGI <oss@futureagi.com>, no trailers), only docs/ux/LENS-HOSTED-CONNECT-R9.md.
+Method: Opus 5.5 workflow (23 agents) that saw only the 56 PNGs.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16645}
+status: done
+DONE with CI gaps to close (see OPEN below). Branch lane/gateway-connectors-2197/hosted-connect-0108-fix @ 657e35f32a70e5dc55842b0bf780a790919fa6e8, pushed, no force.
+pg_constraint rows (fresh PG16):
+- BEFORE (base, migrate prism 0108): agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ | a | t | t | accounts_organization
+- AFTER (tip, same constraint name): c | t | t | accounts_organization
+- base: schema refuses with the RELEASE_BOUNDARY contract error above.
+- tip: the contract is accepted. schema plan 0, schema apply 0, backfill plan 0, and 0108 applies inside backfill. backfill --apply then exits 1 at tracer.0119_retire_deleted_eval_memberships (HardEraseRefused from the raw-SQL guard, alias default vs default_direct).
+Cleanup: proof worktrees, scratch dirs and all compose projects are removed; the work tree is clean.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16716}
+status: done
+DONE. Branch lane/gateway-connectors-2197/hosted-connect-0108-fix, fast-forwarded from 657e35f3 to 397e9f15 and pushed with no force.
+PROOF: Django pytest, -n 4, isolated per run
+- BASE a2f1e67e, run to completion: 1286 passed, 35 failed (35:08).
+- TIP 4bfb1aad: 1303 passed, 23 failed (34:22).
+- BASE a2f1e67e fails before reaching tracer.0119: "schema: exit=1 … RELEASE_BOUNDARY … is 0107_mcp_registration_host, the image's prism leaf is 0108_mcp_upstream_client_per_app".
+MIGRATE CYCLE: fresh PG16 at tip 4bfb1aad, NO_STARTUP_DB_MUTATIONS=false
+CLEANUP: compose projects, worktrees and the scratch dir are removed. The work tree is clean and in sync with origin.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16701}
+status: done
+Branch lane/gateway-connectors-2197/hosted-connect-ux-r10, head 8b1ad5c750a633d28e0e4b3f805567d242d6294f (from 954aa568; 066665a1 tree 568a8fd2 verified).
+Walk: Standalone stack built at tip with bin/e2e (W08, E2E_HOSTED_CONNECT=1) on fresh volumes. CON-E2E-001 passed. CON-E2E-002 passed after restarting with E2E_HOSTED_CONNECT_PREVIEW=false.
+Cleanup: stack and test services down, scratch worktrees removed, tree clean.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16777}
+status: done
+Branch lane/gateway-connectors-2197/hosted-connect-ux-r11, head 308b025f5f6e8f5e5ec2d0916759defcbe4e554b, created from 8b1ad5c7.
+- e8a04d31e test(hosted-connect): walk expectations for the new pages
+- 308b025f5 docs(ux): round 11 walk screenshots (evidence only)
+Tests (Django pytest, 27 agentcc test files, each agent on its own TEST_REDIS_DB and test DB):
+Walk: Standalone stack built at the tip with bin/e2e. CON-E2E-001 and CON-E2E-002 passed.
+Cleanup: scratch worktree and scratch directory removed, stacks shut down, tree clean.
+
++ mcp__plugin_fleet_board__task_get {"task_id":17052}
+status: done
+OME-30 r12 WRITER — PARTIAL (time limit hit; gates incomplete, open findings below).
+Branch ome-30/hosted-connect-ux-r12, head a977791d3 (pushed; every commit pushed in order).
+Migrate cycle at 0202e760f (fresh DB): forward → reverse to prism.0107 → forward OK. pg_constraint agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_: confdeltype=c, condeferrable=t, condeferred=t after both forwards.
+Walk: Standalone stack via bin/e2e at 0202e760f, all 11 steps, 60 shots at 1440/390 light/dark in docs/ux/hosted-connect-end-user-walk-r12/ (they match the STEPS.md list).
+Worktrees, scratch branches and containers removed.
+
++ mcp__plugin_fleet_board__task_get {"task_id":17206}
+status: done
+PASS (avg 4.18, lowest 4). Branch ome-30/lens-hc-r12 @ 0435d7e92 (parent = walk head a977791d3, pin verified).
+Inputs: only the 60 PNGs + STEPS.md file-name list (names extracted by regex, prose not read).
+
++ mcp__plugin_fleet_board__task_get {"task_id":17305}
+status: failed
+Partial delivery; RELEASE BLOCKED. Pushed branch ome-30/hosted-connect-r12-finish at 3d4c2846e03f6fe01975a6e65b40e399e5446569.
+Walk journals moved to 28087/28088 (560322540); actual merged configs bind successfully 2/2.
+Fresh PG16 0108→0107→0108: successful; FK absent after reverse, both forwards confdeltype=c, condeferrable=t, condeferred=t.
+All four commits individually pushed; clean checkout; scratch worktrees and test containers removed.
+
++ mcp__plugin_fleet_board__task_get {"task_id":17774}
+status: done
+VERDICT: ACCEPT (no P1). Branch ome-30/lens-fin, head ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d.
+Reviewed head 3d4c2846e03f6fe01975a6e65b40e399e5446569, base a977791d3.
+Pytest ran on two isolated compose stacks, one tree at a time.
+Cleanup: test containers and volumes removed, scratch worktrees and /srv/fleet/work/o30fl removed, local branch deleted, w1 clean.
+
++ mcp__plugin_fleet_board__task_get {"task_id":17945}
+status: done
+Branch ome-30/hosted-connect-r13 (from 3d4c2846e03f6fe01975a6e65b40e399e5446569), head 9d05a4e92b0a50b90b83ce720271f87737a1cfb1, pushed after every commit.
+Walk: standalone stack built here from base source with the tip's two view files overlaid (sha256 matched). CON-E2E-001 passed (steps 1-10) and CON-E2E-002 passed with the preview off (step 11): 60 shots at 1440/390 light/dark in docs/ux/hosted-connect-r13/.
+Cleanup: stacks down -v, all worktrees removed, tree clean.
+
++ mcp__plugin_fleet_board__task_get {"task_id":16645} (additional result excerpt)
+Also: any reused dev or test DB that applied the old 0108 keeps NO ACTION until it is recreated. Hosted could not have applied it, because the boundary was 0107.

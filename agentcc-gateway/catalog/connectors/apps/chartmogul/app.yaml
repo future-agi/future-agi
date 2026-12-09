@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "chartmogul"
+version: "1.0.0"
+name: "ChartMogul"
+description: "Subscription revenue analytics platform computing MRR, ARR, churn, LTV, and cohort retention."
+vendor:
+  name: "ChartMogul"
+  domains:
+    - "chartmogul.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "subscription-analytics"
+  - "saas-metrics"
+  - "finance"
+tags:
+  - "chartmogul"
+  - "mrr"
+  - "arr"
+  - "churn"
+  - "ltv"
+docsUrl: "https://dev.chartmogul.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.chartmogul.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

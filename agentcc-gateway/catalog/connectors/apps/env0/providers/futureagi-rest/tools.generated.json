@@ -1,0 +1,749 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.env0.com/reference/introduction",
+    "sha256": "946344d8dc7acbab3e94119c6f207bb58bd4f7e3dac4199f969ba2d27526aa16"
+  },
+  "tools": [
+    {
+      "name": "list_env0_environments",
+      "title": "List env0 env0 environments",
+      "description": "Retrieve a paginated list of env0 environments from env0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum env0 environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_env0_environment",
+      "title": "Get env0 env0 environment",
+      "description": "Fetch full details for one env0 env0 environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "env0 env0 environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_env0_environment",
+      "title": "Create env0 env0 environment",
+      "description": "Create a new env0 environment record in env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "IaC environment name"
+          },
+          "projectId": {
+            "type": "string",
+            "description": "env0 project UUID"
+          },
+          "deployRequest": {
+            "type": "object",
+            "description": "Template revision and vars"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "name",
+          "projectId",
+          "deployRequest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_env0_environment",
+      "title": "Update env0 env0 environment",
+      "description": "Update fields on an existing env0 env0 environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "env0 env0 environment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "IaC environment name"
+          },
+          "projectId": {
+            "type": "string",
+            "description": "env0 project UUID"
+          },
+          "deployRequest": {
+            "type": "object",
+            "description": "Template revision and vars"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_env0_environment",
+      "title": "Delete env0 env0 environment",
+      "description": "Permanently delete a env0 environment from env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "env0 env0 environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_env0_blueprints",
+      "title": "List env0 env0 blueprints",
+      "description": "Retrieve a paginated list of env0 blueprints from env0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/blueprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum env0 blueprints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_env0_blueprint",
+      "title": "Get env0 env0 blueprint",
+      "description": "Fetch full details for one env0 env0 blueprint by blueprint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "env0 env0 blueprint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_env0_blueprint",
+      "title": "Create env0 env0 blueprint",
+      "description": "Create a new env0 blueprint record in env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/blueprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "IaC template name"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Git repository URL"
+          },
+          "type": {
+            "type": "string",
+            "description": "terraform, opentofu, or helm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "name",
+          "repository",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_env0_blueprint",
+      "title": "Update env0 env0 blueprint",
+      "description": "Update fields on an existing env0 env0 blueprint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "env0 env0 blueprint identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "IaC template name"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Git repository URL"
+          },
+          "type": {
+            "type": "string",
+            "description": "terraform, opentofu, or helm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_env0_blueprint",
+      "title": "Delete env0 env0 blueprint",
+      "description": "Permanently delete a env0 blueprint from env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "env0 env0 blueprint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_env0_projects",
+      "title": "List env0 env0 projects",
+      "description": "Retrieve a paginated list of env0 projects from env0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum env0 projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_env0_project",
+      "title": "Get env0 env0 project",
+      "description": "Fetch full details for one env0 env0 project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "env0 env0 project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_env0_project",
+      "title": "Create env0 env0 project",
+      "description": "Create a new env0 project record in env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "organizationId": {
+            "type": "string",
+            "description": "Org UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "name",
+          "organizationId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_env0_project",
+      "title": "Delete env0 env0 project",
+      "description": "Permanently delete a env0 project from env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "env0 env0 project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_env0_variables",
+      "title": "List env0 env0 variables",
+      "description": "Retrieve a paginated list of env0 variables from env0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/configuration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum env0 variables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_env0_variable",
+      "title": "Create env0 env0 variable",
+      "description": "Create a new env0 variable record in env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/configuration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "scope": {
+            "type": "string",
+            "description": "PROJECT or ENVIRONMENT"
+          },
+          "scopeId": {
+            "type": "string",
+            "description": "Scope UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "name",
+          "value",
+          "scope",
+          "scopeId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_env0_variable",
+      "title": "Update env0 env0 variable",
+      "description": "Update fields on an existing env0 env0 variable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/configuration/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "env0 env0 variable identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "scope": {
+            "type": "string",
+            "description": "PROJECT or ENVIRONMENT"
+          },
+          "scopeId": {
+            "type": "string",
+            "description": "Scope UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_env0_variable",
+      "title": "Delete env0 env0 variable",
+      "description": "Permanently delete a env0 variable from env0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/configuration/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "env0 env0 variable identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_env0_env",
+      "title": "Trigger env0 IaC deployment",
+      "description": "Start a new Terraform or OpenTofu plan/apply deployment on an environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/environments/{env_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "blueprintRevision": {
+            "type": "string",
+            "description": "Git branch or SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_env0_deploy",
+      "title": "Approve env0 deployment plan",
+      "description": "Approve a paused env0 deployment awaiting cost or policy review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/environments/deployments/{deploy_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deploy_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.env0.com",
+        "required": [
+          "deploy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

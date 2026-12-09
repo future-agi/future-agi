@@ -1,0 +1,326 @@
+=== RUN   TestOME29Fix4_RuntimeNameResolvingToForbiddenIsRefused
+--- PASS: TestOME29Fix4_RuntimeNameResolvingToForbiddenIsRefused (0.00s)
+=== RUN   TestOME29Fix4_RuntimeClientRefusesAnotherSpellingOfThePort
+--- PASS: TestOME29Fix4_RuntimeClientRefusesAnotherSpellingOfThePort (0.00s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/egress	1.021s
+2026/11/27 08:55:45 INFO parsed litellm pricing data loaded=4466 skipped=536
+=== RUN   TestOME29Fix4_RuntimeScopedRESTAddWrongKeyReachesTheRuntime
+2026/11/27 08:55:45 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:45 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:45 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:45 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:45 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:43597 transport=http ok=false era="" error=auth_required latency_ms=5
+--- PASS: TestOME29Fix4_RuntimeScopedRESTAddWrongKeyReachesTheRuntime (7.15s)
+=== RUN   TestOME29Fix4_RuntimeScopedRESTAddRightKeyListsTools
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:43659 transport=http ok=true era=2025-11-25 error="" latency_ms=4
+--- PASS: TestOME29Fix4_RuntimeScopedRESTAddRightKeyListsTools (0.02s)
+=== RUN   TestOME29Fix4_RuntimeAddressForANonRuntimeConnectorIsRefused
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:46873 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:46873 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:46873 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:46873 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:46873 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:46873 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:46873 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:46873 transport=http ok=false era="" error=egress_refused latency_ms=0
+--- PASS: TestOME29Fix4_RuntimeAddressForANonRuntimeConnectorIsRefused (0.01s)
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/no_catalog_ref
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/another_app's_path
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/another_app's_runtime_path_under_this_ref
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/this_app's_path_under_another_app's_ref
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/extra_path
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/query
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/fragment
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/https
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/trailing_slash
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/case_of_the_path
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/escaped_path
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:39303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/different_port
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:35969 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:35969 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/default_port
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:80 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/port_spelled_with_a_zero
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:039303 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:039303 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/userinfo
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:39303 transport=http ok=false era="" error=invalid_url latency_ms=0
+=== RUN   TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/unknown_catalog_ref
+--- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused (0.03s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/no_catalog_ref (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/another_app's_path (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/another_app's_runtime_path_under_this_ref (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/this_app's_path_under_another_app's_ref (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/extra_path (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/query (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/fragment (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/https (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/trailing_slash (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/case_of_the_path (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/escaped_path (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/different_port (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/default_port (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/port_spelled_with_a_zero (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/userinfo (0.00s)
+    --- PASS: TestOME29Fix4_TenantConnectorAtTheRuntimeIsRefused/unknown_catalog_ref (0.00s)
+=== RUN   TestOME29Fix4_MetadataAndPrivateAddressesStayRefused
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=169.254.169.254 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=169.254.169.254 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=169.254.169.254:43725 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=169.254.169.254:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=169.254.169.254:43725 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=169.254.169.254:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=10.0.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=10.0.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=10.0.0.1:43725 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=10.0.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=10.0.0.1:43725 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=10.0.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=172.16.0.1:80 ip=172.16.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=172.16.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=172.16.0.1:80 ip=172.16.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=172.16.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=172.16.0.1:43725 ip=172.16.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=172.16.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=172.16.0.1:43725 ip=172.16.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=172.16.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=192.168.0.1:80 ip=192.168.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=192.168.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=192.168.0.1:80 ip=192.168.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=192.168.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=192.168.0.1:43725 ip=192.168.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=192.168.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=192.168.0.1:43725 ip=192.168.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=192.168.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.2:80 ip=127.0.0.2 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.2 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.2:80 ip=127.0.0.2 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.2 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.2:43725 ip=127.0.0.2 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.2:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.2:43725 ip=127.0.0.2 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.2:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[::1]:80 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[::1] transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[::1]:80 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[::1] transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[::1]:43725 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[::1]:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[::1]:43725 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[::1]:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=100.64.0.1:80 ip=100.64.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=100.64.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=100.64.0.1:80 ip=100.64.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=100.64.0.1 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=100.64.0.1:43725 ip=100.64.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=100.64.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=100.64.0.1:43725 ip=100.64.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=100.64.0.1:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=0.0.0.0:80 ip=0.0.0.0 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=0.0.0.0 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=0.0.0.0:80 ip=0.0.0.0 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=0.0.0.0 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=0.0.0.0:43725 ip=0.0.0.0 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=0.0.0.0:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=0.0.0.0:43725 ip=0.0.0.0 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=0.0.0.0:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[fd12:3456::1]:80 ip=fd12:3456::1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[fd12:3456::1] transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[fd12:3456::1]:80 ip=fd12:3456::1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[fd12:3456::1] transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[fd12:3456::1]:43725 ip=fd12:3456::1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[fd12:3456::1]:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[fd12:3456::1]:43725 ip=fd12:3456::1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[fd12:3456::1]:43725 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=metadata.google.internal:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=metadata.google.internal transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=metadata.google.internal:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=metadata.google.internal transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+--- PASS: TestOME29Fix4_MetadataAndPrivateAddressesStayRefused (0.07s)
+=== RUN   TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime
+=== RUN   TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime/runtime_by_address,_probed_by_name
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=localhost:34215 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=localhost:34215 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=localhost.:34215 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=localhost.:34215 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:34215 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[::ffff:127.0.0.1]:34215 transport=http ok=false era="" error=egress_refused latency_ms=0
+=== RUN   TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime/runtime_on_another_loopback_address_than_the_listener
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=localhost:34215 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=localhost:34215 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:34215 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:34215 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.2:34215 transport=http ok=false era="" error=unreachable latency_ms=0
+=== RUN   TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime/runtime_by_name,_probed_by_address
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:34215 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:34215 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[::1]:34215 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=[::1]:34215 transport=http ok=false era="" error=egress_refused latency_ms=0
+--- PASS: TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime (0.05s)
+    --- PASS: TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime/runtime_by_address,_probed_by_name (0.01s)
+    --- PASS: TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime/runtime_on_another_loopback_address_than_the_listener (0.01s)
+    --- PASS: TestOME29Fix4_AnotherNameForTheRuntimeIsNotTheRuntime/runtime_by_name,_probed_by_address (0.02s)
+=== RUN   TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint
+=== RUN   TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint/refused_hops
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=[fd00:ec2::254]:80 ip=fd00:ec2::254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=127.0.0.1:33459 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 WARN mcp egress refused a connection address=localhost:40709 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:40709 transport=http ok=false era="" error=egress_refused latency_ms=1
+=== RUN   TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint/public_https_hop
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:44989 transport=http ok=false era="" error=unreachable latency_ms=37
+=== RUN   TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint/operator-listed_hop_gets_no_key
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:35245 transport=http ok=false era="" error=not_mcp latency_ms=3
+--- PASS: TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint (0.10s)
+    --- PASS: TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint/refused_hops (0.03s)
+    --- PASS: TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint/public_https_hop (0.05s)
+    --- PASS: TestOME29Fix4_NoRedirectOffTheRuntimeEndpoint/operator-listed_hop_gets_no_key (0.02s)
+=== RUN   TestOME29Fix4_NoRedirectToTheRuntimeByAnotherSpelling
+2026/11/27 08:55:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:55:52 INFO pipeline initialized plugins=[]
+2026/11/27 08:55:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:55:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:55:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:55:52 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:55:52 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:42821 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:42821 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:42821 transport=http ok=false era="" error=egress_refused latency_ms=1
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:42821 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:42821 transport=http ok=false era="" error=egress_refused latency_ms=0
+2026/11/27 08:55:52 INFO mcp probe org_id=org-a host=127.0.0.1:42821 transport=http ok=false era="" error=egress_refused latency_ms=1
+--- PASS: TestOME29Fix4_NoRedirectToTheRuntimeByAnotherSpelling (0.02s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/cmd/agentcc	9.443s

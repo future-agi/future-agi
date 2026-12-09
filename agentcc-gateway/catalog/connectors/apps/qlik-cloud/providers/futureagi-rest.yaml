@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "qlik-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/qlik-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Qlik Cloud API key"
+      help: "API credential from your Qlik Cloud developer settings."
+      helpUrl: "https://qlik.dev"
+  verify:
+    tool: "list_qlik_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://qlik.dev"
+    format: "openapi-3"
+    sha256: "cff9d8cb7d032d61ec601d37bb89cee383553e4e4adda64741d04a925b1a1783"
+    licence: "Vendor API specification at qlik.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://qlik.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

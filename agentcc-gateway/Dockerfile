@@ -24,8 +24,21 @@ WORKDIR /build
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+# go.mod's toolchain (go1.26.10) compiles the gateway, not the builder image's
+# own Go (go1.26.8 in the pinned base, which sets GOTOOLCHAIN=local): the
+# release binaries (scripts/release/build-reproducible.sh) and the release's
+# tests use go.mod's, so the image ships the toolchain they were tested with.
+# The go command downloads it from the module proxy and checks it against
+# sum.golang.org, as the release workflow's binaries job does, so this step
+# needs both. Move it with go.mod (cmd/agentcc
+# TestImageBuildsTheGatewayWithGoModToolchain fails until it matches).
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.10 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/
+
+# The connectors runtime (hosted REST connectors, :8790 inside the cluster) ships in the same image, built by the same
+# toolchain; the chart runs it as /app/agentcc-connectors with its own --addr.
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.10 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/
 
 # HEALTHCHECK probe: scratch has no shell, curl or wget. Standard library
 # only (~0.8 MB gzip); the same source is in fi-collector/Dockerfile.
@@ -35,7 +48,7 @@ ARG TARGETARCH
 WORKDIR /src/healthcheck
 RUN printf '%s\n' \
         '// healthcheck: HEALTHCHECK probe for images with no shell (docs.futureagi.com/docs/self-hosting/images#health-checks).' \
-        '// usage: healthcheck [-pid1 NAME] http[s]://HOST:PORT/PATH' \
+        '// usage: healthcheck [-pid1 NAME] http://HOST:PORT/PATH' \
         '// Exits 0 when the URL answers HTTP 2xx, else 1. HEALTHCHECK_URL replaces' \
         '// the URL. -pid1 NAME: exit 0 without probing unless PID 1 runs NAME, so a' \
         '// container started with another command of the image is not unhealthy.' \
@@ -43,7 +56,6 @@ RUN printf '%s\n' \
         '' \
         'import (' \
         '    "bufio"' \
-        '    "crypto/tls"' \
         '    "net"' \
         '    "os"' \
         '    "strings"' \
@@ -63,17 +75,13 @@ RUN printf '%s\n' \
         '    if target == "" && len(args) == 1 {' \
         '        target = args[0]' \
         '    }' \
-        '    scheme, rest, ok := strings.Cut(target, "://")' \
-        '    if !ok || rest == "" || (scheme != "http" && scheme != "https") {' \
-        '        fail("usage: healthcheck [-pid1 NAME] http[s]://HOST:PORT/PATH")' \
+        '    rest, ok := strings.CutPrefix(target, "http://")' \
+        '    if !ok || rest == "" {' \
+        '        fail("usage: healthcheck [-pid1 NAME] http://HOST:PORT/PATH")' \
         '    }' \
         '    host, path, _ := strings.Cut(rest, "/")' \
         '    if _, _, err := net.SplitHostPort(host); err != nil {' \
-        '        port := "80"' \
-        '        if scheme == "https" {' \
-        '            port = "443"' \
-        '        }' \
-        '        host = net.JoinHostPort(host, port)' \
+        '        host = net.JoinHostPort(host, "80")' \
         '    }' \
         '    conn, err := net.DialTimeout("tcp", host, 3*time.Second)' \
         '    if err != nil {' \
@@ -81,15 +89,6 @@ RUN printf '%s\n' \
         '    }' \
         '    defer conn.Close()' \
         '    _ = conn.SetDeadline(time.Now().Add(5 * time.Second))' \
-        '    if scheme == "https" {' \
-        '        // A loopback liveness probe of this container, not an identity check:' \
-        '        // the certificate names the service, not 127.0.0.1.' \
-        '        secure := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})' \
-        '        if err := secure.Handshake(); err != nil {' \
-        '            fail(err.Error())' \
-        '        }' \
-        '        conn = secure' \
-        '    }' \
         '    request := "GET /" + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: healthcheck\r\n\r\n"' \
         '    if _, err := conn.Write([]byte(request)); err != nil {' \
         '        fail(err.Error())' \
@@ -125,11 +124,10 @@ FROM scratch
 
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /build/agentcc-gateway /app/agentcc-gateway
+COPY --from=builder /build/agentcc-connectors /app/agentcc-connectors
 COPY --from=healthcheck /out/healthcheck /usr/local/bin/healthcheck
 
 EXPOSE 8080
-# HTTPS, when server.tls is on (AGENTCC_TLS_ENABLED, AGENTCC_TLS_PORT).
-EXPOSE 8443
 
 # Unprivileged, numeric so Kubernetes runAsNonRoot can verify it: the same
 # uid as distroless `nonroot` (fi-collector). The gateway only reads its
@@ -140,8 +138,7 @@ EXPOSE 8443
 USER 65532:65532
 STOPSIGNAL SIGTERM
 # /healthz on the listener (config.yaml server.port, 8080 by default). Set
-# HEALTHCHECK_URL when the gateway listens elsewhere, e.g.
-# https://127.0.0.1:8443/healthz with plain HTTP off (AGENTCC_HTTP_ENABLED=false).
+# HEALTHCHECK_URL when the gateway listens elsewhere.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD ["/usr/local/bin/healthcheck", "http://127.0.0.1:8080/healthz"]
 ENTRYPOINT ["/app/agentcc-gateway"]

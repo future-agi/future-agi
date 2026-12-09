@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cronofy"
+version: "1.0.0"
+name: "Cronofy"
+description: "Enterprise real-time calendar synchronization, free-busy lookup, and smart booking."
+vendor:
+  name: "Cronofy"
+  domains:
+    - "cronofy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "calendar-api"
+  - "scheduling"
+  - "availability"
+tags:
+  - "cronofy"
+  - "calendars"
+  - "availability"
+  - "sync"
+docsUrl: "https://docs.cronofy.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cronofy.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

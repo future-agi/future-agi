@@ -1,5 +1,11 @@
+from drf_yasg import openapi
+from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
+from model_hub.serializers.dataset_share import (
+    DatasetPublicIncludeSerializer,
+    DatasetPublicLinkSerializer,
+)
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tracer.models.shared_link import (
     AccessType,
@@ -16,11 +22,13 @@ from tracer.serializers.feed import (
 )
 
 SUPPORTED_SHARED_RESOURCE_TYPE_CHOICES = [
+    (ResourceType.DATASET.value, ResourceType.DATASET.label),
     (ResourceType.TRACE.value, ResourceType.TRACE.label),
     (ResourceType.DASHBOARD.value, ResourceType.DASHBOARD.label),
     (ResourceType.PROJECT.value, ResourceType.PROJECT.label),
     (ResourceType.CALL_EXECUTION.value, ResourceType.CALL_EXECUTION.label),
     (ResourceType.ERROR_FEED_ISSUE.value, ResourceType.ERROR_FEED_ISSUE.label),
+    (ResourceType.SESSION.value, ResourceType.SESSION.label),
 ]
 
 
@@ -31,9 +39,27 @@ class SharedLinkAccessSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "user", "granted_by", "created_at"]
 
 
-class SharedLinkListSerializer(serializers.ModelSerializer):
-    access_count = serializers.SerializerMethodField()
+class SharedLinkTokenSerializer(serializers.ModelSerializer):
+    token = serializers.SerializerMethodField()
     share_url = serializers.SerializerMethodField()
+
+    def get_token(self, obj):
+        if obj.resource_type in (ResourceType.TRACE, "session"):
+            # Only create/rotate explicitly supply the freshly issued bearer.
+            return self.context.get("issued_token")
+        return obj.token
+
+    def get_share_url(self, obj):
+        token = self.get_token(obj)
+        if not token:
+            return None
+        path = f"/shared/{token}"
+        request = self.context.get("request")
+        return request.build_absolute_uri(path) if request else path
+
+
+class SharedLinkListSerializer(SharedLinkTokenSerializer):
+    access_count = serializers.SerializerMethodField()
 
     class Meta:
         model = SharedLink
@@ -42,8 +68,10 @@ class SharedLinkListSerializer(serializers.ModelSerializer):
             "resource_type",
             "resource_id",
             "token",
+            "token_revision",
             "access_type",
             "is_active",
+            "revoked_at",
             "expires_at",
             "created_by",
             "created_at",
@@ -55,14 +83,15 @@ class SharedLinkListSerializer(serializers.ModelSerializer):
     def get_access_count(self, obj):
         return obj.access_list.filter(deleted=False).count()
 
-    def get_share_url(self, obj):
-        request = self.context.get("request")
-        if request:
-            return request.build_absolute_uri(f"/shared/{obj.token}")
-        return f"/shared/{obj.token}"
-
 
 class SharedLinkCreateSerializer(serializers.Serializer):
+    expires_in_days = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=30,
+    )
+    version = serializers.ChoiceField(choices=["frozen", "latest"], required=False)
+    include = DatasetPublicIncludeSerializer(required=False)
     resource_type = serializers.ChoiceField(
         choices=SUPPORTED_SHARED_RESOURCE_TYPE_CHOICES
     )
@@ -89,7 +118,7 @@ class AddAccessSerializer(serializers.Serializer):
     emails = serializers.ListField(child=serializers.EmailField(), min_length=1)
 
 
-class SharedLinkDetailSerializer(serializers.ModelSerializer):
+class SharedLinkDetailSerializer(SharedLinkTokenSerializer):
     """Full detail including ACL list."""
 
     access_list = SharedLinkAccessSerializer(many=True, read_only=True)
@@ -102,8 +131,10 @@ class SharedLinkDetailSerializer(serializers.ModelSerializer):
             "resource_type",
             "resource_id",
             "token",
+            "token_revision",
             "access_type",
             "is_active",
+            "revoked_at",
             "expires_at",
             "created_by",
             "created_at",
@@ -111,12 +142,6 @@ class SharedLinkDetailSerializer(serializers.ModelSerializer):
             "share_url",
         ]
         read_only_fields = fields
-
-    def get_share_url(self, obj):
-        request = self.context.get("request")
-        if request:
-            return request.build_absolute_uri(f"/shared/{obj.token}")
-        return f"/shared/{obj.token}"
 
 
 class SharedLinkResolvedTraceSerializer(serializers.Serializer):
@@ -135,6 +160,13 @@ class SharedLinkResolvedSummarySerializer(serializers.Serializer):
 
 
 class SharedLinkResolvedDataSerializer(serializers.Serializer):
+    version = serializers.JSONField(required=False)
+    shared_by = serializers.JSONField(required=False)
+    expires_at = serializers.DateTimeField(required=False)
+    columns = serializers.ListField(child=serializers.JSONField(), required=False)
+    rows = serializers.JSONField(required=False)
+    experiments = serializers.JSONField(required=False)
+    feedback = serializers.JSONField(required=False)
     trace = SharedLinkResolvedTraceSerializer(required=False)
     observation_spans = serializers.ListField(
         child=serializers.JSONField(), required=False
@@ -174,3 +206,85 @@ class SharedLinkResolveResponseSerializer(serializers.Serializer):
 
 class SharedLinkResolveErrorSerializer(ApiTextErrorResponseSerializer):
     pass
+
+
+class SharedLinkCreatorField(serializers.JSONField):
+    """A dataset person object or the legacy user UUID, never object-only."""
+
+
+class SharedLinkCreatorInspector(FieldInspector):
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        if not isinstance(field, SharedLinkCreatorField):
+            return NotHandled
+        schema = openapi.Schema(
+            type=openapi.TYPE_OBJECT,
+            description=(
+                "Dataset: {id: UUID, name: string|null}; other resources: UUID."
+            ),
+        )
+        # Swagger 2 has no union type. An unconstrained schema preserves both
+        # existing wire types instead of incorrectly declaring object-only.
+        del schema["type"]
+        return schema
+
+
+class SharedLinkWireSerializer(DatasetPublicLinkSerializer):
+    """Swagger 2 union: dataset fields or the unchanged generic link fields.
+
+    created_by is a person for datasets and a user UUID for other resources.
+    DatasetPublicLink is the exact dataset variant; generic detail/list keep
+    their existing serializers. Optional variant fields are never fabricated.
+    """
+
+    resource_type = serializers.ChoiceField(choices=ResourceType.choices)
+    resource_id = serializers.CharField()
+    access_type = serializers.ChoiceField(choices=AccessType.choices)
+    created_by = SharedLinkCreatorField(allow_null=True)
+    expires_at = serializers.DateTimeField(allow_null=True)
+    is_active = serializers.BooleanField(required=False)
+    access_count = serializers.IntegerField(required=False)
+    access_list = SharedLinkAccessSerializer(many=True, required=False)
+    share_url = serializers.CharField(required=False)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        common = {
+            "id",
+            "resource_type",
+            "resource_id",
+            "access_type",
+            "created_by",
+            "created_at",
+            "expires_at",
+        }
+        for name, field in fields.items():
+            if name not in common:
+                field.required = False
+        return fields
+
+
+class SharedLinkMutationResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = SharedLinkWireSerializer()
+
+
+class SharedLinkListingResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = SharedLinkWireSerializer(many=True)
+
+
+class SharedLinkRevokeResultSerializer(SharedLinkWireSerializer):
+    message = serializers.CharField(required=False)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for field in fields.values():
+            field.required = False
+        return fields
+
+
+class SharedLinkRevokeResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = SharedLinkRevokeResultSerializer()

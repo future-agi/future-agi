@@ -1,0 +1,1159 @@
+import { randomBytes } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { request, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { test, expect } from "../../lib/mock-model-fixtures";
+import { authInitScript } from "../../lib/auth";
+import { E2E } from "../../lib/env";
+import { sendTrace } from "../../lib/otlp";
+import { POLL } from "../../lib/state-probe";
+
+// Scratch B9 WALK, not a catalog flow. Pin the seed routes/bodies/locators to OBS-E2E-037.
+// Browser artifacts below are explicitly captured, never runner traces containing auth setup.
+test.use({ evalBackground: true, trace: "off", screenshot: "off", video: "off" });
+const TASKS = "/tracer/eval-task/";
+const UI_READY = 60_000;
+const READ = 3_000;
+const OUT = process.env.OME28_WALK_OUT || "/srv/fleet/work/proof/walk";
+const MODES = [
+  { width: 1440, height: 900, theme: "light" },
+  { width: 390, height: 844, theme: "light" },
+  { width: 1440, height: 900, theme: "dark" },
+] as const;
+// B1 keeps 23 code points from the front and 22 from the back. Joiners adjacent
+// to the generated ellipsis keep the middle word together at the wider phone cell.
+const WORD_JOINER = "\u2060";
+const WIDE_LABEL = `${"W".repeat(13)} ${"W".repeat(8)}${WORD_JOINER}${"W".repeat(31)}${WORD_JOINER}${"W".repeat(7)} ${"W".repeat(13)}`;
+const ROOT_DISCLOSURE = /^(?:Show|Hide) per-span breakdown/;
+const CHILD_DISCLOSURE = /^(?:Show|Hide) how 0\/1 is counted$/;
+const UTC_SECONDS = /^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{2}:\d{2}:\d{2} UTC$/;
+const TOL = 1.5;
+
+type Rect = { left: number; right: number; top: number; bottom: number; width: number; height: number };
+type Ranges = { rects: Rect[] }[];
+type Created = { result: { id: string } };
+type DetailEntry = {
+  observation_span: { id: string };
+  eval_rollup?: { error?: boolean; evals: {
+    eval_config_id: string; aggregate: { pass: number; fail: number };
+    spans: { span_id: string; value: string; status: string; explanation: string }[];
+  }[] };
+};
+type Usage = { result: { logs: { results: { id: string; span_id: string }[] } } };
+type Proof = { pass: boolean; [key: string]: unknown };
+type Evidence = Record<string, Record<string, Proof>>;
+
+// Report missing evidence explicitly; a locator/layout regression must not silently erase a P row.
+function plannedChecks(phone: boolean, dark: boolean): Record<string, string[]> {
+  return {
+    "01-drawer-top": [phone ? "L-01-02" : "L-01-01", "L-01-13", "A11Y-graph-name", "drawer-copy-and-id"],
+    "01-span-tree": dark ? ["L-01-05"] : [],
+    "01-child-details": phone ? ["L-01-11"] : [],
+    "01-keyboard-graph": ["A11Y-keyboard-graph"],
+    "02-evals-root": phone ? ["L-02-01", "L-02-02", "L-02-04"] : ["L-02-03", "L-02-06", "L-02-11"],
+    ...(phone ? { "02-evals-root-scrolled": ["L-02-07"] } : {}),
+    "02-evals-child": [phone ? "L-02-04" : "L-02-03", "A11Y-evals-this-span", "L-02-12", ...(phone ? ["L-02-05"] : [])],
+    "02-evals-child-pass": [phone ? "L-02-04" : "L-02-03", "A11Y-evals-this-span", "L-02-12", ...(phone ? ["L-02-05"] : [])],
+    "02-evals-runtime": ["L-03-09"],
+    "02-evals-root-breakdown": ["L-02-13"],
+    "02-keyboard-view-span": ["A11Y-keyboard-view-span"],
+    "03-task-details-window": ["L-03-01", "L-03-02"],
+    "03-task-logs": ["L-03-06"],
+    "03-task-usage-window": ["L-03-04"],
+    "03-task-usage-run-detail": ["L-03-06"],
+    "04-explanation-before": ["L-04-02", "L-04-04"],
+    "04-explanation-after-copy": ["L-04-01"],
+    "04-explanation-before-long": ["L-04-02", "L-04-04", "A11Y-evals-long-span"],
+    "04-explanation-after-copy-long": ["L-04-01"],
+    "05-count-breakdown-root": ["L-05-01", "L-05-02", "L-05-03", "L-05-04"],
+    "06-trace-unscrolled": ["L-06-05"],
+    "06-tiles-trace": ["L-06-12", "L-06-14", ...(phone ? [] : ["L-06-05"])],
+    "06-tiles-spans": ["L-06-12", "L-06-14"],
+    "06-pinned-trace-scrolled": [phone ? "L-06-04" : "L-06-01", "A11Y-gridcell-name", ...(phone ? [] : ["L-06-05"])],
+    "06-pinned-spans-scrolled": ["A11Y-gridcell-name", ...(phone ? ["L-06-03-baseline", "L-06-03"] : ["L-06-02"])],
+    "06-timestamp-spans": ["L-06-13", phone ? "L-06-07/08" : "L-06-06"],
+    "06-breakdown-trace": ["L-06-12"],
+    "06-breakdown-spans": ["L-06-12"],
+    "06-keyboard-pinned-span": ["A11Y-keyboard-grid"],
+  };
+}
+
+function inside(inner: Rect | null | undefined, outer: Rect | null | undefined) {
+  return !!inner && !!outer && inner.width > 0 && inner.height > 0 &&
+    inner.left >= outer.left - TOL && inner.right <= outer.right + TOL &&
+    inner.top >= outer.top - TOL && inner.bottom <= outer.bottom + TOL;
+}
+function intersects(a: Rect, b: Rect) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+function visual(el: Locator, text?: string) {
+  return el.evaluate((element, wanted) => {
+    const rect = (r: DOMRect) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const runs = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const value = node.textContent?.trim() ?? "";
+      const parent = node.parentElement;
+      if (!parent || !value || (wanted !== undefined && value !== wanted)) continue;
+      const style = getComputedStyle(parent);
+      const box = parent.getBoundingClientRect();
+      // aria-hidden visible labels count; MUI visuallyHidden text and hidden layout do not.
+      if (style.display === "none" || style.visibility === "hidden" || box.width <= 1 || box.height <= 1) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = Array.from(range.getClientRects(), rect);
+      const clips = [];
+      for (let p: Element | null = parent; p && element.contains(p); p = p.parentElement) {
+        const css = getComputedStyle(p);
+        if (css.overflowX !== "visible" || css.overflowY !== "visible") {
+          clips.push({ rect: rect(p.getBoundingClientRect()), x: css.overflowX, y: css.overflowY });
+        }
+      }
+      runs.push({ value, rects, clips, textBox: rect(box), overflowX: style.overflowX,
+        overflowY: style.overflowY, textOverflow: style.textOverflow, lineClamp: style.webkitLineClamp,
+        whiteSpace: style.whiteSpace, font: style.font, clientWidth: parent.clientWidth, scrollWidth: parent.scrollWidth,
+        clientHeight: parent.clientHeight, scrollHeight: parent.scrollHeight });
+    }
+    const style = getComputedStyle(element);
+    return { rect: rect(element.getBoundingClientRect()), runs, text: (element as HTMLElement).innerText?.trim(),
+      title: element.getAttribute("title"), gridArea: style.gridArea, display: style.display };
+  }, text, { timeout: READ });
+}
+type Visual = Awaited<ReturnType<typeof visual>>;
+function lineCount(runs: Ranges) {
+  const tops: number[] = [];
+  for (const { rects } of runs) for (const r of rects) {
+    if (r.width > 0 && r.height > 0 && !tops.some((top) => Math.abs(top - r.top) <= 2)) tops.push(r.top);
+  }
+  return tops.length;
+}
+function whole(v: Visual, outer: Rect | null = v.rect, maxLines = Infinity) {
+  if (!v.runs.length || !outer) return false;
+  const lines = lineCount(v.runs);
+  return lines > 0 && lines <= maxLines && v.runs.every(({ rects, clips }) =>
+    rects.length > 0 && rects.every((r) => inside(r, outer) && clips.every(({ rect, x, y }) =>
+      (x === "visible" || (r.left >= rect.left - TOL && r.right <= rect.right + TOL)) &&
+      (y === "visible" || (r.top >= rect.top - TOL && r.bottom <= rect.bottom + TOL)))));
+}
+
+// Let React Flow/MUI/AG Grid publish their layout; do not move the graph to manufacture a fit.
+async function paint(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+    await frame(); await frame();
+    // Finish finite drawer/tooltip/collapse transitions before taking a box. Never wait on spinner animations.
+    const transitions = document.getAnimations().filter((a) => {
+      const ms = a.effect?.getComputedTiming().endTime ?? 0;
+      return typeof ms === "number" && ms > 0 && ms <= 800 && a.playState === "running";
+    });
+    await Promise.allSettled(transitions.map((a) => a.finished));
+    await frame();
+  });
+}
+const grid = (page: Page) => page.locator(".clean-data-table:visible");
+const paper = (page: Page) => page.locator(".MuiDrawer-paper:visible").filter({
+  has: page.getByRole("button", { name: "Copy Trace ID" }),
+});
+const tree = (page: Page) => paper(page).getByRole("tree", { name: "Spans", includeHidden: true });
+const treeRow = (page: Page, id: string) => tree(page).locator(`[data-trace-span-id=${JSON.stringify(id)}]`);
+const table = (page: Page) => paper(page).getByTestId("evals-table-scroller");
+const actions = (page: Page) => table(page).getByRole("button", { name: "View span", exact: true });
+const header = (g: Locator, id: string) => g.locator(`.ag-header-cell[col-id=${JSON.stringify(id)}]`);
+const columnCell = (row: Locator, id: string) => row.locator(`.ag-cell[col-id=${JSON.stringify(id)}]`);
+const scoreRow = (page: Page, result: "Pass" | "Fail") => table(page).getByTestId("eval-score-cell")
+  .filter({ hasText: new RegExp(`^${result}(?:ed)?$`) }).locator("..");
+
+// NameCell title keeps the full value, including in the phone clamp path. Do not use accessible
+// names to navigate: those are under test below, and a bad accessible name must not block shots.
+function nameCell(g: Locator, identity: string, name: string) {
+  return columnCell(g, identity).filter({ has: g.page().locator(`[title=${JSON.stringify(name)}]`) });
+}
+async function matchingCell(g: Locator, name: Locator, column: string) {
+  const id = await name.locator("..").getAttribute("row-id", { timeout: READ });
+  if (id === null) throw new Error("Name cell has no AG Grid row-id");
+  return columnCell(g.locator(`.ag-row[row-id=${JSON.stringify(id)}]`), column);
+}
+async function evalSpan(row: Locator, expected: string) {
+  // Score cell's following cell is Span (EvalsTabView), including the pre-B6 baseline.
+  const cell = row.getByTestId("eval-score-cell").locator("xpath=following-sibling::*[1]");
+  const label = await visual(cell);
+  const fullName = label.title ?? await cell.locator("[title]").first().getAttribute("title", { timeout: 600 }).catch(() => null);
+  const hidden = await cell.evaluate((el) => Array.from(el.querySelectorAll("span")).filter((node) => {
+    const r = node.getBoundingClientRect();
+    return r.width <= 1 && r.height <= 1 && node.getAttribute("aria-hidden") !== "true";
+  }).map((node) => node.textContent), undefined, { timeout: READ });
+  return { ...label, fullName, hidden, expected, lines: lineCount(label.runs), visible: label.runs.map((r) => r.value).join(" ") };
+}
+
+async function setupContext(context: BrowserContext, actor: {
+  tokens: { access: string; refresh: string }; organizationId: string; workspaceId: string;
+}) {
+  // The standard context fixture uses this same harness helper; here we need three independent contexts.
+  await context.addInitScript(authInitScript, { access: actor.tokens.access, refresh: actor.tokens.refresh,
+    organizationId: actor.organizationId, workspaceId: actor.workspaceId });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: E2E.appUrl });
+}
+
+async function headerScroll(page: Page, id?: string) {
+  const g = grid(page);
+  const centre = g.locator(".ag-center-cols-viewport");
+  const scroll = async (left: number) => {
+    const state = await g.evaluate((el, target) => {
+      const body = el.querySelector<HTMLElement>(".ag-center-cols-viewport")!;
+      const bar = el.querySelector<HTMLElement>(".ag-body-horizontal-scroll-viewport");
+      const controller = bar && bar.scrollWidth > bar.clientWidth ? bar : body;
+      controller.scrollLeft = target;
+      return { max: controller.scrollWidth - controller.clientWidth, requested: target };
+    }, left, { timeout: READ });
+    await paint(page);
+    return state;
+  };
+  let state = await scroll(0);
+  if (id) {
+    const target = g.locator(`.ag-header-viewport .ag-header-cell[col-id=${JSON.stringify(id)}]`);
+    // AG Grid virtualises columns. Probe real offsets until the header mounts.
+    const w = (await centre.boundingBox({ timeout: READ }))?.width ?? 0;
+    for (let x = state.max; !(await target.count()) && x >= 0; x -= Math.max(50, w / 2)) {
+      state = await scroll(x);
+      if (x === 0) break;
+    }
+    if (await target.count()) {
+      // The body is the source of truth: depending on AG Grid version the header uses
+      // native scrollLeft or a translated container. Use actual body scrollLeft plus the rect delta.
+      const delta = await target.evaluate((el) => el.getBoundingClientRect().left -
+        el.closest(".ag-header-viewport")!.getBoundingClientRect().left, undefined, { timeout: READ });
+      const bodyLeft = await centre.evaluate((el) => el.scrollLeft, undefined, { timeout: READ });
+      state = await scroll(Math.max(bodyLeft + delta, 0));
+    }
+  }
+  return { ...state, ...await g.evaluate((el, col) => {
+    const body = el.querySelector<HTMLElement>(".ag-center-cols-viewport")!;
+    const bar = el.querySelector<HTMLElement>(".ag-body-horizontal-scroll-viewport");
+    const hv = el.querySelector<HTMLElement>(".ag-header-viewport")!;
+    const pinned = el.querySelector<HTMLElement>(".ag-pinned-left-header");
+    const rect = (r: DOMRect) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
+    const headers = Array.from(hv.querySelectorAll<HTMLElement>(".ag-header-cell[col-id]")).map((h) => {
+      const walker = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+      const runs = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const value = node.textContent?.trim();
+        if (!value || !node.parentElement?.getBoundingClientRect().width) continue;
+        const range = document.createRange(); range.selectNodeContents(node);
+        runs.push({ value, rects: Array.from(range.getClientRects(), rect) });
+      }
+      return { id: h.getAttribute("col-id"), rect: rect(h.getBoundingClientRect()), runs };
+    }).sort((a, b) => a.rect.left - b.rect.left);
+    const pinnedRect = pinned ? rect(pinned.getBoundingClientRect()) : null;
+    const viewport = rect(hv.getBoundingClientRect());
+    return { col, headers, viewport, body: rect(body.getBoundingClientRect()), pinned: pinnedRect,
+      seam: pinnedRect && pinnedRect.width > 0 ? pinnedRect.right : viewport.left,
+      scrollLeft: body.scrollLeft, scrollbarLeft: bar?.scrollLeft, headerScrollLeft: hv.scrollLeft };
+  }, id, { timeout: READ }) };
+}
+
+async function tabUntil(page: Page, selector: string, limit = 120) {
+  for (let i = 0; i <= limit; i++) {
+    if (await page.evaluate((s) => !!document.activeElement?.closest(s), selector)) return i;
+    if (i < limit) await page.keyboard.press("Tab");
+  }
+  return -1;
+}
+async function focusStyle(el: Locator) {
+  return el.evaluate((node) => {
+    const css = (pseudo?: string) => {
+      const s = getComputedStyle(node, pseudo);
+      return { outlineWidth: s.outlineWidth, outlineStyle: s.outlineStyle, outlineColor: s.outlineColor,
+        outlineOffset: s.outlineOffset, boxShadow: s.boxShadow, borderColor: s.borderColor,
+        borderWidth: s.borderWidth, borderStyle: s.borderStyle, content: s.content };
+    };
+    return { active: node === document.activeElement, focusVisible: node.matches(":focus-visible"),
+      hasGridFocus: node.classList.contains("ag-cell-focus"), rect: node.getBoundingClientRect().toJSON() as Rect,
+      style: css(), before: css("::before"), after: css("::after") };
+  }, undefined, { timeout: READ });
+}
+type Focus = Awaited<ReturnType<typeof focusStyle>>;
+function visibleRing(f: Focus, unfocused?: Focus) {
+  const outline = (s: Focus["style"]) => parseFloat(s.outlineWidth) > 0 && s.outlineStyle !== "none" &&
+    s.outlineColor !== "transparent" && !/rgba\(.*,[\s]*0\)$/.test(s.outlineColor);
+  return f.active && f.rect.width > 0 && (f.focusVisible || f.hasGridFocus) && (
+    outline(f.style) ||
+    f.style.boxShadow !== "none" && f.style.boxShadow !== unfocused?.style.boxShadow ||
+    f.before.content !== "none" && outline(f.before) || f.after.content !== "none" && outline(f.after) ||
+    !!unfocused && ["style", "before", "after"].some((key) => {
+      const layer = key as "style" | "before" | "after";
+      return (layer === "style" || f[layer].content !== "none") && f[layer].borderColor !== unfocused[layer].borderColor &&
+        parseFloat(f[layer].borderWidth) > 0 && f[layer].borderStyle !== "none";
+    }));
+}
+
+// Exact UTC window format in SPEC §3.1 (the current formatter pads the day).
+function utcMinute(iso: string) {
+  const d = new Date(iso);
+  const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "2-digit", year: "numeric" }).format(d);
+  return `${date} ${d.toISOString().slice(11, 16)}`;
+}
+function stampFor(label: Locator) {
+  return label.locator("xpath=following-sibling::*[1]").evaluate((value) => {
+    const child = value.firstElementChild;
+    const stamp = value.tagName === "P" && value.children.length === 1 && child?.tagName === "TIME" &&
+      child.textContent?.trim() === value.textContent?.trim() ? child : value;
+    return { tag: stamp.tagName, datetime: stamp.getAttribute("datetime"), text: stamp.textContent?.trim(),
+      rect: stamp.getBoundingClientRect().toJSON() as Rect };
+  }, undefined, { timeout: READ });
+}
+function validStamp(stamp: Awaited<ReturnType<typeof stampFor>>) {
+  return stamp.tag === "TIME" && !!stamp.datetime && Number.isFinite(Date.parse(stamp.datetime)) && UTC_SECONDS.test(stamp.text ?? "");
+}
+
+function ancestorScrolls(page: Page) {
+  return table(page).evaluate((el) => {
+    const isPaper = (p: Element) => p.classList.contains("MuiDrawer-paper");
+    const items = [];
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      items.push({ role: isPaper(node) ? "paper" : node === el ? "table" : css.scrollPaddingTop === "68px" ? "tabBody" :
+        node.previousElementSibling?.querySelector('[aria-label="Back to spans"]') ? "detailWrapper" : "ancestor",
+        tag: node.tagName, className: node.className, rect: node.getBoundingClientRect().toJSON() as Rect,
+        overflowX: css.overflowX, overflowY: css.overflowY, scrollHeight: node.scrollHeight,
+        clientHeight: node.clientHeight, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth,
+        scrollTop: node.scrollTop, scrollLeft: node.scrollLeft });
+      if (isPaper(node)) break;
+    }
+    return items;
+  }, undefined, { timeout: READ });
+}
+
+async function listNames(page: Page, identity: string, names: string[], evalId: string, phone: boolean) {
+  const g = grid(page);
+  const values = await Promise.all(names.map(async (name) => {
+    const cell = nameCell(g, identity, name);
+    const data = await cell.evaluate((el, evalColumn) => {
+      const row = el.closest(".ag-row")!;
+      const root = row.closest(".clean-data-table")!;
+      const id = row.getAttribute("row-id");
+      const rect = (node: Element | null | undefined) => node?.getBoundingClientRect().toJSON() as Rect | undefined;
+      const fragment = (region: string) => Array.from(root.querySelectorAll(`${region} .ag-row`))
+        .find((node) => node.getAttribute("row-id") === id);
+      const pinned = fragment(".ag-pinned-left-cols-container");
+      const centre = fragment(".ag-center-cols-container");
+      const chip = Array.from(centre?.querySelectorAll(".ag-cell") ?? []).find((c) => c.getAttribute("col-id") === evalColumn);
+      return { rowId: id, pinned: !!pinned?.contains(el), pinnedRect: rect(pinned), centreRect: rect(centre),
+        chipRowId: chip?.closest(".ag-row")?.getAttribute("row-id"), chipText: (chip as HTMLElement | undefined)?.innerText?.trim(),
+        chipLabels: Array.from(chip?.querySelectorAll(".MuiChip-label") ?? [], (e) => e.textContent?.trim()).sort(),
+        chipRect: rect(chip), centreViewport: rect(root.querySelector(".ag-center-cols-viewport")),
+        pinViewport: rect(root.querySelector(".ag-pinned-left-cols-viewport") ?? root.querySelector(".ag-body-viewport")) };
+    }, evalId, { timeout: READ });
+    const label = await visual(cell);
+    const roleMatches = await cell.and(g.getByRole("gridcell", { name, exact: true })).count();
+    const visibleLabel = label.runs.map(({ value }) => value).join(" ");
+    const lines = lineCount(label.runs);
+    return { ...data, name, label, visibleLabel, lines, roleMatches,
+      whole: visibleLabel === name && whole(label, label.rect, phone ? 2 : 1),
+      pinWidth: label.rect.width,
+      heightMatches: !!data.pinnedRect && !!data.centreRect && Math.abs(data.pinnedRect.height - data.centreRect.height) <= TOL };
+  }));
+  return { values, distinct: new Set(values.map(({ visibleLabel }) => visibleLabel)).size === names.length };
+}
+
+// Keep only the geometry needed for focus contrast, plus the computed theme tokens that drive it.
+async function treeColors(page: Page) {
+  const pane = paper(page).getByRole("region", { name: "Trace Tree", exact: true });
+  const heading = pane.getByText("Trace Tree", { exact: true });
+  const search = pane.getByPlaceholder("Search", { exact: true });
+  const colors = (el: Locator) => el.evaluate((node) => {
+    const b = document.body;
+    const css = getComputedStyle(node), p = getComputedStyle(node.parentElement!);
+    return { color: css.color, placeholder: getComputedStyle(node, "::placeholder").color,
+      border: p.borderTopColor, secondary: b.style.getPropertyValue("--text-secondary"),
+      divider: b.style.getPropertyValue("--border-subtle"), defaultBorder: b.style.getPropertyValue("--border-default"),
+      normalized: Object.fromEntries(["--text-secondary", "--border-subtle", "--border-default"].map((key) => {
+        const probe = document.createElement("i");
+        probe.style.color = b.style.getPropertyValue(key); b.append(probe);
+        const color = getComputedStyle(probe).color; probe.remove(); return [key, color];
+      })), rect: node.getBoundingClientRect().toJSON() as Rect };
+  }, undefined, { timeout: READ });
+  return { heading: await colors(heading), search: await colors(search) };
+}
+
+test("OME-28: capture the Observe Evals walkthrough and layout ledger", { tag: "@ome28-walk" },
+  async ({ browser, actor, mockModel, probe }, testInfo) => {
+    // Scope/source (3×15s), result (90s), rollup (180s), Usage (180s), plus three sequential UI walks.
+    test.setTimeout(2_400_000);
+    const receipts: Evidence = {};
+    await mkdir(OUT, { recursive: true });
+    const s = randomBytes(4).toString("hex"); // fixed 8 characters for this run; subset of [a-z0-9]
+    const projectName = `walk4-observe-${s}`;
+    const evalName = `walk4-judge-${s}`;
+    const [rootName, answerName, reviewName] = ["root-agent-run", "child-llm-answer", "child-llm-review"].map((name) => `walk4-${name}-${s}`);
+    const longRootName = `walk4-wrap-agent-run-${s}`;
+    const passMarker = `answer-${s}`, failMarker = `review-${s}`, wideMarker = `wrap-${s}`;
+    // A real multiline explanation supplies desktop sticky-header scroll range; it is collapsed in the normal shots.
+    const explanation = (marker: string) => marker !== wideMarker ?
+      `Judge checked ${marker}.\n\n${Array.from({ length: 30 }, (_, i) => `${i + 1}. The judge recorded this evidence item.`).join("\n")}` :
+      `Judge checked ${marker}.`;
+    const attributes = (answer: "Pass" | "Fail", marker: string) => ({
+      "fi.span.kind": "llm", answer: JSON.stringify(answer), marker: JSON.stringify(explanation(marker)),
+    });
+    const at = Date.now() - 120_000;
+    const window = [new Date(at - 3_600_000).toISOString(), new Date(at + 3_600_000).toISOString()];
+    const startTimeUnixNano = BigInt(at) * 1_000_000n;
+    const rootId = randomBytes(8).toString("hex"), reviewId = randomBytes(8).toString("hex");
+    const req = await request.newContext();
+    try {
+      await mockModel.assertReady();
+      const seedOpts = { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey, projectName };
+      const core = await sendTrace(req, { ...seedOpts, rootSpanId: rootId, rootName, childName: answerName,
+        childAttributes: attributes("Pass", passMarker), startTimeUnixNano,
+        additionalSpans: [{ spanId: reviewId, parentSpanId: rootId, name: reviewName, attributes: attributes("Fail", failMarker),
+          startTimeUnixNano: startTimeUnixNano + 10_000_000n, endTimeUnixNano: startTimeUnixNano + 40_000_000n }] });
+      const answerId = core.spanIds[1];
+      // The extra evaluated child lives on a companion trace in the same task/project. Adding it to
+      // the main trace would invalidate the exact two-sibling graph and two-result root-rollup cases.
+      const wrap = await sendTrace(req, { ...seedOpts, rootName: longRootName, childName: WIDE_LABEL,
+        childAttributes: attributes("Fail", wideMarker), startTimeUnixNano: startTimeUnixNano - 5_000_000_000n });
+      const fillerRoot = randomBytes(8).toString("hex");
+      // Older, unevaluated spans make phone vertical scroll and the default 25-row cursor round-trip possible.
+      const filler = await sendTrace(req, { ...seedOpts, rootSpanId: fillerRoot,
+        rootName: `walk4-pager-root-${s}`, childName: `walk4-pager-child-${s}`,
+        startTimeUnixNano: startTimeUnixNano - 10_000_000_000n,
+        additionalSpans: Array.from({ length: 20 }, (_, i) => ({ spanId: randomBytes(8).toString("hex"),
+          parentSpanId: fillerRoot, name: `walk4-pager-span-${i}-${s}` })) });
+      const readProjects = () => probe.pg<{ id: string; organization_id: string; workspace_id: string }>(
+        "SELECT id,organization_id,workspace_id FROM tracer_project WHERE name=$1 AND deleted=false", [projectName]);
+      await expect.poll(async () => (await readProjects()).length, POLL.SPAN_VISIBLE).toBe(1);
+      const projects = await readProjects();
+      expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
+      const projectId = projects[0].id;
+      const attach = (name: string, value: unknown) => testInfo.attach(name, { contentType: "application/json", body: JSON.stringify(value) });
+      await attach("walk-seed", { core, wrap, filler, projectId, rootName, answerName, reviewName, longRootName, longName: WIDE_LABEL, window });
+      await expect.poll(async () => {
+        const spans = await probe.ch<{ id: string }>(
+          "SELECT id FROM spans FINAL WHERE toString(project_id)={p:String} AND trace_id IN ({a:String},{b:String},{c:String}) ORDER BY id",
+          { p: projectId, a: core.traceId, b: wrap.traceId, c: filler.traceId });
+        return spans.map((v) => v.id);
+      }, POLL.SPAN_VISIBLE).toEqual([...core.spanIds, ...wrap.spanIds, ...filler.spanIds].sort());
+      await expect.poll(async () => (await probe.ch<{ id: string }>(
+        "SELECT id FROM traces FINAL WHERE id IN ({a:UUID},{b:UUID},{c:UUID}) ORDER BY id",
+        { a: core.traceId, b: wrap.traceId, c: filler.traceId })).map((v) => v.id).sort(),
+      POLL.SPAN_VISIBLE).toEqual([core.traceId, wrap.traceId, filler.traceId].sort());
+      const template = (await actor.api.post<Created>("/model-hub/eval-templates/create-v2/", {
+        name: evalName, eval_type: "llm",
+        instructions: 'Reply with exactly this JSON: {"result": {{answer}}, "explanation": {{marker}}}',
+        model: mockModel.model, output_type: "pass_fail", pass_threshold: 0.5, check_internet: false, error_localizer_enabled: false,
+      })).result.id;
+      const mapping = { answer: "answer", marker: "marker" };
+      const evalId = (await actor.api.post<Created>("/tracer/custom-eval-config/", {
+        project: projectId, eval_template: template, name: evalName, model: mockModel.model,
+        mapping, config: { mapping }, error_localizer: false,
+      })).result.id;
+      await mockModel.assertReady();
+      const taskName = `walk4-historical-${s}`;
+      const evaluated = [answerId, reviewId, wrap.spanIds[1]];
+      const taskId = (await actor.api.post<Created>(TASKS, { name: taskName, project: projectId, evals: [evalId],
+        filters: { project_id: projectId, span_id: evaluated, date_range: window },
+        run_type: "historical", row_type: "spans", spans_limit: evaluated.length, sampling_rate: 100,
+      })).result.id;
+      await attach("walk-eval", { taskId, evalId, template, taskName, evaluated });
+      await expect.poll(async () => (await actor.api.get<{ status: string }>(`${TASKS}${taskId}/`)).status,
+        POLL.EVAL_RESULT).toBe("completed");
+      const rollup = async (traceId: string, spanId: string) => {
+        const body = await actor.api.get<{ result: { observation_spans: DetailEntry[] } }>(`/tracer/trace/${traceId}/`, { project_id: projectId });
+        const r = body.result.observation_spans.find((entry) => entry.observation_span.id === spanId)?.eval_rollup;
+        return r?.error ? undefined : r?.evals.find((ev) => ev.eval_config_id === evalId);
+      };
+      await expect.poll(async () => {
+        const r = await rollup(core.traceId, rootId);
+        const w = await rollup(wrap.traceId, wrap.spanIds[0]);
+        return { aggregate: r?.aggregate, spans: r?.spans.map(({ span_id, value, status, explanation: text }) => ({
+          span_id, value, status, marker: text?.includes(span_id === answerId ? passMarker : failMarker) ?? false,
+        })).sort((a, b) => a.span_id.localeCompare(b.span_id)), wide: w?.spans.find((sp) => sp.span_id === wrap.spanIds[1])?.value };
+      }, POLL.CDC_VISIBLE).toEqual({ aggregate: { pass: 1, fail: 1 }, spans: [
+        { span_id: answerId, value: "pass", status: "completed", marker: true }, { span_id: reviewId, value: "fail", status: "completed", marker: true },
+      ].sort((a, b) => a.span_id.localeCompare(b.span_id)), wide: "fail" });
+      // Same endpoint and envelope as useTaskUsageLogs(), not merely task completion.
+      await expect.poll(async () => (await actor.api.get<Usage>(`${TASKS}get_usage/`, {
+        eval_task_id: taskId, period: "30d", page: 1, page_size: 50, include_summary: "false",
+      })).result.logs.results.map((r) => r.span_id).sort(), POLL.CDC_VISIBLE).toEqual([...evaluated].sort());
+      const taskUrl = `/dashboard/tasks/${taskId}`;
+      const observeUrl = (spans = false) => `/dashboard/observe/${projectId}/llm-tracing?selectedTab=${spans ? "spans" : "trace"}`;
+      const opened = (p: Page, name: string) => nameCell(grid(p), "trace_name", name);
+
+      for (const mode of MODES) {
+        const phone = mode.width === 390;
+        // settings-context defaults themeMode=system; ThemeProvider writes data-theme from matchMedia.
+        const context = await browser.newContext({ baseURL: E2E.appUrl, viewport: { width: mode.width, height: mode.height },
+          colorScheme: mode.theme, timezoneId: "UTC", deviceScaleFactor: 1 });
+        try {
+          await setupContext(context, actor);
+          const page = await context.newPage();
+          page.setDefaultTimeout(UI_READY);
+          const key = (base: string) => base.endsWith("-scrolled") && base.startsWith("06-pinned-") ?
+            `${base.slice(0, -"-scrolled".length)}-${mode.width}-${mode.theme}-scrolled.png` : `${base}-${mode.width}-${mode.theme}.png`;
+          const record = (base: string, id: string, pass: boolean, values: Record<string, unknown> = {}) => {
+            (receipts[key(base)] ??= {})[id] = { pass, ...values };
+          };
+          const scene = async (bases: string | string[], walk: () => Promise<void>) => {
+            try { await walk(); } catch (error) {
+              const detail = error instanceof Error ? error.message.split("\n")[0] : "Unknown walk error";
+              for (const base of typeof bases === "string" ? [bases] : bases) {
+                if (!receipts[key(base)]?.viewport) record(base, "scene", false, { error: detail });
+                else record(base, "scene-continuation", false, { error: detail });
+              }
+            }
+          };
+          const measured = async (base: string, id: string, fn: () => Promise<{ pass: boolean; [key: string]: unknown }>) => {
+            try {
+              const { pass, ...rest } = await fn(); record(base, id, pass, rest);
+            } catch (error) {
+              record(base, id, false, { error: error instanceof Error ? error.message.split("\n")[0] : "Measurement unavailable" });
+            }
+          };
+          const shot = async (base: string) => {
+            await paint(page);
+            const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight,
+              theme: document.documentElement.getAttribute("data-theme"), colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+              scrollX, docWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth }));
+            record(base, "viewport", viewport.width === mode.width && viewport.height === mode.height && viewport.theme === mode.theme &&
+              viewport.docWidth <= mode.width + 1 && viewport.bodyWidth <= mode.width + 1 && viewport.scrollX === 0, viewport);
+            await page.screenshot({ path: join(OUT, key(base)), fullPage: false, animations: "disabled", timeout: UI_READY });
+            record(base, "capture", true);
+          };
+          const drawer = paper(page), back = drawer.getByRole("button", { name: "Back to spans", exact: true });
+          const selectSpan = async (id: string) => {
+            if (phone && await back.isVisible()) await back.click();
+            const row = treeRow(page, id);
+            if (phone || await row.getAttribute("aria-selected") !== "true") await row.click();
+            if (phone) await back.waitFor({ state: "visible" });
+            else await expect(row).toHaveAttribute("aria-selected", "true", { timeout: UI_READY });
+            await drawer.getByRole("tab", { name: "Evals", exact: true }).waitFor();
+          };
+          const evalTab = async () => {
+            await drawer.getByRole("tab", { name: "Evals", exact: true }).click();
+            await table(page).getByTestId("eval-score-cell").first().waitFor({ state: "visible" });
+            await paint(page);
+          };
+          const open = async (name = rootName) => {
+            await page.goto(observeUrl(), { waitUntil: "domcontentloaded" });
+            await opened(page, name).click();
+            await drawer.waitFor();
+            await tree(page).waitFor({ state: "visible" });
+          };
+          const openEvaluated = async (name = rootName, id = rootId) => { await open(name); await selectSpan(id); await evalTab(); };
+          const metric = (row: Locator) => row.locator('[data-testid^="evals-col-name-"]').getByText(evalName, { exact: true });
+          const rowBox = (id: string) => treeRow(page, id);
+          const anchorSelected = async (id: string) => (await rowBox(id).getAttribute("aria-selected", { timeout: READ })) === "true";
+          const verifyEnter = async (id: string) => {
+            try { await expect(rowBox(id)).toHaveAttribute("aria-selected", "true", { timeout: READ }); } catch { /* record the received state */ }
+            return anchorSelected(id);
+          };
+
+          // 01: the main trace has precisely two sibling span cards; still include Start/End in the canvas test.
+          await scene("01-drawer-top", async () => {
+            await open();
+            const graph = drawer.getByTestId("trace-agent-graph");
+            const canvas = graph.locator(".react-flow");
+            const node = (name: string) => canvas.locator(`.react-flow__node[data-id$=${JSON.stringify(`:${name}`)}]`);
+            await node(reviewName).waitFor({ state: "visible" });
+            await canvas.locator('.react-flow__viewport[style*="scale("]').waitFor({ state: "attached" });
+            await shot("01-drawer-top");
+            const nodes = await canvas.evaluate((el) => {
+              const vp = el.querySelector<HTMLElement>(".react-flow__viewport");
+              const transform = vp?.style.transform ?? "";
+              const zoom = Number(transform.match(/scale\(([-+\d.e]+)\)/)?.[1]);
+              const cards = Array.from(el.querySelectorAll<HTMLElement>(".react-flow__node")).map((n) => ({
+                id: n.dataset.id, rect: n.getBoundingClientRect().toJSON() as Rect,
+                unscaledWidth: n.offsetWidth, role: n.getAttribute("role"), ariaLabel: n.getAttribute("aria-label"), tabIndex: n.tabIndex }));
+              return { canvas: el.getBoundingClientRect().toJSON() as Rect, transform, zoom, cards };
+            });
+            const labels = await Promise.all([rootName, answerName, reviewName].map(async (name) => {
+              const n = node(name);
+              // Pre-B7 desktop supplies a test id; the pre-B7 phone label is the card's first Typography.
+              const label = n.locator('[data-full-name], .MuiTypography-root').first();
+              const v = await visual(label);
+              const accessible = await expect(n).toHaveAccessibleName(name, { timeout: READ }).then(() => true, () => false);
+              return { name, value: v.runs.map((r) => r.value).join(" "), visual: v, accessible,
+                role: await n.getAttribute("role", { timeout: READ }), ariaHidden: await label.getAttribute("aria-hidden") };
+            }));
+            const hint = await graph.getByTestId("agent-graph-more").isVisible();
+            if (!phone) {
+              const siblings = nodes.cards.filter(({ id }) => id?.endsWith(`:${answerName}`) || id?.endsWith(`:${reviewName}`));
+              record("01-drawer-top", "L-01-01", nodes.zoom >= 0.8 && !hint && nodes.cards.length === 5 &&
+                nodes.cards.every((n) => inside(n.rect, nodes.canvas)) && siblings.length === 2 &&
+                siblings.every((n) => n.unscaledWidth <= 176 && n.rect.width / nodes.zoom <= 176 + TOL), { ...nodes, hint, siblings });
+            } else {
+              record("01-drawer-top", "L-01-02", labels[1].value !== labels[2].value && labels[1].value.includes("answer") &&
+                labels[2].value.includes("review") && labels.slice(1).every((l) => whole(l.visual, l.visual.rect, 1)), { labels, ...nodes });
+            }
+            const root = labels[0], rootRun = root.visual.runs[0];
+            const oldRoot = `${rootName.slice(0, 11)}…${rootName.slice(-15)}`;
+            record("01-drawer-top", "L-01-13", root.accessible && (phone ? root.value === rootName &&
+              rootRun?.textOverflow === "ellipsis" && rootRun.scrollWidth > rootRun.clientWidth && rootRun.clientWidth <= 100 + TOL :
+              root.value === oldRoot && whole(root.visual, root.visual.rect, 1)), { root, expected: phone ? rootName : oldRoot });
+            record("01-drawer-top", "A11Y-graph-name", labels.every((l) => l.accessible && (l.value === l.name || l.ariaHidden === "true")), { labels });
+            await measured("01-drawer-top", "drawer-copy-and-id", async () => {
+              const text = await drawer.getByText(/^Trace ID\s*:/).first().innerText({ timeout: READ });
+              const tail = await visual(drawer.getByTestId("trace-id-tail"));
+              return { pass: text === "Trace ID:" && tail.text === core.traceId.slice(-8) && whole(tail), text, tail };
+            });
+          });
+          await scene("01-span-tree", async () => {
+            await open();
+            if (mode.theme === "dark") await measured("01-span-tree", "L-01-05", async () => {
+              const colors = await treeColors(page);
+              return { pass: colors.heading.color === colors.heading.normalized["--text-secondary"] &&
+                colors.search.placeholder === colors.search.normalized["--text-secondary"] &&
+                [colors.search.normalized["--border-subtle"], colors.search.normalized["--border-default"]].includes(colors.search.border), ...colors };
+            });
+            await shot("01-span-tree");
+          });
+          await scene("01-child-details", async () => {
+            await open();
+            await selectSpan(reviewId);
+            if (phone) {
+              await shot("01-child-details");
+              const r = await visual(drawer);
+              const tabs = await drawer.getByRole("tab").evaluateAll((nodes) => nodes.map((n) => ({
+                text: n.textContent?.trim(), rect: n.getBoundingClientRect().toJSON() as Rect })).filter((n) => n.rect.width > 0));
+              const backBox = await visual(back);
+              await back.click();
+              record("01-child-details", "L-01-11", Math.abs(r.rect.width - mode.width) <= TOL &&
+                tabs.length > 0 && tabs.every(({ rect }, i) => inside(rect, r.rect) && tabs.slice(i + 1).every((b) => !intersects(rect, b.rect))) &&
+                (await tree(page).isVisible()) && !(await back.isVisible()), { rect: r.rect, tabs, back: backBox.rect });
+            } else await shot("01-child-details");
+          });
+          await scene("01-keyboard-graph", async () => {
+            await open();
+            const selector = `.react-flow__node[data-id$=${JSON.stringify(`:${answerName}`)}]`;
+            const node = drawer.locator(selector);
+            const unfocused = await focusStyle(node);
+            const before = await anchorSelected(answerId);
+            const tabs = await tabUntil(page, selector);
+            const focus = await focusStyle(node);
+            await shot("01-keyboard-graph");
+            if (tabs >= 0) await page.keyboard.press("Enter");
+            const selected = await verifyEnter(answerId);
+            record("01-keyboard-graph", "A11Y-keyboard-graph", tabs >= 0 && visibleRing(focus, unfocused) &&
+              parseFloat(focus.style.outlineWidth) >= 2 && !before && selected, { tabs, focus, unfocused, selected, before });
+          });
+
+          // 02: capture both bare root rows, both leaf verdicts, then the actual scroll and keyboard paths.
+          await scene(["02-evals-root", "02-evals-runtime", ...(phone ? ["02-evals-root-scrolled"] : [])], async () => {
+            await openEvaluated();
+            await shot("02-evals-root");
+            await shot("02-evals-runtime");
+            const rootRows = await Promise.all([["Pass", answerName], ["Fail", reviewName]].map(async ([verdict, name]) => {
+              const row = scoreRow(page, verdict as "Pass" | "Fail");
+              const span = await evalSpan(row, name);
+              const score = await visual(row.getByTestId("eval-score-cell"));
+              const run = await visual(row.getByTestId("eval-run-time"));
+              const metricView = await visual(metric(row), evalName);
+              const button = (await visual(row.getByRole("button", { name: "View span", exact: true }))).rect;
+              const rowView = await visual(row);
+              const time = await row.getByTestId("eval-run-time").getAttribute("datetime", { timeout: READ });
+              const wrapped = span.visible === name && whole(span, span.rect, 3);
+              return { name, score, run, time, span, button, row: rowView.rect, display: rowView.display,
+                rightInset: rowView.rect.right - button.right, metric: metricView, wrapped,
+                stacked: rowView.display === "grid" && span.gridArea.includes("spanname") &&
+                  metricView.rect.top < span.rect.top && span.rect.bottom <= score.rect.top + TOL && score.rect.bottom <= button.top + TOL };
+            }));
+            const bothWhole = rootRows.every((r) => r.wrapped);
+            if (phone) {
+              record("02-evals-root", "L-02-01", bothWhole && rootRows.every((r) => r.stacked), { rows: rootRows });
+              record("02-evals-root", "L-02-02", rootRows.every((r) => r.rightInset >= 12 - TOL && r.button.height >= 44 - TOL && r.button.width >= 44 - TOL), { rows: rootRows });
+              record("02-evals-root", "L-02-04", bothWhole, { rows: rootRows });
+            } else {
+              record("02-evals-root", "L-02-03", bothWhole, { rows: rootRows });
+              record("02-evals-root", "L-02-06", bothWhole && new Set(rootRows.map((r) => r.span.visible)).size === 2, { rows: rootRows });
+            }
+            record("02-evals-runtime", "L-03-09", rootRows.every((r) => !!r.time && Date.parse(r.time) > 0 && UTC_SECONDS.test(r.run.text)), { rows: rootRows });
+            if (phone) {
+              await measured("02-evals-root-scrolled", "L-02-07", async () => {
+                const first = await ancestorScrolls(page);
+                const target = actions(page).nth(1);
+                const beforeButton = await visual(target);
+                const secondRow = await target.locator("../..").getByTestId("eval-score-cell").innerText({ timeout: READ });
+                const wrapper = back.locator("xpath=../following-sibling::*[1]");
+                const initialWrapper = first.find((a) => a.role === "detailWrapper");
+                // If two collapsed rows fit, expand the first real row to exercise an actual scroll range.
+                // No CSS mutation and no scrollIntoView(): the detail wrapper is the only attempted scroll.
+                let expanded = false;
+                if (!initialWrapper || inside(beforeButton.rect, initialWrapper.rect)) {
+                  await metric(table(page).getByTestId("eval-score-cell").first().locator("..")).click();
+                  expanded = true;
+                  await paint(page);
+                }
+                const pre = await ancestorScrolls(page);
+                const preButton = await visual(target);
+                await wrapper.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" }), undefined, { timeout: READ });
+                await paint(page);
+                const post = await ancestorScrolls(page);
+                const atEnd = await visual(target);
+                const viewport = post.find((a) => a.role === "detailWrapper");
+                const scrollables = pre.filter((a) => a.role !== "paper" && /^(auto|scroll)$/.test(a.overflowY) && a.scrollHeight > a.clientHeight);
+                const inner = post.filter((a) => a.role === "table" || a.role === "tabBody");
+                return { pass: scrollables.length === 1 && scrollables[0].role === "detailWrapper" &&
+                  inner.length === 2 && inner.every((a) => a.overflowX === "visible" && a.overflowY === "visible" && a.scrollTop === 0 && a.scrollLeft === 0) &&
+                  post.some((a) => a.role === "paper") && post.every((a, i) => a.role === "detailWrapper" || a.scrollTop === pre[i]?.scrollTop) &&
+                  !!viewport && viewport.scrollTop > scrollables[0].scrollTop &&
+                  !inside(preButton.rect, viewport.rect) && inside(atEnd.rect, viewport.rect) && /^Fail(?:ed)?$/.test(secondRow),
+                first, pre, post, beforeButton, preButton, atEnd, expanded, secondRow };
+              });
+              await shot("02-evals-root-scrolled");
+            } else await measured("02-evals-root", "L-02-11", async () => {
+              const scroller = table(page);
+              const headerRow = scroller.getByTestId("evals-col-header-name").locator("..");
+              const initial = await ancestorScrolls(page);
+              await metric(scoreRow(page, "Fail")).click();
+              await scroller.getByTestId("eval-explanation-header").waitFor({ timeout: READ });
+              await paint(page);
+              const before = await ancestorScrolls(page);
+              const prior = await visual(headerRow);
+              await scroller.evaluate((el) => el.scrollTo({ top: Math.min(128, el.scrollHeight - el.clientHeight), behavior: "instant" }));
+              await paint(page);
+              const after = await ancestorScrolls(page);
+              const stickyHeader = await visual(headerRow);
+              const position = await headerRow.evaluate((el) => ({ position: getComputedStyle(el).position, top: getComputedStyle(el).top }));
+              return { pass: prior.rect.height > 0 && initial[0].overflowY === "auto" && position.position === "sticky" && position.top === "0px" &&
+                after[0].scrollTop > before[0].scrollTop && Math.abs(stickyHeader.rect.top - after[0].rect.top) <= TOL,
+              initial, before, after, prior, stickyHeader, position };
+            });
+          });
+          for (const [base, name, id] of [["02-evals-child", reviewName, reviewId], ["02-evals-child-pass", answerName, answerId]]) {
+            await scene(base, async () => {
+              await open();
+              await selectSpan(id);
+              await evalTab();
+              await shot(base);
+              const rows = await table(page).getByTestId("eval-score-cell").all();
+              const cells = await Promise.all(rows.map((r) => evalSpan(r.locator(".."), `This span: ${name}`)));
+              const actionCount = await actions(page).count();
+              const actionColumns = await table(page).getByTestId("eval-actions-column").count();
+              record(base, phone ? "L-02-04" : "L-02-03", cells.length === 1 && cells.every((c) => c.visible === "This span" && whole(c)), { cells });
+              record(base, "A11Y-evals-this-span", cells.length === 1 && cells.every((c) => c.hidden.includes(c.expected)), { cells });
+              record(base, "L-02-12", actionCount === 0 && actionColumns === 0, { actionCount, actionColumns });
+              if (phone) {
+                const row = await visual(rows[0].locator(".."));
+                record(base, "L-02-05", row.display === "grid" && cells.every((c) => c.gridArea.includes("spanname")), { row, cells });
+              }
+            });
+          }
+          await scene("02-keyboard-view-span", async () => {
+            await openEvaluated();
+            // The first row's button is reached using actual Tab events. Name/id is read from its verdict.
+            const target = actions(page).first();
+            const which = await target.locator("../..").getByTestId("eval-score-cell").innerText({ timeout: READ });
+            const targetId = /^Pass/.test(which) ? answerId : reviewId;
+            const unfocused = await focusStyle(target);
+            const token = await target.evaluate((node) => {
+              // Existing DOM identity; no focus() or tabindex alteration.
+              const row = node.closest('[data-testid="eval-actions-column"]')?.parentElement;
+              return row?.querySelector('[data-testid^="evals-col-name-"]')?.getAttribute("data-testid");
+            });
+            if (!token) throw new Error("View span action has no Evals row anchor");
+            const tabs = await tabUntil(page, `div:has(> [data-testid=${JSON.stringify(token)}]) [data-testid="eval-actions-column"] button`);
+            const focus = await focusStyle(target);
+            await shot("02-keyboard-view-span");
+            if (tabs >= 0) await page.keyboard.press("Enter");
+            const selected = await verifyEnter(targetId);
+            record("02-keyboard-view-span", "A11Y-keyboard-view-span", visibleRing(focus, unfocused) && tabs >= 0 && selected,
+              { tabs, focus, unfocused, selected, which });
+          });
+
+          // 03: real task route and the task's Details, Logs, Usage and Usage run detail panels.
+          const taskTab = (name: string) => page.getByRole("tab", { name, exact: true });
+          const intoTask = async () => {
+            await page.goto(taskUrl, { waitUntil: "domcontentloaded" });
+            await taskTab("Details").waitFor();
+          };
+          await scene("03-task-details-window", async () => {
+            await intoTask();
+            const time = page.getByText(/^Time window \(/).first();
+            await time.waitFor();
+            await time.scrollIntoViewIfNeeded();
+            const expected = `${utcMinute(window[0])} – ${utcMinute(window[1])}`;
+            await measured("03-task-details-window", "L-03-01", async () => {
+              const text = await visual(time);
+              const expectedText = `Time window (${expected} UTC)`;
+              return { pass: text.text === expectedText && whole(text), text, expectedText };
+            });
+            await measured("03-task-details-window", "L-03-02", async () => {
+              const header = await visual(page.getByText(/^Fixed window:/).first());
+              return { pass: header.text === `Fixed window: ${expected} (UTC)`, header, expected };
+            });
+            await shot("03-task-details-window");
+          });
+          await scene("03-task-logs", async () => {
+            await intoTask();
+            await taskTab("Logs").click();
+            const started = page.getByText("Started", { exact: true });
+            await started.waitFor();
+            await started.scrollIntoViewIfNeeded();
+            await measured("03-task-logs", "L-03-06", async () => {
+              const timeGroup = started.locator("../..");
+              const stamps = await Promise.all([started, timeGroup.getByText("Completed", { exact: true })].map(stampFor));
+              return { pass: stamps.every(validStamp), stamps };
+            });
+            await shot("03-task-logs");
+          });
+          await scene(["03-task-usage-window", "03-task-usage-run-detail"], async () => {
+            await intoTask();
+            await taskTab("Usage").click();
+            const yesterday = page.getByRole("button", { name: "Yesterday", exact: true });
+            await yesterday.waitFor();
+            const desktopRun = page.getByRole("row").filter({ has: page.getByText(evalName, { exact: true }) }).filter({ hasText: /Fail/i });
+            const phoneRun = page.getByRole("button", { name: new RegExp(`${evalName}.*Ran at`, "i") }).filter({ hasText: /Fail/i });
+            const run = (phone ? phoneRun : desktopRun).first();
+            await run.waitFor({ state: "visible" }); // UI confirmation in addition to the hard Usage readiness poll
+            await yesterday.scrollIntoViewIfNeeded();
+            await measured("03-task-usage-window", "L-03-04", async () => {
+              const chip = await visual(yesterday, "Yesterday");
+              const clip = await visual(yesterday.locator(".."));
+              const bounds = { left: 0, top: 0, right: mode.width, bottom: mode.height, width: mode.width, height: mode.height };
+              return { pass: inside(chip.rect, clip.rect) && inside(chip.rect, bounds) && whole(chip, chip.rect, 1), chip, chipRow: clip.rect };
+            });
+            await shot("03-task-usage-window");
+            await run.click();
+            const runPanel = page.getByText("Ran at", { exact: true });
+            const closeRun = page.getByRole("button", { name: "Close run details" });
+            await closeRun.waitFor();
+            await measured("03-task-usage-run-detail", "L-03-06", async () => {
+              // DetailRow wraps its value in a Box; use the last visible Ran at, after the Usage grid.
+              const label = runPanel.last();
+              const stamp = await label.locator("xpath=following-sibling::*[1]").evaluate((el) => {
+                const t = el.querySelector("time") ?? el.firstElementChild ?? el;
+                return { tag: t.tagName, datetime: t.getAttribute("datetime"), text: t.textContent?.trim(), rect: t.getBoundingClientRect().toJSON() as Rect };
+              }, undefined, { timeout: READ });
+              return { pass: validStamp(stamp), stamp };
+            });
+            await shot("03-task-usage-run-detail");
+          });
+
+          // 04: actual Copy tooltip and clipboard, on both the normal review and the long-label fixture.
+          for (const long of [false, true]) {
+            const before = long ? "04-explanation-before-long" : "04-explanation-before";
+            const after = long ? "04-explanation-after-copy-long" : "04-explanation-after-copy";
+            await scene([before, after], async () => {
+              await openEvaluated(long ? longRootName : rootName, long ? wrap.spanIds[0] : rootId);
+              if (long && !phone) {
+                const resize = await table(page).getByTestId("evals-col-resize-span").boundingBox({ timeout: READ });
+                const spanHeader = await table(page).getByTestId("evals-col-header-span").boundingBox({ timeout: READ });
+                if (resize && spanHeader) {
+                  const x = resize.x + resize.width / 2, y = resize.y + resize.height / 2;
+                  await page.mouse.move(x, y);
+                  await page.mouse.down();
+                  await page.mouse.move(Math.min(mode.width - 2, Math.max(2, x + 222 - spanHeader.width)), y, { steps: 8 });
+                  await page.mouse.up();
+                }
+              }
+              const row = scoreRow(page, "Fail");
+              const expected = long ? WIDE_LABEL : reviewName;
+              await metric(row).click();
+              const copy = table(page).getByRole("button", { name: "Copy explanation", exact: true });
+              await copy.hover();
+              const tip = page.getByRole("tooltip").filter({ hasText: /^Copy explanation$/ });
+              await measured(before, "L-04-02", async () => {
+                await tip.waitFor({ state: "visible", timeout: READ });
+                await paint(page);
+                const tooltip = await visual(tip, "Copy explanation"), cell = await evalSpan(row, expected);
+                return { pass: tooltip.rect.width > 0 && cell.rect.width > 0 && !intersects(tooltip.rect, cell.rect) && whole(cell, cell.rect, 3),
+                  tooltip, cell, lines: cell.lines, ranges: cell.runs };
+              });
+              if (long) await measured(before, "A11Y-evals-long-span", async () => {
+                const cell = await evalSpan(row, expected);
+                return { pass: cell.visible !== expected && Array.from(cell.visible).length <= 46 && cell.visible.includes("…") &&
+                  cell.fullName === expected && cell.hidden.includes(expected) && cell.lines === 3 && whole(cell, cell.rect, 3),
+                cell, lines: cell.lines };
+              });
+              await measured(before, "L-04-04", async () => {
+                const explanationHeader = await visual(table(page).getByTestId("eval-explanation-header"));
+                const verdict = await visual(table(page).getByTestId("eval-explanation-result"));
+                const judge = await visual(table(page).getByTestId("eval-explanation-model"));
+                return { pass: explanationHeader.text.includes("Explanation") && /^Fail(?:ed)?$/.test(verdict.text) &&
+                  /^Judged by \S/.test(judge.text) && whole(judge), explanationHeader, verdict, judge };
+              });
+              await shot(before);
+              await copy.click();
+              await measured(after, "L-04-01", async () => {
+                const copied = copy.getByText("Copied", { exact: true });
+                await copied.waitFor({ state: "visible", timeout: READ });
+                const flash = await visual(copied);
+                const clipboard = await page.evaluate(() => navigator.clipboard.readText()).catch(() => "");
+                return { pass: flash.text === "Copied" && clipboard.includes(long ? wideMarker : failMarker), flash,
+                  clipboardLength: clipboard.length, markerMatched: clipboard.includes(long ? wideMarker : failMarker) };
+              });
+              await shot(after);
+            });
+          }
+
+          // 05 and 02's binding one-line metric guard: measure the *raw table* metric while breakdown is expanded.
+          await scene(["05-count-breakdown-root", "02-evals-root-breakdown"], async () => {
+            await openEvaluated();
+            const toggle = drawer.getByRole("button", { name: ROOT_DISCLOSURE });
+            const before = await toggle.innerText({ timeout: READ });
+            if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+            const breakdown = toggle.locator("..");
+            const caption = breakdown.getByTestId("eval-rollup-caption");
+            await caption.waitFor();
+            await paint(page);
+            await measured("05-count-breakdown-root", "L-05-01", async () => {
+              const content = await visual(caption.locator("..")), outer = await visual(breakdown), cap = await visual(caption);
+              const left = cap.rect.left - content.rect.left, right = content.rect.right - cap.rect.right;
+              return { pass: Math.abs(left - 12) <= TOL && Math.abs(right - 12) <= TOL,
+                caption: cap.rect, content: content.rect, outer: outer.rect, left, right };
+            });
+            await measured("05-count-breakdown-root", "L-05-02", async () => {
+              const label = await visual(breakdown.getByText("Span eval", { exact: true }), "Span eval");
+              return { pass: whole(label, label.rect, 1), label };
+            });
+            await measured("05-count-breakdown-root", "L-05-03", async () => {
+              const count = (text: string) => breakdown.getByText(text, { exact: true }).count();
+              const [passCount, failCount, lowerPass, lowerFail] = await Promise.all([count("Pass"), count("Fail"), count("pass"), count("fail")]);
+              return { pass: passCount === 1 && failCount === 1 && lowerPass === 0 && lowerFail === 0, passCount, failCount, lowerPass, lowerFail };
+            });
+            record("05-count-breakdown-root", "L-05-04", before === "Show per-span breakdown · 1 eval across 2 spans" &&
+              await toggle.innerText() === "Hide per-span breakdown" && /Earlier runs are not counted\./.test(await caption.innerText()), { before, caption: await caption.innerText() });
+            await shot("05-count-breakdown-root");
+            await measured("02-evals-root-breakdown", "L-02-13", async () => {
+              const rows = await table(page).getByTestId("eval-score-cell").all();
+              const m = await Promise.all(rows.map((r) => visual(metric(r.locator("..")), evalName)));
+              return { pass: m.length === 2 && m.every((v) => v.text === evalName && whole(v, v.rect, 1)), metrics: m };
+            });
+            await shot("02-evals-root-breakdown");
+          });
+
+          // 06: keep real default centre columns in place. Expose only the evaluator via Display if needed.
+          const displayEval = async () => {
+            if (phone) {
+              await page.getByRole("button", { name: "More", exact: true }).click();
+              await page.getByRole("menu").getByRole("menuitem", { name: "Display", exact: true }).click();
+            } else {
+              await page.getByRole("button", { name: "Display", exact: true }).click();
+            }
+            await page.getByText("View columns", { exact: true }).click();
+            const menu = page.locator(".MuiPopover-paper:visible").filter({ has: page.getByPlaceholder("Search", { exact: true }) });
+            const checkbox = menu.getByText(evalName, { exact: true }).locator("..").getByRole("checkbox");
+            await checkbox.waitFor({ state: "visible" });
+            if (!(await checkbox.isChecked())) await checkbox.check();
+            await page.keyboard.press("Escape");
+            await page.keyboard.press("Escape");
+            await page.getByText("View columns", { exact: true }).waitFor({ state: "hidden" });
+            await paint(page);
+          };
+          const visitGrid = async (spans: boolean) => {
+            await page.goto(observeUrl(spans), { waitUntil: "domcontentloaded" });
+            await nameCell(grid(page), spans ? "span_name" : "trace_name", rootName).waitFor();
+            await paint(page);
+          };
+          for (const spans of [false, true]) {
+            const kind = spans ? "spans" : "trace";
+            const identity = spans ? "span_name" : "trace_name";
+            const names = spans ? [rootName, answerName, reviewName] : [rootName];
+            const pinnedShot = `06-pinned-${kind}-scrolled`;
+            const tileShot = `06-tiles-${kind}`;
+            const zeroShot = spans ? "06-timestamp-spans" : "06-trace-unscrolled";
+            const breakdownShot = `06-breakdown-${kind}`;
+            const g = grid(page);
+            const evalTitle = () => header(g, evalId).getByText(evalName, { exact: true });
+            await scene([tileShot, pinnedShot, zeroShot, breakdownShot], async () => {
+              await visitGrid(spans);
+              await displayEval();
+              const zero = await headerScroll(page);
+              if (!spans) {
+                await measured(zeroShot, "L-06-05", async () => {
+                  const first = zero.headers.find((h) => h.runs.length && h.id && !/selection|bookmark/i.test(h.id));
+                  const firstHeader = first ? await visual(header(g, first.id!)) : null;
+                  return { pass: zero.scrollLeft === 0 && !!firstHeader && whole(firstHeader, zero.viewport, 1), first, firstHeader, ...zero };
+                });
+                await shot(zeroShot);
+              } else {
+                const timestamp = phone ? await headerScroll(page, "start_time") : zero;
+                const time = header(g, "start_time").getByText("Timestamp", { exact: true });
+                await measured(zeroShot, "L-06-13", async () => {
+                  const label = await visual(time, "Timestamp");
+                  const spanTimeCells = await columnCell(g.locator(".ag-center-cols-container .ag-row"), "start_time").all();
+                  const samples = await Promise.all(spanTimeCells.slice(0, 3).map((v) => visual(v)));
+                  const next = page.getByRole("button", { name: "Next page", exact: true });
+                  const pager = await visual(next.locator("../.."));
+                  const a = { ...timestamp.body, top: 0, bottom: mode.height, height: mode.height };
+                  return { pass: whole(label, timestamp.viewport, 1) && samples.length > 0 && samples.every((v) => whole(v, a)) &&
+                    pager.rect.bottom <= mode.height + TOL && (phone || timestamp.scrollLeft === 0),
+                  label, samples, pager: pager.rect, ...timestamp };
+                });
+                if (phone) await measured(zeroShot, "L-06-07/08", async () => {
+                  const range = await visual(page.getByTestId("pager-range"));
+                  const next = await visual(page.getByRole("button", { name: "Next page", exact: true }));
+                  const pager = await visual(page.getByRole("button", { name: "Next page", exact: true }).locator("../.."));
+                  return { pass: whole(range, pager.rect, 1) && inside(next.rect, pager.rect) && next.rect.right <= mode.width + TOL,
+                    range, next, pager: pager.rect };
+                });
+                else await measured(zeroShot, "L-06-06", async () => {
+                  const label = await visual(time, "Timestamp");
+                  return { pass: timestamp.scrollLeft === 0 && whole(label, timestamp.viewport, 1), label, ...timestamp };
+                });
+                await shot(zeroShot);
+              }
+
+              const state = await headerScroll(page, evalId);
+              await shot(tileShot);
+              await shot(pinnedShot);
+              const snapshot = await listNames(page, identity, names, evalId, phone);
+              const pinWidth = phone ? 160 : 280;
+              const coreRows = snapshot.values;
+              const allPinned = coreRows.every((v) => v.pinned && v.whole && v.rowId && v.rowId === v.chipRowId &&
+                Math.abs(v.pinWidth - pinWidth) <= TOL && inside(v.label.rect, v.pinViewport));
+              const pinCheck = !phone ? (spans ? "L-06-02" : "L-06-01") : (spans ? "L-06-03-baseline" : "L-06-04");
+              record(pinnedShot, pinCheck, allPinned && snapshot.distinct && state.scrollLeft > 0 &&
+                (!phone || !spans || coreRows.every((v) => v.heightMatches && (v.pinnedRect?.height ?? 0) >= 44 - TOL)),
+              { ...state, ...snapshot, expectedPinWidth: pinWidth });
+              record(pinnedShot, "A11Y-gridcell-name", coreRows.every((v) => v.roleMatches === 1), { names: coreRows.map(({ name, roleMatches }) => ({ name, roleMatches })) });
+              const counts = coreRows.map((v) => v.chipText);
+              const labels = coreRows.map((v) => v.chipLabels);
+              const expectedChips = spans ? ["-", "1 pass", "1 fail"] : ["1 fail", "1 pass"];
+              record(tileShot, "L-06-12", spans ? /^[-–—]$/.test(counts[0] ?? "") && counts[1] === expectedChips[1] && counts[2] === expectedChips[2] :
+                JSON.stringify(labels[0]) === JSON.stringify(expectedChips) || /^1 pass\s*1 fail$|^1 fail\s*1 pass$/.test(counts[0] ?? ""), { counts, labels, expectedChips });
+              await measured(tileShot, "L-06-14", async () => {
+                const label = await visual(evalTitle(), evalName);
+                const col = await visual(header(g, evalId));
+                const glyph = await header(g, evalId).locator('[aria-label="Span evaluation"]').first().getAttribute("title", { timeout: READ }).catch(() => null);
+                return { pass: whole(label, col.rect, 1), label, column: col.rect, glyph };
+              });
+              if (!spans && !phone) await measured(tileShot, "L-06-05", async () => {
+                const label = await visual(evalTitle(), evalName);
+                const evaluatedHeader = state.headers.find(({ id }) => id === evalId);
+                const crossing = state.headers.flatMap((h) => h.runs.flatMap(({ value, rects }) => rects.filter((r) =>
+                  r.left < state.seam - TOL && r.right > state.seam + TOL).map((rect) => ({ id: h.id, value, rect }))));
+                const x = evaluatedHeader?.rect.left ?? null;
+                const clamped = state.requested > state.max && state.scrollLeft >= state.max - TOL;
+                const aligned = x !== null && Math.abs(x - state.seam) <= TOL;
+                const pass = state.scrollLeft > 0 && !!state.pinned?.width && crossing.length === 0 && (aligned || clamped) && whole(label, state.viewport, 1);
+                record(pinnedShot, "L-06-05", pass, { ...state, x, crossing, aligned, clamped, label });
+                return { pass, ...state, x, crossing, aligned, clamped, label };
+              });
+              if (spans && phone) await measured(pinnedShot, "L-06-03", async () => {
+                const vertical = g.locator(".ag-body-viewport");
+                const scrollY = (top?: number) => vertical.evaluate((el, y) => {
+                  if (y !== undefined) el.scrollTop = y;
+                  return { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+                }, top, { timeout: READ });
+                const before = await scrollY(0);
+                const during = await scrollY(16);
+                await paint(page);
+                const afterVertical = await listNames(page, identity, names, evalId, true);
+                const after = await scrollY(0);
+                const range = page.getByTestId("pager-range");
+                const size = page.getByText("Results per page", { exact: true }).locator("..").getByRole("combobox");
+                const next = page.getByRole("button", { name: "Next page", exact: true });
+                const previous = page.getByRole("button", { name: "Previous page", exact: true });
+                const root = nameCell(g, identity, rootName);
+                const pagerState = async () => ({
+                  activePage: await page.getByRole("button", { name: /^Go to page \d+$/ })
+                    .and(page.locator('[aria-current="page"]')).allTextContents(),
+                  range: (await range.allTextContents())[0] ?? null,
+                  rootVisible: await root.isVisible(),
+                });
+                const evidence = { before, during, after, snapshot, afterVertical };
+                const pages: Record<string, Awaited<ReturnType<typeof pagerState>>> = {};
+                try {
+                  if (!(await next.isEnabled({ timeout: READ }))) {
+                    // Runtime may have a larger default than our 27 rows. Select the real page-size option.
+                    await size.click({ timeout: READ });
+                    await page.getByRole("option", { name: "10", exact: true }).click({ timeout: READ });
+                    await expect(next).toBeEnabled({ timeout: UI_READY });
+                    await root.waitFor({ timeout: UI_READY });
+                  }
+                  pages.start = await pagerState();
+                  await next.click({ timeout: READ });
+                  // The exact-total suffix can change once the terminal page is discovered.
+                  // Wait for the page marker and a published range, not an exact footer string.
+                  const current = (n: number) => page.getByRole("button", { name: `Go to page ${n}`, exact: true });
+                  await expect(current(2)).toHaveAttribute("aria-current", "page", { timeout: UI_READY });
+                  await expect(range).toHaveText(/^(?!1–)[\d,]+–/, { timeout: UI_READY });
+                  pages.next = await pagerState();
+                  await previous.click({ timeout: READ });
+                  await expect(current(1)).toHaveAttribute("aria-current", "page", { timeout: UI_READY });
+                  await expect(range).toHaveText(/^1–/, { timeout: UI_READY });
+                  await root.waitFor({ timeout: UI_READY });
+                  pages.back = await pagerState();
+                  const afterPagingScroll = await headerScroll(page, evalId);
+                  const afterPaging = await listNames(page, identity, names, evalId, true);
+                  const stable = (v: typeof snapshot) => v.distinct && v.values.every((row, i) => row.whole && row.heightMatches && row.pinWidth >= 160 - TOL &&
+                    (row.pinnedRect?.height ?? 0) >= 44 - TOL && row.visibleLabel === coreRows[i].visibleLabel);
+                  return { pass: allPinned && stable(snapshot) && during.scrollTop > before.scrollTop && stable(afterVertical) &&
+                    !pages.next.rootVisible && stable(afterPaging), ...evidence, pages, afterPagingScroll, afterPaging };
+                } catch (error) {
+                  pages.interrupted = await pagerState();
+                  return { pass: false, ...evidence, pages, error: error instanceof Error ? error.message : String(error) };
+                }
+              });
+
+              // Real grid-cell click hands off to Evals, using an opaque row-id instead of same-fragment DOM filtering.
+              const rowName = spans ? reviewName : rootName;
+              const chip = await matchingCell(g, nameCell(g, identity, rowName), evalId);
+              await chip.click();
+              if (!spans && phone) await selectSpan(rootId);
+              // If a regression prevents the handoff, still walk to Evals to get the breakdown shot.
+              const evals = drawer.getByRole("tab", { name: "Evals", exact: true });
+              await evals.waitFor();
+              const handoff = (await evals.getAttribute("aria-selected")) === "true";
+              if (!handoff) await evalTab();
+              const toggle = drawer.getByRole("button", { name: spans ? CHILD_DISCLOSURE : ROOT_DISCLOSURE });
+              if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+              const breakdown = toggle.locator("..");
+              await breakdown.getByTestId("eval-rollup-caption").waitFor();
+              const matched = await breakdown.getByText(spans ? "0/1 passed" : "1/2 passed", { exact: true }).count();
+              record(breakdownShot, "L-06-12", matched === 1 && receipts[key(tileShot)]["L-06-12"].pass, { matched, handoff, counts });
+              await shot(breakdownShot);
+            });
+          }
+          await scene("06-keyboard-pinned-span", async () => {
+            await visitGrid(true);
+            const target = nameCell(grid(page), "span_name", rootName);
+            const position = await target.evaluate((el) => ({
+              pinned: !!el.closest(".ag-pinned-left-cols-container"),
+              col: Number(el.getAttribute("aria-colindex")),
+              row: Number(el.closest(".ag-row")?.getAttribute("aria-rowindex")),
+            }));
+            const initial = await focusStyle(target);
+            const focusable = ".ag-header-cell[role=columnheader], .ag-cell[role=gridcell]";
+            const tabs = await tabUntil(page, `.clean-data-table :is(${focusable})`);
+            const activePosition = () => page.evaluate((selector) => {
+              const el = document.activeElement?.closest(selector);
+              return el ? { col: Number(el.getAttribute("aria-colindex")),
+                row: Number(el.closest(".ag-row")?.getAttribute("aria-rowindex")) } : null;
+            }, focusable);
+            const moves = [];
+            if (tabs >= 0 && position.row > 0 && position.col > 0) {
+              // Tab usually enters the first header. ArrowDown enters row one, not
+              // the seeded root row; follow live row/column indices to that row.
+              let active = await activePosition();
+              for (let i = 0; i < 25 && active?.col; i++) {
+                if (active.col === position.col && active.row === position.row) break;
+                const key = active.col !== position.col ? (active.col > position.col ? "ArrowLeft" : "ArrowRight") :
+                  active.row > position.row ? "ArrowUp" : "ArrowDown";
+                await page.keyboard.press(key);
+                const next = await activePosition();
+                moves.push({ from: active, key, to: next });
+                if (active.col === next?.col && active.row === next.row) break;
+                active = next;
+              }
+            }
+            const focused = await focusStyle(target);
+            await shot("06-keyboard-pinned-span");
+            record("06-keyboard-pinned-span", "A11Y-keyboard-grid", position.pinned && focused.hasGridFocus && visibleRing(focused, initial),
+              { tabs, moves, found: focused.active, focused, initial, position });
+          });
+          for (const [base, checks] of Object.entries(plannedChecks(phone, mode.theme === "dark"))) {
+            for (const id of ["capture", "viewport", ...checks]) {
+              if (!receipts[key(base)]?.[id]) record(base, id, false, { error: "Not observed; see scene status" });
+            }
+          }
+        } finally {
+          await context.close();
+        }
+      }
+    } finally {
+      await req.dispose();
+      await writeFile(join(OUT, "measurements.json"), `${JSON.stringify(receipts, null, 2)}\n`, "utf8");
+    }
+  });

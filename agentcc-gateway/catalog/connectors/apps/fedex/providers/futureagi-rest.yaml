@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fedex"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fedex/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "FedEx API key"
+      help: "API credential from your FedEx developer settings."
+      helpUrl: "https://developer.fedex.com/api/en-us/home.html"
+  verify:
+    tool: "list_fedex_shipments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.fedex.com/api/en-us/home.html"
+    format: "openapi-3"
+    sha256: "496e52826e5af14d109cf6509a424a56094d9867fbb8e3a14eef2b48ca0351cb"
+    licence: "Vendor API specification at fedex.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.fedex.com/api/en-us/home.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

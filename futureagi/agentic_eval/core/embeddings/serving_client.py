@@ -8,10 +8,12 @@ from typing import Any
 
 import numpy as np
 import requests
+import structlog
 from PIL import Image
 from requests.adapters import HTTPAdapter
 
-import structlog
+from agentic_eval.core.embeddings.validation import parse_embedding_response
+from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
 
 logger = structlog.get_logger(__name__)
 
@@ -74,6 +76,44 @@ class ServingUnavailableError(ValueError, ConnectionError):
         super().__init__(message)
 
 
+class ServingRequestRefusedError(requests.exceptions.HTTPError):
+    """Model serving refused the request with a 4xx and said why, e.g. a
+    Hugging Face model that is not on its allowlist. The message carries
+    serving's ``detail``; a bare ``raise_for_status()`` would drop it."""
+
+
+# Longest serving detail repeated to a user (a row's error reason).
+_SERVING_DETAIL_MAX_CHARS = 500
+
+
+def _serving_refusal_detail(response: requests.Response) -> str | None:
+    """The string ``detail`` of a 4xx model serving response, if any.
+
+    Only 4xx: those details are serving's own validation messages. A 5xx
+    detail embeds arbitrary exception text and stays opaque.
+    """
+    if not 400 <= response.status_code < 500:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, str) or not detail.strip():
+        return None
+    return detail.strip()[:_SERVING_DETAIL_MAX_CHARS]
+
+
+def _embedding_response_body(response: requests.Response) -> Any:
+    """Keep decoder-specific failures in the same sanitized validation path."""
+    try:
+        return response.json()
+    except ValueError as e:
+        raise ValueError(
+            "Invalid embedding response: expected an object with embeddings."
+        ) from e
+
+
 class ModelServingClient:
     """
     Client for communicating with the model serving service.
@@ -109,6 +149,11 @@ class ModelServingClient:
 
         return session
 
+    def _send(self, method, url, **kwargs):
+        from tracer.services.background_transport import requests_send
+
+        return requests_send(self.session, method, url, **kwargs)
+
     def _require_serving(self) -> None:
         """Fail fast on the cached probe verdict. Without it, every call to a
         missing host pays a DNS lookup and the adapter's retries."""
@@ -128,21 +173,20 @@ class ModelServingClient:
             start_time = time.time()
 
             # Session handles retries automatically via HTTPAdapter
-            response = self.session.post(url, json=data, timeout=request_timeout)
+            mark_paid_dispatch()
+            response = self._send("post", url, json=data, timeout=request_timeout)
 
             response_time = time.time() - start_time
             logger.debug(f"Request completed in {response_time:.2f}s")
 
             # Handle response status codes
             if response.status_code == 200:
-                response_json = response.json()
-                if response_json["embeddings"]:
-                    if isinstance(response_json["embeddings"][0], list):
-                        # import numpy as np
-                        response_json["embeddings"] = response_json["embeddings"][0]
-
-                        # response_json["embeddings"]=np.array(response_json["embeddings"][0]).tolist()
-                        # print(f"Response embeddings: {response_json['embeddings']}, type of embeddings: {type(response_json['embeddings'])}")
+                response_json = _embedding_response_body(response)
+                expected_count = len(data["text"]) if endpoint == "/embed" else 1
+                embeddings = parse_embedding_response(
+                    response_json, expected_count, allow_flat=True
+                )
+                response_json["embeddings"] = embeddings[0]
                 return response_json
             elif response.status_code == 404:
                 raise ValueError(f"Model or endpoint not found: {response.text}")
@@ -152,16 +196,16 @@ class ModelServingClient:
                 response.raise_for_status()
                 return response.json()
 
-        except requests.exceptions.Timeout:
+        except requests.exceptions.Timeout as e:
             logger.error(f"Request to {url} timed out after {request_timeout}s")
-            raise TimeoutError(f"Request timed out after {request_timeout}s")
+            raise TimeoutError(f"Request timed out after {request_timeout}s") from e
         except requests.exceptions.ConnectionError as e:
             logger.error(f"Connection error to serving service: {e}")
             mark_serving_unavailable(self.base_url)
-            raise ConnectionError(f"Failed to connect to serving service: {e}")
+            raise ConnectionError(f"Failed to connect to serving service: {e}") from e
         except requests.exceptions.RequestException as e:
             logger.error(f"Request to serving service failed: {e}")
-            raise RuntimeError(f"Request failed: {e}")
+            raise RuntimeError(f"Request failed: {e}") from e
 
     def embed_text(
         self, text: str | list[str], model_name: str = "text_embedding"
@@ -209,19 +253,16 @@ class ModelServingClient:
         self._require_serving()
 
         data = {"text": texts, "input_type": "text"}
-        response = self.session.post(
-            f"{self.base_url}/model/v1/embed", json=data, timeout=self.default_timeout
+        mark_paid_dispatch()
+        response = self._send(
+            "post",
+            f"{self.base_url}/model/v1/embed",
+            json=data,
+            timeout=self.default_timeout,
         )
         if response.status_code != 200:
             response.raise_for_status()
-        embeddings = response.json().get("embeddings", [])
-        if len(embeddings) != len(texts):
-            # Contract violation — caller decides how to fall back rather
-            # than us silently returning misaligned vectors.
-            raise ValueError(
-                f"serving returned {len(embeddings)} embeddings for {len(texts)} texts"
-            )
-        return embeddings
+        return parse_embedding_response(_embedding_response_body(response), len(texts))
 
     def embed_image(
         self, image: str | Image.Image | bytes, model_name: str = "image_embedding"
@@ -310,7 +351,8 @@ class ModelServingClient:
         data = {"text": text, "input_type": "text"}
         try:
             # Session handles retries automatically via HTTPAdapter
-            response = self.session.post(
+            response = self._send(
+                "post",
                 f"{self.base_url}/model/v1/embed/syn-data",
                 json=data,
                 timeout=self.default_timeout,
@@ -414,7 +456,7 @@ class ModelServingClient:
         """
         try:
             url = f"{self.base_url}/model/v1/models"
-            response = self.session.get(url, timeout=10)
+            response = self._send("get", url, timeout=10)
             response.raise_for_status()
             return response.json()
         except Exception as e:
@@ -457,7 +499,7 @@ class ModelServingClient:
 
         try:
             logger.info(f"Requesting embeddings from {endpoint} for model {model_name}")
-            response = self.session.post(endpoint, json=request_body, timeout=30000)
+            response = self._send("post", endpoint, json=request_body, timeout=30000)
 
             # Handle response status codes
             if response.status_code == 200:
@@ -482,6 +524,12 @@ class ModelServingClient:
                     f"{detail or response.reason}"
                 )
             else:
+                detail = _serving_refusal_detail(response)
+                if detail:
+                    raise ServingRequestRefusedError(
+                        f"Model serving refused the request: {detail}",
+                        response=response,
+                    )
                 response.raise_for_status()  # Raise an exception for bad status codes
 
                 result = response.json()
@@ -532,16 +580,21 @@ def serving_base_url() -> str:
 
 
 def _probe(base_url: str) -> bool:
+    from tracer.services.background_transport import requests_send
+
     # Plain GET, no retry adapter: a missing host should cost one lookup.
     # A server that answers but has no /health (an older serving image, the
     # E2E mock) is asked for the model list instead.
     try:
-        response = requests.get(
-            f"{base_url}/health", timeout=SERVING_PROBE_TIMEOUT_SECONDS
+        response = requests_send(
+            None, "get", f"{base_url}/health", timeout=SERVING_PROBE_TIMEOUT_SECONDS
         )
         if response.status_code == 404:
-            response = requests.get(
-                f"{base_url}/model/v1/models", timeout=SERVING_PROBE_TIMEOUT_SECONDS
+            response = requests_send(
+                None,
+                "get",
+                f"{base_url}/model/v1/models",
+                timeout=SERVING_PROBE_TIMEOUT_SECONDS,
             )
         return response.status_code == 200
     except requests.RequestException:

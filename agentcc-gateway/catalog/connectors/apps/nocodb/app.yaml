@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nocodb"
+version: "1.0.0"
+name: "NocoDB"
+description: "Open-source smart spreadsheet workspace built over relational tables and views."
+vendor:
+  name: "NocoDB"
+  domains:
+    - "nocodb.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "no-code-db"
+  - "spreadsheets"
+  - "workspace"
+tags:
+  - "nocodb"
+  - "bases"
+  - "records"
+  - "views"
+docsUrl: "https://docs.nocodb.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nocodb.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

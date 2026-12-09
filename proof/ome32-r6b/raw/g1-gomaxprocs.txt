@@ -1,0 +1,18 @@
+## GOMAXPROCS=1
+    redact_echo_cost_test.go:180: chain: 4MB 44.4 ms, 16MB 183.2 ms, 16/4 4.12
+    redact_echo_cost_test.go:180: prefixes: 4MB 87.2 ms, 16MB 349.2 ms, 16/4 4.00
+    redact_echo_cost_test.go:180: leftward: 4MB 62.0 ms, 16MB 249.2 ms, 16/4 4.02
+    redact_echo_cost_test.go:180: periodic: 4MB 125.7 ms, 16MB 511.8 ms, 16/4 4.07
+    redact_echo_cost_test.go:180: fan-left: 4MB 427.7 ms, 16MB 1730.8 ms, 16/4 4.05
+    redact_echo_cost_test.go:180: fan-right: 4MB 427.4 ms, 16MB 1732.7 ms, 16/4 4.05
+--- PASS: TestRedactSecretEchoesTimeIsLinearInTheInput (19.15s)
+ok  	github.com/futureagi/agentcc-gateway/internal/models	19.170s
+## GOMAXPROCS=2
+    redact_echo_cost_test.go:180: chain: 4MB 44.7 ms, 16MB 184.6 ms, 16/4 4.13
+    redact_echo_cost_test.go:180: prefixes: 4MB 86.8 ms, 16MB 349.4 ms, 16/4 4.02
+    redact_echo_cost_test.go:180: leftward: 4MB 61.8 ms, 16MB 250.3 ms, 16/4 4.05
+    redact_echo_cost_test.go:180: periodic: 4MB 127.3 ms, 16MB 508.3 ms, 16/4 3.99
+    redact_echo_cost_test.go:180: fan-left: 4MB 425.8 ms, 16MB 1739.4 ms, 16/4 4.08
+    redact_echo_cost_test.go:180: fan-right: 4MB 427.1 ms, 16MB 1741.6 ms, 16/4 4.08
+--- PASS: TestRedactSecretEchoesTimeIsLinearInTheInput (19.24s)
+ok  	github.com/futureagi/agentcc-gateway/internal/models	19.260s

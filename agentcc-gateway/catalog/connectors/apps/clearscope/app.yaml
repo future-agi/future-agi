@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clearscope"
+version: "1.0.0"
+name: "Clearscope"
+description: "SEO content optimization platform grading draft articles against top-ranking search intent terms."
+vendor:
+  name: "Clearscope"
+  domains:
+    - "clearscope.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "seo-content"
+  - "content-optimization"
+  - "search-marketing"
+tags:
+  - "seo"
+  - "content-grading"
+  - "keywords"
+  - "organic"
+docsUrl: "https://docs.clearscope.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.clearscope.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "podio"
+version: "1.0.0"
+name: "Podio"
+description: "Customizable collaborative workspaces, structured team apps, items, and comments."
+vendor:
+  name: "Progress Software"
+  domains:
+    - "podio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "work-management"
+  - "collaboration"
+  - "custom-apps"
+tags:
+  - "podio"
+  - "workspaces"
+  - "apps"
+  - "items"
+docsUrl: "https://developers.podio.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.podio.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

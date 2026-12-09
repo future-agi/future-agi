@@ -1,0 +1,81 @@
+# BigCommerce's Store Management MCP (early access): the store owner turns it
+# on and an admin grants the signing-in user scopes per area. A connection acts
+# as that control panel user. The all-stores address is used; the user picks a
+# store at sign-in (a per-store address, /stores/{store_hash}/mcp, also exists).
+# The authorization server advertises dynamic client registration, PKCE S256
+# and no client secret. Scopes are those the server advertises. The vendor
+# states rate limits per user and store by plan but no numbers, so none here.
+# EE reads a pre-registered client from its environment and cannot register
+# one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: bigcommerce
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: beta
+  source: https://docs.bigcommerce.com/developer/api-reference/mcp/store-management.md
+transport:
+  kind: http
+  url: https://api.bigcommerce.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://login.bigcommerce.com/oauth/authorize
+    tokenUrl: https://login.bigcommerce.com/oauth/token
+    scopes:
+      - store_v2_information_read_only
+      - store_v2_products_read_only
+      - store_v2_products
+      - store_v2_marketing_read_only
+      - store_v2_marketing
+      - store_inventory_read_only
+      - store_inventory
+      - store_v2_orders_read_only
+      - store_v2_orders
+      - store_v2_customers_read_only
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.bigcommerce.com/developer/api-reference/mcp/overview
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://api.bigcommerce.com/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-20
+  - fact: vendorStatus.label
+    url: https://docs.bigcommerce.com/developer/api-reference/mcp/store-management.md
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://docs.bigcommerce.com/developer/api-reference/mcp/overview
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://login.bigcommerce.com/.well-known/oauth-authorization-server/oauth
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://login.bigcommerce.com/.well-known/oauth-authorization-server/oauth
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://api.bigcommerce.com/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://login.bigcommerce.com/.well-known/oauth-authorization-server/oauth
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://login.bigcommerce.com/.well-known/oauth-authorization-server/oauth
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://login.bigcommerce.com/.well-known/oauth-authorization-server/oauth
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

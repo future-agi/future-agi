@@ -4,11 +4,7 @@ from urllib.parse import urlparse
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
-from simulate.constants.agent_filters import (
-    AGENT_ENVIRONMENT_FILTERS,
-    AGENT_OBSERVE_FILTERS,
-    AGENT_SOURCE_FILTERS,
-)
+from common.utils.page_limits import PageSizeIntegerField
 from simulate.models.agent_definition import (
     AgentDefinition,
     AgentDefinitionAuthenticationChoices,
@@ -206,7 +202,7 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         required=False, allow_blank=True, allow_null=True, default=None
     )
     api_key = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, default=None
+        required=False, allow_blank=True, allow_null=True, default=None, max_length=255
     )
     assistant_id = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, default=None
@@ -282,6 +278,10 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         default=None,
         min_value=1,
         max_value=DEFAULT_ORG_LIMIT,
+    )
+    # Write-only Vapi public key; saved encrypted, never returned.
+    vapi_public_key = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=500
     )
 
     # -- Field-level validators --
@@ -471,7 +471,9 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
         required=False, allow_blank=True, allow_null=True
     )
     provider = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    api_key = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=255
+    )
     assistant_id = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
@@ -520,8 +522,10 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     livekit_max_concurrency = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
-    epoch_constraints = AgentEpochConstraintsPatchSerializer(
-        required=False, allow_null=True
+    # Write-only Vapi public key: absent or blank keeps the saved key, null
+    # removes it. Never returned.
+    vapi_public_key = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=500
     )
 
     def validate_agent_name(self, value):
@@ -623,7 +627,7 @@ class AgentDefinitionFilterSerializer(serializers.Serializer):
     )
     agent_definition_id = serializers.UUIDField(required=False, allow_null=True)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = serializers.IntegerField(required=False, min_value=1)
+    limit = PageSizeIntegerField(required=False, min_value=1)
 
     def validate_agent_type(self, value):
         return [agent_type for agent_type in value if agent_type]

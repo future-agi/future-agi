@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "materialize-cloud"
+version: "1.0.0"
+name: "Materialize"
+description: "Operate Materialize operational streaming SQL regions, compute clusters, app passwords, and RBAC."
+vendor:
+  name: "Materialize"
+  domains:
+    - "materialize.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "streaming-db"
+  - "postgresql"
+  - "databases"
+tags:
+  - "materialize"
+  - "materialized-views"
+  - "streaming"
+  - "sql"
+docsUrl: "https://materialize.com/docs/manage/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://materialize.com/docs/manage/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

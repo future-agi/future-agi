@@ -1,0 +1,593 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rev.ai",
+    "sha256": "38ee8b8decc7ce953012e39bef8e83b4e23ed685b3d73281b9ab228e12e57606"
+  },
+  "tools": [
+    {
+      "name": "list_rev_jobs",
+      "title": "List Rev AI rev jobs",
+      "description": "Retrieve a paginated list of rev jobs from Rev AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/speechtotext/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rev jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rev_job",
+      "title": "Get Rev AI rev job",
+      "description": "Fetch full details for one Rev AI rev job by rev_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/speechtotext/v1/jobs/{rev_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_job_id": {
+            "type": "string",
+            "description": "Rev AI rev job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "rev_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rev_job",
+      "title": "Create Rev AI rev job",
+      "description": "Create a new rev job record in Rev AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/speechtotext/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_config": {
+            "type": "object",
+            "description": "Media URL source config"
+          },
+          "language": {
+            "type": "string",
+            "description": "Language code"
+          },
+          "skip_diarization": {
+            "type": "boolean",
+            "description": "Skip speaker labeling"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "source_config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rev_job",
+      "title": "Update Rev AI rev job",
+      "description": "Update fields on an existing Rev AI rev job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/speechtotext/v1/jobs/{rev_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_job_id": {
+            "type": "string",
+            "description": "Rev AI rev job identifier"
+          },
+          "source_config": {
+            "type": "object",
+            "description": "Media URL source config"
+          },
+          "language": {
+            "type": "string",
+            "description": "Language code"
+          },
+          "skip_diarization": {
+            "type": "boolean",
+            "description": "Skip speaker labeling"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "rev_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rev_job",
+      "title": "Delete Rev AI rev job",
+      "description": "Permanently delete a rev job from Rev AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/speechtotext/v1/jobs/{rev_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_job_id": {
+            "type": "string",
+            "description": "Rev AI rev job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "rev_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_vocabs",
+      "title": "List Rev AI custom vocabs",
+      "description": "Retrieve a paginated list of custom vocabs from Rev AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/speechtotext/v1/vocabularies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom vocabs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_vocab",
+      "title": "Get Rev AI custom vocab",
+      "description": "Fetch full details for one Rev AI custom vocab by custom_vocab_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/speechtotext/v1/vocabularies/{custom_vocab_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_vocab_id": {
+            "type": "string",
+            "description": "Rev AI custom vocab identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "custom_vocab_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_vocab",
+      "title": "Create Rev AI custom vocab",
+      "description": "Create a new custom vocab record in Rev AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/speechtotext/v1/vocabularies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_vocabularies": {
+            "type": "array",
+            "description": "Phrase boost arrays",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "custom_vocabularies"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_vocab",
+      "title": "Delete Rev AI custom vocab",
+      "description": "Permanently delete a custom vocab from Rev AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/speechtotext/v1/vocabularies/{custom_vocab_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_vocab_id": {
+            "type": "string",
+            "description": "Rev AI custom vocab identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "custom_vocab_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sentiment_jobs",
+      "title": "List Rev AI sentiment jobs",
+      "description": "Retrieve a paginated list of sentiment jobs from Rev AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sentiment_analysis/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sentiment jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sentiment_job",
+      "title": "Get Rev AI sentiment job",
+      "description": "Fetch full details for one Rev AI sentiment job by sentiment_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sentiment_analysis/v1/jobs/{sentiment_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sentiment_job_id": {
+            "type": "string",
+            "description": "Rev AI sentiment job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "sentiment_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sentiment_job",
+      "title": "Create Rev AI sentiment job",
+      "description": "Create a new sentiment job record in Rev AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sentiment_analysis/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Transcript text to analyze"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_topic_jobs",
+      "title": "List Rev AI topic jobs",
+      "description": "Retrieve a paginated list of topic jobs from Rev AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/topic_extraction/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum topic jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_topic_job",
+      "title": "Get Rev AI topic job",
+      "description": "Fetch full details for one Rev AI topic job by topic_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/topic_extraction/v1/jobs/{topic_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_job_id": {
+            "type": "string",
+            "description": "Rev AI topic job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "topic_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_topic_job",
+      "title": "Create Rev AI topic job",
+      "description": "Create a new topic job record in Rev AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/topic_extraction/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Input text for topics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rev_captions",
+      "title": "Get Rev AI SRT or VTT captions",
+      "description": "Retrieve formatted subtitle captions for a completed speech job.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/speechtotext/v1/jobs/{job_id}/captions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Rev job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_language_id",
+      "title": "Detect spoken language on Rev AI",
+      "description": "Identify the primary language spoken in a media file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/language_id/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_config": {
+            "type": "object",
+            "description": "Media source URL object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rev.ai",
+        "required": [
+          "source_config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mqtt-broker-mcp"
+version: "1.0.0"
+name: "MQTT IoT Broker MCP"
+description: "Subscribe to local MQTT 5.0 broker sensor topics and publish actuator payloads over stdio MCP."
+vendor:
+  name: "OASIS MQTT"
+  domains:
+    - "mqtt.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "messaging"
+  - "mcp-local"
+tags:
+  - "mqtt"
+  - "mosquitto"
+  - "telemetry"
+  - "stdio"
+docsUrl: "https://mqtt.org/mqtt-specification/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://mqtt.org/mqtt-specification/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

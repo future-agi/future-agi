@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.astronomer.io/docs",
+    "sha256": "1901859cb8b9fe88ad29f37a267478aa11f9c48fb2ac1a4ea076d3b0cb7d7c1a"
+  },
+  "tools": [
+    {
+      "name": "list_astro_deployments",
+      "title": "List Astronomer Astro astro deployments",
+      "description": "Retrieve a paginated list of astro deployments from Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum astro deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_astro_deployment",
+      "title": "Get Astronomer Astro astro deployment",
+      "description": "Fetch full details for one Astronomer Astro astro deployment by astro_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/deployments/{astro_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "astro_deployment_id": {
+            "type": "string",
+            "description": "Astronomer Astro astro deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "astro_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_astro_deployment",
+      "title": "Create Astronomer Astro astro deployment",
+      "description": "Create a new astro deployment record in Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/platform/v1beta1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Astro cluster ID"
+          },
+          "runtime_version": {
+            "type": "string",
+            "description": "Astro Runtime version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "name",
+          "cluster_id",
+          "runtime_version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_astro_deployment",
+      "title": "Update Astronomer Astro astro deployment",
+      "description": "Update fields on an existing Astronomer Astro astro deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/platform/v1beta1/deployments/{astro_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "astro_deployment_id": {
+            "type": "string",
+            "description": "Astronomer Astro astro deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Astro cluster ID"
+          },
+          "runtime_version": {
+            "type": "string",
+            "description": "Astro Runtime version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "astro_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_astro_deployment",
+      "title": "Delete Astronomer Astro astro deployment",
+      "description": "Permanently delete a astro deployment from Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/platform/v1beta1/deployments/{astro_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "astro_deployment_id": {
+            "type": "string",
+            "description": "Astronomer Astro astro deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "astro_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airflow_dags",
+      "title": "List Astronomer Astro airflow dags",
+      "description": "Retrieve a paginated list of airflow dags from Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/dags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Astro deployment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airflow dags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airflow_dag",
+      "title": "Get Astronomer Astro airflow dag",
+      "description": "Fetch full details for one Astronomer Astro airflow dag by airflow_dag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/dags/{airflow_dag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Astro deployment ID"
+          },
+          "airflow_dag_id": {
+            "type": "string",
+            "description": "Astronomer Astro airflow dag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "deployment_id",
+          "airflow_dag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_airflow_dags",
+      "title": "Search Astronomer Astro airflow dags",
+      "description": "Search and filter Astronomer Astro airflow dags by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/dags/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Astro deployment ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for airflow dags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "deployment_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_astro_clusters",
+      "title": "List Astronomer Astro astro clusters",
+      "description": "Retrieve a paginated list of astro clusters from Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum astro clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_astro_cluster",
+      "title": "Get Astronomer Astro astro cluster",
+      "description": "Fetch full details for one Astronomer Astro astro cluster by astro_cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/clusters/{astro_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "astro_cluster_id": {
+            "type": "string",
+            "description": "Astronomer Astro astro cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "astro_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_astro_cluster",
+      "title": "Create Astronomer Astro astro cluster",
+      "description": "Create a new astro cluster record in Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/platform/v1beta1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "AWS, GCP, or AZURE"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "name",
+          "cloud_provider",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_astro_cluster",
+      "title": "Update Astronomer Astro astro cluster",
+      "description": "Update fields on an existing Astronomer Astro astro cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/platform/v1beta1/clusters/{astro_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "astro_cluster_id": {
+            "type": "string",
+            "description": "Astronomer Astro astro cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "AWS, GCP, or AZURE"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "astro_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_worker_queues",
+      "title": "List Astronomer Astro worker queues",
+      "description": "Retrieve a paginated list of worker queues from Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/worker-queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum worker queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_worker_queue",
+      "title": "Get Astronomer Astro worker queue",
+      "description": "Fetch full details for one Astronomer Astro worker queue by worker_queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v1beta1/worker-queues/{worker_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_queue_id": {
+            "type": "string",
+            "description": "Astronomer Astro worker queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "worker_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_worker_queue",
+      "title": "Create Astronomer Astro worker queue",
+      "description": "Create a new worker queue record in Astronomer Astro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/platform/v1beta1/worker-queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Queue name"
+          },
+          "astro_machine": {
+            "type": "string",
+            "description": "Machine size tier"
+          },
+          "max_worker_count": {
+            "type": "integer",
+            "description": "Max autoscaling workers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "name",
+          "astro_machine",
+          "max_worker_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_worker_queue",
+      "title": "Update Astronomer Astro worker queue",
+      "description": "Update fields on an existing Astronomer Astro worker queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/platform/v1beta1/worker-queues/{worker_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_queue_id": {
+            "type": "string",
+            "description": "Astronomer Astro worker queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Queue name"
+          },
+          "astro_machine": {
+            "type": "string",
+            "description": "Machine size tier"
+          },
+          "max_worker_count": {
+            "type": "integer",
+            "description": "Max autoscaling workers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "worker_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_airflow_dag",
+      "title": "Trigger Airflow DAG run",
+      "description": "Start an immediate DAG run on an Astro Airflow deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/platform/v1beta1/deployments/{deployment_id}/dags/{dag_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "dag_id": {
+            "type": "string",
+            "description": "DAG identifier"
+          },
+          "conf": {
+            "type": "object",
+            "description": "DAG run config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "deployment_id",
+          "dag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "hibernate_astro_deployment",
+      "title": "Hibernate Astro deployment",
+      "description": "Hibernate a development Astro deployment to save compute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/platform/v1beta1/deployments/{deployment_id}/hibernate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astronomer.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,4339 @@
+From 98ee0b4e937e19bdde450ad3c8f4aec9b9140274 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 15:37:08 +0000
+Subject: [PATCH 01/11] Add a label helper that shortens names while keeping
+ the part that differs from similar names
+
+---
+ .../__tests__/labelKeepingDifference.test.js  | 128 ++++++++++++++++++
+ frontend/src/utils/labelKeepingDifference.js  |  71 ++++++++++
+ 2 files changed, 199 insertions(+)
+ create mode 100644 frontend/src/utils/__tests__/labelKeepingDifference.test.js
+ create mode 100644 frontend/src/utils/labelKeepingDifference.js
+
+diff --git a/frontend/src/utils/__tests__/labelKeepingDifference.test.js b/frontend/src/utils/__tests__/labelKeepingDifference.test.js
+new file mode 100644
+index 000000000..66c56db2f
+--- /dev/null
++++ b/frontend/src/utils/__tests__/labelKeepingDifference.test.js
+@@ -0,0 +1,128 @@
++import { describe, it, expect } from "vitest";
++import { labelKeepingDifference } from "../labelKeepingDifference";
++
++const ROOT = "walk4-root-agent-run-mx057otr";
++const ANSWER = "walk4-child-llm-answer-mx057otr";
++const REVIEW = "walk4-child-llm-review-mx057otr";
++const LONG_A = `walk4-${"a".repeat(44)}-mx057otr1`;
++const LONG_B = `walk4-${"b".repeat(44)}-mx057otr1`;
++
++const codePoints = (value) => Array.from(value).length;
++
++describe("labelKeepingDifference", () => {
++  it.each([
++    [
++      "seed sibling, graph 1440 (answer)",
++      ANSWER,
++      [REVIEW],
++      17,
++      "…answer-mx057otr",
++    ],
++    [
++      "seed sibling, graph 1440 (review)",
++      REVIEW,
++      [ANSWER],
++      17,
++      "…review-mx057otr",
++    ],
++    ["seed sibling, graph 390 (answer)", ANSWER, [REVIEW], 13, "…answer…57otr"],
++    ["seed sibling, graph 390 (review)", REVIEW, [ANSWER], 13, "…review…57otr"],
++    [
++      "seed page rows, NameCell 390",
++      ANSWER,
++      [ROOT, ANSWER, REVIEW],
++      32,
++      ANSWER,
++    ],
++    [
++      "seed page rows, tighter budget",
++      ANSWER,
++      [ROOT, ANSWER, REVIEW],
++      20,
++      "…answer-mx057otr",
++    ],
++    [
++      "seed root vs page rows",
++      ROOT,
++      [ROOT, ANSWER, REVIEW],
++      20,
++      "…root-agen…-mx057otr",
++    ],
++    ["empty peers", ROOT, [], 17, "walk4-ro…mx057otr"],
++    [
++      "self, duplicates, empty only",
++      ANSWER,
++      [ANSWER, ANSWER, ""],
++      17,
++      "walk4-ch…mx057otr",
++    ],
++    ["short name", "ChatOpenAI", ["ChatOpenAI", "x"], 17, "ChatOpenAI"],
++    [
++      "name is a prefix of a peer",
++      "agent-step-planner-call",
++      ["agent-step-planner-call-retry"],
++      17,
++      "…call",
++    ],
++    [
++      "differing segment longer than maxChars",
++      "walk4-supercalifragilisticexpialidocious-x",
++      ["walk4-superman-x"],
++      17,
++      "…supercal…cious-x",
++    ],
++    [
++      "difference deep inside one segment",
++      "walk4-abcdefghijklmnopXYZ-tail",
++      ["walk4-abcdefghijklmnopQRS-tail"],
++      17,
++      "…XYZ-tail",
++    ],
++    [
++      "60-character name differing at char 6",
++      LONG_A,
++      [LONG_B],
++      17,
++      "…aaaaaaaa…057otr1",
++    ],
++  ])("%s", (_case, name, peers, maxChars, expected) => {
++    const label = labelKeepingDifference(name, peers, maxChars);
++    expect(label).toBe(expected);
++    expect(codePoints(label)).toBeLessThanOrEqual(maxChars);
++  });
++
++  it("rejects a maxChars that is not an integer of at least 5", () => {
++    expect(() => labelKeepingDifference(ANSWER, [REVIEW], 4)).toThrow(
++      RangeError,
++    );
++    expect(() => labelKeepingDifference(ANSWER, [REVIEW], 12.5)).toThrow(
++      RangeError,
++    );
++    expect(() => labelKeepingDifference(ANSWER, [REVIEW], "17")).toThrow(
++      RangeError,
++    );
++  });
++
++  it("ignores non-string peers and keeps the first differing character", () => {
++    const label = labelKeepingDifference(
++      ANSWER,
++      [null, 7, undefined, REVIEW],
++      9,
++    );
++    expect(codePoints(label)).toBeLessThanOrEqual(9);
++    expect(label).toContain("a");
++    expect(label.startsWith("…a")).toBe(true);
++  });
++
++  it("counts lengths in code points", () => {
++    const name = "agent-😀😀😀😀😀😀-x";
++    const label = labelKeepingDifference(name, ["agent-other-x"], 8);
++    expect(codePoints(label)).toBeLessThanOrEqual(8);
++    expect(label.startsWith("…😀")).toBe(true);
++  });
++
++  it("handles a very large peer list without exhausting the stack", () => {
++    const peers = Array.from({ length: 250000 }, (_, i) => `prefix-peer-${i}`);
++    expect(labelKeepingDifference("prefix-name-tail", peers, 5)).toBe("…na…l");
++  });
++});
+diff --git a/frontend/src/utils/labelKeepingDifference.js b/frontend/src/utils/labelKeepingDifference.js
+new file mode 100644
+index 000000000..08457b7b8
+--- /dev/null
++++ b/frontend/src/utils/labelKeepingDifference.js
+@@ -0,0 +1,71 @@
++// Shortens a name so that names sharing a long prefix stay distinguishable.
++// The label keeps the segment where the name first differs from its most
++// similar peer, and cuts from the middle when it is still too long.
++// Pure: lengths are counted in code points, never measured in the DOM.
++
++const ELLIPSIS = "…";
++const DELIMITERS = new Set(["-", "_", ".", "/", ":", " "]);
++
++const commonPrefixLength = (a, b) => {
++  const limit = Math.min(a.length, b.length);
++  let i = 0;
++  while (i < limit && a[i] === b[i]) i += 1;
++  return i;
++};
++
++const middleCut = (chars, start, maxChars) => {
++  const lead = start > 0 ? ELLIPSIS : "";
++  const budget = maxChars - lead.length - 1;
++  const head = Math.ceil(budget / 2);
++  const tail = budget - head;
++  return {
++    head,
++    label:
++      lead +
++      chars.slice(start, start + head).join("") +
++      ELLIPSIS +
++      (tail > 0 ? chars.slice(-tail).join("") : ""),
++  };
++};
++
++export function labelKeepingDifference(name, peers, maxChars) {
++  if (!Number.isInteger(maxChars) || maxChars < 5) {
++    throw new RangeError(
++      "labelKeepingDifference: maxChars must be an integer ≥ 5",
++    );
++  }
++  const text = typeof name === "string" ? name : String(name ?? "");
++  const chars = Array.from(text);
++  if (chars.length <= maxChars) return text;
++
++  const others = [
++    ...new Set(
++      (Array.isArray(peers) ? peers : []).filter(
++        (peer) => typeof peer === "string" && peer !== "" && peer !== text,
++      ),
++    ),
++  ];
++  if (others.length === 0) return middleCut(chars, 0, maxChars).label;
++
++  let k = 0;
++  others.forEach((peer) => {
++    k = Math.max(k, commonPrefixLength(chars, Array.from(peer)));
++  });
++  const d = Math.min(k, chars.length - 1);
++
++  let s = d;
++  while (s > 0 && !DELIMITERS.has(chars[s - 1])) s -= 1;
++
++  for (;;) {
++    const candidate = (s > 0 ? ELLIPSIS : "") + chars.slice(s).join("");
++    if (Array.from(candidate).length <= maxChars) return candidate;
++    const { head, label } = middleCut(chars, s, maxChars);
++    if (d - s >= head) {
++      s = d;
++    } else {
++      return label;
++    }
++  }
++}
++
++export default labelKeepingDifference;
+-- 
+2.43.0
+
+
+From e28ec6bcb569b2bb44ec9cc6e54d52a61bc03a81 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:43 +0000
+Subject: [PATCH 02/11] Verify eval counts stay with their named rows and
+ disclosures
+
+---
+ .../agents/call-log-eval-columns.spec.ts      |  2 +-
+ e2e/flows/observe/eval-count-tiles.spec.ts    | 56 +++++++++++--------
+ 2 files changed, 35 insertions(+), 23 deletions(-)
+
+diff --git a/e2e/flows/agents/call-log-eval-columns.spec.ts b/e2e/flows/agents/call-log-eval-columns.spec.ts
+index e4ea8b06c..9b07c9f7b 100644
+--- a/e2e/flows/agents/call-log-eval-columns.spec.ts
++++ b/e2e/flows/agents/call-log-eval-columns.spec.ts
+@@ -309,7 +309,7 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
+       await expect(page.getByRole('tab', { name: 'Evals', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
+     }, { timeout: UI_READY });
+     await test.step('expand the per-span breakdown and its explanation', async () => {
+-      const toggle = page.getByRole('button', { name: /^(Show per-span breakdown \(1\)|Hide per-span breakdown)$/ });
++      const toggle = page.getByRole('button', { name: /^(Show per-span breakdown · \d+ evals? (on 1 span|across \d+ spans)|Hide per-span breakdown)$/ });
+       const breakdown = toggle.locator('..');
+       await toggle.click();
+       await expect(breakdown.getByText(evalName, { exact: true })).toBeVisible({ timeout: UI_READY });
+diff --git a/e2e/flows/observe/eval-count-tiles.spec.ts b/e2e/flows/observe/eval-count-tiles.spec.ts
+index ae701c828..38fa2a4ff 100644
+--- a/e2e/flows/observe/eval-count-tiles.spec.ts
++++ b/e2e/flows/observe/eval-count-tiles.spec.ts
+@@ -493,10 +493,27 @@ test(
+         );
+         checkList(replay, spans);
+       };
++      const grid = page.locator(".clean-data-table:visible");
+       const cells = (column: string) =>
+-        page.locator(
+-          `.clean-data-table:visible .ag-row [col-id=${JSON.stringify(column)}]`,
++        grid.locator(`.ag-row [col-id=${JSON.stringify(column)}]`);
++      const rowCellByName = async (
++        identity: string,
++        name: string,
++        config: string,
++      ) => {
++        await expect(grid).toHaveCount(1);
++        const nameRow = grid.locator(".ag-row").filter({
++          has: page
++            .locator(`[col-id=${JSON.stringify(identity)}]`)
++            .getByText(name, { exact: true }),
++        });
++        await expect(nameRow).toHaveCount(1, { timeout: UI_READY }); // pinned OR centre fragment, never both
++        const rowId = await nameRow.getAttribute("row-id");
++        expect(rowId, `row-id of ${name}`).toBeTruthy();
++        return grid.locator(
++          `.ag-row[row-id=${JSON.stringify(rowId)}] [col-id=${JSON.stringify(config)}]`,
+         );
++      };
+       // DisplayPanel -> ColumnVisibilityDropdown: keep the identity and eval visible
+       // instead of assuming a horizontally virtualized far-right column is mounted.
+       const showColumns = async (identity: string) => {
+@@ -573,17 +590,12 @@ test(
+                   { timeout: UI_READY },
+                 )
+                 .toEqual([rootName, childName].sort());
+-            const row = page
+-              .locator(".clean-data-table:visible .ag-row")
+-              .filter({
+-                has: page
+-                  .locator(`[col-id="${identity}"]`)
+-                  .getByText(spans ? childName : rootName, { exact: true }),
+-              });
+-            await expect(row.locator(`[col-id="${config}"]`)).toHaveText(
+-              "1 fail",
+-              { timeout: UI_READY },
++            const evalCell = await rowCellByName(
++              identity,
++              spans ? childName : rootName,
++              config,
+             );
++            await expect(evalCell).toHaveText("1 fail", { timeout: UI_READY });
+           },
+           { timeout: UI_READY },
+         );
+@@ -643,13 +655,7 @@ test(
+         "eval-cell click opens Evals and returns the exact nested detail rollup",
+         async () => {
+           const detailPath = `/tracer/trace/${seed.traceId}/`;
+-          const childRow = page
+-            .locator(".clean-data-table:visible .ag-row")
+-            .filter({
+-              has: page
+-                .locator('[col-id="span_name"]')
+-                .getByText(childName, { exact: true }),
+-            });
++          const evalCell = await rowCellByName("span_name", childName, config);
+           const [response] = await Promise.all([
+             page.waitForResponse(
+               (r) =>
+@@ -657,7 +663,7 @@ test(
+                 r.request().method() === "GET",
+               { timeout: UI_READY },
+             ),
+-            childRow.locator(`[col-id="${config}"]`).click(),
++            evalCell.click(),
+           ]);
+           expect(response.status()).toBe(200);
+           const body = (await response.json()) as Detail;
+@@ -764,12 +770,18 @@ test(
+           await expect(root).toHaveAttribute("aria-selected", "true");
+           await page.getByRole("tab", { name: "Evals", exact: true }).click();
+           const toggle = page.getByRole("button", {
+-            name: /^(Show per-span breakdown \(1\)|Hide per-span breakdown)$/,
++            name: /^(Show per-span breakdown · \d+ evals? (on 1 span|across \d+ spans)|Hide per-span breakdown)$/,
+           });
+           await expect(toggle).toBeVisible();
+-          if ((await toggle.getAttribute("aria-expanded")) === "false") {
++          // Switching from the child can preserve the open disclosure.
++          if ((await toggle.getAttribute("aria-expanded")) === "true") {
+             await toggle.click();
+           }
++          await expect(toggle).toHaveAttribute("aria-expanded", "false");
++          await expect(toggle).toHaveAccessibleName(
++            "Show per-span breakdown · 1 eval on 1 span",
++          );
++          await toggle.click();
+           const breakdown = toggle.locator("..");
+           await expect(
+             breakdown.getByText(childName, { exact: true }),
+-- 
+2.43.0
+
+
+From 243e7fba63ca557e0b97ae1fcacb469203e2a4b4 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:45 +0000
+Subject: [PATCH 03/11] Keep trace and span names in view as columns scroll
+
+---
+ .../catalog-history-live-parity.spec.ts       |  5 +-
+ e2e/flows/observe/openrouter-usage.spec.ts    | 11 ++-
+ .../__tests__/SpanGrid.evalHeading.test.jsx   |  6 +-
+ .../TraceSpanGrid.nameAndTimestamp.test.jsx   | 90 ++++++++++++++++---
+ .../projects/LLMTracing/defaultColumns.js     | 27 ++++--
+ .../projects/LLMTracing/savedViewColumns.js   | 16 +++-
+ 6 files changed, 126 insertions(+), 29 deletions(-)
+
+diff --git a/e2e/flows/observe/catalog-history-live-parity.spec.ts b/e2e/flows/observe/catalog-history-live-parity.spec.ts
+index 899250046..a85bd1cc1 100644
+--- a/e2e/flows/observe/catalog-history-live-parity.spec.ts
++++ b/e2e/flows/observe/catalog-history-live-parity.spec.ts
+@@ -302,8 +302,9 @@ test.describe('local historical catalog qualification', () => {
+           await expect(page.getByText('No traces found', { exact: true })).toBeVisible();
+         }
+         await expect.poll(async () => (await names.allTextContents()).sort(), READY).toStrictEqual(expectedNames);
+-        await expect.poll(async () => page.locator('.clean-data-table:visible .ag-row[row-id]').evaluateAll(rows =>
+-          rows.map(r => r.getAttribute('row-id')).sort()), READY).toStrictEqual(ids);
++        // Read one row ID per Trace Name cell, not one per AG Grid fragment.
++        await expect.poll(async () => names.evaluateAll(cells =>
++          cells.map(cell => cell.closest('.ag-row')?.getAttribute('row-id')).sort()), READY).toStrictEqual(ids);
+         evidence.push({ phase: label, expected: { value, type: typeof value, ids, names: expectedNames }, apiPages: pages });
+       } finally {
+         page.off('response', listener);
+diff --git a/e2e/flows/observe/openrouter-usage.spec.ts b/e2e/flows/observe/openrouter-usage.spec.ts
+index 17d51269e..f3654af08 100644
+--- a/e2e/flows/observe/openrouter-usage.spec.ts
++++ b/e2e/flows/observe/openrouter-usage.spec.ts
+@@ -378,17 +378,20 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
+       await test.step(`C: ${key} trace and span precision`, async () => {
+         await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
+         const detailResponse = page.waitForResponse(r => new URL(r.url()).pathname === `/tracer/trace/${c.seeded.traceId}/` && r.request().method() === 'GET', { timeout: UI_READY });
+-        const row = page.locator(`.clean-data-table:visible .ag-center-cols-container .ag-row[row-id="${c.seeded.traceId}"]`);
++        const grid = page.locator('.clean-data-table:visible');
++        const rowSelector = `.ag-row[row-id=${JSON.stringify(c.seeded.traceId)}]`;
++        const row = grid.locator(`.ag-center-cols-container ${rowSelector}`);
+         await expect(row).toBeVisible({ timeout: UI_READY });
+         if (c.display) {
+-          await page.locator('.clean-data-table:visible .ag-center-cols-viewport').hover();
++          await grid.locator('.ag-center-cols-viewport').hover();
+           await page.mouse.wheel(1800, 0);
+           await expect(row.locator('[col-id="cost"]')).toHaveText(c.display, { timeout: UI_READY });
+           await testInfo.attach(`cost-${key}-desktop`, { body: await page.screenshot(), contentType: 'image/png' });
+         }
+-        await page.locator('.clean-data-table:visible .ag-center-cols-viewport').hover();
++        await grid.locator('.ag-center-cols-viewport').hover();
+         await page.mouse.wheel(-10000, 0);
+-        await row.locator('[col-id="trace_name"]').click();
++        // Trace Name can live in the pinned fragment of this same row.
++        await grid.locator(`${rowSelector} [col-id="trace_name"]`).click();
+         const response = await detailResponse; expect(response.status()).toBe(200);
+         const body = await response.json();
+         expect(body.result.summary.total_tokens).toBe(c.total); near(body.result.summary.total_cost, c.cost);
+diff --git a/frontend/src/sections/projects/LLMTracing/__tests__/SpanGrid.evalHeading.test.jsx b/frontend/src/sections/projects/LLMTracing/__tests__/SpanGrid.evalHeading.test.jsx
+index e6b426568..e639083c6 100644
+--- a/frontend/src/sections/projects/LLMTracing/__tests__/SpanGrid.evalHeading.test.jsx
++++ b/frontend/src/sections/projects/LLMTracing/__tests__/SpanGrid.evalHeading.test.jsx
+@@ -23,7 +23,7 @@ vi.mock(
+   () => ({ default: () => null }),
+ );
+ 
+-it("reserves room for a 24-character span eval heading without widening other columns", () => {
++it("reserves room for a 24-character span eval heading beside the pinned name", () => {
+   const name = "walk28-judge-mwzpv68j-xy";
+   render(
+     <SpanGrid
+@@ -44,13 +44,13 @@ it("reserves room for a 24-character span eval heading without widening other co
+     />,
+   );
+ 
+-  const { columnDefs, defaultColDef } = mockGrid.mock.lastCall[0];
++  const { columnDefs } = mockGrid.mock.lastCall[0];
+   const nameColumn = columnDefs.find((column) => column.field === "span_name");
+   const evalColumn = columnDefs.find(
+     (column) => column.groupId === "Evaluation Metrics",
+   ).children[0];
+ 
+-  expect(nameColumn.minWidth ?? defaultColDef.minWidth).toBe(200);
++  expect(nameColumn.minWidth).toBe(280);
+   expect(evalColumn.headerName).toBe(name);
+   // Chromium left 132px of a 200px column for text. Budget the remaining
+   // 68px for chrome and 8px per character (146px / 21 chars observed).
+diff --git a/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx b/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx
+index 3c98f858a..3e5c0afdc 100644
+--- a/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx
++++ b/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx
+@@ -1,11 +1,15 @@
+ import React from "react";
+ import { afterEach, expect, it, vi } from "vitest";
++import { createGrid } from "ag-grid-community";
+ import { render, screen } from "src/utils/test-utils";
+ import SpanGrid from "../SpanGrid";
+ import TraceGrid from "../TraceGrid";
+ import NameCell from "../Renderers/NameCell";
+-import { createInitialTracingColumns } from "../defaultColumns";
+-import { applySavedColumns } from "../savedViewColumns";
++import {
++  createInitialTracingColumns,
++  pinObserveNameColumn,
++} from "../defaultColumns";
++import { applySavedColumns, omitSavedNamePinning } from "../savedViewColumns";
+ 
+ const { mockGrid } = vi.hoisted(() => ({ mockGrid: vi.fn(() => null) }));
+ 
+@@ -62,32 +66,96 @@ const renderGrid = (Grid, columns, width) => {
+ };
+ 
+ it.each(lists)(
+-  "keeps the $list name in the row on desktop, where AG Grid would split a pinned name into its own row element",
++  "pins the $list name at a resizable desktop width",
+   ({ Grid, slot, field }) => {
+     const { columnDefs } = renderGrid(
+       Grid,
+       createInitialTracingColumns()[slot],
+       1440,
+     );
+-    expect(
+-      columnDefs.find((column) => column.field === field)?.pinned,
+-    ).toBeUndefined();
++    expect(columnDefs.find((column) => column.field === field)).toMatchObject({
++      pinned: "left",
++      lockPinned: true,
++      initialWidth: 280,
++      minWidth: 280,
++      maxWidth: 360,
++      resizable: true,
++    });
+   },
+ );
+ 
+ it.each(lists)(
+-  "keeps the pinned $list name narrow on a phone",
++  "pins the $list name at a fixed phone width",
+   ({ Grid, slot, field }) => {
+-    const { columnDefs, defaultColDef } = renderGrid(
++    const { columnDefs } = renderGrid(
+       Grid,
+       createInitialTracingColumns()[slot],
+       390,
+     );
+     const name = columnDefs.find((column) => column.field === field);
+-    expect(name).toBeDefined();
+-    expect(name.minWidth ?? defaultColDef.minWidth).toBeLessThanOrEqual(140);
+-    expect(name.maxWidth ?? Infinity).toBeLessThanOrEqual(140);
+     expect(name.pinned).toBe("left");
++    expect(name.lockPinned).toBe(true);
++    expect(name.initialWidth).toBe(160);
++    expect(name.minWidth).toBe(160);
++    expect(name.maxWidth).toBe(160);
++    expect(name.resizable).toBe(false);
++  },
++);
++
++it.each(
++  [
++    { viewport: 1440, width: 90, expected: 280 },
++    { viewport: 1440, width: 500, expected: 360 },
++    { viewport: 1440, width: 315, expected: 315 },
++    { viewport: 390, width: 90, expected: 160 },
++  ].flatMap((widthCase) => lists.map((list) => ({ ...list, ...widthCase }))),
++)(
++  "restores saved $list name width $width as $expected at $viewport px",
++  ({ Grid, slot, field, viewport, width, expected }) => {
++    const { columnDefs } = renderGrid(
++      Grid,
++      createInitialTracingColumns()[slot],
++      viewport,
++    );
++    const name = columnDefs.find((column) => column.field === field);
++    const host = document.createElement("div");
++    document.body.appendChild(host);
++    const api = createGrid(host, {
++      // Widths use the production definition, but this is a vanilla grid.
++      columnDefs: [{ ...name, headerComponent: undefined }],
++      rowData: [],
++      loading: false,
++      suppressNoRowsOverlay: true,
++    });
++    try {
++      // Simulate switching from another view, not just restoring from the default
++      // width. AG Grid otherwise ignores a state width below the column minimum.
++      api.applyColumnState({ state: [{ colId: field, width: 340 }] });
++      api.applyColumnState({
++        state: omitSavedNamePinning([
++          { colId: field, width, pinned: null, flex: 1 },
++        ]),
++      });
++      expect(api.getColumnState()[0].width).toBe(expected);
++      expect(api.getColumnState()[0].pinned).toBe("left");
++    } finally {
++      api.destroy();
++      host.remove();
++    }
++  },
++);
++
++it.each([
++  { isPhone: false, width: 90, expected: 280 },
++  { isPhone: false, width: 500, expected: 360 },
++  { isPhone: true, width: 500, expected: 160 },
++])(
++  "bounds an explicit $width px name width to $expected px",
++  ({ isPhone, width, expected }) => {
++    const field = "span_name";
++    expect(pinObserveNameColumn({ field, width }, field, isPhone).width).toBe(
++      expected,
++    );
+   },
+ );
+ 
+diff --git a/frontend/src/sections/projects/LLMTracing/defaultColumns.js b/frontend/src/sections/projects/LLMTracing/defaultColumns.js
+index b67b23054..01259b510 100644
+--- a/frontend/src/sections/projects/LLMTracing/defaultColumns.js
++++ b/frontend/src/sections/projects/LLMTracing/defaultColumns.js
+@@ -63,12 +63,17 @@ export const orderDefaultSpanColumns = (columns) => {
+   return ordered;
+ };
+ 
+-// Phones pin a narrow name column so each row's name stays beside its eval
+-// chips and Timestamp while the grid scrolls sideways. Desktop keeps the name
+-// in the row itself (Timestamp now sits early enough to need no scroll).
++const PHONE_NAME_WIDTH = 160;
++const DESKTOP_NAME_MIN_WIDTH = 280;
++const DESKTOP_NAME_MAX_WIDTH = 360;
++
++export const clampDesktopObserveNameWidth = (width) =>
++  Math.max(DESKTOP_NAME_MIN_WIDTH, Math.min(width, DESKTOP_NAME_MAX_WIDTH));
++
++// Keep the name beside its eval chips and Timestamp while the grid scrolls.
+ export const pinObserveNameColumn = (column, nameField, isPhone) => {
+-  if (column.field !== nameField || !isPhone) return column;
+-  const minWidth = isPhone ? 128 : column.minWidth ?? 200;
++  if (column.field !== nameField) return column;
++  const minWidth = isPhone ? PHONE_NAME_WIDTH : DESKTOP_NAME_MIN_WIDTH;
+   return {
+     ...column,
+     pinned: "left",
+@@ -76,7 +81,17 @@ export const pinObserveNameColumn = (column, nameField, isPhone) => {
+     flex: 0,
+     minWidth,
+     initialWidth: minWidth,
+-    ...(isPhone ? { maxWidth: minWidth, resizable: false } : {}),
++    maxWidth: isPhone ? PHONE_NAME_WIDTH : DESKTOP_NAME_MAX_WIDTH,
++    resizable: !isPhone,
++    // Fitting the centre to the grid must not replace the default or saved pin width.
++    suppressSizeToFit: true,
++    ...(Number.isFinite(column.width)
++      ? {
++          width: isPhone
++            ? PHONE_NAME_WIDTH
++            : clampDesktopObserveNameWidth(column.width),
++        }
++      : {}),
+   };
+ };
+ 
+diff --git a/frontend/src/sections/projects/LLMTracing/savedViewColumns.js b/frontend/src/sections/projects/LLMTracing/savedViewColumns.js
+index 4c1b24c47..25d637102 100644
+--- a/frontend/src/sections/projects/LLMTracing/savedViewColumns.js
++++ b/frontend/src/sections/projects/LLMTracing/savedViewColumns.js
+@@ -1,10 +1,20 @@
++import { clampDesktopObserveNameWidth } from "./defaultColumns";
++
+ // Name pinning and flex are list layout rules, not saved-view preferences.
+-// Older AG Grid snapshots contain pinned: null and the previous flex, so
+-// ignore those keys without discarding stored width, visibility or order.
++// Restore the stored width within the desktop bounds: AG Grid ignores a
++// state width below minWidth rather than clamping it. On phone, AG Grid
++// takes the resulting width down to the fixed 160 px maxWidth.
+ export const omitSavedNamePinning = (columnState) =>
+   columnState.map((entry) =>
+     entry?.colId === "trace_name" || entry?.colId === "span_name"
+-      ? { ...entry, pinned: undefined, flex: undefined }
++      ? {
++          ...entry,
++          pinned: undefined,
++          flex: undefined,
++          ...(Number.isFinite(entry.width)
++            ? { width: clampDesktopObserveNameWidth(entry.width) }
++            : {}),
++        }
+       : entry,
+   );
+ 
+-- 
+2.43.0
+
+
+From 57fd1707dc2ab6762a7ae7db1760f8edd8a34b21 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:45 +0000
+Subject: [PATCH 04/11] Show the historical task time window in UTC
+
+---
+ .../src/sections/tasks/TaskDetailPage.jsx     |  15 ++-
+ .../TaskDetailPage.saveGuards.test.jsx        | 110 +++++++++++++++---
+ .../components/TaskSchedulingSection.jsx      |  98 +++++++++++-----
+ .../__tests__/TaskSchedulingSection.test.jsx  |  20 ++--
+ .../TaskSchedulingSection.utcWindow.test.jsx  |  61 ++++++++++
+ .../sampling_selection_summary.clock.test.jsx |  27 ++++-
+ .../components/sampling_selection_summary.jsx |  10 +-
+ 7 files changed, 285 insertions(+), 56 deletions(-)
+ create mode 100644 frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.utcWindow.test.jsx
+
+diff --git a/frontend/src/sections/tasks/TaskDetailPage.jsx b/frontend/src/sections/tasks/TaskDetailPage.jsx
+index ea6a03783..4b4bb6d1c 100644
+--- a/frontend/src/sections/tasks/TaskDetailPage.jsx
++++ b/frontend/src/sections/tasks/TaskDetailPage.jsx
+@@ -32,7 +32,10 @@ import TaskUsageTab from "./components/TaskUsageTab";
+ import SamplingAuditPanel from "./components/SamplingAuditPanel";
+ import { samplingPolicyForApi } from "./components/samplingPolicyForm";
+ import { getTaskConfigSignature } from "./taskConfigSignature";
+-import { executionPayload, SpendNotice } from "src/sections/common/EvalsTasks/TaskExecutionFields";
++import {
++  executionPayload,
++  SpendNotice,
++} from "src/sections/common/EvalsTasks/TaskExecutionFields";
+ import {
+   settleWebhookAfterSave,
+   webhookPayload,
+@@ -201,6 +204,16 @@ const TaskDetailPage = () => {
+     }
+ 
+     const defaults = getDefaultTaskValues(taskDetails, null);
++    // The picker needs local dates and defaults; the pristine Details label
++    // needs the same saved instants (or missing bounds) as the header.
++    const filters = taskDetails.filters_applied;
++    defaults.savedHistoricalWindow =
++      taskDetails.run_type === "historical"
++        ? [
++            filters?.start_date || filters?.date_range?.[0] || null,
++            filters?.end_date || filters?.date_range?.[1] || null,
++          ]
++        : null;
+     if (isSameTask) {
+       const currentValues = getValues();
+       const edits = Object.fromEntries(
+diff --git a/frontend/src/sections/tasks/__tests__/TaskDetailPage.saveGuards.test.jsx b/frontend/src/sections/tasks/__tests__/TaskDetailPage.saveGuards.test.jsx
+index 44726f157..a7e153d17 100644
+--- a/frontend/src/sections/tasks/__tests__/TaskDetailPage.saveGuards.test.jsx
++++ b/frontend/src/sections/tasks/__tests__/TaskDetailPage.saveGuards.test.jsx
+@@ -8,7 +8,15 @@ import {
+   waitFor,
+ } from "@testing-library/react";
+ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+-import { beforeEach, describe, expect, it, vi } from "vitest";
++import {
++  afterAll,
++  beforeAll,
++  beforeEach,
++  describe,
++  expect,
++  it,
++  vi,
++} from "vitest";
+ import TaskDetailPage from "../TaskDetailPage";
+ import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
+ 
+@@ -42,7 +50,7 @@ vi.mock("src/sections/common/EvalsTasks/common", async (importOriginal) => ({
+ 
+ vi.mock("src/components/iconify", async (importOriginal) => ({
+   ...(await importOriginal()),
+-  default: ({ icon }) => <span data-testid="icon">{icon}</span>,
++  default: () => null,
+ }));
+ 
+ vi.mock("src/components/snackbar", async (importOriginal) => ({
+@@ -64,20 +72,26 @@ vi.mock("src/sections/common/EvalsTasks/TaskLogsView", () => ({
+ }));
+ 
+ vi.mock("../components/TaskHeader", () => ({
+-  default: ({ actions }) => <div>{actions}</div>,
+-}));
+-
+-// The window inputs stand in for the time-window picker, so a test can move
+-// the window the way a user does.
+-vi.mock("../components/TaskConfigPanel", () => ({
+-  default: ({ control }) => (
++  default: ({ actions, selectionSummary }) => (
+     <div>
+-      <input data-testid="start-date" {...control.register("startDate")} />
+-      <input data-testid="date-preset" {...control.register("datePreset")} />
++      {selectionSummary}
++      {actions}
+     </div>
+   ),
+ }));
+ 
++// Keep the real scheduling section and picker, without loading unrelated fields.
++vi.mock("../components/TaskConfigPanel", async () => {
++  const { default: TaskSchedulingSection } = await import(
++    "../components/TaskSchedulingSection"
++  );
++  return {
++    default: ({ control }) => (
++      <TaskSchedulingSection control={control} isEdit />
++    ),
++  };
++});
++
+ vi.mock("../components/TaskLivePreview", () => {
+   const MockTaskLivePreview = React.forwardRef(() => <div>task preview</div>);
+   MockTaskLivePreview.displayName = "MockTaskLivePreview";
+@@ -170,6 +184,76 @@ describe("TaskDetailPage save guards", () => {
+   });
+ 
+   describe("a historical task's saved window", () => {
++    beforeAll(() => vi.stubEnv("TZ", "America/Los_Angeles"));
++    afterAll(() => vi.unstubAllEnvs());
++
++    it.each([
++      [
++        { date_range: ["2026-11-01T08:50:00Z", "2026-11-01T09:10:00Z"] },
++        "Nov 01, 2026 08:50 – Nov 01, 2026 09:10",
++      ],
++      [
++        {
++          start_date: "2026-11-01T01:10:00-08:00",
++          end_date: "2026-11-01T01:30:00-08:00",
++          date_range: ["2026-11-01T08:10:00Z", "2026-11-01T08:30:00Z"],
++        },
++        "Nov 01, 2026 09:10 – Nov 01, 2026 09:30",
++      ],
++    ])(
++      "shows the same UTC bounds as the header during the repeated hour %#",
++      (filters, range) => {
++        loadTask(historicalTask({ filters_applied: filters }));
++        renderTaskDetail();
++
++        expect(screen.getByText(`Fixed window: ${range} (UTC)`)).toBeVisible();
++        expect(screen.getByText("Time window").textContent).toBe(
++          `Time window (${range} UTC)`,
++        );
++      },
++    );
++
++    it.each([
++      ["no saved bounds", {}, "Not set – Not set"],
++      [
++        "a missing end",
++        { start_date: "2026-11-01T09:10:00Z" },
++        "Nov 01, 2026 09:10 – Not set",
++      ],
++    ])(
++      "shows just the label with %s until a range is picked",
++      (_case, filters, range) => {
++        loadTask(historicalTask({ filters_applied: filters }));
++        vi.useFakeTimers({ toFake: ["Date"] });
++        try {
++          vi.setSystemTime(new Date("2026-11-28T09:18:00Z"));
++          renderTaskDetail();
++
++          const label = screen.getByText("Time window");
++          expect(
++            screen.getByText(`Fixed window: ${range} (UTC)`),
++          ).toBeVisible();
++          expect(label.textContent).toBe("Time window");
++
++          fireEvent.click(screen.getByRole("button", { name: "30 min" }));
++          expect(label.textContent).toBe(
++            "Time window (Nov 28, 2026 08:48 – Nov 28, 2026 09:18 UTC)",
++          );
++          expect(
++            screen.getByText(`Fixed window: ${range} (UTC)`),
++          ).toBeVisible();
++
++          fireEvent.click(screen.getByRole("tab", { name: "Usage" }));
++          fireEvent.click(screen.getByRole("tab", { name: "Details" }));
++          expect(screen.getByText("Time window").textContent).toBe(
++            "Time window (Nov 28, 2026 08:48 – Nov 28, 2026 09:18 UTC)",
++          );
++        } finally {
++          vi.useRealTimers();
++        }
++      },
++    );
++
+     it("is sent unchanged when Save leaves the window alone", async () => {
+       loadTask(historicalTask());
+       renderTaskDetail();
+@@ -204,9 +288,7 @@ describe("TaskDetailPage save guards", () => {
+       loadTask(historicalTask());
+       renderTaskDetail();
+ 
+-      fireEvent.change(screen.getByTestId("date-preset"), {
+-        target: { value: "30D" },
+-      });
++      fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+       const payload = await confirmFrom(/^save$/i, "Update Task", "fresh_run");
+ 
+       expect(payload.filters.date_preset).toBe("30d");
+diff --git a/frontend/src/sections/tasks/components/TaskSchedulingSection.jsx b/frontend/src/sections/tasks/components/TaskSchedulingSection.jsx
+index 25465f8ae..52c461195 100644
+--- a/frontend/src/sections/tasks/components/TaskSchedulingSection.jsx
++++ b/frontend/src/sections/tasks/components/TaskSchedulingSection.jsx
+@@ -1,5 +1,5 @@
+ import PropTypes from "prop-types";
+-import { useState } from "react";
++import { useRef, useState } from "react";
+ import {
+   Alert,
+   Box,
+@@ -18,7 +18,8 @@ import { alpha } from "@mui/material/styles";
+ import { useController, useWatch } from "react-hook-form";
+ import Iconify from "src/components/iconify";
+ import DateTimeRangePicker from "src/sections/projects/DateTimeRangePicker";
+-import { formatTimeWindow } from "src/sections/projects/timeWindowPresets";
++import { toValidDate } from "src/utils/format-time";
++import { formatUtcWindow } from "./sampling_selection_summary";
+ import {
+   isSimpleSamplingPolicy,
+   pickNames,
+@@ -59,6 +60,35 @@ const TIME_WINDOW_LABELS = {
+ };
+ const timeWindowLabel = (title) => TIME_WINDOW_LABELS[title] ?? title;
+ 
++function TaskTimeWindowPicker({ dateFilter, onChange, preset, isEdit }) {
++  const initialized = useRef(false);
++  return (
++    <Box sx={TIME_WINDOW_CHIPS_WRAP_SX}>
++      <DateTimeRangePicker
++        setParentDateFilter={(dates) => {
++          // The picker supplies a default on mount when no valid bounds were
++          // passed. Keep that default in the picker without saving it to the form.
++          const isInitialValue = !initialized.current;
++          initialized.current = true;
++          if (isInitialValue && !dateFilter) return;
++          if (dates?.length === 2) onChange(dates);
++        }}
++        dateOption={preset.value}
++        setDateOption={preset.onChange}
++        dateFilter={dateFilter}
++        isEdit={isEdit}
++        optionLabel={timeWindowLabel}
++      />
++    </Box>
++  );
++}
++TaskTimeWindowPicker.propTypes = {
++  dateFilter: PropTypes.array,
++  onChange: PropTypes.func.isRequired,
++  preset: PropTypes.object.isRequired,
++  isEdit: PropTypes.bool.isRequired,
++};
++
+ // Retain the Task editor's existing scheduling cards and date picker. The row
+ // percentage and processing limit now live only in Data to evaluate.
+ export default function TaskSchedulingSection({ control, isEdit = false }) {
+@@ -91,13 +121,32 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
+       setPendingLive(true);
+     else runType.onChange(next);
+   };
+-  const { field: start } = useController({ control, name: "startDate" });
+-  const { field: end } = useController({ control, name: "endDate" });
+-  const { field: preset } = useController({ control, name: "datePreset" });
+-  const [policy, rowType] = useWatch({
++  const {
++    field: start,
++    fieldState: { isDirty: startEdited },
++  } = useController({ control, name: "startDate" });
++  const {
++    field: end,
++    fieldState: { isDirty: endEdited },
++  } = useController({ control, name: "endDate" });
++  const {
++    field: preset,
++    fieldState: { isDirty: presetEdited },
++  } = useController({ control, name: "datePreset" });
++  const [policy, rowType, savedHistoricalWindow] = useWatch({
+     control,
+-    name: ["samplingPolicy", "rowType"],
++    name: ["samplingPolicy", "rowType", "savedHistoricalWindow"],
+   });
++  const startDate = toValidDate(start.value);
++  const endDate = toValidDate(end.value);
++  const hasValidBounds = startDate !== null && endDate !== null;
++  const windowEdited = startEdited || endEdited || presetEdited;
++  const [labelStart, labelEnd] =
++    savedHistoricalWindow && !windowEdited
++      ? savedHistoricalWindow.map(toValidDate)
++      : [startDate, endDate];
++  const showWindow =
++    labelStart !== null && labelEnd !== null && labelEnd >= labelStart;
+   const rows = rowNames(rowType);
+   const modes = [
+     {
+@@ -220,29 +269,24 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
+                 mb: 0.75,
+               }}
+             >
+-              Time window{" "}
+-              {start.value && end.value && (
+-                <Box
++              Time window{showWindow && " "}
++              {showWindow && (
++                <Typography
+                   component="span"
+-                  sx={{ fontSize: "12px", fontWeight: 500, ml: 0.5 }}
+-                >{`(${formatTimeWindow(start.value, end.value, { isCustom: preset.value === "Custom" })})`}</Box>
++                  variant="s1"
++                  sx={{ fontWeight: 500, ml: 0.5, overflowWrap: "anywhere" }}
++                >{`(${formatUtcWindow(labelStart, labelEnd)} UTC)`}</Typography>
+               )}
+             </Typography>
+-            <Box sx={TIME_WINDOW_CHIPS_WRAP_SX}>
+-              <DateTimeRangePicker
+-                setParentDateFilter={(dates) => {
+-                  if (dates?.length === 2) {
+-                    start.onChange(dates[0]);
+-                    end.onChange(dates[1]);
+-                  }
+-                }}
+-                dateOption={preset.value}
+-                setDateOption={preset.onChange}
+-                dateFilter={[start.value, end.value]}
+-                isEdit={isEdit}
+-                optionLabel={timeWindowLabel}
+-              />
+-            </Box>
++            <TaskTimeWindowPicker
++              onChange={([nextStart, nextEnd]) => {
++                start.onChange(nextStart);
++                end.onChange(nextEnd);
++              }}
++              dateFilter={hasValidBounds ? [start.value, end.value] : undefined}
++              preset={preset}
++              isEdit={isEdit}
++            />
+           </Box>
+         ))}
+       <Dialog
+diff --git a/frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.test.jsx b/frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.test.jsx
+index 5772c6a95..914abfcbd 100644
+--- a/frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.test.jsx
++++ b/frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.test.jsx
+@@ -142,25 +142,25 @@ describe("TaskSchedulingSection preset", () => {
+       <Harness
+         defaults={{
+           datePreset: "12M",
+-          startDate: "2025-08-21 10:03:00",
+-          endDate: "2026-08-22 00:00:00",
++          startDate: "2025-08-21T10:03:00Z",
++          endDate: "2026-08-22T00:00:00Z",
+         }}
+       />,
+     );
+-    expect(windowText()).toBe("(21 Aug 2025 – 21 Aug 2026)");
++    expect(windowText()).toBe("(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)");
+   });
+ 
+-  it("renders a single date for a Today window", () => {
++  it("shows both stored bounds for a Today window", () => {
+     render(
+       <Harness
+         defaults={{
+           datePreset: "Today",
+-          startDate: "2026-08-21 00:00:00",
+-          endDate: "2026-08-22 00:00:00",
++          startDate: "2026-08-21T00:00:00Z",
++          endDate: "2026-08-22T00:00:00Z",
+         }}
+       />,
+     );
+-    expect(windowText()).toBe("(21 Aug 2026)");
++    expect(windowText()).toBe("(Aug 21, 2026 00:00 – Aug 22, 2026 00:00 UTC)");
+   });
+ 
+   it("renders on the create path too", () => {
+@@ -169,11 +169,11 @@ describe("TaskSchedulingSection preset", () => {
+         isEdit={false}
+         defaults={{
+           datePreset: "12M",
+-          startDate: "2025-08-21 10:03:00",
+-          endDate: "2026-08-22 00:00:00",
++          startDate: "2025-08-21T10:03:00Z",
++          endDate: "2026-08-22T00:00:00Z",
+         }}
+       />,
+     );
+-    expect(windowText()).toBe("(21 Aug 2025 – 21 Aug 2026)");
++    expect(windowText()).toBe("(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)");
+   });
+ });
+diff --git a/frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.utcWindow.test.jsx b/frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.utcWindow.test.jsx
+new file mode 100644
+index 000000000..c8189c0b9
+--- /dev/null
++++ b/frontend/src/sections/tasks/components/__tests__/TaskSchedulingSection.utcWindow.test.jsx
+@@ -0,0 +1,61 @@
++import React from "react";
++import PropTypes from "prop-types";
++import { afterAll, beforeAll, expect, it, vi } from "vitest";
++import { useForm } from "react-hook-form";
++import { fireEvent, render, screen } from "src/utils/test-utils";
++import TaskSchedulingSection from "../TaskSchedulingSection";
++
++const START = "2026-11-28T07:18:00Z";
++const END = "2026-11-28T09:18:00Z";
++
++beforeAll(() => vi.stubEnv("TZ", "America/Los_Angeles"));
++afterAll(() => vi.unstubAllEnvs());
++
++function HistoricalScheduling({ endDate }) {
++  const { control } = useForm({
++    defaultValues: {
++      runType: "historical",
++      datePreset: "Custom",
++      startDate: START,
++      endDate,
++    },
++  });
++  return <TaskSchedulingSection control={control} isEdit />;
++}
++HistoricalScheduling.propTypes = { endDate: PropTypes.string.isRequired };
++
++const windowLabel = () => screen.getByText("Time window");
++
++it("shows both bounds in UTC even when the browser date differs", () => {
++  expect(new Date(START).getDate()).toBe(27);
++  render(<HistoricalScheduling endDate={END} />);
++
++  expect(windowLabel().textContent).toBe(
++    "Time window (Nov 28, 2026 07:18 – Nov 28, 2026 09:18 UTC)",
++  );
++  expect(screen.getByText(/^\(Nov 28, 2026/)).toHaveStyle({
++    overflowWrap: "anywhere",
++  });
++});
++
++it("shows only the label for an invalid end until a range is picked", () => {
++  render(<HistoricalScheduling endDate="not a date" />);
++
++  expect(windowLabel().textContent).toBe("Time window");
++  fireEvent.click(screen.getByRole("button", { name: "30 min" }));
++  expect(windowLabel()).toHaveTextContent(/^Time window \(.* UTC\)$/);
++});
++
++it("shows only the label when the end precedes the start", () => {
++  render(<HistoricalScheduling endDate="2026-11-28T07:17:00Z" />);
++
++  expect(windowLabel().textContent).toBe("Time window");
++});
++
++it("shows both bounds when the start and end are equal", () => {
++  render(<HistoricalScheduling endDate={START} />);
++
++  expect(windowLabel().textContent).toBe(
++    "Time window (Nov 28, 2026 07:18 – Nov 28, 2026 07:18 UTC)",
++  );
++});
+diff --git a/frontend/src/sections/tasks/components/__tests__/sampling_selection_summary.clock.test.jsx b/frontend/src/sections/tasks/components/__tests__/sampling_selection_summary.clock.test.jsx
+index 880c68c60..61886d68e 100644
+--- a/frontend/src/sections/tasks/components/__tests__/sampling_selection_summary.clock.test.jsx
++++ b/frontend/src/sections/tasks/components/__tests__/sampling_selection_summary.clock.test.jsx
+@@ -1,7 +1,32 @@
+ import React from "react";
+ import { expect, it } from "vitest";
+ import { render, screen } from "src/utils/test-utils";
+-import SavedTaskSelection from "../sampling_selection_summary";
++import SavedTaskSelection, {
++  formatUtcWindow,
++  SamplingWindow,
++} from "../sampling_selection_summary";
++
++const START = "2026-11-28T07:18:00Z";
++const END = "2026-11-28T09:18:00Z";
++
++it("formats both window bounds in UTC without a zone suffix", () => {
++  expect(formatUtcWindow(START, END)).toBe(
++    "Nov 28, 2026 07:18 – Nov 28, 2026 09:18",
++  );
++});
++
++it("reports a missing end as Not set", () => {
++  expect(formatUtcWindow(START, undefined)).toBe(
++    "Nov 28, 2026 07:18 – Not set",
++  );
++});
++
++it("keeps the fixed window header text unchanged", () => {
++  render(<SamplingWindow start={START} end={END} />);
++  const expected =
++    "Fixed window: Nov 28, 2026 07:18 – Nov 28, 2026 09:18 (UTC)";
++  expect(screen.getByText(expected).textContent).toBe(expected);
++});
+ 
+ it("shows the saved fixed window in 24-hour UTC time", () => {
+   render(
+diff --git a/frontend/src/sections/tasks/components/sampling_selection_summary.jsx b/frontend/src/sections/tasks/components/sampling_selection_summary.jsx
+index d61032db2..1bea219f8 100644
+--- a/frontend/src/sections/tasks/components/sampling_selection_summary.jsx
++++ b/frontend/src/sections/tasks/components/sampling_selection_summary.jsx
+@@ -27,6 +27,9 @@ const utcDate = (value) => {
+     ? formatTraceTimestamp(date, "UTC").replace(/:\d{2} UTC$/, "")
+     : "Not set";
+ };
++export const formatUtcWindow = (start, end) =>
++  `${utcDate(start)} – ${utcDate(end)}`;
++
+ // The exact bound to the second (and any fraction the API sent), written as a
+ // date rather than a raw ISO string.
+ const exactUtcDate = (value) => {
+@@ -46,9 +49,10 @@ export function SamplingWindow({ start, end, ongoing = false }) {
+   return (
+     <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
+       <Typography variant="caption" color="text.secondary">
+-        {ongoing ? "New incoming data from " : "Fixed window: "}
+-        {utcDate(start)}
+-        {!ongoing && ` – ${utcDate(end)}`} (UTC)
++        {ongoing
++          ? `New incoming data from ${utcDate(start)}`
++          : `Fixed window: ${formatUtcWindow(start, end)}`}{" "}
++        (UTC)
+       </Typography>
+       <Box
+         component="details"
+-- 
+2.43.0
+
+
+From f091e0de9c3f12a9fcf985cba647b1ab3e1e3da5 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:46 +0000
+Subject: [PATCH 05/11] Define readable Pass and Fail labels for evaluation
+ verdicts
+
+---
+ .../EvalRollupSection/evalVerdictLabel.js     |  7 +++++
+ .../__tests__/evalVerdictLabel.test.js        | 27 +++++++++++++++++++
+ 2 files changed, 34 insertions(+)
+ create mode 100644 frontend/src/components/traceDetail/EvalRollupSection/evalVerdictLabel.js
+ create mode 100644 frontend/src/components/traceDetail/__tests__/evalVerdictLabel.test.js
+
+diff --git a/frontend/src/components/traceDetail/EvalRollupSection/evalVerdictLabel.js b/frontend/src/components/traceDetail/EvalRollupSection/evalVerdictLabel.js
+new file mode 100644
+index 000000000..2703b698d
+--- /dev/null
++++ b/frontend/src/components/traceDetail/EvalRollupSection/evalVerdictLabel.js
+@@ -0,0 +1,7 @@
++export const evalVerdictLabel = (value) => {
++  const verdict = typeof value === "string" ? value.toLowerCase() : value;
++  if (verdict === true || verdict === "pass") return "Pass";
++  if (verdict === false || verdict === "fail") return "Fail";
++  if (Array.isArray(value)) return value.join(", ");
++  return value == null ? "—" : String(value);
++};
+diff --git a/frontend/src/components/traceDetail/__tests__/evalVerdictLabel.test.js b/frontend/src/components/traceDetail/__tests__/evalVerdictLabel.test.js
+new file mode 100644
+index 000000000..70591010e
+--- /dev/null
++++ b/frontend/src/components/traceDetail/__tests__/evalVerdictLabel.test.js
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from "vitest";
++import { evalVerdictLabel } from "../EvalRollupSection/evalVerdictLabel";
++
++describe("evalVerdictLabel", () => {
++  it.each([
++    ["pass", "Pass"],
++    ["fail", "Fail"],
++    ["pAsS", "Pass"],
++    ["fAiL", "Fail"],
++    [true, "Pass"],
++    [false, "Fail"],
++  ])("labels verdict %j as %s", (value, label) => {
++    expect(evalVerdictLabel(value)).toBe(label);
++  });
++
++  it.each([
++    ["Needs review", "Needs review"],
++    ["false", "false"],
++    [" pass ", " pass "],
++    [0, "0"],
++    [null, "—"],
++    [undefined, "—"],
++    [["pass", "fail"], "pass, fail"],
++  ])("keeps the existing breakdown text for %j", (value, label) => {
++    expect(evalVerdictLabel(value)).toBe(label);
++  });
++});
+-- 
+2.43.0
+
+
+From eb07be1fe5db4f1f711c179eda5dec3d3983def2 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:46 +0000
+Subject: [PATCH 06/11] Keep long trace and span names readable on phones
+
+---
+ .../LLMTracing/Renderers/NameCell.jsx         |  52 +++++-
+ .../__tests__/NameCell.distinct.test.jsx      | 120 +++++++++++++
+ .../sections/projects/LLMTracing/SpanGrid.jsx |  40 ++++-
+ .../projects/LLMTracing/TraceGrid.jsx         |  26 ++-
+ .../TraceSpanGrid.nameAndTimestamp.test.jsx   | 158 +++++++++++++++++-
+ .../sections/projects/LLMTracing/common.js    |  11 ++
+ 6 files changed, 399 insertions(+), 8 deletions(-)
+ create mode 100644 frontend/src/sections/projects/LLMTracing/Renderers/__tests__/NameCell.distinct.test.jsx
+
+diff --git a/frontend/src/sections/projects/LLMTracing/Renderers/NameCell.jsx b/frontend/src/sections/projects/LLMTracing/Renderers/NameCell.jsx
+index 957d6711d..79c21f356 100644
+--- a/frontend/src/sections/projects/LLMTracing/Renderers/NameCell.jsx
++++ b/frontend/src/sections/projects/LLMTracing/Renderers/NameCell.jsx
+@@ -1,19 +1,68 @@
+ import React from "react";
+ import PropTypes from "prop-types";
+-import { Box, Typography } from "@mui/material";
++import { Box, Typography, useMediaQuery, useTheme } from "@mui/material";
++import { visuallyHidden } from "@mui/utils";
+ import QuickFilter from "src/components/ComplexFilter/QuickFilterComponents/QuickFilter";
++import labelKeepingDifference from "src/utils/labelKeepingDifference";
+ 
+ // The hover funnel (QuickFilter) is drawn inside the right end of the cell: a
+ // 24px button that sits 10px to 34px in from the edge. The name stops 40px
+ // short of the edge, so the funnel never covers the end of the name.
+ const FUNNEL_GUTTER = "40px";
++const PHONE_LABEL_LIMIT = 32;
+ 
+ const NameCell = ({
+   value,
+   colDef,
+   applyQuickFilters,
+   quickFilterBelowDrawers,
++  pageNames,
+ }) => {
++  const theme = useTheme();
++  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
++  if (isPhone) {
++    const fullName = typeof value === "string" ? value : undefined;
++    const label =
++      fullName !== undefined && Array.from(fullName).length > PHONE_LABEL_LIMIT
++        ? labelKeepingDifference(fullName, pageNames, PHONE_LABEL_LIMIT)
++        : value;
++    return (
++      <Typography
++        variant="s1"
++        sx={{
++          color: "text.primary",
++          boxSizing: "border-box",
++          width: "100%",
++          minHeight: 44,
++          px: 1.5,
++          py: 0.75,
++          display: "flex",
++          alignItems: "center",
++        }}
++      >
++        <Box
++          component="span"
++          aria-hidden="true"
++          title={fullName}
++          sx={{
++            display: "-webkit-box",
++            WebkitBoxOrient: "vertical",
++            WebkitLineClamp: 2,
++            minWidth: 0,
++            overflow: "hidden",
++            overflowWrap: "anywhere",
++            whiteSpace: "normal",
++          }}
++        >
++          {label}
++        </Box>
++        <Box component="span" sx={visuallyHidden}>
++          {value}
++        </Box>
++      </Typography>
++    );
++  }
++
+   return (
+     <QuickFilter
+       belowDrawers={quickFilterBelowDrawers}
+@@ -66,6 +115,7 @@ NameCell.propTypes = {
+   data: PropTypes.object,
+   applyQuickFilters: PropTypes.func,
+   quickFilterBelowDrawers: PropTypes.bool,
++  pageNames: PropTypes.arrayOf(PropTypes.string),
+ };
+ 
+ export default React.memo(NameCell);
+diff --git a/frontend/src/sections/projects/LLMTracing/Renderers/__tests__/NameCell.distinct.test.jsx b/frontend/src/sections/projects/LLMTracing/Renderers/__tests__/NameCell.distinct.test.jsx
+new file mode 100644
+index 000000000..c7f15995d
+--- /dev/null
++++ b/frontend/src/sections/projects/LLMTracing/Renderers/__tests__/NameCell.distinct.test.jsx
+@@ -0,0 +1,120 @@
++import React from "react";
++import { afterEach, expect, it, vi } from "vitest";
++import { render, screen } from "src/utils/test-utils";
++import { rulesOf } from "src/utils/__tests__/styleRules";
++import NameCell from "../NameCell";
++
++const ROOT = "walk4-root-agent-run-mx057otr";
++const ANSWER = "walk4-child-llm-answer-mx057otr";
++const REVIEW = "walk4-child-llm-review-mx057otr";
++const SEED_NAMES = [ROOT, ANSWER, REVIEW];
++const LONG_A = `walk4-${"a".repeat(44)}-mx057otr1`;
++const LONG_B = `walk4-${"b".repeat(44)}-mx057otr1`;
++const MIDDLE_A = "walk4-aaaaaaaaaa…aaaaa-mx057otr1";
++
++const renderName = (name, width, pageNames) => {
++  vi.stubGlobal("matchMedia", (query) => ({
++    matches: query === "(max-width:599.95px)" && width < 600,
++    media: query,
++    addEventListener: vi.fn(),
++    removeEventListener: vi.fn(),
++    addListener: vi.fn(),
++    removeListener: vi.fn(),
++  }));
++  render(
++    <div role="row">
++      <div role="gridcell">
++        <NameCell value={name} pageNames={pageNames} />
++      </div>
++    </div>,
++  );
++  return screen.getByRole("gridcell", { name });
++};
++
++afterEach(() => vi.unstubAllGlobals());
++
++it.each([
++  ["root seed", ROOT, SEED_NAMES, ROOT],
++  ["answer seed", ANSWER, SEED_NAMES, ANSWER],
++  ["review seed", REVIEW, SEED_NAMES, REVIEW],
++  ["short name", "ChatOpenAI", ["ChatOpenAI", "x"], "ChatOpenAI"],
++  ["long answer", LONG_A, [LONG_A, LONG_B], "…aaaaaaaaaaaaaaa…aaaaa-mx057otr1"],
++  ["long review", LONG_B, [LONG_A, LONG_B], "…bbbbbbbbbbbbbbb…bbbbb-mx057otr1"],
++  ["absent page names", LONG_A, undefined, MIDDLE_A],
++  ["only identical or empty peers", LONG_A, [LONG_A, LONG_A, ""], MIDDLE_A],
++  [
++    "name is a prefix of a peer",
++    "walk4-agent-step-superlong-planner-call",
++    ["walk4-agent-step-superlong-planner-call-retry"],
++    "…call",
++  ],
++  [
++    "difference deep in a segment",
++    "walk4-abcdefghijklmnopXYZ-tail-extended",
++    ["walk4-abcdefghijklmnopQRS-tail-extended"],
++    "…XYZ-tail-extended",
++  ],
++  [
++    "segment longer than the budget",
++    "walk4-supercalifragilisticexpialidocious-x",
++    ["walk4-superman-x"],
++    "…supercalifragil…xpialidocious-x",
++  ],
++  ["32 Unicode code points", "🚀".repeat(32), [], "🚀".repeat(32)],
++  [
++    "33 Unicode code points",
++    "🚀".repeat(33),
++    [],
++    `${"🚀".repeat(16)}…${"🚀".repeat(15)}`,
++  ],
++])("shows the phone label for %s", (_case, name, pageNames, expected) => {
++  const cell = renderName(name, 390, pageNames);
++  const label = cell.querySelector('span[aria-hidden="true"]');
++  expect(label).toHaveTextContent(expected);
++  expect(label.textContent).toBe(expected);
++});
++
++it("keeps the full phone name available to assistive technology and mouse users", () => {
++  const cell = renderName(LONG_A, 390, [LONG_B]);
++  const label = cell.querySelector('span[aria-hidden="true"]');
++  const fullName = label?.nextElementSibling;
++  expect(label).toHaveAttribute("title", LONG_A);
++  expect(fullName?.tagName).toBe("SPAN");
++  expect(fullName).not.toHaveAttribute("aria-hidden");
++  expect(fullName).toHaveTextContent(LONG_A);
++  expect(rulesOf(fullName).base).toMatchObject({
++    position: "absolute",
++    overflow: "hidden",
++    width: "1px",
++    height: "1px",
++  });
++});
++
++it("emits the phone two-line clamp and the reduced end padding", () => {
++  const cell = renderName(ANSWER, 390, SEED_NAMES);
++  const label = cell.querySelector('span[aria-hidden="true"]');
++  expect(rulesOf(label).base).toMatchObject({
++    display: "-webkit-box",
++    "-webkit-box-orient": "vertical",
++    "-webkit-line-clamp": "2",
++    "overflow-wrap": "anywhere",
++    "white-space": "normal",
++    overflow: "hidden",
++  });
++  expect(rulesOf(label.parentElement).base["padding-right"]).toBe("0.375rem");
++});
++
++it("keeps the desktop DOM text, one-line ellipsis and funnel reserve", () => {
++  const cell = renderName(LONG_A, 600, [LONG_B]);
++  const label = screen.getByText(LONG_A, { exact: true });
++  expect(cell.textContent).toBe(LONG_A);
++  expect(label).toHaveAttribute("title", LONG_A);
++  expect(label).not.toHaveAttribute("aria-hidden");
++  expect(rulesOf(label).base).toMatchObject({
++    display: "block",
++    "text-overflow": "ellipsis",
++    "white-space": "nowrap",
++    overflow: "hidden",
++  });
++  expect(rulesOf(label.parentElement).base["padding-right"]).toBe("40px");
++});
+diff --git a/frontend/src/sections/projects/LLMTracing/SpanGrid.jsx b/frontend/src/sections/projects/LLMTracing/SpanGrid.jsx
+index bf31648c4..4d83e2ced 100644
+--- a/frontend/src/sections/projects/LLMTracing/SpanGrid.jsx
++++ b/frontend/src/sections/projects/LLMTracing/SpanGrid.jsx
+@@ -22,6 +22,7 @@ import {
+   AllowedGroups,
+   applyQuickFilters,
+   FILTER_FOR_HAS_EVAL,
++  OBSERVE_EVAL_CELL_STYLE,
+   SPAN_DEFAULT_COLUMNS,
+   TIMESTAMP_COLUMN_MIN_WIDTH,
+   mergeCellStyle,
+@@ -190,6 +191,12 @@ const getSpanListColumnDefs = (col) => {
+       return { component: CustomTraceRenderer };
+     },
+     cellStyle: (params) => {
++      if (
++        col.groupBy === "Evaluation Metrics" &&
++        col.sourceField !== "reason"
++      ) {
++        return OBSERVE_EVAL_CELL_STYLE;
++      }
+       const value = params.value;
+       // The tags column keeps its default left alignment so an empty "+ Tag"
+       // sits where the chips will, instead of jumping from center to left.
+@@ -331,6 +338,7 @@ const SpanGrid = React.forwardRef(
+     }, [columns]);
+ 
+     const inFlightPageLoads = useRef(new Map());
++    const pageNamesByRow = useRef(new WeakMap());
+     const cursorPagination = useRef(createListCursorPagination());
+     // Gate the boundary on whether its cursor is still remembered — reset(),
+     // an LRU eviction, or a filter/date/page-size change can all make a page
+@@ -488,11 +496,23 @@ const SpanGrid = React.forwardRef(
+     );
+ 
+     const { columnDefs } = useMemo(() => {
++      const withNameOptions = (column, nameField = "span_name") => ({
++        ...pinObserveNameColumn(column, nameField, isPhone),
++        ...(isPhone && column.field === nameField
++          ? {
++              autoHeight: true,
++              cellStyle: { paddingLeft: 0, paddingRight: 0 },
++              cellRendererParams: ({ data }) => ({
++                pageNames: pageNamesByRow.current.get(data),
++              }),
++            }
++          : {}),
++      });
+       // If no columns yet → return initial columnDefs
+       if (!columns || columns.length === 0) {
+         return {
+           columnDefs: SPAN_DEFAULT_COLUMNS.map((column) =>
+-            pinObserveNameColumn(column, "operation_name", isPhone),
++            withNameOptions(column, "operation_name"),
+           ),
+           bottomRow: [],
+         };
+@@ -538,7 +558,7 @@ const SpanGrid = React.forwardRef(
+                 cellStyle: mergeCellStyle(colDef, { paddingInline: 0 }),
+               };
+             }
+-            return pinObserveNameColumn(colDef, "span_name", isPhone);
++            return withNameOptions(colDef);
+           }
+           // marryChildren + groupId keep the group movable across rebuilds.
+           return {
+@@ -773,6 +793,14 @@ const SpanGrid = React.forwardRef(
+                 metadata,
+               });
+ 
++              // Snapshot the whole page, before any rows are virtualized. Cached
++              // rows retain their own peer list when the user pages away and back.
++              const pageNames = rows
++                .map((row) => row.span_name)
++                .filter((name) => typeof name === "string");
++              for (const row of rows)
++                pageNamesByRow.current.set(row, pageNames);
++
+               finishRequest({
+                 rowData: rows,
+                 rowCount: discoveredRowCount,
+@@ -986,6 +1014,7 @@ const SpanGrid = React.forwardRef(
+     useEffect(() => {
+       return () => resetMetricIds();
+     }, [resetMetricIds]);
++    const rowHeight = userTraceRowHeightMapping[cellHeight]?.height ?? 40;
+     return (
+       <Box
+         ref={gridElementRef}
+@@ -994,6 +1023,11 @@ const SpanGrid = React.forwardRef(
+           minHeight: 0,
+           display: "flex",
+           flexDirection: "column",
++          // The shared table stylesheet clears Quartz's cell border.
++          "& .ag-cell.ag-cell-focus:focus-within": {
++            outline: "2px solid var(--ag-accent-color)",
++            outlineOffset: "-2px",
++          },
+         }}
+       >
+         {readMessage && (
+@@ -1021,7 +1055,7 @@ const SpanGrid = React.forwardRef(
+           style={{ flex: 1, minHeight: 0 }}
+           className={`${cellHeight && cellHeight !== "Short" ? "cell-wrap " : ""}clean-data-table${continuationNotice ? " ag-grid-cursor-paused" : ""}`}
+           // rowSelection={{ mode: "multiRow" }}
+-          rowHeight={userTraceRowHeightMapping[cellHeight]?.height ?? 40}
++          rowHeight={isPhone ? Math.max(44, rowHeight) : rowHeight}
+           theme={agTheme}
+           ref={gridRef}
+           columnDefs={columnDefs}
+diff --git a/frontend/src/sections/projects/LLMTracing/TraceGrid.jsx b/frontend/src/sections/projects/LLMTracing/TraceGrid.jsx
+index 5f743a678..2586d3f29 100644
+--- a/frontend/src/sections/projects/LLMTracing/TraceGrid.jsx
++++ b/frontend/src/sections/projects/LLMTracing/TraceGrid.jsx
+@@ -240,6 +240,7 @@ const TraceGrid = React.forwardRef(
+     );
+ 
+     const inFlightPageLoads = useRef(new Map());
++    const pageNamesByRow = useRef(new WeakMap());
+     const cursorPagination = useRef(createListCursorPagination());
+     // Gate the boundary on whether its cursor is still remembered — reset(),
+     // an LRU eviction, or a filter/date/page-size change can all make a page
+@@ -639,6 +640,14 @@ const TraceGrid = React.forwardRef(
+                 metadata,
+               });
+ 
++              // Snapshot the whole page, before any rows are virtualized. Cached
++              // rows retain their own peer list when the user pages away and back.
++              const pageNames = rows
++                .map((row) => row.trace_name)
++                .filter((name) => typeof name === "string");
++              for (const row of rows)
++                pageNamesByRow.current.set(row, pageNames);
++
+               finishRequest({
+                 rowData: rows,
+                 rowCount: discoveredRowCount,
+@@ -767,6 +776,15 @@ const TraceGrid = React.forwardRef(
+     const { columnDefs } = useMemo(() => {
+       const withListOptions = (definition) => ({
+         ...pinObserveNameColumn(definition, "trace_name", isPhone),
++        ...(isPhone && definition.field === "trace_name"
++          ? {
++              autoHeight: true,
++              cellStyle: { paddingLeft: 0, paddingRight: 0 },
++              cellRendererParams: ({ data }) => ({
++                pageNames: pageNamesByRow.current.get(data),
++              }),
++            }
++          : {}),
+         sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(definition.field),
+       });
+       // If columns are empty → return initial/default columnDefs
+@@ -955,6 +973,7 @@ const TraceGrid = React.forwardRef(
+     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
+     const isGridReadPending = gridLoading || transitionLoading;
+ 
++    const rowHeight = userTraceRowHeightMapping[cellHeight]?.height ?? 40;
+     return (
+       <Box
+         ref={gridElementRef}
+@@ -963,6 +982,11 @@ const TraceGrid = React.forwardRef(
+           minHeight: 0,
+           display: "flex",
+           flexDirection: "column",
++          // The shared table stylesheet clears Quartz's cell border.
++          "& .ag-cell.ag-cell-focus:focus-within": {
++            outline: "2px solid var(--ag-accent-color)",
++            outlineOffset: "-2px",
++          },
+         }}
+         className={cellHeight && cellHeight !== "Short" ? "cell-wrap" : ""}
+       >
+@@ -1010,7 +1034,7 @@ const TraceGrid = React.forwardRef(
+           animateRows={false}
+           headerHeight={32}
+           ref={gridRef}
+-          rowHeight={userTraceRowHeightMapping[cellHeight]?.height ?? 40}
++          rowHeight={isPhone ? Math.max(44, rowHeight) : rowHeight}
+           columnDefs={columnDefs}
+           defaultColDef={defaultColDef}
+           context={gridContext}
+diff --git a/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx b/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx
+index 3e5c0afdc..4bd8fa6c8 100644
+--- a/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx
++++ b/frontend/src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.nameAndTimestamp.test.jsx
+@@ -1,7 +1,8 @@
+ import React from "react";
+ import { afterEach, expect, it, vi } from "vitest";
+ import { createGrid } from "ag-grid-community";
+-import { render, screen } from "src/utils/test-utils";
++import { act, render, screen } from "src/utils/test-utils";
++import { readQuery } from "src/utils/axios";
+ import SpanGrid from "../SpanGrid";
+ import TraceGrid from "../TraceGrid";
+ import NameCell from "../Renderers/NameCell";
+@@ -11,7 +12,8 @@ import {
+ } from "../defaultColumns";
+ import { applySavedColumns, omitSavedNamePinning } from "../savedViewColumns";
+ 
+-const { mockGrid } = vi.hoisted(() => ({ mockGrid: vi.fn(() => null) }));
++const { mockGrid } = vi.hoisted(() => ({ mockGrid: vi.fn() }));
++mockGrid.mockImplementation(() => <div role="grid" />);
+ 
+ vi.mock("ag-grid-react", async (importOriginal) => {
+   const { forwardRef } = await import("react");
+@@ -21,6 +23,10 @@ vi.mock("ag-grid-react", async (importOriginal) => {
+   };
+ });
+ vi.mock("src/hooks/use-ag-theme", () => ({ useAgThemeWith: () => ({}) }));
++vi.mock("src/utils/axios", async (importOriginal) => ({
++  ...(await importOriginal()),
++  readQuery: vi.fn(),
++}));
+ vi.mock("src/auth/hooks", async (importOriginal) => ({
+   ...(await importOriginal()),
+   useAuthContext: () => ({ role: "viewer" }),
+@@ -44,7 +50,7 @@ const lists = [
+   },
+ ];
+ 
+-const renderGrid = (Grid, columns, width) => {
++const renderGrid = (Grid, columns, width, cellHeight) => {
+   vi.stubGlobal("matchMedia", (query) => ({
+     matches: query === "(max-width:599.95px)" && width <= 599.95,
+     media: query,
+@@ -59,7 +65,9 @@ const renderGrid = (Grid, columns, width) => {
+       columns={columns}
+       filters={[]}
+       hideDetailDrawer
++      cellHeight={cellHeight}
+       setColumns={vi.fn()}
++      setLoading={vi.fn()}
+     />,
+   );
+   return mockGrid.mock.lastCall[0];
+@@ -203,6 +211,150 @@ it("keeps a saved span Timestamp position instead of applying the default order"
+   ]);
+ });
+ 
++it.each(lists)(
++  "grows only the phone $list name cell while preserving the row height choice",
++  ({ Grid, slot, field }) => {
++    const columns = createInitialTracingColumns()[slot];
++    const phone = renderGrid(Grid, columns, 390, "Medium");
++    const desktop = renderGrid(Grid, columns, 1440, "Medium");
++    const name = phone.columnDefs.find((column) => column.field === field);
++    expect(name.autoHeight).toBe(true);
++    expect(name.cellStyle).toEqual({ paddingLeft: 0, paddingRight: 0 });
++    expect(phone.columnDefs.filter((column) => column.autoHeight)).toEqual([
++      name,
++    ]);
++    expect(desktop.columnDefs.some((column) => column.autoHeight)).toBe(false);
++    const desktopName = desktop.columnDefs.find(
++      (column) => column.field === field,
++    );
++    expect(desktopName.cellStyle).not.toEqual(name.cellStyle);
++    expect(phone.rowHeight).toBe(80);
++    expect(desktop.rowHeight).toBe(80);
++  },
++);
++
++it.each(lists)(
++  "keeps $list phone rows tall enough when a name is missing",
++  ({ Grid, slot, field }) => {
++    const columns = createInitialTracingColumns()[slot];
++    const phone = renderGrid(Grid, columns, 390, "Short");
++    const name = phone.columnDefs.find((column) => column.field === field);
++    for (const value of [null, ""]) {
++      const params = { colDef: name, value };
++      expect(name.cellRendererSelector(params)).toBeNull();
++      expect(name.valueFormatter(params)).toBe("-");
++    }
++    expect(phone.rowHeight).toBe(44);
++    expect(renderGrid(Grid, columns, 1440, "Short").rowHeight).toBe(36);
++  },
++);
++
++it.each(lists)(
++  "emits a keyboard focus outline scoped to the $list grid",
++  ({ Grid, slot }) => {
++    renderGrid(Grid, createInitialTracingColumns()[slot], 390, "Short");
++    const wrapper = screen.getByRole("grid").parentElement;
++    const styleClass = [...wrapper.classList].find((c) => c.startsWith("css-"));
++    const css = [...document.querySelectorAll("style")]
++      .map((style) => style.textContent)
++      .join("\n");
++    const selector = `.${styleClass} .ag-cell.ag-cell-focus:focus-within{`;
++    const focusRule = css.split("}").find((rule) => rule.includes(selector));
++    expect(focusRule).toBeDefined();
++    expect(focusRule).toContain("outline:2px solid var(--ag-accent-color);");
++    expect(focusRule).toContain("outline-offset:-2px;");
++  },
++);
++
++it.each(lists)(
++  "gives the $list phone name renderer string peers from the loaded page, including offscreen rows",
++  async ({ Grid, slot, field }) => {
++    const { columnDefs, serverSideDatasource } = renderGrid(
++      Grid,
++      createInitialTracingColumns()[slot],
++      390,
++    );
++    const pageNames = [
++      "agent-answer-with-a-shared-suffix",
++      "agent-review-with-a-shared-suffix",
++    ];
++    const rows = [...pageNames, 42].map((name, index) => ({
++      [field]: name,
++      span_id: `span-${index}`,
++      trace_id: `trace-${index}`,
++      project_id: "project-1",
++      start_time: "2026-11-28T08:00:00Z",
++    }));
++    readQuery.mockResolvedValueOnce({
++      data: {
++        status: true,
++        result: {
++          config: [],
++          table: rows,
++          metadata: { has_more: false, total_rows: rows.length },
++        },
++      },
++    });
++    const success = vi.fn();
++    await act(async () => {
++      await serverSideDatasource.getRows({
++        request: { startRow: 0, endRow: 25, sortModel: [] },
++        api: {
++          forEachNode: vi.fn(),
++          getRenderedNodes: () => [{ data: rows[0] }],
++        },
++        success,
++        fail: vi.fn(),
++      });
++    });
++    expect(success).toHaveBeenCalledWith({
++      rowData: expect.any(Array),
++      rowCount: rows.length,
++    });
++    const [{ rowData }] = success.mock.lastCall;
++    const nameColumn = columnDefs.find((column) => column.field === field);
++    expect(nameColumn.cellRendererParams).toBeTypeOf("function");
++    for (const data of rowData) {
++      expect(nameColumn.cellRendererParams({ data }).pageNames).toEqual(
++        pageNames,
++      );
++    }
++  },
++);
++
++it("left aligns eval results and missing values in both lists", () => {
++  const id = "sample_eval";
++  for (const { Grid } of lists) {
++    const { columnDefs } = renderGrid(
++      Grid,
++      [
++        {
++          id,
++          name: "Sample eval",
++          groupBy: "Evaluation Metrics",
++          isVisible: true,
++        },
++      ],
++      1440,
++    );
++    const column = columnDefs
++      .flatMap((col) => col.children ?? [col])
++      .find((col) => col.field === id);
++    for (const value of [{ fail: 1 }, null]) {
++      const params = { colDef: column, value };
++      const style =
++        typeof column.cellStyle === "function"
++          ? column.cellStyle(params)
++          : column.cellStyle;
++      expect(style).toMatchObject({
++        display: "flex",
++        justifyContent: "flex-start",
++      });
++      if (value === null) expect(column.valueFormatter(params)).toBe("-");
++    }
++  }
++});
++
+ it("exposes the full name on an ellipsized cell", () => {
+   const name = "Synthetic pipeline with an extended operation name";
+   render(<NameCell value={name} />);
+diff --git a/frontend/src/sections/projects/LLMTracing/common.js b/frontend/src/sections/projects/LLMTracing/common.js
+index ec797aa24..eaa77b9e8 100644
+--- a/frontend/src/sections/projects/LLMTracing/common.js
++++ b/frontend/src/sections/projects/LLMTracing/common.js
+@@ -630,6 +630,14 @@ const COLUMN_NAME_OVERRIDES = {
+   observation_levels: "Observation Levels",
+ };
+ 
++// Keep the empty dash on the same side as a rendered eval chip.
++export const OBSERVE_EVAL_CELL_STYLE = {
++  display: "flex",
++  alignItems: "center",
++  height: "100%",
++  justifyContent: "flex-start",
++};
++
+ export const getTraceListColumnDefs = (col) => {
+   const colId = col?.id;
+   const isInputOutput = colId === "input" || colId === "output";
+@@ -708,6 +716,9 @@ export const getTraceListColumnDefs = (col) => {
+           }
+         : {}),
+     cellStyle: (params) => {
++      if (col?.groupBy === "Evaluation Metrics" && !isReasonColumn) {
++        return OBSERVE_EVAL_CELL_STYLE;
++      }
+       const value = params.value;
+       // The tags column keeps its default left alignment so an empty "+ Tag"
+       // sits where the chips will, instead of jumping from center to left.
+-- 
+2.43.0
+
+
+From fa1c82a842e256cab762954f8be646283b441de5 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:47 +0000
+Subject: [PATCH 07/11] Stack all Evals rows and let the drawer scroll on
+ phones
+
+---
+ .../components/traceDetail/EvalsTabView.jsx   | 44 +++++++--------
+ .../components/traceDetail/SpanDetailPane.jsx | 15 ++++--
+ .../EvalsTabView.oneScroller.test.jsx         | 43 +++++++++++++++
+ .../EvalsTabView.phoneStack.test.jsx          | 16 ++++--
+ .../EvalsTabView.viewSpanInView.test.jsx      | 15 +++---
+ .../SpanDetailPane.evalsPhoneScroll.test.jsx  | 54 +++++++++++++++++++
+ 6 files changed, 149 insertions(+), 38 deletions(-)
+ create mode 100644 frontend/src/components/traceDetail/__tests__/EvalsTabView.oneScroller.test.jsx
+ create mode 100644 frontend/src/components/traceDetail/__tests__/SpanDetailPane.evalsPhoneScroll.test.jsx
+
+diff --git a/frontend/src/components/traceDetail/EvalsTabView.jsx b/frontend/src/components/traceDetail/EvalsTabView.jsx
+index fdea3010a..b48a84acd 100644
+--- a/frontend/src/components/traceDetail/EvalsTabView.jsx
++++ b/frontend/src/components/traceDetail/EvalsTabView.jsx
+@@ -126,18 +126,6 @@ const TIMED_ACTION_COL_MIN_WIDTH = 82;
+ const ACTION_COL_MIN_WIDTH = 90;
+ const CHEVRON_COL_WIDTH = 20;
+ const ROW_PADDING_X = 24;
+-// Only the phone tables without row actions keep their compact columns.
+-const PHONE_COL_MIN_WIDTH = { name: 140, score: 70, span: 140 };
+-
+-function phoneRowMinWidth(showSpanColumn) {
+-  return (
+-    CHEVRON_COL_WIDTH +
+-    ROW_PADDING_X +
+-    PHONE_COL_MIN_WIDTH.name +
+-    PHONE_COL_MIN_WIDTH.score +
+-    (showSpanColumn ? PHONE_COL_MIN_WIDTH.span : 0)
+-  );
+-}
+ 
+ const colWidthsStorageKey = (showSpanColumn) =>
+   `evals-tab-col-widths:${showSpanColumn ? "span" : "nospan"}`;
+@@ -199,7 +187,6 @@ function columnLayout(
+   colWidths,
+   showSpanColumn,
+   showActions,
+-  phoneQuery,
+   nameMin,
+   scoreWidth,
+ ) {
+@@ -237,9 +224,7 @@ function columnLayout(
+   };
+   if (!colWidths) {
+     return {
+-      row: showActions
+-        ? {}
+-        : { [phoneQuery]: { minWidth: phoneRowMinWidth(showSpanColumn) } },
++      row: {},
+       name: { width: percent.name },
+       score: { width: percent.score },
+       span: { width: percent.span },
+@@ -382,7 +367,7 @@ const EvalTableRow = ({
+   layout,
+   phoneStack,
+ }) => {
+-  const onPhoneStack = (sx) => (phoneStack ? { [phoneStack]: sx } : {});
++  const onPhoneStack = (sx) => ({ [phoneStack]: sx });
+   const [expanded, setExpanded] = useState(false);
+   const isSkipped = ev?.skipped === true;
+   const hasError = ev?.error === true && !isSkipped;
+@@ -655,7 +640,10 @@ const EvalTableRow = ({
+                 size="small"
+                 variant="text"
+                 startIcon={<Iconify icon="solar:eye-linear" width={12} />}
+-                sx={layout.actionButton}
++                sx={{
++                  ...layout.actionButton,
++                  ...onPhoneStack({ width: "100%", minHeight: 44 }),
++                }}
+                 onClick={(e) => {
+                   e.stopPropagation();
+                   onSelectSpan(ev.spanId);
+@@ -821,7 +809,7 @@ EvalTableRow.propTypes = {
+   showFixWithFalcon: PropTypes.bool,
+   showErrorLocalization: PropTypes.bool,
+   layout: PropTypes.object.isRequired,
+-  phoneStack: PropTypes.string,
++  phoneStack: PropTypes.string.isRequired,
+ };
+ 
+ /**
+@@ -880,12 +868,11 @@ const EvalsTabContent = ({
+   );
+   const theme = useTheme();
+   const phoneQuery = theme.breakpoints.down("sm");
+-  const phoneStack = showActions ? phoneQuery : undefined;
++  const phoneStack = phoneQuery;
+   const layout = columnLayout(
+     colWidths,
+     showSpanColumn,
+     showActions,
+-    phoneQuery,
+     nameMin,
+     scoreWidth,
+   );
+@@ -988,7 +975,13 @@ const EvalsTabContent = ({
+   }
+ 
+   return (
+-    <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
++    <Box
++      sx={{
++        display: "flex",
++        flexDirection: "column",
++        height: { xs: "auto", sm: "100%" },
++      }}
++    >
+       {/* Summary bar */}
+       <Box
+         sx={{
+@@ -1176,7 +1169,10 @@ const EvalsTabContent = ({
+       {/* Table */}
+       <Box
+         data-testid="evals-table-scroller"
+-        sx={{ flex: 1, overflow: "auto" }}
++        sx={{
++          flex: { xs: "none", sm: 1 },
++          overflow: { xs: "visible", sm: "auto" },
++        }}
+       >
+         <Box
+           sx={{
+@@ -1190,7 +1186,7 @@ const EvalsTabContent = ({
+             top: 0,
+             zIndex: 1,
+             ...layout.row,
+-            ...(phoneStack && { [phoneStack]: { display: "none" } }),
++            [phoneStack]: { display: "none" },
+           }}
+         >
+           <Box sx={{ width: CHEVRON_COL_WIDTH, flexShrink: 0 }} />
+diff --git a/frontend/src/components/traceDetail/SpanDetailPane.jsx b/frontend/src/components/traceDetail/SpanDetailPane.jsx
+index 0c4ec680d..a2c49115a 100644
+--- a/frontend/src/components/traceDetail/SpanDetailPane.jsx
++++ b/frontend/src/components/traceDetail/SpanDetailPane.jsx
+@@ -2282,8 +2282,17 @@ const SpanDetailPane = ({
+ 
+   if (!span) return null;
+ 
++  // Let the drawer scroll the Evals tab on phones, rather than nesting scrollers.
++  const evalsActive = activeTab === "evals";
++
+   return (
+-    <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
++    <Box
++      sx={{
++        display: "flex",
++        flexDirection: "column",
++        height: evalsActive ? { xs: "auto", sm: "100%" } : "100%",
++      }}
++    >
+       {/* ── Span Header ────────────────────────────── */}
+       <Box
+         sx={{
+@@ -2489,8 +2498,8 @@ const SpanDetailPane = ({
+       {/* ── Tab Content ────────────────────────────── */}
+       <Box
+         sx={{
+-          flex: 1,
+-          overflow: "auto",
++          flex: evalsActive ? { xs: "none", sm: 1 } : 1,
++          overflow: evalsActive ? { xs: "visible", sm: "auto" } : "auto",
+           // The Preview tab's sticky search bar overlaps the top of this
+           // scroll container. Reserve that space so scroll-to-match
+           // (useSearchHighlight) doesn't park an active match behind it.
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalsTabView.oneScroller.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalsTabView.oneScroller.test.jsx
+new file mode 100644
+index 000000000..6fe07cac3
+--- /dev/null
++++ b/frontend/src/components/traceDetail/__tests__/EvalsTabView.oneScroller.test.jsx
+@@ -0,0 +1,43 @@
++import React from "react";
++import { describe, expect, it } from "vitest";
++import { rulesOf } from "src/utils/__tests__/styleRules";
++import { render, screen } from "src/utils/test-utils";
++import EvalsTabView from "../EvalsTabView";
++
++const SM_UP = "@media(min-width:600px)";
++
++function renderTable() {
++  render(<EvalsTabView evals={[{ id: "e1", eval_name: "Reply check" }]} />);
++  const scroller = screen.getByTestId("evals-table-scroller");
++  return {
++    column: scroller.parentElement,
++    scroller,
++    header: screen.getByTestId("evals-col-header-name").parentElement,
++  };
++}
++
++describe("Evals table scrolling", () => {
++  it("lets the column and table grow with their content on phones", () => {
++    const { column, scroller } = renderTable();
++    expect.soft(rulesOf(column).base.height).toBe("auto");
++    expect(rulesOf(scroller).base).toMatchObject({
++      overflow: "visible",
++      flex: "none",
++    });
++  });
++
++  it("keeps the desktop table scrollable with a sticky column header", () => {
++    const { column, scroller, header } = renderTable();
++    expect.soft(rulesOf(column)[SM_UP]?.height).toBe("100%");
++    expect.soft(rulesOf(scroller)[SM_UP]).toMatchObject({
++      overflow: "auto",
++      flex: "1",
++    });
++    expect(rulesOf(header).base).toMatchObject({
++      display: "flex",
++      position: "sticky",
++      top: "0",
++      "z-index": "1",
++    });
++  });
++});
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx
+index 29b3e6270..1b672ee01 100644
+--- a/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx
+@@ -62,6 +62,7 @@ describe("Root span Evals on a phone", () => {
+         expect(time.tagName).toBe("TIME");
+         expect(time).toHaveAttribute("datetime", created_at);
+         expect(name).toContainElement(time);
++        expect(score.parentElement).toContainElement(time);
+       }
+       expect.soft(phoneRules(header).display).toBe("none");
+       expect.soft(phoneRules(row)).toMatchObject({
+@@ -96,6 +97,10 @@ describe("Root span Evals on a phone", () => {
+         "grid-area": "action",
+         "justify-content": "flex-start",
+       });
++      expect.soft(phoneRules(action)).toMatchObject({
++        width: "100%",
++        "min-height": "44px",
++      });
+       fireEvent.click(action);
+       expect(onSelectSpan).toHaveBeenCalledWith(childEval.spanId);
+     },
+@@ -138,14 +143,17 @@ describe("Root span Evals on a phone", () => {
+     expect(phoneRules(row)["min-width"]).toBe("0");
+   });
+ 
+-  it("keeps the child table's Span column visible without an action", () => {
++  it("stacks the child table without an action", () => {
+     const { header, row, span } = renderTable(childEval, childEval.spanId);
+ 
+-    expect(screen.getByTestId("evals-col-header-span")).toBeVisible();
+     expect(span).toHaveTextContent(childEval.spanName);
+     expect(span).toBeVisible();
+     expect(screen.queryByRole("button", { name: "View span" })).toBeNull();
+-    expect(phoneRules(header).display).toBe("flex");
+-    expect(phoneRules(row).display).toBe("flex");
++    expect(phoneRules(header).display).toBe("none");
++    expect(phoneRules(row)).toMatchObject({
++      display: "grid",
++      "grid-template-areas": '"chevron name" ". spanname" ". score" ". action"',
++      "min-width": "0",
++    });
+   });
+ });
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalsTabView.viewSpanInView.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalsTabView.viewSpanInView.test.jsx
+index 1d15090ee..4850402f2 100644
+--- a/frontend/src/components/traceDetail/__tests__/EvalsTabView.viewSpanInView.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/EvalsTabView.viewSpanInView.test.jsx
+@@ -51,7 +51,7 @@ describe("View span on the span already in view", () => {
+     expect(viewSpanIn("child")).toBeNull();
+   });
+ 
+-  it("drops the Action column and the stacked phone rows when all rows are on the span in view", () => {
++  it("keeps the stacked phone rows without an Action column when all rows are on the span in view", () => {
+     const { rerender } = render(
+       <EvalsTabView evals={rows} spanInView="s-root" onSelectSpan={vi.fn()} />,
+     );
+@@ -70,12 +70,13 @@ describe("View span on the span already in view", () => {
+     expect(screen.queryByTestId("eval-actions-column")).toBeNull();
+     expect(screen.queryByRole("button", { name: "View span" })).toBeNull();
+     expect(screen.getByTestId("evals-col-header-span")).toBeInTheDocument();
+-    // Without row actions the header row stays and the compact columns keep
+-    // no room for an Action column.
+-    expect(rulesOf(headerRow())[phone]?.display).not.toBe("none");
+-    expect(parseFloat(rulesOf(headerRow())[phone]["min-width"])).toBe(
+-      20 + 24 + 140 + 70 + 140,
+-    );
++    expect(rulesOf(headerRow())[phone]?.display).toBe("none");
++    for (const id of ["a", "b"]) {
++      expect(rulesOf(rowOf(id))[phone]).toMatchObject({
++        display: "grid",
++        "min-width": "0",
++      });
++    }
+   });
+ 
+   it("drops the Action column when no row names a span", () => {
+diff --git a/frontend/src/components/traceDetail/__tests__/SpanDetailPane.evalsPhoneScroll.test.jsx b/frontend/src/components/traceDetail/__tests__/SpanDetailPane.evalsPhoneScroll.test.jsx
+new file mode 100644
+index 000000000..e87441445
+--- /dev/null
++++ b/frontend/src/components/traceDetail/__tests__/SpanDetailPane.evalsPhoneScroll.test.jsx
+@@ -0,0 +1,54 @@
++import React from "react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { describe, expect, it } from "vitest";
++import { rulesOf } from "src/utils/__tests__/styleRules";
++import { fireEvent, render, screen } from "src/utils/test-utils";
++import SpanDetailPane from "../SpanDetailPane";
++
++const SM_UP = "@media(min-width:600px)";
++const entry = {
++  observation_span: { id: "span-1", trace: "trace-1", name: "Chat completion" },
++  eval_scores: [{ eval_name: "Reply check", score: 100 }],
++};
++
++function renderPane() {
++  render(
++    <QueryClientProvider client={new QueryClient()}>
++      <SpanDetailPane entry={entry} onClose={() => {}} readOnly />
++    </QueryClientProvider>,
++  );
++  const tabs = screen
++    .getByRole("tab", { name: "Evals" })
++    .closest(".MuiTabs-root");
++  return { shell: tabs.parentElement, body: tabs.nextElementSibling };
++}
++
++describe("Span Detail tab scrolling", () => {
++  it("lets the drawer scroll the Evals tab on phones only", () => {
++    const { shell, body } = renderPane();
++    fireEvent.click(screen.getByRole("tab", { name: "Evals" }));
++    expect(body).toContainElement(screen.getByTestId("evals-table-scroller"));
++    expect.soft(rulesOf(shell).base.height).toBe("auto");
++    expect.soft(rulesOf(body).base).toMatchObject({
++      overflow: "visible",
++      flex: "none",
++    });
++    expect.soft(rulesOf(shell)[SM_UP]?.height).toBe("100%");
++    expect(rulesOf(body)[SM_UP]).toMatchObject({
++      overflow: "auto",
++      flex: "1",
++    });
++  });
++
++  it("restores the existing scroll rules when returning to Preview", () => {
++    const { shell, body } = renderPane();
++    fireEvent.click(screen.getByRole("tab", { name: "Evals" }));
++    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
++    expect(rulesOf(shell).base.height).toBe("100%");
++    expect(rulesOf(body).base).toMatchObject({
++      overflow: "auto",
++      flex: "1",
++      "scroll-padding-top": "68px",
++    });
++  });
++});
+-- 
+2.43.0
+
+
+From 281d52332805c37ec51f58280a6fa317eb9e3830 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:47 +0000
+Subject: [PATCH 08/11] Wrap span names and mark the open span in Evals
+
+---
+ .../components/traceDetail/EvalsTabView.jsx   | 156 +++++++++---
+ .../__tests__/EvalsTabView.layout.test.jsx    |  35 ++-
+ .../EvalsTabView.phoneStack.test.jsx          |  42 ++--
+ .../__tests__/EvalsTabView.spanWrap.test.jsx  | 236 ++++++++++++++++++
+ 4 files changed, 401 insertions(+), 68 deletions(-)
+ create mode 100644 frontend/src/components/traceDetail/__tests__/EvalsTabView.spanWrap.test.jsx
+
+diff --git a/frontend/src/components/traceDetail/EvalsTabView.jsx b/frontend/src/components/traceDetail/EvalsTabView.jsx
+index b48a84acd..79442fe77 100644
+--- a/frontend/src/components/traceDetail/EvalsTabView.jsx
++++ b/frontend/src/components/traceDetail/EvalsTabView.jsx
+@@ -1,7 +1,15 @@
+ import React, { useEffect, useMemo, useRef, useState } from "react";
+ import PropTypes from "prop-types";
+-import { Box, Button, Chip, IconButton, Typography } from "@mui/material";
++import {
++  Box,
++  Button,
++  Chip,
++  IconButton,
++  Typography,
++  useMediaQuery,
++} from "@mui/material";
+ import { alpha, useTheme } from "@mui/material/styles";
++import { visuallyHidden } from "@mui/utils";
+ import Markdown from "react-markdown";
+ import Iconify from "src/components/iconify";
+ import CustomTooltip from "src/components/tooltip/CustomTooltip";
+@@ -14,6 +22,7 @@ import { copyText, useCopiedFlash } from "src/sections/common/ux/CopyButton";
+ import { notify } from "src/sections/common/ux/toast";
+ import { EVAL_STATUS, getEvalNonScoreStatus } from "src/utils/evalStatus";
+ import { formatTraceTimestamp, toValidDate } from "src/utils/format-time";
++import { labelKeepingDifference } from "src/utils/labelKeepingDifference";
+ import { SpanInViewContext } from "./EvalRollupSection/spanInViewContext";
+ 
+ /**
+@@ -114,6 +123,11 @@ function scoreRole(score) {
+ // The first drag freezes every column at its rendered pixel width so only
+ // the dragged column changes. Widths persist per viewer.
+ const COL_MIN_WIDTH = { name: 80, score: 60, span: 80 };
++const WIDE_DESKTOP_WIDTH = 1440;
++const SPAN_COL_MIN_WIDTH = 120;
++const SPAN_LABEL_MAX_CHARS = 46;
++// Includes the shared status indicator's horizontal padding.
++const STATUS_SCORE_COL_MIN_WIDTH = 100;
+ // At 12px with tabular numbers, allow about 7px per character plus the
+ // name cell's 8px right padding. The cap still holds the widest zone label.
+ const TIMED_NAME_COL_MIN_WIDTH = 160;
+@@ -156,7 +170,9 @@ function timedScoreColumnWidth(rows) {
+   return rows.reduce((width, ev) => {
+     const status = evalIndicatorStatus(ev);
+     if (status)
+-      return status === EVAL_STATUS.RUNNING ? width : Math.max(width, 100);
++      return status === EVAL_STATUS.RUNNING
++        ? width
++        : Math.max(width, STATUS_SCORE_COL_MIN_WIDTH);
+     const labels = ev.score_items?.length
+       ? ev.score_items
+       : [ev.score_label ?? ""];
+@@ -189,23 +205,24 @@ function columnLayout(
+   showActions,
+   nameMin,
+   scoreWidth,
++  spanFloor,
++  hasSpanNames,
+ ) {
+   if (!colWidths && nameMin) {
+-    // Timed tables use the name, score and action minimums first; the span
+-    // can give up space without squeezing the timestamp or the row action.
++    const spanMin = spanFloor || TIMED_SPAN_COL_MIN_WIDTH;
+     return {
+       row: {
+         minWidth:
+           CHEVRON_COL_WIDTH +
+           nameMin +
+           scoreWidth +
+-          (showSpanColumn ? TIMED_SPAN_COL_MIN_WIDTH : 0) +
++          (showSpanColumn ? spanMin : 0) +
+           (showActions ? TIMED_ACTION_COL_MIN_WIDTH : 0) +
+           ROW_PADDING_X,
+       },
+       name: { flex: `1 0 ${nameMin}px`, pr: 1 },
+       score: { flex: `0 0 ${scoreWidth}px`, minWidth: 0 },
+-      span: { width: "30%", minWidth: TIMED_SPAN_COL_MIN_WIDTH, maxWidth: 120 },
++      span: { width: "30%", minWidth: spanMin, maxWidth: SPAN_COL_MIN_WIDTH },
+       action: { flex: `0 0 ${TIMED_ACTION_COL_MIN_WIDTH}px` },
+       actionButton: {
+         minWidth: 0,
+@@ -217,21 +234,35 @@ function columnLayout(
+       },
+     };
+   }
+-  const percent = {
+-    name: showSpanColumn ? "30%" : "60%",
+-    score: showActions ? "15%" : "40%",
+-    span: "30%",
+-  };
+   if (!colWidths) {
++    const transferToSpan = showSpanColumn && hasSpanNames;
++    const scoreShare = showActions ? 15 : 40;
++    // Move up to 5% from Score to Span, without using the space reserved
++    // for the score or increasing the share of an empty Span column.
+     return {
+       row: {},
+-      name: { width: percent.name },
+-      score: { width: percent.score },
+-      span: { width: percent.span },
++      name: { width: showSpanColumn ? "30%" : "60%" },
++      score: {
++        width: `${scoreShare - (transferToSpan ? 5 : 0)}%`,
++        ...(transferToSpan && { minWidth: scoreWidth }),
++      },
++      span: {
++        width: transferToSpan
++          ? `clamp(30%, calc(${30 + scoreShare}% - ${scoreWidth}px), 35%)`
++          : "30%",
++        minWidth: spanFloor,
++      },
+       action: { width: "25%", flexShrink: 0 },
+     };
+   }
+-  const widths = { ...colWidths, name: Math.max(colWidths.name, nameMin) };
++  const widths = {
++    ...colWidths,
++    name: Math.max(colWidths.name, nameMin),
++    ...(showSpanColumn &&
++      spanFloor && {
++        span: Math.max(colWidths.span, spanFloor),
++      }),
++  };
+   const fixed = (key) => ({ width: widths[key], flexShrink: 0 });
+   const dataWidth =
+     widths.name + widths.score + (showSpanColumn ? widths.span : 0);
+@@ -251,11 +282,14 @@ function columnLayout(
+   };
+ }
+ 
++function isOnCurrentSpan(ev, spanInView) {
++  return spanInView != null
++    ? ev.spanId === spanInView
++    : Boolean(ev.isOnEntrySpan);
++}
++
+ function canViewSpan(ev, spanInView) {
+-  return (
+-    Boolean(ev.spanId) &&
+-    (spanInView != null ? ev.spanId !== spanInView : !ev.isOnEntrySpan)
+-  );
++  return Boolean(ev.spanId) && !isOnCurrentSpan(ev, spanInView);
+ }
+ 
+ // A bare model can belong to the agent or span being evaluated, not the judge.
+@@ -361,6 +395,7 @@ const EvalTableRow = ({
+   showActions,
+   spanInView,
+   showSpanColumn,
++  tableSpanNames,
+   onFixWithFalcon,
+   showFixWithFalcon,
+   showErrorLocalization = true,
+@@ -373,6 +408,15 @@ const EvalTableRow = ({
+   const hasError = ev?.error === true && !isSkipped;
+   const indicatorStatus = evalIndicatorStatus(ev);
+   const evalName = ev.eval_name || ev.eval_config_id || "Eval";
++  const spanName = ev.spanName || "";
++  const isCurrentSpan = isOnCurrentSpan(ev, spanInView);
++  const spanLabel = isCurrentSpan
++    ? "This span"
++    : Array.from(spanName).length > SPAN_LABEL_MAX_CHARS
++      ? labelKeepingDifference(spanName, tableSpanNames, SPAN_LABEL_MAX_CHARS)
++      : spanName;
++  const announceFullSpanName =
++    Boolean(spanName) && (isCurrentSpan || spanLabel !== spanName);
+   const explanation = ev.explanation || ev.eval_explanation;
+   const judgeModel = evalJudgeModel(ev);
+   // Pass/Fail evals
+@@ -595,27 +639,40 @@ const EvalTableRow = ({
+ 
+         {/* Span name — hidden for single-call views (voice drawer) */}
+         {showSpanColumn && (
+-          <OverflowTooltip title={ev.spanName || ""}>
++          <Box
++            title={spanName || undefined}
++            sx={{
++              ...layout.span,
++              position: "relative",
++              color: "text.secondary",
++              ...onPhoneStack({
++                gridArea: "spanname",
++                width: "auto",
++                minWidth: 0,
++                maxWidth: "none",
++              }),
++            }}
++          >
+             <Typography
+-              noWrap
++              component="span"
++              variant="s1"
++              aria-hidden={announceFullSpanName || undefined}
+               sx={{
+-                ...layout.span,
+-                fontSize: 12,
+-                color: "text.secondary",
+-                ...onPhoneStack({
+-                  gridArea: "spanname",
+-                  width: "auto",
+-                  minWidth: 0,
+-                  maxWidth: "none",
+-                  whiteSpace: "normal",
+-                  overflow: "visible",
+-                  overflowWrap: "anywhere",
+-                }),
++                display: "-webkit-box",
++                WebkitBoxOrient: "vertical",
++                WebkitLineClamp: 3,
++                overflow: "hidden",
++                overflowWrap: "anywhere",
+               }}
+             >
+-              {ev.spanName || ""}
++              {spanLabel}
+             </Typography>
+-          </OverflowTooltip>
++            {announceFullSpanName && (
++              <Box component="span" sx={visuallyHidden}>
++                {isCurrentSpan ? `This span: ${spanName}` : spanName}
++              </Box>
++            )}
++          </Box>
+         )}
+ 
+         {/* Action buttons — only where an eval can jump to its span */}
+@@ -805,6 +862,7 @@ EvalTableRow.propTypes = {
+   showActions: PropTypes.bool.isRequired,
+   spanInView: PropTypes.string,
+   showSpanColumn: PropTypes.bool,
++  tableSpanNames: PropTypes.array.isRequired,
+   onFixWithFalcon: PropTypes.func,
+   showFixWithFalcon: PropTypes.bool,
+   showErrorLocalization: PropTypes.bool,
+@@ -835,6 +893,7 @@ const EvalsTabContent = ({
+     showFixWithFalcon && Boolean(onFixWithFalcon) && falconAvailable;
+   const [search, setSearch] = useState("");
+   const list = useMemo(() => (Array.isArray(evals) ? evals : []), [evals]);
++  const tableSpanNames = useMemo(() => list.map((ev) => ev.spanName), [list]);
+   // Use all rows so search never shifts the columns. In a mixed table the
+   // current span's rows keep an empty cell to stay aligned with the header.
+   const showActions =
+@@ -853,11 +912,24 @@ const EvalsTabContent = ({
+     return times;
+   }, [list]);
+   const nameMin = useMemo(() => nameColumnMinWidth(runTimes), [runTimes]);
+-  const scoreWidth = useMemo(
+-    () => (runTimes.size ? timedScoreColumnWidth(list) : 0),
+-    [list, runTimes],
+-  );
+-  const minWidths = { ...COL_MIN_WIDTH, name: nameMin || COL_MIN_WIDTH.name };
++  const scoreWidth = useMemo(() => {
++    if (nameMin) return timedScoreColumnWidth(list);
++    const hasStatusBadge = list.some((ev) => {
++      const status = evalIndicatorStatus(ev);
++      return status && status !== EVAL_STATUS.RUNNING;
++    });
++    return hasStatusBadge ? STATUS_SCORE_COL_MIN_WIDTH : COL_MIN_WIDTH.score;
++  }, [list, nameMin]);
++  const theme = useTheme();
++  const wideDesktop = useMediaQuery(theme.breakpoints.up(WIDE_DESKTOP_WIDTH));
++  // Keep the narrower timed layout below the desktop target, including the
++  // actionless 1280px drawer. At 1440px, protect the full wrapped Span name.
++  const spanFloor = !nameMin || wideDesktop ? SPAN_COL_MIN_WIDTH : 0;
++  const minWidths = {
++    ...COL_MIN_WIDTH,
++    name: nameMin || COL_MIN_WIDTH.name,
++    span: spanFloor || COL_MIN_WIDTH.span,
++  };
+ 
+   const widthsKey = colWidthsStorageKey(showSpanColumn);
+   const columnKeys = showSpanColumn
+@@ -866,7 +938,6 @@ const EvalsTabContent = ({
+   const [colWidths, setColWidths] = useState(() =>
+     readColWidths(widthsKey, columnKeys),
+   );
+-  const theme = useTheme();
+   const phoneQuery = theme.breakpoints.down("sm");
+   const phoneStack = phoneQuery;
+   const layout = columnLayout(
+@@ -875,6 +946,8 @@ const EvalsTabContent = ({
+     showActions,
+     nameMin,
+     scoreWidth,
++    spanFloor,
++    tableSpanNames.some(Boolean),
+   );
+   const headerRefs = useRef({});
+   const stopDrag = useRef(null);
+@@ -1281,6 +1354,7 @@ const EvalsTabContent = ({
+             showActions={showActions}
+             spanInView={spanInView}
+             showSpanColumn={showSpanColumn}
++            tableSpanNames={tableSpanNames}
+             onFixWithFalcon={onFixWithFalcon}
+             showFixWithFalcon={canFix}
+             showErrorLocalization={showErrorLocalization}
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalsTabView.layout.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalsTabView.layout.test.jsx
+index 68a5007e8..f64f9df87 100644
+--- a/frontend/src/components/traceDetail/__tests__/EvalsTabView.layout.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/EvalsTabView.layout.test.jsx
+@@ -8,13 +8,15 @@ vi.mock("src/components/iconify", () => ({
+   ),
+ }));
+ 
++const fullSpanName =
++  "support_agent.run-with-a-long-synthetic-context-for-the-reply";
+ const evals = [
+   {
+     id: "row-1",
+     eval_name: "Knowledge gap handling",
+     score: null,
+     score_items: ["gap_acknowledged"],
+-    spanName: "support_agent.run",
++    spanName: fullSpanName,
+     spanId: "span-1",
+   },
+ ];
+@@ -58,7 +60,7 @@ describe("EvalsTabView layout", () => {
+     vi.unstubAllGlobals();
+   });
+ 
+-  it("shows the full eval name, choice and span on hover when truncated", async () => {
++  it("shows the full eval name and choice on hover when truncated", async () => {
+     restoreLayout = mockLayout({
+       scrollWidth: 200,
+       clientWidth: 80,
+@@ -66,11 +68,7 @@ describe("EvalsTabView layout", () => {
+     });
+     render(<EvalsTabView evals={evals} onSelectSpan={() => {}} />);
+ 
+-    for (const text of [
+-      "Knowledge gap handling",
+-      "gap_acknowledged",
+-      "support_agent.run",
+-    ]) {
++    for (const text of ["Knowledge gap handling", "gap_acknowledged"]) {
+       const target = screen.getByText(text);
+       fireEvent.mouseEnter(target);
+       expect(await screen.findByRole("tooltip")).toHaveTextContent(text);
+@@ -81,6 +79,27 @@ describe("EvalsTabView layout", () => {
+     }
+   });
+ 
++  it("exposes a shortened span's full name through its title and hidden text", () => {
++    restoreLayout = mockLayout({
++      scrollWidth: 200,
++      clientWidth: 80,
++      rectWidth: 100,
++    });
++    render(<EvalsTabView evals={evals} onSelectSpan={() => {}} />);
++
++    const cell = screen.getByTitle(fullSpanName);
++    const label = cell.querySelector('[aria-hidden="true"]');
++    expect(label).not.toHaveTextContent(fullSpanName);
++    expect(screen.getByText(fullSpanName)).toHaveStyle({
++      position: "absolute",
++      width: "1px",
++      height: "1px",
++      overflow: "hidden",
++    });
++    fireEvent.mouseEnter(label);
++    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
++  });
++
+   it("shows no tooltip when the text fits", () => {
+     restoreLayout = mockLayout({
+       scrollWidth: 80,
+@@ -93,7 +112,7 @@ describe("EvalsTabView layout", () => {
+     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+   });
+ 
+-  it("resizes a column by dragging its header edge, and double-click resets", () => {
++  it("resizes a column by dragging its header edge, and resets with two clicks", () => {
+     restoreLayout = mockLayout({
+       scrollWidth: 80,
+       clientWidth: 80,
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx
+index 1b672ee01..900a4d62e 100644
+--- a/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/EvalsTabView.phoneStack.test.jsx
+@@ -12,7 +12,7 @@ const childEval = {
+   id: "child-eval",
+   eval_name: "Reply check",
+   spanId: "child-span",
+-  spanName: "llm.generate-structured-reply-from-synthetic-context",
++  spanName: "walk4-child-llm-answer-mx057otr",
+   output_type: "pass_fail",
+   result: true,
+   score: 100,
+@@ -29,11 +29,15 @@ function renderTable(evaluation, spanInView = "root-span") {
+   );
+   const name = screen.getByTestId("evals-col-name-child-eval");
+   const headerName = screen.getByTestId("evals-col-header-name");
++  const spanLabel = screen.getByText(
++    evaluation.spanId === spanInView ? "This span" : evaluation.spanName,
++  );
+   return {
+     header: headerName.parentElement,
+     name,
+     row: name.parentElement,
+-    span: screen.getByText(childEval.spanName),
++    spanLabel,
++    spanCell: spanLabel.parentElement,
+     score: screen.getByTestId("eval-score-cell"),
+     onSelectSpan,
+   };
+@@ -50,12 +54,13 @@ describe("Root span Evals on a phone", () => {
+   it.each([undefined, runTime])(
+     "stacks the full span and result above the inset action (run time: %s)",
+     (created_at) => {
+-      const { header, name, row, span, score, onSelectSpan } = renderTable({
+-        ...childEval,
+-        created_at,
+-      });
++      const { header, name, row, spanLabel, spanCell, score, onSelectSpan } =
++        renderTable({
++          ...childEval,
++          created_at,
++        });
+       const action = screen.getByRole("button", { name: "View span" });
+-      expect(span).toBeVisible();
++      expect(spanLabel).toBeVisible();
+       expect(score).toHaveTextContent("Pass");
+       if (created_at) {
+         const time = screen.getByTestId("eval-run-time");
+@@ -77,11 +82,10 @@ describe("Root span Evals on a phone", () => {
+         "padding-right": "12px",
+       });
+       expect.soft(phoneRules(name)["grid-area"]).toBe("name");
+-      expect.soft(phoneRules(span)).toMatchObject({
+-        "grid-area": "spanname",
+-        "white-space": "normal",
++      expect.soft(phoneRules(spanCell)["grid-area"]).toBe("spanname");
++      expect.soft(phoneRules(spanLabel)).toMatchObject({
+         "overflow-wrap": "anywhere",
+-        overflow: "visible",
++        "-webkit-line-clamp": "3",
+       });
+       // "span" is a CSS grid keyword: a grid area with that name is dropped
+       // by the browser and the cell falls into the chevron column.
+@@ -111,7 +115,8 @@ describe("Root span Evals on a phone", () => {
+       WIDTHS_KEY,
+       JSON.stringify({ name: 340, score: 90, span: 185 }),
+     );
+-    const { header, name, row, score, span } = renderTable(childEval);
++    const { header, name, row, score, spanLabel, spanCell } =
++      renderTable(childEval);
+     const action = screen.getByRole("button", {
+       name: "View span",
+     }).parentElement;
+@@ -124,11 +129,11 @@ describe("Root span Evals on a phone", () => {
+     expect(rulesOf(row).base.display).toBe("flex");
+     expect(rulesOf(name).base.width).toBe("340px");
+     expect(rulesOf(score).base.width).toBe("90px");
+-    expect(rulesOf(span).base).toMatchObject({
+-      width: "185px",
+-      "white-space": "nowrap",
+-      "text-overflow": "ellipsis",
++    expect(rulesOf(spanLabel).base).toMatchObject({
++      "overflow-wrap": "anywhere",
++      "-webkit-line-clamp": "3",
+     });
++    expect(rulesOf(spanCell).base.width).toBe("185px");
+     expect(rulesOf(action).base["justify-content"]).toBe("flex-end");
+     expect(screen.getByTestId("evals-col-header-action")).toHaveTextContent(
+       "Action",
+@@ -144,10 +149,9 @@ describe("Root span Evals on a phone", () => {
+   });
+ 
+   it("stacks the child table without an action", () => {
+-    const { header, row, span } = renderTable(childEval, childEval.spanId);
++    const { header, row, spanLabel } = renderTable(childEval, childEval.spanId);
+ 
+-    expect(span).toHaveTextContent(childEval.spanName);
+-    expect(span).toBeVisible();
++    expect(spanLabel).toBeVisible();
+     expect(screen.queryByRole("button", { name: "View span" })).toBeNull();
+     expect(phoneRules(header).display).toBe("none");
+     expect(phoneRules(row)).toMatchObject({
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalsTabView.spanWrap.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalsTabView.spanWrap.test.jsx
+new file mode 100644
+index 000000000..1222dff8e
+--- /dev/null
++++ b/frontend/src/components/traceDetail/__tests__/EvalsTabView.spanWrap.test.jsx
+@@ -0,0 +1,236 @@
++import React from "react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { rulesOf } from "src/utils/__tests__/styleRules";
++import { fireEvent, render, screen, within } from "src/utils/test-utils";
++import EvalsTabView, { collectAllEvalsFromEntry } from "../EvalsTabView";
++import { setWindowWidth } from "./phoneWidth.helpers";
++
++const matchMedia = window.matchMedia;
++
++const WIDTHS_KEY = "evals-tab-col-widths:span";
++const answer = "walk4-child-llm-answer-mx057otr";
++const review = "walk4-child-llm-review-mx057otr";
++const prefix = "walk4-child-llm-a-deliberately-long-shared-prefix-";
++const evalRow = (id, spanName) => ({
++  id,
++  eval_name: `Metric ${id}`,
++  spanId: `span-${id}`,
++  spanName,
++  output_type: "pass_fail",
++  result: true,
++  score: 100,
++});
++const rows = [evalRow("answer", answer), evalRow("review", review)];
++const timedChoice = {
++  ...rows[0],
++  created_at: "2026-11-28T08:23:09Z",
++  score_items: ["very-long-choice-label"],
++};
++const scroller = () => screen.getByTestId("evals-table-scroller");
++const inTable = () => within(scroller());
++
++function renderEvals(evals = rows, props = {}) {
++  return render(
++    <EvalsTabView evals={evals} spanInView="span-root" {...props} />,
++  );
++}
++
++describe("Evals Span names", () => {
++  afterEach(() => {
++    localStorage.removeItem(WIDTHS_KEY);
++    window.matchMedia = matchMedia;
++  });
++
++  it("shows both seed span names whole with a three-line wrap", () => {
++    renderEvals();
++
++    for (const name of [answer, review]) {
++      const label = inTable().getByText(name);
++      expect(label).not.toHaveClass("MuiTypography-noWrap");
++      expect(rulesOf(label).base).toMatchObject({
++        display: "-webkit-box",
++        "-webkit-box-orient": "vertical",
++        "-webkit-line-clamp": "3",
++        "overflow-wrap": "anywhere",
++        overflow: "hidden",
++      });
++      expect(inTable().getByTitle(name)).toContainElement(label);
++    }
++  });
++
++  it("keeps the differing part of a long name even after its peer is filtered out", () => {
++    const longAnswer = `${prefix}answer-mx057otr`;
++    const longReview = `${prefix}review-mx057otr`;
++    renderEvals([evalRow("answer", longAnswer), evalRow("review", longReview)]);
++
++    const assertFullName = (full, visible) => {
++      const cell = within(inTable().getByTitle(full));
++      expect(cell.getByText(visible)).toHaveAttribute("aria-hidden", "true");
++      const fullName = cell.getByText(full);
++      expect(fullName).not.toHaveAttribute("aria-hidden");
++      expect(fullName).toHaveStyle({ position: "absolute", width: "1px" });
++    };
++    assertFullName(longAnswer, "…answer-mx057otr");
++    assertFullName(longReview, "…review-mx057otr");
++
++    fireEvent.change(screen.getByPlaceholderText("Search evals..."), {
++      target: { value: "Metric answer" },
++    });
++    expect(inTable().queryByTitle(longReview)).not.toBeInTheDocument();
++    assertFullName(longAnswer, "…answer-mx057otr");
++  });
++
++  it("keeps a name of exactly 46 Unicode code points whole", () => {
++    const fullName = `${"a".repeat(45)}\u{1D11E}`;
++    renderEvals([evalRow("unicode", fullName)]);
++
++    const label = inTable().getByText(fullName);
++    expect(label).not.toHaveAttribute("aria-hidden");
++    expect(inTable().getByTitle(fullName)).toContainElement(label);
++  });
++
++  it("identifies the open span and gives its full name to assistive technology", () => {
++    renderEvals(rows, { spanInView: "span-answer", onSelectSpan: vi.fn() });
++
++    const label = inTable().getByText("This span");
++    expect(label).toHaveAttribute("aria-hidden", "true");
++    const current = within(inTable().getByTitle(answer));
++    expect(current.getByText(`This span: ${answer}`)).toHaveStyle({
++      position: "absolute",
++      width: "1px",
++    });
++    expect(inTable().getByText(review)).toBeVisible();
++    expect(
++      inTable().getAllByRole("button", { name: "View span" }),
++    ).toHaveLength(1);
++  });
++
++  it("marks the collected entry as current when the open span ID is omitted", () => {
++    const collected = collectAllEvalsFromEntry({
++      observation_span: { id: "root", name: "Root entry" },
++      eval_scores: [{ eval_name: "Root metric" }],
++      children: [
++        {
++          observation_span: { id: "child", name: answer },
++          eval_scores: [{ eval_name: "Child metric" }],
++        },
++      ],
++    });
++    const onSelectSpan = vi.fn();
++    render(<EvalsTabView evals={collected} onSelectSpan={onSelectSpan} />);
++
++    const current = within(inTable().getByTitle("Root entry"));
++    expect(current.getByText("This span")).toHaveAttribute(
++      "aria-hidden",
++      "true",
++    );
++    expect(current.getByText("This span: Root entry")).toHaveStyle({
++      position: "absolute",
++    });
++    fireEvent.click(inTable().getByRole("button", { name: "View span" }));
++    expect(onSelectSpan).toHaveBeenCalledWith("child");
++  });
++
++  it.each([
++    ["35%", "70%", undefined],
++    ["10%", "45%", vi.fn()],
++  ])(
++    "gives the untimed Span column room taken from Score (score share: %s)",
++    (scoreWidth, combinedShare, onSelectSpan) => {
++      renderEvals(rows, { onSelectSpan });
++
++      const span = screen.getByTestId("evals-col-header-span");
++      const score = screen.getByTestId("evals-col-header-score");
++      expect(rulesOf(span).base).toMatchObject({
++        width: `clamp(30%, calc(${combinedShare} - 60px), 35%)`,
++        "min-width": "120px",
++      });
++      expect(rulesOf(score).base.width).toBe(scoreWidth);
++    },
++  );
++
++  it("reserves room for Queued before transferring Score space in a mixed table", () => {
++    setWindowWidth(1440);
++    const pending = {
++      ...rows[0],
++      status: "pending",
++      score: null,
++      result: null,
++    };
++    const entry = evalRow("root", "Root entry");
++    renderEvals([entry, pending], { onSelectSpan: vi.fn() });
++
++    const score = screen.getByTestId("evals-col-header-score");
++    const cells = inTable().getAllByTestId("eval-score-cell");
++    const span = screen.getByTestId("evals-col-header-span");
++    const pendingSpan = inTable().getByTitle(answer);
++    expect(within(cells[1]).getByText("Queued")).toBeVisible();
++    expect.soft(rulesOf(score).base["min-width"]).toBe("100px");
++    expect.soft(rulesOf(cells[1]).base["min-width"]).toBe("100px");
++    // Keep the base Span share when the original 15% Score cannot fit the
++    // badge; only the room above that reserve may go to Span.
++    for (const column of [span, pendingSpan]) {
++      expect(rulesOf(column).base.width).toBe(
++        "clamp(30%, calc(45% - 100px), 35%)",
++      );
++    }
++  });
++
++  it("keeps an untimed Span column at least 120px wide after restoring or resizing it", () => {
++    localStorage.setItem(
++      WIDTHS_KEY,
++      JSON.stringify({ name: 200, score: 80, span: 100 }),
++    );
++    renderEvals();
++
++    const span = screen.getByTestId("evals-col-header-span");
++    expect.soft(rulesOf(span).base.width).toBe("120px");
++    fireEvent.mouseDown(screen.getByTestId("evals-col-resize-span"), {
++      clientX: 100,
++    });
++    fireEvent.mouseMove(document, { clientX: 0 });
++    fireEvent.mouseUp(document);
++    expect(JSON.parse(localStorage.getItem(WIDTHS_KEY)).span).toBe(120);
++  });
++
++  it("keeps the desktop timed Span at 120px with a wide Score and an old saved width", () => {
++    setWindowWidth(1440);
++    localStorage.setItem(
++      WIDTHS_KEY,
++      JSON.stringify({ name: 185, score: 140, span: 56 }),
++    );
++    const entry = evalRow("root", "Root entry");
++    renderEvals([entry, timedChoice], { onSelectSpan: vi.fn() });
++
++    const span = screen.getByTestId("evals-col-header-span");
++    const childSpan = inTable().getByTitle(answer);
++    const handle = screen.getByTestId("evals-col-resize-span");
++    expect.soft(rulesOf(span).base.width).toBe("120px");
++    expect.soft(rulesOf(childSpan).base.width).toBe("120px");
++    fireEvent.mouseDown(handle, { clientX: 100 });
++    fireEvent.mouseMove(document, { clientX: 0 });
++    fireEvent.mouseUp(document);
++    expect.soft(JSON.parse(localStorage.getItem(WIDTHS_KEY)).span).toBe(120);
++
++    fireEvent.doubleClick(handle);
++    expect.soft(rulesOf(span).base["min-width"]).toBe("120px");
++    expect.soft(rulesOf(childSpan).base["min-width"]).toBe("120px");
++    const score = screen.getByTestId("evals-col-header-score");
++    expect(rulesOf(score).base.flex).toBe("0 0 140px");
++  });
++
++  it("keeps the timed table without actions compact at 1280px", () => {
++    setWindowWidth(1280);
++    renderEvals([timedChoice], {
++      spanInView: timedChoice.spanId,
++      onSelectSpan: vi.fn(),
++    });
++
++    const span = screen.getByTestId("evals-col-header-span");
++    // The compact timed minimum fits the drawer's 60vw × 60% detail pane.
++    expect(
++      parseFloat(rulesOf(span.parentElement).base["min-width"]),
++    ).toBeLessThanOrEqual(1280 * 0.6 * 0.6);
++    expect(inTable().queryByRole("button", { name: "View span" })).toBeNull();
++  });
++});
+-- 
+2.43.0
+
+
+From 27aba3c5f33669a460803cada58254e4dd4d7eab Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:48 +0000
+Subject: [PATCH 09/11] Spell out evaluation targets and verdicts in the
+ breakdown
+
+---
+ .../agents/call-log-eval-columns.spec.ts      |   2 +-
+ e2e/flows/observe/eval-count-tiles.spec.ts    |   2 +-
+ .../EvalRollupSection/BreakdownRow.jsx        |   8 +-
+ .../EvalRollupSection/EvalSingleRow.jsx       |   7 +-
+ .../EvalRollupSection/EvalTargetGlyph.jsx     |  24 +++-
+ .../__tests__/BreakdownRow.test.jsx           |  55 +++++++--
+ .../EvalRollupBreakdown.viewSpan.test.jsx     |   4 +-
+ .../EvalRollupSection.countReason.test.jsx    |   4 +-
+ .../__tests__/EvalTargetGlyph.word.test.jsx   | 106 ++++++++++++++++++
+ 9 files changed, 188 insertions(+), 24 deletions(-)
+ create mode 100644 frontend/src/components/traceDetail/__tests__/EvalTargetGlyph.word.test.jsx
+
+diff --git a/e2e/flows/agents/call-log-eval-columns.spec.ts b/e2e/flows/agents/call-log-eval-columns.spec.ts
+index 9b07c9f7b..6d70d77eb 100644
+--- a/e2e/flows/agents/call-log-eval-columns.spec.ts
++++ b/e2e/flows/agents/call-log-eval-columns.spec.ts
+@@ -316,7 +316,7 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
+       await expect(breakdown.getByText('0/1 passed', { exact: true })).toBeVisible({ timeout: UI_READY });
+       // The bounded voice detail query supplies span_id, not the trace tree's enriched name.
+       await expect(breakdown.getByText(seed.spanIds[1], { exact: true })).toBeVisible({ timeout: UI_READY });
+-      await expect(breakdown.getByText('fail', { exact: true })).toBeVisible({ timeout: UI_READY });
++      await expect(breakdown.getByText('Fail', { exact: true })).toBeVisible({ timeout: UI_READY });
+       await expect(breakdown.getByRole('button', { name: 'View span', exact: true })).toHaveCount(1, { timeout: UI_READY });
+       await breakdown.getByRole('button', { name: 'Show explanation', exact: true }).click();
+       await expect(breakdown.getByText(explanations[1], { exact: true })).toBeVisible({ timeout: UI_READY });
+diff --git a/e2e/flows/observe/eval-count-tiles.spec.ts b/e2e/flows/observe/eval-count-tiles.spec.ts
+index 38fa2a4ff..8bf5808b2 100644
+--- a/e2e/flows/observe/eval-count-tiles.spec.ts
++++ b/e2e/flows/observe/eval-count-tiles.spec.ts
+@@ -739,7 +739,7 @@ test(
+             breakdown.getByText("0/1 passed", { exact: true }),
+           ).toBeVisible({ timeout: UI_READY });
+           await expect(
+-            breakdown.getByText("fail", { exact: true }),
++            breakdown.getByText("Fail", { exact: true }),
+           ).toBeVisible({ timeout: UI_READY });
+           // The counted row belongs to the span in view: it can explain the run
+           // without offering a button that would reselect that same span.
+diff --git a/frontend/src/components/traceDetail/EvalRollupSection/BreakdownRow.jsx b/frontend/src/components/traceDetail/EvalRollupSection/BreakdownRow.jsx
+index 7414916e9..80733593c 100644
+--- a/frontend/src/components/traceDetail/EvalRollupSection/BreakdownRow.jsx
++++ b/frontend/src/components/traceDetail/EvalRollupSection/BreakdownRow.jsx
+@@ -3,13 +3,9 @@ import PropTypes from "prop-types";
+ import { Box, Button, Collapse, Typography } from "@mui/material";
+ 
+ import DisclosureButton from "./DisclosureButton";
++import { evalVerdictLabel } from "./evalVerdictLabel";
+ import { SpanInViewContext } from "./spanInViewContext";
+ 
+-const printableValue = (value) => {
+-  if (Array.isArray(value)) return value.join(", ");
+-  return value == null ? "—" : String(value);
+-};
+-
+ const BreakdownRow = ({ row, onSelectSpan }) => {
+   const [showExplanation, setShowExplanation] = useState(false);
+   const spanInView = useContext(SpanInViewContext);
+@@ -21,7 +17,7 @@ const BreakdownRow = ({ row, onSelectSpan }) => {
+       ? row.skipped_reason || "Skipped"
+       : row.status === "pending" || row.status === "running"
+         ? row.status
+-        : printableValue(row.value);
++        : evalVerdictLabel(row.value);
+   return (
+     <Box sx={{ py: 0.75, borderTop: "1px solid", borderColor: "divider" }}>
+       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+diff --git a/frontend/src/components/traceDetail/EvalRollupSection/EvalSingleRow.jsx b/frontend/src/components/traceDetail/EvalRollupSection/EvalSingleRow.jsx
+index 9f8d0737b..560e0bd45 100644
+--- a/frontend/src/components/traceDetail/EvalRollupSection/EvalSingleRow.jsx
++++ b/frontend/src/components/traceDetail/EvalRollupSection/EvalSingleRow.jsx
+@@ -12,8 +12,11 @@ const EvalSingleRow = ({ evalRow, onSelectSpan }) => (
+     sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, p: 1 }}
+   >
+     <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, pb: 0.5 }}>
+-      <EvalTargetGlyph targetType={evalRow.target_type} />
+-      <Typography variant="subtitle2" sx={{ flex: 1 }}>
++      <EvalTargetGlyph targetType={evalRow.target_type} variant="word" />
++      <Typography
++        variant="subtitle2"
++        sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}
++      >
+         {evalRow.eval_name}
+       </Typography>
+       <SummaryBar aggregate={evalRow.aggregate} />
+diff --git a/frontend/src/components/traceDetail/EvalRollupSection/EvalTargetGlyph.jsx b/frontend/src/components/traceDetail/EvalRollupSection/EvalTargetGlyph.jsx
+index f42d8bf53..e4017bddf 100644
+--- a/frontend/src/components/traceDetail/EvalRollupSection/EvalTargetGlyph.jsx
++++ b/frontend/src/components/traceDetail/EvalRollupSection/EvalTargetGlyph.jsx
+@@ -1,16 +1,33 @@
+ import React from "react";
+ import PropTypes from "prop-types";
+-import { Box } from "@mui/material";
++import { Box, Typography } from "@mui/material";
+ 
+ import { getEvalTargetGlyph } from "src/sections/projects/LLMTracing/evalGlyph";
+ 
+-const EvalTargetGlyph = ({ targetType }) => {
++const EvalTargetGlyph = ({ targetType, variant = "glyph" }) => {
+   const glyph = getEvalTargetGlyph(targetType);
+   if (!glyph) return null;
++
++  const target = targetType === "span" ? "Span" : "Trace";
++  if (variant === "word") {
++    return (
++      <Typography
++        component="span"
++        variant="s3"
++        color="text.secondary"
++        sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
++      >
++        {`${target} eval`}
++      </Typography>
++    );
++  }
++
++  const label = `${target} evaluation`;
+   return (
+     <Box
+       component="span"
+-      aria-label={targetType === "span" ? "Span evaluation" : "Trace evaluation"}
++      aria-label={label}
++      title={label}
+       sx={{
+         display: "inline-flex",
+         alignItems: "center",
+@@ -32,6 +49,7 @@ const EvalTargetGlyph = ({ targetType }) => {
+ 
+ EvalTargetGlyph.propTypes = {
+   targetType: PropTypes.string,
++  variant: PropTypes.oneOf(["glyph", "word"]),
+ };
+ 
+ export default EvalTargetGlyph;
+diff --git a/frontend/src/components/traceDetail/__tests__/BreakdownRow.test.jsx b/frontend/src/components/traceDetail/__tests__/BreakdownRow.test.jsx
+index 9bd519d3a..245f078c7 100644
+--- a/frontend/src/components/traceDetail/__tests__/BreakdownRow.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/BreakdownRow.test.jsx
+@@ -1,13 +1,16 @@
++import React from "react";
+ import { describe, expect, it, vi } from "vitest";
+-import { render, screen, userEvent } from "src/utils/test-utils";
++import { render, screen, userEvent, within } from "src/utils/test-utils";
++
+ import BreakdownRow from "../EvalRollupSection/BreakdownRow";
++import EvalRollupBreakdown from "../EvalRollupSection/EvalRollupBreakdown";
+ 
+ const row = { span_id: "span-1", span_name: "LLM call" };
+ 
+ describe("eval breakdown rows", () => {
+   it.each([
+-    ["pass", "pass"],
+-    ["fail", "fail"],
++    ["pass", "Pass"],
++    ["fail", "Fail"],
+     [0, "0"],
+     [72, "72"],
+     [["safe", "helpful"], "safe, helpful"],
+@@ -22,21 +25,59 @@ describe("eval breakdown rows", () => {
+     },
+   );
+ 
++  it("shows one exact Fail and no lowercase fail in the breakdown scope", async () => {
++    const user = userEvent.setup();
++    render(
++      <>
++        <EvalRollupBreakdown
++          rollup={{
++            scope: "trace",
++            evals: [
++              {
++                eval_config_id: "cfg-1",
++                eval_name: "Judge",
++                target_type: "span",
++                aggregate: { fail: 1, pass: 1 },
++                spans: [
++                  { ...row, status: "completed", value: "fail" },
++                  {
++                    span_id: "span-2",
++                    span_name: "Another call",
++                    status: "completed",
++                    value: "pass",
++                  },
++                ],
++              },
++            ],
++          }}
++        />
++        <span>Fail</span>
++      </>,
++    );
++    const toggle = screen.getByRole("button", {
++      name: "Show per-span breakdown · 1 eval across 2 spans",
++    });
++    await user.click(toggle);
++
++    const breakdown = within(toggle.parentElement);
++    expect(breakdown.queryAllByText("Fail", { exact: true })).toHaveLength(1);
++    expect(breakdown.queryAllByText("fail", { exact: true })).toHaveLength(0);
++    expect(breakdown.getByText("Pass", { exact: true })).toBeVisible();
++  });
++
+   it.each(["pending", "running"])(
+     "shows %s instead of a stale result",
+     (status) => {
+       render(<BreakdownRow row={{ ...row, status, value: "pass" }} />);
+       expect(screen.getByText(status, { exact: true })).toBeVisible();
+-      expect(
+-        screen.queryByText("pass", { exact: true }),
+-      ).not.toBeInTheDocument();
++      expect(screen.queryByText(/^pass$/i)).not.toBeInTheDocument();
+     },
+   );
+ 
+   it("shows an execution error instead of a stale result", () => {
+     render(<BreakdownRow row={{ ...row, status: "errored", value: "pass" }} />);
+     expect(screen.getByText("Error", { exact: true })).toBeVisible();
+-    expect(screen.queryByText("pass", { exact: true })).not.toBeInTheDocument();
++    expect(screen.queryByText(/^pass$/i)).not.toBeInTheDocument();
+   });
+ 
+   it("shows the skip reason and keeps unavailable navigation disabled", () => {
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalRollupBreakdown.viewSpan.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalRollupBreakdown.viewSpan.test.jsx
+index 2f12afd02..78d40c8db 100644
+--- a/frontend/src/components/traceDetail/__tests__/EvalRollupBreakdown.viewSpan.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/EvalRollupBreakdown.viewSpan.test.jsx
+@@ -55,7 +55,7 @@ describe("View span in the Evals breakdown", () => {
+ 
+     // The current span's row and verdict stay visible.
+     expect(screen.getByText("root", { exact: true })).toBeVisible();
+-    expect(screen.getByText("fail", { exact: true })).toBeVisible();
++    expect(screen.getByText("Fail", { exact: true })).toBeVisible();
+     await user.click(screen.getByRole("button", viewSpan));
+     expect(onSelectSpan).toHaveBeenCalledExactlyOnceWith("s2");
+ 
+@@ -86,7 +86,7 @@ describe("View span in the Evals breakdown", () => {
+       screen.getByRole("button", { name: "Show how 0/1 is counted" }),
+     );
+     expect(screen.getByText("0/1 passed", { exact: true })).toBeVisible();
+-    expect(screen.getByText("fail", { exact: true })).toBeVisible();
++    expect(screen.getByText("Fail", { exact: true })).toBeVisible();
+     expect(screen.queryByRole("button", viewSpan)).not.toBeInTheDocument();
+ 
+     await user.click(screen.getByRole("button", { name: "Show explanation" }));
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalRollupSection.countReason.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalRollupSection.countReason.test.jsx
+index c723a5cd3..397abfc42 100644
+--- a/frontend/src/components/traceDetail/__tests__/EvalRollupSection.countReason.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/EvalRollupSection.countReason.test.jsx
+@@ -56,7 +56,7 @@ describe("the breakdown disclosure", () => {
+     );
+     // The explanation supplements the chip, row verdict and judge's own words.
+     expect(screen.getByText("0/1 passed", { exact: true })).toBeVisible();
+-    expect(screen.getByText("fail", { exact: true })).toBeVisible();
++    expect(screen.getByText("Fail", { exact: true })).toBeVisible();
+     expect(screen.getAllByText("obs-judge", { exact: true })).toHaveLength(1);
+     fireEvent.click(screen.getByRole("button", { name: "Show explanation" }));
+     expect(screen.getByText("The last reply was incomplete.")).toBeVisible();
+@@ -119,7 +119,7 @@ describe("the breakdown disclosure", () => {
+       screen.getByRole("button", { name: "Hide per-span breakdown" }),
+     ).toBeVisible();
+     expect(screen.getByText("0/1 passed", { exact: true })).toBeVisible();
+-    expect(screen.getByText("fail", { exact: true })).toBeVisible();
++    expect(screen.getByText("Fail", { exact: true })).toBeVisible();
+     expect(
+       screen.getByRole("textbox", { name: "Search evaluations or spans" }),
+     ).toBeVisible();
+diff --git a/frontend/src/components/traceDetail/__tests__/EvalTargetGlyph.word.test.jsx b/frontend/src/components/traceDetail/__tests__/EvalTargetGlyph.word.test.jsx
+new file mode 100644
+index 000000000..772d5313a
+--- /dev/null
++++ b/frontend/src/components/traceDetail/__tests__/EvalTargetGlyph.word.test.jsx
+@@ -0,0 +1,106 @@
++import React from "react";
++import { describe, expect, it } from "vitest";
++import { render, screen } from "src/utils/test-utils";
++import { rulesOf } from "src/utils/__tests__/styleRules";
++import CallLogsHeaderCellRenderer from "src/sections/agents/CallLogs/CallLogsHeaderCellRenderer";
++import CustomTraceHeaderRenderer from "src/sections/projects/LLMTracing/Renderers/CustomTraceHeaderRenderer";
++
++import EvalSingleRow from "../EvalRollupSection/EvalSingleRow";
++import EvalTargetGlyph from "../EvalRollupSection/EvalTargetGlyph";
++
++describe("evaluation target labels", () => {
++  it.each([
++    ["span", "Span eval", "S"],
++    ["trace", "Trace eval", "T"],
++  ])(
++    "uses words for a %s eval in the breakdown",
++    (targetType, label, glyph) => {
++      render(
++        <EvalSingleRow
++          evalRow={{ eval_name: "Judge", target_type: targetType }}
++        />,
++      );
++
++      expect(screen.getByText(label, { exact: true })).toBeVisible();
++      expect(
++        screen.queryByText(glyph, { exact: true }),
++      ).not.toBeInTheDocument();
++    },
++  );
++
++  it.each([
++    ["span", "Span eval"],
++    ["trace", "Trace eval"],
++  ])(
++    "lets the metric name wrap without breaking the %s label",
++    (targetType, label) => {
++      const metricName = "support_resolution_precision_monitor_v23";
++      render(
++        <EvalSingleRow
++          evalRow={{
++            eval_name: metricName,
++            target_type: targetType,
++            aggregate: { pass: 0, fail: 1 },
++          }}
++        />,
++      );
++
++      expect(rulesOf(screen.getByText(metricName)).base).toMatchObject({
++        "min-width": "0",
++        "overflow-wrap": "anywhere",
++      });
++      expect(rulesOf(screen.getByText(label)).base).toMatchObject({
++        "flex-shrink": "0",
++        "white-space": "nowrap",
++      });
++      expect(screen.getByText("0/1 passed", { exact: true })).toBeVisible();
++    },
++  );
++
++  it.each([
++    ["span", "S", "Span evaluation"],
++    ["trace", "T", "Trace evaluation"],
++  ])(
++    "gives the default %s glyph a matching title",
++    (targetType, text, label) => {
++      render(<EvalTargetGlyph targetType={targetType} />);
++
++      const glyph = screen.getByLabelText(label);
++      expect(glyph).toHaveTextContent(text);
++      expect(glyph).toHaveAttribute("title", label);
++    },
++  );
++
++  it("keeps the compact glyph in both grid headers", () => {
++    render(
++      <>
++        <CustomTraceHeaderRenderer
++          displayName="Trace judge"
++          column={{
++            colDef: {
++              context: {
++                sourceColumn: {
++                  groupBy: "Evaluation Metrics",
++                  targetType: "trace",
++                },
++              },
++            },
++          }}
++        />
++        <CallLogsHeaderCellRenderer
++          displayName="Span judge"
++          targetType="span"
++        />
++      </>,
++    );
++
++    expect(screen.getByLabelText("Trace evaluation")).toHaveTextContent(/^T$/);
++    expect(screen.getByLabelText("Span evaluation")).toHaveTextContent(/^S$/);
++    expect(
++      screen.queryByText("Trace eval", { exact: true }),
++    ).not.toBeInTheDocument();
++    expect(
++      screen.queryByText("Span eval", { exact: true }),
++    ).not.toBeInTheDocument();
++  });
++});
+-- 
+2.43.0
+
+
+From 734df7476b44b6efb6657fe3be766d0d09aa830a Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:49 +0000
+Subject: [PATCH 10/11] Fit sibling cards in the trace graph and make them
+ easier to select
+
+---
+ .../evals/eval-log-source-navigation.spec.ts  |   2 +-
+ .../evals/task-usage-trace-drawer.spec.ts     |   2 +-
+ .../components/traceDetail/DrawerHeader.jsx   |   2 +-
+ .../components/traceDetail/TraceLeftPanel.jsx |   8 +-
+ .../__tests__/DrawerHeader.traceId.test.jsx   |   6 +-
+ .../TraceLeftPanel.agentGraphSplit.test.jsx   |  20 +-
+ .../LLMTracing/GraphSection/AgentGraph.jsx    | 153 ++++++++---
+ .../__tests__/AgentGraph.panelFit.test.jsx    | 238 ++++++++++++++++++
+ 8 files changed, 393 insertions(+), 38 deletions(-)
+ create mode 100644 frontend/src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.panelFit.test.jsx
+
+diff --git a/e2e/flows/evals/eval-log-source-navigation.spec.ts b/e2e/flows/evals/eval-log-source-navigation.spec.ts
+index a02ae9610..ff518de28 100644
+--- a/e2e/flows/evals/eval-log-source-navigation.spec.ts
++++ b/e2e/flows/evals/eval-log-source-navigation.spec.ts
+@@ -219,7 +219,7 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
+       expect((await (await recheck).json() as LogBody).result.source_navigation)
+         .toEqual(readySource(grandchildSpanId));
+       await expect(drawer).toHaveCount(1, { timeout: UI_READY });
+-      await expect(drawer.getByText('Trace ID :', { exact: true })).toBeVisible({ timeout: UI_READY });
++      await expect(drawer.getByText('Trace ID:', { exact: true })).toBeVisible({ timeout: UI_READY });
+       await expect(drawer.getByText(seeded.traceId, { exact: true })).toBeVisible();
+       // The span pane prints the selected span's id: the grandchild, not the root the
+       // drawer would select by default, nor its parent.
+diff --git a/e2e/flows/evals/task-usage-trace-drawer.spec.ts b/e2e/flows/evals/task-usage-trace-drawer.spec.ts
+index b41a4fbb4..00fdf7e51 100644
+--- a/e2e/flows/evals/task-usage-trace-drawer.spec.ts
++++ b/e2e/flows/evals/task-usage-trace-drawer.spec.ts
+@@ -328,7 +328,7 @@ test(
+           .click();
+         await expect(drawer).toHaveCount(1, { timeout: UI_READY });
+         await expect(
+-          drawer.getByText("Trace ID :", { exact: true }),
++          drawer.getByText("Trace ID:", { exact: true }),
+         ).toBeVisible({ timeout: UI_READY });
+         await expect(
+           drawer.getByText(seeded.traceId, { exact: true }),
+diff --git a/frontend/src/components/traceDetail/DrawerHeader.jsx b/frontend/src/components/traceDetail/DrawerHeader.jsx
+index e1f622801..052a43800 100644
+--- a/frontend/src/components/traceDetail/DrawerHeader.jsx
++++ b/frontend/src/components/traceDetail/DrawerHeader.jsx
+@@ -282,7 +282,7 @@ const DrawerHeader = ({
+               whiteSpace: "nowrap",
+             }}
+           >
+-            Trace ID :
++            Trace ID:
+           </Typography>
+           <TraceIdText id={traceId || ""} />
+           <Tooltip title="Copy Trace ID" arrow placement="bottom">
+diff --git a/frontend/src/components/traceDetail/TraceLeftPanel.jsx b/frontend/src/components/traceDetail/TraceLeftPanel.jsx
+index 781a1a0ca..8d80c1b48 100644
+--- a/frontend/src/components/traceDetail/TraceLeftPanel.jsx
++++ b/frontend/src/components/traceDetail/TraceLeftPanel.jsx
+@@ -27,7 +27,7 @@ const SPLITTER_HEIGHT = 6;
+ // Memoized agent graph from span tree — uses buildTraceGraph for grouping.
+ // Click cycles through spans belonging to the clicked node.
+ export const TraceAgentGraph = React.memo(
+-  ({ spans, onSelectSpan, fitToPane, onNeedHeight }) => {
++  ({ spans, onSelectSpan, fitToPane, siblingLabels, onNeedHeight }) => {
+     const graphData = useMemo(() => buildTraceGraph(spans), [spans]);
+     const proto = isPrototypeMode();
+     const clickIndexRef = useRef({});
+@@ -36,7 +36,7 @@ export const TraceAgentGraph = React.memo(
+     const noFitRef = useRef(false);
+ 
+     const handleNodeClick = useCallback(
+-      (nodeId) => {
++      ({ id: nodeId }) => {
+         const spanIds = graphData?.nodeToSpanIds?.[nodeId];
+         if (!spanIds?.length || !onSelectSpan) return;
+         const prev = clickIndexRef.current[nodeId] || 0;
+@@ -116,7 +116,9 @@ export const TraceAgentGraph = React.memo(
+             data={graphData}
+             isLoading={false}
+             onNodeClick={handleNodeClick}
++            keyboardNodeActivation={Boolean(onSelectSpan)}
+             direction="TB"
++            siblingLabels={siblingLabels}
+             {...(proto ? { readableMinZoom: 0.92 } : {})}
+             {...(fitToPane
+               ? {
+@@ -141,6 +143,7 @@ TraceAgentGraph.propTypes = {
+   spans: PropTypes.array,
+   onSelectSpan: PropTypes.func,
+   fitToPane: PropTypes.bool,
++  siblingLabels: PropTypes.bool,
+   onNeedHeight: PropTypes.func,
+ };
+ 
+@@ -422,6 +425,7 @@ const LeftPanelSplit = ({
+             spans={graphSpans}
+             onSelectSpan={onSelectSpan}
+             fitToPane={fitToPane}
++            siblingLabels={!resizable}
+             onNeedHeight={autoSize ? handleNeedHeight : undefined}
+           />
+         </Box>
+diff --git a/frontend/src/components/traceDetail/__tests__/DrawerHeader.traceId.test.jsx b/frontend/src/components/traceDetail/__tests__/DrawerHeader.traceId.test.jsx
+index d7e50de07..5c71a67de 100644
+--- a/frontend/src/components/traceDetail/__tests__/DrawerHeader.traceId.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/DrawerHeader.traceId.test.jsx
+@@ -15,11 +15,15 @@ function renderTraceId() {
+ }
+ 
+ describe("desktop trace drawer ID", () => {
++  it("labels the identifier Trace ID:", () => {
++    renderTraceId();
++    expect(screen.getByText("Trace ID:", { exact: true })).toBeVisible();
++  });
++
+   it("lets the Trace ID group use the available space", () => {
+     const id = renderTraceId();
+     const group = id.parentElement;
+ 
+-    expect(group).toHaveTextContent("Trace ID :");
+     expect(["", "none"]).toContain(
+       cssAtWidth(group, "max-width", DESKTOP_WIDTH),
+     );
+diff --git a/frontend/src/components/traceDetail/__tests__/TraceLeftPanel.agentGraphSplit.test.jsx b/frontend/src/components/traceDetail/__tests__/TraceLeftPanel.agentGraphSplit.test.jsx
+index 846b98d6e..10ceb0675 100644
+--- a/frontend/src/components/traceDetail/__tests__/TraceLeftPanel.agentGraphSplit.test.jsx
++++ b/frontend/src/components/traceDetail/__tests__/TraceLeftPanel.agentGraphSplit.test.jsx
+@@ -303,14 +303,30 @@ describe("trace left panel tree height", () => {
+     },
+   );
+ 
+-  it("leaves both panes and the graph view unchanged on phones", () => {
++  it("opts phones into sibling labels without changing the split or fitting the graph", () => {
+     mock.rows = 5;
+     mock.panHint = true;
+-    render(panel(true, { resizable: false }));
++    const { rerender } = render(panel(true, { resizable: false }));
+     layout();
++    expect(mock.graphProps.siblingLabels).toBe(true);
+     expect(mock.graphProps.fitOnResize).toBeUndefined();
+     expect(mock.graphProps.onFitHeight).toBeUndefined();
+     expect(treePane()).toHaveStyle({ height: "50%" });
+     expect(graphPane()).toHaveStyle({ height: "50%" });
++
++    rerender(panel(true));
++    expect(mock.graphProps.siblingLabels).not.toBe(true);
++    expect(mock.graphProps.fitLabels).toBe(true);
+   });
++
++  it.each([true, false])(
++    "opts into keyboard span selection when resizable is %s",
++    (resizable) => {
++      const selectSpan = vi.fn();
++      render(panel(true, { onSelectSpan: selectSpan, resizable }));
++      mock.graphProps.onNodeClick({ id: "agent" });
++      expect(selectSpan).toHaveBeenCalledWith("agent");
++      expect(mock.graphProps.keyboardNodeActivation).toBe(true);
++    },
++  );
+ });
+diff --git a/frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx b/frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx
+index 7641f9016..04c830d5f 100644
+--- a/frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx
++++ b/frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx
+@@ -39,6 +39,7 @@ import Iconify from "src/components/iconify";
+ import CustomTooltip from "src/components/tooltip";
+ import { error as errorPalette, success } from "src/theme/palette";
+ import { primaryFont } from "src/theme/typography";
++import { labelKeepingDifference } from "src/utils/labelKeepingDifference";
+ import FullscreenGraphDialog from "./FullscreenGraphDialog";
+ import {
+   AGGREGATION_POLLING_PAUSED_MESSAGE,
+@@ -177,14 +178,20 @@ const handleStyle = {
+   height: 1,
+ };
+ 
++const isSentinelType = (type) => type === "start" || type === "end";
++
+ const AgentNode = ({ data }) => {
+   const color = getColor(data.type);
+-  const isSentinel = data.type === "start" || data.type === "end";
++  const isSentinel = isSentinelType(data.type);
+   const isStart = data.type === "start";
+   const isEnd = data.type === "end";
+   const isVertical = data._direction === "TB";
+   const fitted = data._boxW != null;
+   const wrapped = data._wrap && !isSentinel && !fitted;
++  const label = wrapped
++    ? String(data.name).replace(/_/g, "_\u200b")
++    : data._shortLabel ?? data.name;
++  const shortened = !wrapped && label !== data.name;
+   const errorRate =
+     data.span_count > 0 && data.error_count > 0
+       ? ((data.error_count / data.span_count) * 100).toFixed(1)
+@@ -642,17 +649,22 @@ const AgentNode = ({ data }) => {
+             <Typography
+               noWrap={fitted || !data._wrap}
+               data-testid={fitted ? "graph-node-label" : undefined}
+-              data-full-name={fitted ? data.name : undefined}
++              data-full-name={fitted || shortened ? data.name : undefined}
++              aria-hidden={shortened || undefined}
+               sx={{
+                 fontWeight: FIT_LABEL_WEIGHT,
+                 fontSize: isSentinel && !fitted ? 10 : FIT_LABEL_SIZE,
+-                ...(fitted && {
++                ...((fitted || shortened) && {
+                   fontFamily: data._labelFont,
+                   letterSpacing: 0,
+                 }),
+                 color: fitted && !isSentinel ? "text.primary" : color.text,
+                 lineHeight: 1.2,
+-                maxWidth: fitted ? undefined : wrapped ? WRAP_LABEL_W : 100,
++                maxWidth: fitted
++                  ? undefined
++                  : wrapped
++                    ? WRAP_LABEL_W
++                    : PHONE_LABEL_MAX_W,
+                 ...(wrapped && {
+                   display: "-webkit-box",
+                   WebkitLineClamp: 2,
+@@ -662,11 +674,7 @@ const AgentNode = ({ data }) => {
+                 }),
+               }}
+             >
+-              {fitted
+-                ? data._shortLabel ?? data.name
+-                : wrapped
+-                  ? String(data.name).replace(/_/g, "_\u200b")
+-                  : data.name}
++              {label}
+             </Typography>
+             {!isSentinel && !data._subtitle && data._model ? (
+               // Additive: the step's model as a small chip.
+@@ -830,6 +838,8 @@ const FIT_LABEL_WEIGHT = 600;
+ const FIT_CHAR_PX = 7.5;
+ const FIT_CHROME_PX = 44;
+ const FIT_MAX_W = 248;
++const FIT_SIBLING_MAX_W = 176;
++const PHONE_LABEL_MAX_W = 100;
+ const FIT_NAME_MAX = Math.floor((FIT_MAX_W - FIT_CHROME_PX) / FIT_CHAR_PX);
+ const FIT_NAME_TAIL = 15;
+ const FIT_TEXT_GAP_PX = 2; // Fractional widths can round down in the layout.
+@@ -867,15 +877,34 @@ const fitLabelText = (name, measure) => {
+   }
+   return `…${suffix}`;
+ };
+-const fitBox = (node, measure) => {
+-  if (node.type === "start" || node.type === "end") return { w: 72, h: 32 };
+-  const label = fitLabelText(node.name, measure);
++const fitSiblingLabel = (name, siblings, maxChars, maxWidth, measure) => {
++  // Retry from the full name so each candidate still keeps the difference.
++  for (let chars = maxChars; chars > 5; chars -= 1) {
++    const label = labelKeepingDifference(name, siblings, chars);
++    if (measure(label) <= maxWidth) return label;
++  }
++  return labelKeepingDifference(name, siblings, 5);
++};
++
++const fitBox = (node, measure, siblings) => {
++  if (isSentinelType(node.type)) return { w: 72, h: 32 };
++  const hasSiblings = siblings.length > 0;
++  const maxWidth = hasSiblings ? FIT_SIBLING_MAX_W : FIT_MAX_W;
++  const label = hasSiblings
++    ? fitSiblingLabel(
++        node.name,
++        siblings,
++        17,
++        maxWidth - FIT_CHROME_PX - FIT_TEXT_GAP_PX,
++        measure,
++      )
++    : fitLabelText(node.name, measure);
+   const textWidth = Math.max(
+     Array.from(label).length * FIT_CHAR_PX,
+     measure(label) + FIT_TEXT_GAP_PX,
+   );
+   return {
+-    w: Math.min(FIT_MAX_W, Math.max(96, Math.ceil(FIT_CHROME_PX + textWidth))),
++    w: Math.min(maxWidth, Math.max(96, Math.ceil(FIT_CHROME_PX + textWidth))),
+     h: node._subtitle || node._model ? 59 : 45,
+     label,
+   };
+@@ -1013,11 +1042,45 @@ const assertCanonicalGraph = (graphData) => {
+   });
+ };
+ 
++const indexSiblingNames = (nodes, edges) => {
++  const spanNames = new Map(
++    nodes.filter((n) => !isSentinelType(n.type)).map((n) => [n.id, n.name]),
++  );
++  const childrenByParent = new Map();
++  const parentsByChild = new Map();
++  const add = (index, key, value) => {
++    if (!index.has(key)) index.set(key, new Set());
++    index.get(key).add(value);
++  };
++  for (const { source, target } of edges) {
++    // A sentinel edge or loop describes no parent-child relation.
++    if (source === target || !spanNames.has(source) || !spanNames.has(target)) {
++      continue;
++    }
++    add(childrenByParent, source, target);
++    add(parentsByChild, target, source);
++  }
++  return (id) => {
++    const peers = new Set();
++    for (const parent of parentsByChild.get(id) ?? []) {
++      for (const child of childrenByParent.get(parent)) {
++        if (child !== id) peers.add(child);
++      }
++    }
++    return [...peers].map((peer) => spanNames.get(peer));
++  };
++};
++
+ export const buildFlowData = (
+   graphData,
+   direction = "LR",
+   theme = null,
+-  { wrapLabels = false, fitLabels = false, measureFitText = null } = {},
++  {
++    wrapLabels = false,
++    fitLabels = false,
++    siblingLabels = false,
++    measureFitText = null,
++  } = {},
+ ) => {
+   assertCanonicalGraph(graphData);
+   if (!graphData.nodes.length) return { nodes: [], edges: [] };
+@@ -1040,25 +1103,32 @@ export const buildFlowData = (
+   });
+ 
+   const labelFont = theme?.typography?.fontFamily ?? primaryFont;
+-  const measure = fitLabels
+-    ? measureFitText ?? fitTextMeasurer(labelFont)
++  const usePhoneLabels = siblingLabels && !fitLabels && !wrapLabels;
++  const measure =
++    fitLabels || usePhoneLabels
++      ? measureFitText ?? fitTextMeasurer(labelFont)
++      : null;
++  const siblingNames = measure
++    ? indexSiblingNames(graphData.nodes, graphEdges)
+     : null;
+   const flowNodes = graphData.nodes.map((node) => {
+-    const box = measure ? fitBox(node, measure) : null;
++    const siblings = siblingNames?.(node.id) ?? [];
++    const box = fitLabels ? fitBox(node, measure, siblings) : null;
++    const phoneLabel =
++      usePhoneLabels && !node._wrap && siblings.length
++        ? fitSiblingLabel(node.name, siblings, 13, PHONE_LABEL_MAX_W, measure)
++        : undefined;
+     return {
+       id: node.id,
+       type: "agentNode",
++      ariaLabel: node.name,
+       data: {
+         ...node,
+         _direction: direction,
+         ...(wrapLabels ? { _wrap: true } : {}),
+-        ...(box
+-          ? {
+-              _boxW: box.w,
+-              _boxH: box.h,
+-              _shortLabel: box.label,
+-              _labelFont: labelFont,
+-            }
++        ...(box ? { _boxW: box.w, _boxH: box.h } : {}),
++        ...(box || phoneLabel
++          ? { _shortLabel: box?.label ?? phoneLabel, _labelFont: labelFont }
+           : {}),
+       },
+       position: { x: 0, y: 0 },
+@@ -1701,11 +1771,13 @@ const AgentGraphInner = ({
+   pollingPaused,
+   direction = "LR",
+   onNodeClick,
++  keyboardNodeActivation = false,
+   isFullscreen = false,
+   onToggleFullscreen,
+   readableMinZoom: readableMinZoomProp,
+   wrapLabels = false,
+   fitLabels = false,
++  siblingLabels = false,
+   fitAll = false,
+   fitWidth = false,
+   fitOnResize = false,
+@@ -1728,8 +1800,9 @@ const AgentGraphInner = ({
+   const [loadedFont, setLoadedFont] = useState(null);
+   const measureFitText =
+     loadedFont?.family === labelFont ? loadedFont.measure : null;
++  const measureLabels = fitLabels || (siblingLabels && !wrapLabels);
+   useEffect(() => {
+-    if (!fitLabels || !document.fonts) return undefined;
++    if (!measureLabels || !document.fonts) return undefined;
+     const fonts = document.fonts;
+     let mounted = true;
+     const refresh = () => {
+@@ -1747,7 +1820,7 @@ const AgentGraphInner = ({
+       mounted = false;
+       fonts.removeEventListener("loadingdone", refresh);
+     };
+-  }, [fitLabels, labelFont]);
++  }, [measureLabels, labelFont]);
+   const { nodes: layoutNodes, edges: layoutEdges } = useMemo(
+     () =>
+       isLoading || isError || !data
+@@ -1755,6 +1828,7 @@ const AgentGraphInner = ({
+         : buildFlowData(data, direction, theme, {
+             wrapLabels,
+             fitLabels,
++            siblingLabels,
+             measureFitText,
+           }),
+     [
+@@ -1765,6 +1839,7 @@ const AgentGraphInner = ({
+       theme,
+       wrapLabels,
+       fitLabels,
++      siblingLabels,
+       measureFitText,
+     ],
+   );
+@@ -1863,6 +1938,12 @@ const AgentGraphInner = ({
+         width: "100%",
+         position: "relative",
+         bgcolor: "background.paper",
++        "& .react-flow__node:focus-visible": {
++          outline: "2px solid",
++          outlineColor: "primary.main",
++          outlineOffset: 4,
++          borderRadius: 2,
++        },
+       }}
+       onMouseEnter={() => setIsHovering(true)}
+       onMouseLeave={() => setIsHovering(false)}
+@@ -1897,13 +1978,21 @@ const AgentGraphInner = ({
+         elementsSelectable={false}
+         zoomOnScroll={false}
+         onNodeClick={(_, node) => {
++          if (!isSentinelType(node.data?.type)) onNodeClick?.(node.data);
++        }}
++        onKeyDown={(event) => {
++          // React Flow's keys only toggle its own selection, not onNodeClick.
+           if (
+-            node.data?.type !== "start" &&
+-            node.data?.type !== "end" &&
+-            onNodeClick
++            !keyboardNodeActivation ||
++            !onNodeClick ||
++            (event.key !== "Enter" && event.key !== " ") ||
++            !event.target.classList?.contains("react-flow__node")
+           ) {
+-            onNodeClick(node.data);
++            return;
+           }
++          event.preventDefault();
++          event.stopPropagation();
++          if (!event.repeat) event.target.click();
+         }}
+         fitView={!fitOnResize}
+         fitViewOptions={{
+@@ -2005,11 +2094,13 @@ AgentGraphInner.propTypes = {
+   pollingPaused: PropTypes.bool,
+   direction: PropTypes.oneOf(["LR", "TB"]),
+   onNodeClick: PropTypes.func,
++  keyboardNodeActivation: PropTypes.bool,
+   isFullscreen: PropTypes.bool,
+   onToggleFullscreen: PropTypes.func,
+   readableMinZoom: PropTypes.number,
+   wrapLabels: PropTypes.bool,
+   fitLabels: PropTypes.bool,
++  siblingLabels: PropTypes.bool,
+   fitAll: PropTypes.bool,
+   fitWidth: PropTypes.bool,
+   fitOnResize: PropTypes.bool,
+@@ -2041,9 +2132,11 @@ AgentGraph.propTypes = {
+   pollingPaused: PropTypes.bool,
+   direction: PropTypes.oneOf(["LR", "TB"]),
+   onNodeClick: PropTypes.func,
++  keyboardNodeActivation: PropTypes.bool,
+   readableMinZoom: PropTypes.number,
+   wrapLabels: PropTypes.bool,
+   fitLabels: PropTypes.bool,
++  siblingLabels: PropTypes.bool,
+   fitAll: PropTypes.bool,
+   fitWidth: PropTypes.bool,
+   fitOnResize: PropTypes.bool,
+diff --git a/frontend/src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.panelFit.test.jsx b/frontend/src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.panelFit.test.jsx
+new file mode 100644
+index 000000000..8170302d6
+--- /dev/null
++++ b/frontend/src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.panelFit.test.jsx
+@@ -0,0 +1,238 @@
++import React from "react";
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import { getNodesBounds } from "@xyflow/react";
++import AgentGraph, { buildFlowData, panelFitViewport } from "../AgentGraph";
++
++vi.mock("src/components/iconify", () => ({ default: () => null }));
++
++const ROOT = "walk4-root-agent-run-mx057otr";
++const ANSWER = "walk4-child-llm-answer-mx057otr";
++const REVIEW = "walk4-child-llm-review-mx057otr";
++
++const node = (id, name, type) => ({
++  id,
++  name,
++  type,
++  span_count: 1,
++  avg_latency_ms: 10,
++  total_tokens: 0,
++  total_cost: 0,
++  error_count: 0,
++  trace_count: 1,
++});
++const edge = (source, target) => ({
++  source,
++  target,
++  transition_count: 1,
++  avg_latency_ms: 0,
++  total_tokens: 0,
++  total_cost: 0,
++  error_count: 0,
++  trace_count: 1,
++  is_self_loop: false,
++});
++const graphWithSiblings = (answer = ANSWER, review = REVIEW) => ({
++  nodes: [
++    node("start", "Start", "start"),
++    node("root", ROOT, "agent"),
++    node("answer", answer, "llm"),
++    node("review", review, "llm"),
++    node("end", "End", "end"),
++  ],
++  edges: [
++    edge("start", "root"),
++    edge("root", "answer"),
++    edge("root", "review"),
++    edge("answer", "end"),
++    edge("review", "end"),
++  ],
++});
++const graph = graphWithSiblings();
++const measureByCharacters = (text) => Array.from(text).length * 7;
++const fitGraph = (data = graph, measureFitText = measureByCharacters) =>
++  buildFlowData(data, "TB", null, { fitLabels: true, measureFitText }).nodes;
++const renderedNode = (id) => screen.getByTestId(`rf__node-${id}`);
++const nodeX = (id) =>
++  parseFloat(renderedNode(id).style.transform.slice("translate(".length));
++
++const fitViewport = (nodes, width, height) => {
++  const measured = nodes.map((n) => ({
++    ...n,
++    width: n.data._boxW,
++    height: n.data._boxH,
++  }));
++  return panelFitViewport(measured, getNodesBounds(measured), width, height, {
++    minZoom: 0,
++    maxZoom: 1.3,
++    padding: 0.1,
++  }).view;
++};
++
++const wideAnswer = "walk4-abcdefghijklmnopWXYZ-tail";
++const wideReview = "walk4-abcdefghijklmnopQRST-tail";
++const wideGraph = graphWithSiblings(wideAnswer, wideReview);
++const measureWideGlyphs = (text) =>
++  Array.from(text).reduce((width, ch) => width + (ch === "W" ? 35 : 11), 0);
++
++describe("trace panel graph label fitting", () => {
++  it("caps the two siblings and fits the whole graph in a default desktop pane", () => {
++    const nodes = fitGraph();
++    const siblings = nodes.filter((n) => ["answer", "review"].includes(n.id));
++    expect(siblings.map((n) => n.data._shortLabel)).toEqual([
++      "…answer-mx057otr",
++      "…review-mx057otr",
++    ]);
++    for (const sibling of siblings) {
++      expect(sibling.data._boxW).toBeLessThanOrEqual(176);
++    }
++    expect(fitViewport(nodes, 344, 543).zoom).toBeGreaterThanOrEqual(0.8);
++  });
++
++  it("keeps the root and an only child on the original fitted label rule", () => {
++    const nodes = fitGraph();
++    expect(nodes.find((n) => n.id === "root").data._shortLabel).toBe(
++      "walk4-root-…nt-run-mx057otr",
++    );
++    const onlyChild = fitGraph({
++      nodes: graph.nodes.filter((n) => n.id !== "review"),
++      edges: graph.edges.filter(
++        (e) => e.source !== "review" && e.target !== "review",
++      ),
++    });
++    expect(onlyChild.find((n) => n.id === "answer").data._shortLabel).toBe(
++      "walk4-child…answer-mx057otr",
++    );
++  });
++
++  it("retries against the fitted text width without losing the differing glyph", () => {
++    const answer = fitGraph(wideGraph, measureWideGlyphs).find(
++      (n) => n.id === "answer",
++    ).data;
++    expect(measureWideGlyphs("…WXYZ-tail")).toBeGreaterThan(130);
++    expect(answer._shortLabel).toBe("…WXYZ…ail");
++    expect(measureWideGlyphs(answer._shortLabel)).toBeLessThanOrEqual(130);
++    expect(answer._boxW).toBeLessThanOrEqual(176);
++  });
++
++  it("keeps full accessible names and hides the shortened fitted labels", () => {
++    expect(fitGraph().map((n) => n.ariaLabel)).toEqual(
++      graph.nodes.map((n) => n.name),
++    );
++    render(<AgentGraph data={graph} fitLabels direction="TB" />);
++    const card = renderedNode("answer");
++    expect(card).toHaveAttribute("role", "group");
++    expect(card).toHaveAttribute("aria-label", ANSWER);
++    const label = within(card).getByText("…answer-mx057otr");
++    expect(label).toHaveAttribute("aria-hidden", "true");
++    expect(label).toHaveAttribute("data-full-name", ANSWER);
++  });
++
++  it("keeps plain labels and 140 px layout boxes without an opt-in", () => {
++    render(<AgentGraph data={graph} direction="TB" />);
++    expect(
++      within(renderedNode("answer")).getByText(ANSWER),
++    ).toBeInTheDocument();
++    expect(
++      within(renderedNode("review")).getByText(REVIEW),
++    ).toBeInTheDocument();
++    // Dagre leaves 25 px between the two 140 px layout boxes on this row.
++    expect(Math.abs(nodeX("answer") - nodeX("review"))).toBe(165);
++  });
++
++  it("shows distinct phone labels without resizing boxes or shortening the root", () => {
++    render(<AgentGraph data={graph} direction="TB" siblingLabels />);
++    const card = renderedNode("answer");
++    const label = within(card).getByText("…answer…57otr");
++    expect(label).toHaveAttribute("aria-hidden", "true");
++    expect(label).toHaveAttribute("data-full-name", ANSWER);
++    expect(card).toHaveAttribute("aria-label", ANSWER);
++    expect(
++      within(renderedNode("review")).getByText("…review…57otr"),
++    ).toBeInTheDocument();
++    expect(within(renderedNode("root")).getByText(ROOT)).not.toHaveAttribute(
++      "aria-hidden",
++    );
++    expect(Math.abs(nodeX("answer") - nodeX("review"))).toBe(165);
++  });
++
++  it("retries against the phone text width but keeps the differing glyph", () => {
++    const answer = buildFlowData(wideGraph, "TB", null, {
++      siblingLabels: true,
++      measureFitText: measureWideGlyphs,
++    }).nodes.find((n) => n.id === "answer").data;
++    expect(answer._shortLabel).toBe("…WX…il");
++    expect(measureWideGlyphs(answer._shortLabel)).toBeLessThanOrEqual(100);
++  });
++
++  it("keeps wrapped labels even when sibling labels are enabled", () => {
++    render(<AgentGraph data={graph} direction="TB" wrapLabels siblingLabels />);
++    expect(
++      within(renderedNode("answer")).getByText(ANSWER),
++    ).toBeInTheDocument();
++    expect(
++      within(renderedNode("review")).getByText(REVIEW),
++    ).toBeInTheDocument();
++  });
++
++  it("activates an opted-in card with Enter and Space through the same handler as click", () => {
++    const onNodeClick = vi.fn();
++    render(
++      <AgentGraph
++        data={graph}
++        direction="TB"
++        siblingLabels
++        onNodeClick={onNodeClick}
++        keyboardNodeActivation
++      />,
++    );
++    const card = renderedNode("answer");
++    expect(card).toHaveAttribute("tabindex", "0");
++    fireEvent.click(card);
++    expect(onNodeClick).toHaveBeenCalledWith(
++      expect.objectContaining({ id: "answer" }),
++    );
++    const [clicked] = onNodeClick.mock.calls[0];
++    fireEvent.keyDown(card, { key: "Enter" });
++    fireEvent.keyDown(card, { key: " " });
++    fireEvent.keyDown(card, { key: " ", repeat: true });
++    fireEvent.keyDown(renderedNode("start"), { key: "Enter" });
++    expect(onNodeClick.mock.calls).toEqual([[clicked], [clicked], [clicked]]);
++  });
++
++  it.each([
++    ["Enter", "Enter"],
++    ["Space", " "],
++  ])("does not handle %s on a card without the keyboard opt-in", (_, key) => {
++    const onNodeClick = vi.fn();
++    render(<AgentGraph data={graph} onNodeClick={onNodeClick} />);
++    const card = renderedNode("answer");
++    const keyWasNotCanceled = fireEvent.keyDown(card, { key });
++    expect(onNodeClick).not.toHaveBeenCalled();
++    expect(keyWasNotCanceled).toBe(true);
++    fireEvent.click(card);
++    expect(onNodeClick).toHaveBeenCalledWith(
++      expect.objectContaining({ id: "answer" }),
++    );
++  });
++
++  it("preserves the keyboard opt-in in the expanded graph", () => {
++    const onNodeClick = vi.fn();
++    render(
++      <AgentGraph
++        data={graph}
++        fitLabels
++        onNodeClick={onNodeClick}
++        expandLabel="Expand"
++        keyboardNodeActivation
++      />,
++    );
++    fireEvent.click(screen.getByRole("button", { name: "Expand" }));
++    const dialog = screen.getByRole("dialog");
++    const card = within(dialog).getByTestId("rf__node-answer");
++    fireEvent.keyDown(card, { key: "Enter" });
++    expect(onNodeClick).toHaveBeenCalledExactlyOnceWith(
++      expect.objectContaining({ id: "answer" }),
++    );
++  });
++});
+-- 
+2.43.0
+
+
+From 7074fbe4f0157a2d81f84d540ceb639cd8c771b2 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:30:49 +0000
+Subject: [PATCH 11/11] Mark run dates as timestamps in Logs and Usage
+
+---
+ .../common/EvalsTasks/TaskLogsView.jsx        | 16 ++++++-
+ .../__tests__/TaskLogsView.test.jsx           | 47 ++++++++++++++++++-
+ .../tasks/components/TaskUsageTab.jsx         | 11 ++++-
+ .../TaskUsageTab.completedRuns.test.jsx       | 28 ++++++++++-
+ 4 files changed, 95 insertions(+), 7 deletions(-)
+
+diff --git a/frontend/src/sections/common/EvalsTasks/TaskLogsView.jsx b/frontend/src/sections/common/EvalsTasks/TaskLogsView.jsx
+index b1bcccae0..dd312ddf9 100644
+--- a/frontend/src/sections/common/EvalsTasks/TaskLogsView.jsx
++++ b/frontend/src/sections/common/EvalsTasks/TaskLogsView.jsx
+@@ -903,7 +903,13 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
+               Started
+             </Typography>
+             <Typography variant="body2" sx={{ fontSize: "12px" }}>
+-              {startDate ? formatTraceTimestamp(startDate) : "—"}
++              {startDate ? (
++                <Box component="time" dateTime={startDate.toISOString()}>
++                  {formatTraceTimestamp(startDate)}
++                </Box>
++              ) : (
++                "—"
++              )}
+             </Typography>
+           </Box>
+           {endTime && (
+@@ -916,7 +922,13 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
+                 Completed
+               </Typography>
+               <Typography variant="body2" sx={{ fontSize: "12px" }}>
+-                {endDate ? formatTraceTimestamp(endDate) : "—"}
++                {endDate ? (
++                  <Box component="time" dateTime={endDate.toISOString()}>
++                    {formatTraceTimestamp(endDate)}
++                  </Box>
++                ) : (
++                  "—"
++                )}
+               </Typography>
+             </Box>
+           )}
+diff --git a/frontend/src/sections/common/EvalsTasks/__tests__/TaskLogsView.test.jsx b/frontend/src/sections/common/EvalsTasks/__tests__/TaskLogsView.test.jsx
+index 185040a2b..2dce97581 100644
+--- a/frontend/src/sections/common/EvalsTasks/__tests__/TaskLogsView.test.jsx
++++ b/frontend/src/sections/common/EvalsTasks/__tests__/TaskLogsView.test.jsx
+@@ -1,6 +1,14 @@
+-import { describe, it, expect, vi, beforeEach } from "vitest";
++import {
++  afterAll,
++  beforeAll,
++  beforeEach,
++  describe,
++  expect,
++  it,
++  vi,
++} from "vitest";
+ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+-import { act, render, screen, waitFor } from "src/utils/test-utils";
++import { act, render, screen, waitFor, within } from "src/utils/test-utils";
+ import { formatTraceTimestamp } from "src/utils/format-time";
+ import TaskLogsView from "../TaskLogsView";
+ 
+@@ -52,6 +60,9 @@ const statCardText = async (label) =>
+   (await screen.findByText(label)).parentElement.textContent;
+ 
+ describe("TaskLogsView totals", () => {
++  beforeAll(() => vi.stubEnv("TZ", "UTC"));
++  afterAll(() => vi.unstubAllEnvs());
++
+   beforeEach(() => {
+     vi.clearAllMocks();
+   });
+@@ -71,6 +82,38 @@ describe("TaskLogsView totals", () => {
+     expect(screen.getByText(formatTraceTimestamp(new Date(end)))).toBeVisible();
+   });
+ 
++  it.each([
++    ["Started", "start_time", "Completed", "end_time"],
++    ["Completed", "end_time", "Started", "start_time"],
++  ])(
++    "exposes %s as a timestamp and keeps an invalid bound as a dash",
++    async (label, bound, invalidLabel, invalidBound) => {
++      mocks.readEvalTaskLogs.mockResolvedValue(
++        summary({
++          [bound]: "2026-11-28T00:23:09-08:00",
++          [invalidBound]: "not a date",
++        }),
++      );
++      renderView();
++
++      const expected = "Nov 28, 2026 08:23:09 UTC";
++      const started = await screen.findByText("Started");
++      const times = within(started.parentElement.parentElement);
++      const time = within(times.getByText(label).parentElement).getByText(
++        expected,
++      );
++      expect(time.tagName).toBe("TIME");
++      expect(time).toHaveAttribute("datetime", "2026-11-28T08:23:09.000Z");
++      expect(time.textContent).toBe(expected);
++
++      const fallback = within(
++        times.getByText(invalidLabel).parentElement,
++      ).getByText("—");
++      expect(fallback.tagName).not.toBe("TIME");
++      expect(fallback).not.toHaveAttribute("datetime");
++    },
++  );
++
+   it.each(["failed", undefined])(
+     "honestly explains an empty failed task using response or parent status (%s)",
+     async (status) => {
+diff --git a/frontend/src/sections/tasks/components/TaskUsageTab.jsx b/frontend/src/sections/tasks/components/TaskUsageTab.jsx
+index 01727f680..99bbafb4d 100644
+--- a/frontend/src/sections/tasks/components/TaskUsageTab.jsx
++++ b/frontend/src/sections/tasks/components/TaskUsageTab.jsx
+@@ -393,6 +393,7 @@ ExpandableJson.propTypes = {
+ const DetailRow = ({
+   label,
+   value,
++  dateTime,
+   color,
+   chip,
+   chipColor,
+@@ -485,7 +486,13 @@ const DetailRow = ({
+               wordBreak: "break-word",
+             }}
+           >
+-            {resolvedValue}
++            {dateTime ? (
++              <Box component="time" dateTime={dateTime}>
++                {resolvedValue}
++              </Box>
++            ) : (
++              resolvedValue
++            )}
+           </Typography>
+         )}
+       </Box>
+@@ -518,6 +525,7 @@ const DetailRow = ({
+ 
+ DetailRow.propTypes = {
+   label: PropTypes.string.isRequired,
++  dateTime: PropTypes.string,
+   // eslint-disable-next-line react/forbid-prop-types
+   value: PropTypes.any,
+   color: PropTypes.string,
+@@ -965,6 +973,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
+                 <DetailRow
+                   label="Ran at"
+                   value={formatTraceTimestamp(runDate)}
++                  dateTime={runDate.toISOString()}
+                 />
+               )}
+ 
+diff --git a/frontend/src/sections/tasks/components/__tests__/TaskUsageTab.completedRuns.test.jsx b/frontend/src/sections/tasks/components/__tests__/TaskUsageTab.completedRuns.test.jsx
+index 1571a2a02..325e56df7 100644
+--- a/frontend/src/sections/tasks/components/__tests__/TaskUsageTab.completedRuns.test.jsx
++++ b/frontend/src/sections/tasks/components/__tests__/TaskUsageTab.completedRuns.test.jsx
+@@ -1,5 +1,13 @@
+ import React from "react";
+-import { afterEach, describe, expect, it, vi } from "vitest";
++import {
++  afterAll,
++  afterEach,
++  beforeAll,
++  describe,
++  expect,
++  it,
++  vi,
++} from "vitest";
+ import { fireEvent, render, screen, within } from "src/utils/test-utils";
+ import { formatTraceTimestamp } from "src/utils/format-time";
+ import TaskUsageTab from "../TaskUsageTab";
+@@ -11,7 +19,7 @@ const run = vi.hoisted(() => ({
+   status: "success",
+   result: "Failed",
+   score: 0,
+-  created_at: "2026-11-28T03:15:00Z",
++  created_at: "2026-11-28T00:23:09-08:00",
+ }));
+ 
+ vi.mock("../../hooks/useTaskUsage", () => ({
+@@ -75,6 +83,8 @@ const createdAt = new Date(run.created_at);
+ const getRunTime = (scope) => scope.getByText(formatTraceTimestamp(createdAt));
+ 
+ describe("task Usage runs", () => {
++  beforeAll(() => vi.stubEnv("TZ", "UTC"));
++  afterAll(() => vi.unstubAllEnvs());
+   afterEach(() => vi.unstubAllGlobals());
+ 
+   it("fits the eval name, result and timestamp in one selectable cell at 390px", async () => {
+@@ -130,6 +140,20 @@ describe("task Usage runs", () => {
+     expect(time).toHaveAttribute("datetime", createdAt.toISOString());
+   });
+ 
++  it("exposes Ran at as a timestamp in the open run details", async () => {
++    mountAt(1440);
++    fireEvent.click(await screen.findByText(run.eval_name));
++
++    const view = screen.getByRole("group", { name: "Run detail view" });
++    const panel = within(view.parentElement.parentElement);
++    const row = within(panel.getByText("Ran at").parentElement);
++    const expected = "Nov 28, 2026 08:23:09 UTC";
++    const time = row.getByText(expected);
++    expect(time.tagName).toBe("TIME");
++    expect(time).toHaveAttribute("datetime", "2026-11-28T08:23:09.000Z");
++    expect(time.textContent).toBe(expected);
++  });
++
+   it("lists a Fail verdict as completed when the run itself finished", async () => {
+     mountAt(1440);
+     expect(await screen.findByText(run.result)).toBeVisible();
+-- 
+2.43.0
+

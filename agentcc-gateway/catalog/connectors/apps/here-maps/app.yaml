@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "here-maps"
+version: "1.0.0"
+name: "HERE Location"
+description: "Calculate commercial truck routing, EV range isolines, toll costs, and fleet geofencing via HERE."
+vendor:
+  name: "HERE Technologies"
+  domains:
+    - "here.com"
+    - "hereapi.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "geospatial"
+  - "routing"
+  - "navigation"
+tags:
+  - "here"
+  - "truck-routing"
+  - "isoline"
+  - "traffic"
+docsUrl: "https://developer.here.com/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.here.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

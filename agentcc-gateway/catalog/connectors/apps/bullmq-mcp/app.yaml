@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bullmq-mcp"
+version: "1.0.0"
+name: "BullMQ Queue MCP"
+description: "Local stdio MCP inspecting BullMQ Redis job queues, retries, and stalled workers."
+vendor:
+  name: "Taskforce.sh"
+  domains:
+    - "bullmq.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "job-queues"
+  - "background-jobs"
+  - "workflow"
+tags:
+  - "bullmq"
+  - "queues"
+  - "jobs"
+  - "workers"
+docsUrl: "https://docs.bullmq.io"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.bullmq.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

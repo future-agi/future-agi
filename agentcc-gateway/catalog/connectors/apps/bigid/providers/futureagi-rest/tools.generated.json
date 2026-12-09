@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.bigid.com/",
+    "sha256": "870cbcbf37167c19b5197839e069983d8ec40d44cf9aae497e49a2065085bd81"
+  },
+  "tools": [
+    {
+      "name": "list_bigid_data_sources",
+      "title": "List BigID bigid data sources",
+      "description": "Retrieve a paginated list of bigid data sources from BigID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/ds_connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active connectors"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigid data sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigid_data_source",
+      "title": "Get BigID bigid data source",
+      "description": "Fetch full details for one BigID bigid data source by bigid_data_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/ds_connections/{bigid_data_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active connectors"
+          },
+          "bigid_data_source_id": {
+            "type": "string",
+            "description": "BigID bigid data source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "bigid_data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bigid_data_source",
+      "title": "Create BigID bigid data source",
+      "description": "Create a new bigid data source record in BigID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ds_connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active connectors"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data source name"
+          },
+          "type": {
+            "type": "string",
+            "description": "snowflake/s3/salesforce/rdbms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bigid_data_source",
+      "title": "Delete BigID bigid data source",
+      "description": "Permanently delete a bigid data source from BigID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/ds_connections/{bigid_data_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active connectors"
+          },
+          "bigid_data_source_id": {
+            "type": "string",
+            "description": "BigID bigid data source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "bigid_data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bigid_scans",
+      "title": "List BigID bigid scans",
+      "description": "Retrieve a paginated list of bigid scans from BigID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Running/Completed/Failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigid scans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigid_scan",
+      "title": "Get BigID bigid scan",
+      "description": "Fetch full details for one BigID bigid scan by bigid_scan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scans/{bigid_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Running/Completed/Failed"
+          },
+          "bigid_scan_id": {
+            "type": "string",
+            "description": "BigID bigid scan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "bigid_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bigid_scan",
+      "title": "Create BigID bigid scan",
+      "description": "Create a new bigid scan record in BigID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Running/Completed/Failed"
+          },
+          "name": {
+            "type": "string",
+            "description": "PII discovery scan title"
+          },
+          "data_source_names": {
+            "type": "array",
+            "description": "Target sources",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "name",
+          "data_source_names"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bigid_scan",
+      "title": "Update BigID bigid scan",
+      "description": "Update fields on an existing BigID bigid scan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/scans/{bigid_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Running/Completed/Failed"
+          },
+          "bigid_scan_id": {
+            "type": "string",
+            "description": "BigID bigid scan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "PII discovery scan title"
+          },
+          "data_source_names": {
+            "type": "array",
+            "description": "Target sources",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "bigid_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bigid_policies",
+      "title": "List BigID bigid policies",
+      "description": "Retrieve a paginated list of bigid policies from BigID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/compliance-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigid policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigid_policy",
+      "title": "Get BigID bigid policy",
+      "description": "Fetch full details for one BigID bigid policy by bigid_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/compliance-rules/{bigid_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "bigid_policy_id": {
+            "type": "string",
+            "description": "BigID bigid policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "bigid_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bigid_policy",
+      "title": "Create BigID bigid policy",
+      "description": "Create a new bigid policy record in BigID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/compliance-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data compliance policy"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Classification rule filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "name",
+          "expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bigid_policy",
+      "title": "Delete BigID bigid policy",
+      "description": "Permanently delete a bigid policy from BigID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/compliance-rules/{bigid_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "bigid_policy_id": {
+            "type": "string",
+            "description": "BigID bigid policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "bigid_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bigid_catalog_objs",
+      "title": "List BigID bigid catalog objs",
+      "description": "Retrieve a paginated list of bigid catalog objs from BigID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data-catalog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contains_pii": {
+            "type": "boolean",
+            "description": "Filter PII-bearing assets"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigid catalog objs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigid_catalog_obj",
+      "title": "Get BigID bigid catalog obj",
+      "description": "Fetch full details for one BigID bigid catalog obj by bigid_catalog_obj_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data-catalog/{bigid_catalog_obj_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contains_pii": {
+            "type": "boolean",
+            "description": "Filter PII-bearing assets"
+          },
+          "bigid_catalog_obj_id": {
+            "type": "string",
+            "description": "BigID bigid catalog obj identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "bigid_catalog_obj_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bigid_catalog_objs",
+      "title": "Search BigID bigid catalog objs",
+      "description": "Search and filter BigID bigid catalog objs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data-catalog/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contains_pii": {
+            "type": "boolean",
+            "description": "Filter PII-bearing assets"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bigid catalog objs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_bigid_dsr_lookup",
+      "title": "Query BigID Subject Data Map",
+      "description": "Locate all PII records matching a data subject across scanned data stores.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dsr/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Data subject email"
+          },
+          "national_id": {
+            "type": "string",
+            "description": "Optional secondary ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_bigid_scan",
+      "title": "Trigger BigID Classification Scan",
+      "description": "Launch an immediate PII and sensitive data scan on a data source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scans/{scan_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_id": {
+            "type": "string",
+            "description": "BigID scan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bigid.com",
+        "required": [
+          "scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "snyk"
+version: "1.0.0"
+name: "Snyk"
+description: "Audit software supply-chain vulnerabilities, monitored repositories, security issues, and SBOM."
+vendor:
+  name: "Snyk"
+  domains:
+    - "snyk.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "security"
+  - "developer-tools"
+tags:
+  - "developer-tools"
+  - "engineering"
+  - "security"
+docsUrl: "https://apidocs.snyk.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.snyk.io/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://apidocs.snyk.io/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,20 @@
+schema: "connector-manifest/v1#app"
+id: servicenow
+version: 1.0.0
+name: ServiceNow
+description: "Tools from MCP servers on your ServiceNow instance."
+vendor:
+  name: ServiceNow
+  domains: [servicenow.com, service-now.com]
+eeCategory: productivity
+group: other
+categories: [it-service-management, productivity]
+tags: [itsm, workflows, tickets]
+docsUrl: https://www.servicenow.com/community/now-assist-articles/mcp-server-console-faq/ta-p/3550125
+archetype: issue-tracker
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.servicenow.com/community/now-assist-articles/mcp-server-console-faq/ta-p/3550125
+    fetchedAt: 2026-11-20

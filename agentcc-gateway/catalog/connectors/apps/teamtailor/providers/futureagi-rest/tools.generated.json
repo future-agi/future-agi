@@ -1,0 +1,711 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.teamtailor.com",
+    "sha256": "31d67a30b58e99cc97683f20826d1f8565d0ec429ded2032399179ac2e5f1e69"
+  },
+  "tools": [
+    {
+      "name": "list_tt_jobs",
+      "title": "List Teamtailor tt jobs",
+      "description": "Retrieve a paginated list of tt jobs from Teamtailor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_job",
+      "title": "Get Teamtailor tt job",
+      "description": "Fetch full details for one Teamtailor tt job by tt_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs/{tt_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tt_job_id": {
+            "type": "string",
+            "description": "Teamtailor tt job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "tt_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_job",
+      "title": "Create Teamtailor tt job",
+      "description": "Create a new tt job record in Teamtailor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Job posting HTML"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, draft, or unlisted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "title",
+          "body",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tt_job",
+      "title": "Update Teamtailor tt job",
+      "description": "Update fields on an existing Teamtailor tt job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/jobs/{tt_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tt_job_id": {
+            "type": "string",
+            "description": "Teamtailor tt job identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Job posting HTML"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, draft, or unlisted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "tt_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tt_job",
+      "title": "Delete Teamtailor tt job",
+      "description": "Permanently delete a tt job from Teamtailor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/jobs/{tt_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tt_job_id": {
+            "type": "string",
+            "description": "Teamtailor tt job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "tt_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tt_candidates",
+      "title": "List Teamtailor tt candidates",
+      "description": "Retrieve a paginated list of tt candidates from Teamtailor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_candidate",
+      "title": "Get Teamtailor tt candidate",
+      "description": "Fetch full details for one Teamtailor tt candidate by tt_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/candidates/{tt_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tt_candidate_id": {
+            "type": "string",
+            "description": "Teamtailor tt candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "tt_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_candidate",
+      "title": "Create Teamtailor tt candidate",
+      "description": "Create a new tt candidate record in Teamtailor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tt_candidate",
+      "title": "Update Teamtailor tt candidate",
+      "description": "Update fields on an existing Teamtailor tt candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/candidates/{tt_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tt_candidate_id": {
+            "type": "string",
+            "description": "Teamtailor tt candidate identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "tt_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tt_candidate",
+      "title": "Delete Teamtailor tt candidate",
+      "description": "Permanently delete a tt candidate from Teamtailor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/candidates/{tt_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tt_candidate_id": {
+            "type": "string",
+            "description": "Teamtailor tt candidate identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "tt_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_job_applications",
+      "title": "List Teamtailor job applications",
+      "description": "Retrieve a paginated list of job applications from Teamtailor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/job-applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum job applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_job_application",
+      "title": "Get Teamtailor job application",
+      "description": "Fetch full details for one Teamtailor job application by job_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/job-applications/{job_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_application_id": {
+            "type": "string",
+            "description": "Teamtailor job application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "job_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_job_application",
+      "title": "Create Teamtailor job application",
+      "description": "Create a new job application record in Teamtailor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/job-applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "candidate_id",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_job_application",
+      "title": "Update Teamtailor job application",
+      "description": "Update fields on an existing Teamtailor job application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/job-applications/{job_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_application_id": {
+            "type": "string",
+            "description": "Teamtailor job application identifier"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "job_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tt_stages",
+      "title": "List Teamtailor tt stages",
+      "description": "Retrieve a paginated list of tt stages from Teamtailor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt stages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_stage",
+      "title": "Get Teamtailor tt stage",
+      "description": "Fetch full details for one Teamtailor tt stage by tt_stage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stages/{tt_stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "tt_stage_id": {
+            "type": "string",
+            "description": "Teamtailor tt stage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "tt_stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tt_stages",
+      "title": "Search Teamtailor tt stages",
+      "description": "Search and filter Teamtailor tt stages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stages/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tt stages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reject_tt_application",
+      "title": "Reject Teamtailor application",
+      "description": "Reject a job application with a standardized rejection reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/job-applications/{application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Job application ID"
+          },
+          "rejected_at": {
+            "type": "string",
+            "description": "ISO timestamp"
+          },
+          "reject_reason_id": {
+            "type": "string",
+            "description": "Reason ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com",
+        "required": [
+          "application_id",
+          "rejected_at",
+          "reject_reason_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tt_requisitions",
+      "title": "List Teamtailor requisitions",
+      "description": "Retrieve headcount requisition approvals linked to open roles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requisitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.teamtailor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

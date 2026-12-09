@@ -1,12 +1,12 @@
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.authentication import viewer_denied
+from common.utils.page_limits import enforce_page_size
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
 from simulate.serializers.requests.agent_version import (
@@ -28,10 +28,13 @@ from simulate.serializers.response.run_test_evals import (
     EvalSummaryResponseSerializer,
 )
 from simulate.serializers.test_execution import CallExecutionSerializer
-from simulate.services.agent_definition import CredentialsNeedReentry
-from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.agent_definition import (
+    is_masked,
+    resolve_api_key_for_version,
+    resolve_api_secret_for_version,
+    resolve_vapi_public_key_for_version,
+    sync_provider_credentials,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
@@ -104,6 +107,7 @@ class AgentVersionListView(APIView):
         Get all versions of a specific agent definition.
         """
         try:
+            enforce_page_size(request.query_params.get("limit"))
             agent = AgentDefinition.objects.get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
@@ -131,6 +135,8 @@ class AgentVersionListView(APIView):
                 "Agent definition not found", status.HTTP_404_NOT_FOUND
             )
         except NotFound:
+            raise
+        except APIException:
             raise
         except Exception as e:
             return _error_response(
@@ -164,78 +170,134 @@ class CreateAgentVersionView(APIView):
         Create a new version of an agent definition.
         """
         try:
-            with transaction.atomic():
-                agent, workspace = lock_request_agent(request, agent_id)
-                refused = _agents_page_only(agent)
-                if refused is not None:
-                    return refused
-                validated = dict(request.validated_data)
-                commit_message = validated.get("commit_message", "")
-                observability_enabled = validated.get("observability_enabled")
-                source = writer_source(
-                    agent,
-                    validated.get("source_version_id", CURRENT),
-                    workspace=workspace,
-                    lock_siblings=True,
-                )
-                data = ProviderCredentialsInput.from_request(
-                    validated, request.data, source.provider or agent.provider or ""
-                )
-                plan = plan_write(source, data, copying=True)
-                merge_definition_identity(agent, validated, plan)
+            agent = AgentDefinition.objects.get(
+                id=agent_id,
+                organization=getattr(request, "organization", None)
+                or request.user.organization,
+            )
 
-                # Update agent definition fields directly from validated data
-                update_fields = [
-                    "agent_name",
-                    "agent_type",
-                    "description",
-                    "provider",
-                    "api_key",
-                    "assistant_id",
-                    "authentication_method",
-                    "language",
-                    "languages",
-                    "contact_number",
-                    "inbound",
-                    "target_speaks_first",
-                    "model",
-                    "model_details",
-                ]
-                changed_fields = []
-                for field in update_fields:
-                    if field in validated:
+            validated = request.validated_data
+            commit_message = validated.get("commit_message", "")
+            observability_enabled = validated.get("observability_enabled")
+
+            incoming_api_key = validated.get("api_key")
+            preserve_existing_api_key = incoming_api_key is not None and is_masked(
+                incoming_api_key
+            )
+            incoming_livekit_api_key = validated.get("livekit_api_key")
+            preserve_livekit_api_key = (
+                incoming_livekit_api_key is not None
+                and is_masked(incoming_livekit_api_key)
+            )
+            incoming_livekit_api_secret = validated.get("livekit_api_secret")
+            preserve_livekit_api_secret = (
+                incoming_livekit_api_secret is not None
+                and is_masked(incoming_livekit_api_secret)
+            )
+            # Vapi public key: null removes it; absent or blank carries the
+            # active version's saved key to the new version.
+            remove_vapi_public_key = (
+                "vapi_public_key" in validated and validated["vapi_public_key"] is None
+            )
+            incoming_vapi_public_key = (validated.get("vapi_public_key") or "").strip()
+            carry_vapi_public_key = (
+                not remove_vapi_public_key and not incoming_vapi_public_key
+            )
+
+            # Update agent definition fields directly from validated data
+            update_fields = [
+                "agent_name",
+                "agent_type",
+                "description",
+                "provider",
+                "api_key",
+                "assistant_id",
+                "authentication_method",
+                "language",
+                "languages",
+                "contact_number",
+                "inbound",
+                "target_speaks_first",
+                "model",
+                "model_details",
+            ]
+            changed_fields = []
+            for field in update_fields:
+                if field == "api_key" and preserve_existing_api_key:
+                    continue
+                if field in validated:
+                    if field == "api_key":
+                        agent.set_api_key(validated[field])
+                        changed_fields.append("encrypted_api_key")
+                    else:
                         setattr(agent, field, validated[field])
                         changed_fields.append(field)
 
-                if "knowledge_base" in validated:
-                    kb_id = validated["knowledge_base"]
-                    if kb_id is not None:
-                        # Validate knowledge base belongs to organization
-                        organization = (
-                            getattr(request, "organization", None)
-                            or request.user.organization
+            if "knowledge_base" in validated:
+                kb_id = validated["knowledge_base"]
+                if kb_id is not None:
+                    # Validate knowledge base belongs to organization
+                    organization = (
+                        getattr(request, "organization", None)
+                        or request.user.organization
+                    )
+                    if not KnowledgeBaseFile.objects.filter(
+                        id=kb_id, organization=organization
+                    ).exists():
+                        return Response(
+                            build_error_envelope(
+                                "Invalid data for agent update",
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                details={
+                                    "knowledge_base": [
+                                        "Knowledge base not found in your organization."
+                                    ]
+                                },
+                            ),
+                            status=status.HTTP_400_BAD_REQUEST,
                         )
-                        if not KnowledgeBaseFile.objects.filter(
-                            id=kb_id, organization=organization
-                        ).exists():
-                            return Response(
-                                build_error_envelope(
-                                    "Invalid data for agent update",
-                                    status_code=status.HTTP_400_BAD_REQUEST,
-                                    details={
-                                        "knowledge_base": [
-                                            "Knowledge base not found in your organization."
-                                        ]
-                                    },
-                                ),
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
-                    agent.knowledge_base_id = kb_id
-                    changed_fields.append("knowledge_base")
+                agent.knowledge_base_id = kb_id
+                changed_fields.append("knowledge_base")
+            with transaction.atomic():
+                AgentDefinition.objects.select_for_update(of=("self",)).get(pk=agent.pk)
                 if changed_fields:
                     # Only these columns: a full save would write back this
                     # request's stale copy of the observability link.
                     agent.save(update_fields=[*changed_fields, "updated_at"])
+
+                # Resolve masked secrets *before* creating the new version so we read
+                # them from the active version rather than the brand-new one. The UI
+                # resends the LiveKit key/secret masked (it never holds the real
+                # value), so without this a new version blanks them → the hosted
+                # runner authenticates with empty creds and room create returns 401.
+                existing_api_key = None
+                existing_livekit_api_key = None
+                existing_livekit_api_secret = None
+                existing_vapi_public_key = None
+                if (
+                    preserve_existing_api_key
+                    or preserve_livekit_api_key
+                    or preserve_livekit_api_secret
+                    or carry_vapi_public_key
+                ):
+                    active_version = agent.active_version or agent.latest_version
+                    if active_version:
+                        if carry_vapi_public_key:
+                            existing_vapi_public_key = (
+                                resolve_vapi_public_key_for_version(active_version)
+                            )
+                        if preserve_existing_api_key:
+                            existing_api_key = resolve_api_key_for_version(
+                                active_version
+                            )
+                        if preserve_livekit_api_key:
+                            existing_livekit_api_key = resolve_api_key_for_version(
+                                active_version
+                            )
+                        if preserve_livekit_api_secret:
+                            existing_livekit_api_secret = (
+                                resolve_api_secret_for_version(active_version)
+                            )
 
                 version = agent.create_version(
                     description=agent.description,
@@ -246,11 +308,88 @@ class CreateAgentVersionView(APIView):
                 )
                 from simulate.services.agent_skills import copy_version_skills
 
-                copy_version_skills(getattr(source, "version", None), version)
-                plan.apply(version)
-                version.activate(
-                    organization_id=agent.organization_id, workspace=workspace
+                creds_input = ProviderCredentialsInput(
+                    provider=validated.get("provider") or agent.provider or "",
+                    api_key=existing_api_key
+                    if preserve_existing_api_key
+                    else validated.get("api_key"),
+                    assistant_id=validated.get("assistant_id"),
+                    livekit_url=validated.get("livekit_url"),
+                    livekit_api_key=(
+                        existing_livekit_api_key
+                        if preserve_livekit_api_key
+                        else validated.get("livekit_api_key")
+                    ),
+                    livekit_api_secret=(
+                        existing_livekit_api_secret
+                        if preserve_livekit_api_secret
+                        else validated.get("livekit_api_secret")
+                    ),
+                    livekit_agent_name=validated.get("livekit_agent_name"),
+                    livekit_config_json=validated.get("livekit_config_json"),
+                    livekit_max_concurrency=validated.get("livekit_max_concurrency"),
+                    vapi_public_key=(
+                        existing_vapi_public_key
+                        if carry_vapi_public_key
+                        else incoming_vapi_public_key or None
+                    ),
+                    remove_vapi_public_key=remove_vapi_public_key,
+                    provider_was_provided="provider" in request.data,
                 )
+                # The page always sends the provider and LiveKit settings, so a code
+                # agent saved with every credential blank would get an empty row.
+                # A request with no credential fields writes no row, so the agent is
+                # only read when fields were sent.
+                sent_fields = creds_input.provider_was_provided or any(
+                    value is not None
+                    for value in (
+                        creds_input.api_key,
+                        creds_input.assistant_id,
+                        creds_input.livekit_url,
+                        creds_input.livekit_api_key,
+                        creds_input.livekit_api_secret,
+                        creds_input.livekit_agent_name,
+                        creds_input.livekit_config_json,
+                        creds_input.livekit_max_concurrency,
+                    )
+                )
+                # Only the fields the provider's row would save count, so a LiveKit
+                # agent's leftover key or assistant id does not make a blank row.
+                if (creds_input.provider or "").strip() in (
+                    "livekit",
+                    "livekit_bridge",
+                ):
+                    saved_values = (
+                        creds_input.livekit_url,
+                        creds_input.livekit_api_key,
+                        creds_input.livekit_api_secret,
+                        creds_input.livekit_agent_name,
+                    )
+                    saved_config = creds_input.livekit_config_json
+                else:
+                    saved_values = (
+                        creds_input.api_key,
+                        creds_input.assistant_id,
+                        creds_input.vapi_public_key,
+                    )
+                    saved_config = None
+                has_credential_value = any(
+                    (value or "").strip() for value in saved_values
+                )
+                # Max Concurrency and Room Config are kept only on this row, and the
+                # page sends the default when nothing was changed.
+                has_setting_value = bool(saved_config) or (
+                    creds_input.livekit_max_concurrency is not None
+                    and creds_input.livekit_max_concurrency
+                    != settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
+                )
+                if not (
+                    sent_fields
+                    and not has_credential_value
+                    and not has_setting_value
+                    and agent_is_source(agent)
+                ):
+                    sync_provider_credentials(version, creds_input)
 
                 if observability_enabled is None:
                     # An absent field leaves a code agent's switch as it is.
@@ -524,6 +663,9 @@ class AgentVersionCallExecutionView(APIView):
         Get the call executions of an agent version.
         """
         try:
+            enforce_page_size(
+                request.query_params.get("page_size", request.query_params.get("limit"))
+            )
             version = AgentVersion.objects.get(
                 id=version_id,
                 agent_definition__id=agent_id,
@@ -549,6 +691,8 @@ class AgentVersionCallExecutionView(APIView):
         except AgentVersion.DoesNotExist:
             return self._gm.not_found("Agent version not found.")
         except NotFound:
+            raise
+        except APIException:
             raise
         except Exception:
             return self._gm.internal_server_error_response(

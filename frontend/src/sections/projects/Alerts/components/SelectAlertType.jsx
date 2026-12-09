@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   Divider,
+  Portal,
   Stack,
   Typography,
   useTheme,
@@ -18,6 +19,7 @@ export default function SelectAlertType({
   onChange,
   onCancel,
   handleNext,
+  footerContainer,
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
@@ -25,7 +27,9 @@ export default function SelectAlertType({
     <Box
       sx={{
         display: "flex",
-        flexDirection: "row",
+        // On a phone the type list sits above its preview and the buttons.
+        flexDirection: { xs: "column", sm: "row" },
+        gap: { xs: 3, sm: 0 },
         height: "100%",
         minHeight: "400px",
       }}
@@ -57,7 +61,11 @@ export default function SelectAlertType({
         <AlertTypeSelector selectedAlert={alertType} onChange={onChange} />
       </Box>
 
-      <Divider orientation="vertical" flexItem sx={{ mr: 2 }} />
+      <Divider
+        orientation="vertical"
+        flexItem
+        sx={{ mr: 2, display: { xs: "none", sm: "block" } }}
+      />
 
       <Stack
         sx={{
@@ -97,28 +105,30 @@ export default function SelectAlertType({
             }
           />
         </Box>
-        <Stack
-          direction="row"
-          spacing={2}
-          sx={{
-            mt: "auto",
-            justifyContent: "flex-end",
-          }}
-        >
-          <Button onClick={onCancel} fullWidth variant="outlined">
-            Cancel
-          </Button>
-          <Button
-            disabled={!alertType}
-            onClick={handleNext}
-            fullWidth
-            color="primary"
-            variant="contained"
-            data-alert-type-action="next"
+        <Portal container={footerContainer} disablePortal={!footerContainer}>
+          <Stack
+            direction="row"
+            spacing={2}
+            sx={{
+              mt: "auto",
+              justifyContent: "flex-end",
+            }}
           >
-            Next
-          </Button>
-        </Stack>
+            <Button onClick={onCancel} fullWidth variant="outlined">
+              Cancel
+            </Button>
+            <Button
+              disabled={!alertType}
+              onClick={handleNext}
+              fullWidth
+              color="primary"
+              variant="contained"
+              data-alert-type-action="next"
+            >
+              Next
+            </Button>
+          </Stack>
+        </Portal>
       </Stack>
     </Box>
   );
@@ -131,4 +141,5 @@ SelectAlertType.propTypes = {
   onChange: PropTypes.func,
   onCancel: PropTypes.func,
   handleNext: PropTypes.func,
+  footerContainer: PropTypes.object,
 };

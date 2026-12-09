@@ -114,15 +114,30 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		}
 	}
 
-	// Check budget pause flag
+	// Check budget pause flags: dimension-specific pause and org-wide V2 total_spend cap
+	// (matching EE budget_enforcement.py key format: pause:{org}:total_spend).
 	pauseKey := fmt.Sprintf("pause:%s:%s", orgID, dimension)
-	paused, err := m.rdb.Get(ctx, pauseKey).Result()
-	if err == nil && paused != "" {
-		return CheckResult{
-			Allowed:   false,
-			ErrorCode: "BUDGET_PAUSED",
-			Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", dimension),
-			Dimension: dimension,
+	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
+	pipe := m.rdb.Pipeline()
+	dimPauseCmd := pipe.Get(ctx, pauseKey)
+	totalPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
+	_, pipeErr := pipe.Exec(ctx)
+	if pipeErr == nil || pipeErr == redis.Nil {
+		if paused, err := dimPauseCmd.Result(); err == nil && paused != "" {
+			return CheckResult{
+				Allowed:   false,
+				ErrorCode: "BUDGET_PAUSED",
+				Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", dimension),
+				Dimension: dimension,
+			}
+		}
+		if totalPaused, err := totalPauseCmd.Result(); err == nil && totalPaused != "" {
+			return CheckResult{
+				Allowed:   false,
+				ErrorCode: "BUDGET_PAUSED",
+				Reason:    "Usage paused — monthly total spend cap reached",
+				Dimension: "total_spend",
+			}
 		}
 	}
 

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "wiz"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/wiz/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Wiz API key"
+      help: "API credential from your Wiz developer settings."
+      helpUrl: "https://docs.wiz.io/wiz-docs/docs/using-the-wiz-api"
+  verify:
+    tool: "list_wiz_issues"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.wiz.io/wiz-docs/docs/using-the-wiz-api"
+    format: "openapi-3"
+    sha256: "9fcbe99419489cf98ec9642204dd9fe18a2382e28f27a41714b40d957c3da067"
+    licence: "Vendor API specification at wiz.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.wiz.io/wiz-docs/docs/using-the-wiz-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

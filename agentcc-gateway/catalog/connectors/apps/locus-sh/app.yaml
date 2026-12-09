@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "locus-sh"
+version: "1.0.0"
+name: "Locus"
+description: "Solve multi-constraint vehicle routing (VRP), slot booking, and territory planning via Locus."
+vendor:
+  name: "Locus"
+  domains:
+    - "locus.sh"
+    - "locus-api.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "route-optimization"
+  - "last-mile"
+  - "dispatch"
+tags:
+  - "locus"
+  - "vrp"
+  - "geocoding"
+  - "scheduling"
+docsUrl: "https://developers.locus.sh/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.locus.sh/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

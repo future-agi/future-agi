@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: have-i-been-pwned
+version: 1.0.0
+name: Have I Been Pwned
+description: "Breach, paste and stealer-log lookups for accounts and domains."
+vendor:
+  name: Have I Been Pwned
+  domains: [haveibeenpwned.com]
+eeCategory: research
+group: other
+categories: [security, research]
+tags: [breaches, passwords]
+docsUrl: https://haveibeenpwned.com/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://haveibeenpwned.com/.well-known/mcp/server-card.json
+    fetchedAt: 2026-11-19

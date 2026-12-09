@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from django.conf import settings
 
@@ -22,6 +23,7 @@ from tracer.selectors.filter_seed_width import (
     FilterSeedWidthPolicy,
     reduce_density_estimate,
 )
+from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filter_seed_witness import (
     ceil_hour,
     floor_hour,
@@ -39,6 +41,7 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
     rewrite_v1_sql_to_v2,
 )
+from tracer.utils.late_span import ch_not_late_predicate
 
 # Every stored CH25 ``spans`` column, in the declared order of
 # ``v2/schema/002_spans_v2.sql`` — that is, exactly the set an ordinary
@@ -189,6 +192,125 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         "observation_type",
         "service_name",
     )
+
+    def __init__(self, *args, exclude_late_spans: bool = False, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._exclude_late_spans = bool(exclude_late_spans)
+        self._not_late_candidate_sql = ""
+        if self._exclude_late_spans:
+            self._not_late_candidate_sql, late_params = ch_not_late_predicate(
+                "latest_candidate_spans"
+            )
+            # The inherited classifier copies self.params before requesting its
+            # source SQL. Bind here so both ID and seed-row classifiers carry
+            # the helper parameters, including identity-only reads.
+            self.params.update(late_params)
+
+    def build_id_query(
+        self,
+        *,
+        limit: int | None = None,
+        created_at_floor: datetime | None = None,
+        created_at_ceiling: datetime | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Resolve task eligibility on current state before ID deduplication.
+
+        Ordinary list callers keep the inherited query. Opted-in task reads
+        collapse each full physical key first; no mutable eligibility or arrival
+        constraint may remove a version from that collapse.
+        """
+        if not self._exclude_late_spans:
+            return super().build_id_query(
+                limit=limit,
+                created_at_floor=created_at_floor,
+                created_at_ceiling=created_at_ceiling,
+            )
+
+        start_date, end_date = self.parse_time_range(self.filters)
+        self.params.update(start_date=start_date, end_date=end_date)
+        arrival_bounded = created_at_floor is not None or created_at_ceiling is not None
+        if arrival_bounded:
+            time_where = ""
+            if created_at_floor is not None:
+                self.params["created_at_floor"] = created_at_floor
+                time_where += "AND created_at >= %(created_at_floor)s"
+            if created_at_ceiling is not None:
+                self.params["created_at_ceiling"] = created_at_ceiling
+                time_where += " AND created_at < %(created_at_ceiling)s"
+        else:
+            time_where = self._NORMAL_TIME_WHERE
+
+        fb = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
+            table=self.TABLE,
+            query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_SPAN,
+            annotation_label_ids=self.annotation_label_ids,
+            project_id=self.project_id,
+            project_ids=self.project_ids,
+        )
+        extra_where, extra_params = fb.translate(self.filters)
+        self.params.update(extra_params)
+        datetime_predicate, datetime_params = (
+            BaseQueryBuilder.bounded_datetime_exclusion_sql(
+                self.filters,
+                column="start_time",
+                param_prefix="span_id_time_exclusion",
+            )
+        )
+        self.params.update(datetime_params)
+        filter_fragment = f"AND {extra_where}" if extra_where else ""
+        datetime_fragment = (
+            f"\n          AND {datetime_predicate}" if datetime_predicate else ""
+        )
+        pv_fragment = ""
+        if self.project_version_id:
+            pv_fragment = "AND project_version_id = %(project_version_id)s"
+            self.params["project_version_id"] = self.project_version_id
+
+        not_late_sql, late_params = ch_not_late_predicate("latest_list_spans")
+        self.params.update(late_params)
+        consumer_sql = " ".join(
+            (
+                "id start_time",
+                time_where,
+                datetime_fragment,
+                pv_fragment,
+                filter_fragment,
+                not_late_sql,
+            )
+        )
+        if arrival_bounded:
+            # Arrival can lag event time arbitrarily. Replay all versions in
+            # the project, then apply arrival bounds to the elected row only.
+            source = self._latest_state_source_sql(
+                "latest_list_spans",
+                scope_sql=self.project_filter_sql(),
+                consumer_sql=consumer_sql,
+            )
+        else:
+            source = self._normal_span_source_sql(consumer_sql=consumer_sql)
+
+        order_fragment = ""
+        limit_fragment = ""
+        if limit is not None:
+            order_fragment = "ORDER BY start_time DESC, id DESC"
+            limit_fragment = "LIMIT %(id_limit)s"
+            self.params["id_limit"] = int(limit)
+
+        query = f"""
+        SELECT id
+        FROM {source}
+        {self.project_where()}
+          {time_where}{datetime_fragment}
+          {pv_fragment}
+          {filter_fragment}
+          AND ({not_late_sql})
+        {order_fragment}
+        LIMIT 1 BY id
+        {limit_fragment}
+        {self._FILTER_READ_SETTINGS}
+        """
+        return query, self.params
 
     def supports_filter_population_time_discovery(self):
         """Thin raw-column gap discovery, independent of statement abort caps.
@@ -558,6 +680,13 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                 "population_hour_start_us": _unix_microseconds(population_hour_start),
                 "population_hour_end_us": _unix_microseconds(population_hour_end),
             }
+            hour_scan = self._scan_clause(
+                self.project_filter_sql(),
+                """toStartOfHour(start_time) >=
+                    fromUnixTimestamp64Micro(%(population_hour_start_us)s)
+                  AND toStartOfHour(start_time) <
+                    fromUnixTimestamp64Micro(%(population_hour_end_us)s)""",
+            )
             return (
                 f"""
                 SELECT if(
@@ -577,11 +706,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                             toStartOfHour(start_time) AS population_hour,
                             count() AS population_count
                         FROM {self.TABLE}
-                        PREWHERE {self.project_filter_sql()}
-                        WHERE toStartOfHour(start_time) >=
-                            fromUnixTimestamp64Micro(%(population_hour_start_us)s)
-                          AND toStartOfHour(start_time) <
-                            fromUnixTimestamp64Micro(%(population_hour_end_us)s)
+                        {hour_scan}
                         GROUP BY project_id, population_hour
                     )
                 )
@@ -630,14 +755,17 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                     if f"%({key})s" in key_scope
                 }
             )
+        scan = self._scan_clause(
+            f"""{self.project_filter_sql()}
+              AND start_time >= fromUnixTimestamp64Micro(%(population_start_us)s)
+              AND start_time < fromUnixTimestamp64Micro(%(population_end_us)s)""",
+            key_scope.removeprefix("WHERE "),
+        )
         return (
             f"""
             SELECT maxOrNull(toUnixTimestamp64Micro(start_time)) AS newest_raw_time_us
             FROM {self.TABLE}
-            PREWHERE {self.project_filter_sql()}
-              AND start_time >= fromUnixTimestamp64Micro(%(population_start_us)s)
-              AND start_time < fromUnixTimestamp64Micro(%(population_end_us)s)
-            {key_scope}
+            {scan}
         """,
             params,
         )
@@ -800,16 +928,22 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             is_trajectory_store_read_enabled,
         )
 
-        if not is_trajectory_store_read_enabled():
-            return packed
-        pointers = set(_TRAJECTORY_POINTER_REFERENCE_RE.findall(rewritten))
-        return packed + tuple(
-            column for column in _TRAJECTORY_POINTER_COLUMNS if column in pointers
-        )
+    def _scan_clause(self, scope_sql, where_sql=""):
+        """The row restriction for a scan of ``self.TABLE``.
 
-    def _latest_state_source_sql(
-        self, alias, *, scope_sql, consumer_sql, logical_span_key=False
-    ):
+        ``PREWHERE`` exists only for a physical table. The eval-task sampler
+        points ``TABLE`` at its ``sampling_source`` CTE, where ClickHouse
+        rejects it ("Invalid column ... in PREWHERE"), so a CTE source takes
+        the same predicates, project scope included, as one ``WHERE``.
+        """
+
+        if self.TABLE == "spans":
+            return f"PREWHERE {scope_sql}" + (
+                f"\n WHERE {where_sql}" if where_sql else ""
+            )
+        return f"WHERE ({scope_sql})" + (f" AND ({where_sql})" if where_sql else "")
+
+    def _latest_state_source_sql(self, alias, *, scope_sql, consumer_sql):
         """Latest state for every identity the scope admits, as a FROM source.
 
         ``scope_sql`` must admit all revisions of each candidate key (as of
@@ -850,8 +984,8 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                 SELECT {keys_sql},
                        argMax(tuple({", ".join(packed)}), _version) AS _physical_winner
                 FROM {self.TABLE}
-                PREWHERE {scope_sql}
-                GROUP BY {group_by_sql}
+                {self._scan_clause(scope_sql)}
+                GROUP BY {_PHYSICAL_SPAN_GROUP_BY_SQL}
             ) AS replayed_{alias}
         ) AS {alias}"""
 
@@ -885,14 +1019,17 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             # Prefixes (rather than every matching ID) also keep the IN set
             # proportional to active service/observation hours. No LIMIT or
             # sampling may truncate this population proof.
+            prefix_scan = self._scan_clause(
+                f"""{self.project_filter_sql()}
+                AND toStartOfHour(start_time) >= toStartOfHour(fromUnixTimestamp64Micro(%({prefix}_start_us)s))
+                AND toStartOfHour(start_time) <= toStartOfHour(fromUnixTimestamp64Micro(%({prefix}_end_us)s - 1))""",
+                raw_key_predicate,
+            )
             population_scope = f"""
               AND (project_id, observation_type, service_name, toStartOfHour(start_time)) IN (
                   SELECT DISTINCT project_id, observation_type, service_name, toStartOfHour(start_time)
                   FROM {self.TABLE}
-                  PREWHERE {self.project_filter_sql()}
-                    AND toStartOfHour(start_time) >= toStartOfHour(fromUnixTimestamp64Micro(%({prefix}_start_us)s))
-                    AND toStartOfHour(start_time) <= toStartOfHour(fromUnixTimestamp64Micro(%({prefix}_end_us)s - 1))
-                  WHERE {raw_key_predicate}
+                  {prefix_scan}
               )
             """
         return self._latest_state_source_sql(
@@ -953,13 +1090,26 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         # The collapse yields one complete row per identity, including NULLs
         # and conflicting equal-version payloads, before the shared compiler's
         # per-column aggregates run over it.
-        return self._latest_state_source_sql(
+        if self._exclude_late_spans:
+            # Identity-only classifiers would otherwise prune the typed maps
+            # from the packed winner. Eligibility must read that same winner.
+            consumer_sql = f"{consumer_sql} {self._not_late_candidate_sql}"
+        source = self._latest_state_source_sql(
             "latest_candidate_spans",
             scope_sql=f"""{self.project_filter_sql()}
               AND id IN %(candidate_span_ids)s
               {candidate_scope}""",
             consumer_sql=consumer_sql,
         )
+        if not self._exclude_late_spans:
+            return source
+        # Filter the unpacked latest row, never the raw versions or discovery
+        # population: an eligible older version cannot replace a late winner.
+        return f"""(
+            SELECT *
+            FROM {source}
+            WHERE {self._not_late_candidate_sql}
+        ) AS eligible_candidate_spans"""
 
     def _filter_match_outer_scope_sql(self, candidate_scope):
         return ""

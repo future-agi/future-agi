@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.celigo.com",
+    "sha256": "e458831240c86edc656e92f68eba734971a18c6f923a738e703d513e37a6dca5"
+  },
+  "tools": [
+    {
+      "name": "list_celigo_flows",
+      "title": "List Celigo celigo flows",
+      "description": "Retrieve a paginated list of celigo flows from Celigo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum celigo flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_celigo_flow",
+      "title": "Get Celigo celigo flow",
+      "description": "Fetch full details for one Celigo celigo flow by celigo_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows/{celigo_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "celigo_flow_id": {
+            "type": "string",
+            "description": "Celigo celigo flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_celigo_flow",
+      "title": "Create Celigo celigo flow",
+      "description": "Create a new celigo flow record in Celigo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Flow name"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Disabled state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "name",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_celigo_flow",
+      "title": "Update Celigo celigo flow",
+      "description": "Update fields on an existing Celigo celigo flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/flows/{celigo_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "celigo_flow_id": {
+            "type": "string",
+            "description": "Celigo celigo flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Flow name"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Disabled state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_celigo_flow",
+      "title": "Delete Celigo celigo flow",
+      "description": "Permanently delete a celigo flow from Celigo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/flows/{celigo_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "celigo_flow_id": {
+            "type": "string",
+            "description": "Celigo celigo flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_celigo_exports",
+      "title": "List Celigo celigo exports",
+      "description": "Retrieve a paginated list of celigo exports from Celigo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum celigo exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_celigo_export",
+      "title": "Get Celigo celigo export",
+      "description": "Fetch full details for one Celigo celigo export by celigo_export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports/{celigo_export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "celigo_export_id": {
+            "type": "string",
+            "description": "Celigo celigo export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_celigo_export",
+      "title": "Create Celigo celigo export",
+      "description": "Create a new celigo export record in Celigo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Export step name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Source connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "name",
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_celigo_export",
+      "title": "Update Celigo celigo export",
+      "description": "Update fields on an existing Celigo celigo export.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/exports/{celigo_export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "celigo_export_id": {
+            "type": "string",
+            "description": "Celigo celigo export identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Export step name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Source connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_celigo_imports",
+      "title": "List Celigo celigo imports",
+      "description": "Retrieve a paginated list of celigo imports from Celigo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum celigo imports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_celigo_import",
+      "title": "Get Celigo celigo import",
+      "description": "Fetch full details for one Celigo celigo import by celigo_import_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/imports/{celigo_import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "celigo_import_id": {
+            "type": "string",
+            "description": "Celigo celigo import identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_celigo_import",
+      "title": "Create Celigo celigo import",
+      "description": "Create a new celigo import record in Celigo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Import step name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Destination connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "name",
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_celigo_import",
+      "title": "Update Celigo celigo import",
+      "description": "Update fields on an existing Celigo celigo import.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/imports/{celigo_import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "celigo_import_id": {
+            "type": "string",
+            "description": "Celigo celigo import identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Import step name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Destination connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_celigo_jobs",
+      "title": "List Celigo celigo jobs",
+      "description": "Retrieve a paginated list of celigo jobs from Celigo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum celigo jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_celigo_job",
+      "title": "Get Celigo celigo job",
+      "description": "Fetch full details for one Celigo celigo job by celigo_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs/{celigo_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "celigo_job_id": {
+            "type": "string",
+            "description": "Celigo celigo job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "celigo_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_celigo_jobs",
+      "title": "Search Celigo celigo jobs",
+      "description": "Search and filter Celigo celigo jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for celigo jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_celigo_flow",
+      "title": "Run Celigo integration flow",
+      "description": "Trigger an on-demand execution of a Celigo integrator.io flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows/{flow_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "retry_celigo_errors",
+      "title": "Retry Celigo flow error records",
+      "description": "Reprocess failed records sitting in a Celigo import error queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows/{flow_id}/imports/{import_id}/errors/retry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "import_id": {
+            "type": "string",
+            "description": "Import step ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrator.io",
+        "required": [
+          "flow_id",
+          "import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

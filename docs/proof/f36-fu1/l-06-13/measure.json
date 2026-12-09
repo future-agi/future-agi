@@ -1,0 +1,2966 @@
+{
+  "check": "L-06-13",
+  "frontendDir": "/srv/fleet/work/w1-tip2/frontend",
+  "git": {
+    "repo": "/srv/fleet/work/w1-tip2",
+    "head": "8ea59d20a5ca9986d4a6942640d2e06a0dc7e602",
+    "dirtyUnderTest": []
+  },
+  "started": "2026-11-29T08:27:14.775Z",
+  "sourceSignals": {
+    "fitObserveTimestampColumn": true,
+    "timestampCellCompact": true
+  },
+  "tolerancePx": 1.5,
+  "results": [
+    {
+      "grid": "spans",
+      "width": 390,
+      "height": 844,
+      "scroll": {
+        "max": 1452,
+        "requested": 250,
+        "delta": 250,
+        "scrollLeft": 250,
+        "scrollbarLeft": 250,
+        "headerScrollLeft": 250,
+        "controller": "horizontal-scrollbar"
+      },
+      "centreViewport": {
+        "left": 176,
+        "right": 374,
+        "top": 49,
+        "bottom": 710,
+        "width": 198,
+        "height": 661
+      },
+      "headerViewport": {
+        "left": 176,
+        "right": 374,
+        "top": 16,
+        "bottom": 49,
+        "width": 198,
+        "height": 33
+      },
+      "pinnedLeft": {
+        "left": 16,
+        "right": 176,
+        "top": 49,
+        "bottom": 337,
+        "width": 160,
+        "height": 288
+      },
+      "pinnedLeftHeader": {
+        "left": 16,
+        "right": 176,
+        "top": 16,
+        "bottom": 49,
+        "width": 160,
+        "height": 33
+      },
+      "gridRoot": {
+        "left": 16,
+        "right": 374,
+        "top": 16,
+        "bottom": 743,
+        "width": 358,
+        "height": 727
+      },
+      "header": {
+        "rect": {
+          "left": 176,
+          "right": 336,
+          "top": 16,
+          "bottom": 48,
+          "width": 160,
+          "height": 32
+        },
+        "text": "Timestamp",
+        "labelRect": {
+          "left": 210,
+          "right": 274,
+          "top": 23.59375,
+          "bottom": 40.390625,
+          "width": 64,
+          "height": 16.796875
+        },
+        "unscrolledRect": {
+          "left": 426,
+          "right": 586,
+          "top": 16,
+          "bottom": 48,
+          "width": 160,
+          "height": 32
+        }
+      },
+      "column": {
+        "actualWidth": 160,
+        "minWidth": 160,
+        "maxWidth": 160,
+        "initialWidth": 160,
+        "flex": 0,
+        "resizable": false
+      },
+      "columnOrder": [
+        "span_name:160(pinned)",
+        "ag-Grid-SelectionColumn:50",
+        "status:200",
+        "start_time:160",
+        "input:200",
+        "output:200",
+        "latency_ms:200",
+        "total_tokens:240",
+        "cost:200",
+        "model:200"
+      ],
+      "cells": [
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e101&quot;,&quot;a1b2c3d4e5f60001&quot;,&quot;2026-11-28T19:41:53Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 49,
+            "bottom": 96,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:41:53 UTC",
+          "textLines": ["Nov 28, 2026", "19:41:53 UTC"],
+          "time": {
+            "rect": {
+              "left": 241,
+              "right": 316,
+              "top": 56.5,
+              "bottom": 88.5,
+              "width": 75,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:41:53.000Z",
+            "scrollWidth": 75,
+            "clientWidth": 75,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 72.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 71.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 88.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 87.5,
+                "width": 74,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 56.5,
+                  "bottom": 72.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:41:53 UTC",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 72.5,
+                  "bottom": 88.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e102&quot;,&quot;a1b2c3d4e5f60002&quot;,&quot;2026-11-28T19:38:07Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 97,
+            "bottom": 144,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:38:07 UTC",
+          "textLines": ["Nov 28, 2026", "19:38:07 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 104.5,
+              "bottom": 136.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:38:07.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 120.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 119.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 136.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 135.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 104.5,
+                  "bottom": 120.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:38:07 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 120.5,
+                  "bottom": 136.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e103&quot;,&quot;a1b2c3d4e5f60003&quot;,&quot;2026-11-28T18:04:14Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 145,
+            "bottom": 192,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 18:04:14 UTC",
+          "textLines": ["Nov 28, 2026", "18:04:14 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 152.5,
+              "bottom": 184.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T18:04:14.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 168.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 167.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 184.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 183.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 152.5,
+                  "bottom": 168.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "18:04:14 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 168.5,
+                  "bottom": 184.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e104&quot;,&quot;a1b2c3d4e5f60004&quot;,&quot;2026-11-28T17:22:40Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 193,
+            "bottom": 240,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 17:22:40 UTC",
+          "textLines": ["Nov 28, 2026", "17:22:40 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 200.5,
+              "bottom": 232.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T17:22:40.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 216.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 215.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 232.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 231.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 200.5,
+                  "bottom": 216.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "17:22:40 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 216.5,
+                  "bottom": 232.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e105&quot;,&quot;a1b2c3d4e5f60005&quot;,&quot;2026-11-28T09:18:02Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 241,
+            "bottom": 288,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 09:18:02 UTC",
+          "textLines": ["Nov 28, 2026", "09:18:02 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 248.5,
+              "bottom": 280.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T09:18:02.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 264.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 263.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 280.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 279.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 248.5,
+                  "bottom": 264.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "09:18:02 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 264.5,
+                  "bottom": 280.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e106&quot;,&quot;a1b2c3d4e5f60006&quot;,&quot;2026-11-27T23:59:59Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 289,
+            "bottom": 336,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 27, 2026 23:59:59 UTC",
+          "textLines": ["Nov 27, 2026", "23:59:59 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 296.5,
+              "bottom": 328.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-27T23:59:59.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 312.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 311.5,
+                "width": 74,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 328.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 327.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 27, 2026",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 296.5,
+                  "bottom": 312.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              },
+              {
+                "text": "23:59:59 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 312.5,
+                  "bottom": 328.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        }
+      ],
+      "rowCount": 6,
+      "isPhoneMedia": true,
+      "docWidth": 390,
+      "errors": [],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "pass": true,
+      "verdict": "PASS",
+      "rule": "every [col-id=start_time] cell in .ag-center-cols-container within centre viewport [174.5, 375.5]",
+      "consoleErrors": [
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "****************************************************************************************************************************",
+        "************************************************ AG Grid Enterprise License ************************************************",
+        "************************************************** License Key Not Found ***************************************************",
+        "* All AG Grid Enterprise features are unlocked for trial.                                                                  *",
+        "* If you want to hide the watermark please email info@ag-grid.com for a trial license key.                                 *",
+        "****************************************************************************************************************************",
+        "****************************************************************************************************************************"
+      ]
+    },
+    {
+      "grid": "spans",
+      "width": 360,
+      "height": 800,
+      "scroll": {
+        "max": 1482,
+        "requested": 250,
+        "delta": 250,
+        "scrollLeft": 250,
+        "scrollbarLeft": 250,
+        "headerScrollLeft": 250,
+        "controller": "horizontal-scrollbar"
+      },
+      "centreViewport": {
+        "left": 176,
+        "right": 344,
+        "top": 49,
+        "bottom": 666,
+        "width": 168,
+        "height": 617
+      },
+      "headerViewport": {
+        "left": 176,
+        "right": 344,
+        "top": 16,
+        "bottom": 49,
+        "width": 168,
+        "height": 33
+      },
+      "pinnedLeft": {
+        "left": 16,
+        "right": 176,
+        "top": 49,
+        "bottom": 337,
+        "width": 160,
+        "height": 288
+      },
+      "pinnedLeftHeader": {
+        "left": 16,
+        "right": 176,
+        "top": 16,
+        "bottom": 49,
+        "width": 160,
+        "height": 33
+      },
+      "gridRoot": {
+        "left": 16,
+        "right": 344,
+        "top": 16,
+        "bottom": 699,
+        "width": 328,
+        "height": 683
+      },
+      "header": {
+        "rect": {
+          "left": 176,
+          "right": 336,
+          "top": 16,
+          "bottom": 48,
+          "width": 160,
+          "height": 32
+        },
+        "text": "Timestamp",
+        "labelRect": {
+          "left": 210,
+          "right": 274,
+          "top": 23.59375,
+          "bottom": 40.390625,
+          "width": 64,
+          "height": 16.796875
+        },
+        "unscrolledRect": {
+          "left": 426,
+          "right": 586,
+          "top": 16,
+          "bottom": 48,
+          "width": 160,
+          "height": 32
+        }
+      },
+      "column": {
+        "actualWidth": 160,
+        "minWidth": 160,
+        "maxWidth": 160,
+        "initialWidth": 160,
+        "flex": 0,
+        "resizable": false
+      },
+      "columnOrder": [
+        "span_name:160(pinned)",
+        "ag-Grid-SelectionColumn:50",
+        "status:200",
+        "start_time:160",
+        "input:200",
+        "output:200",
+        "latency_ms:200",
+        "total_tokens:240",
+        "cost:200",
+        "model:200"
+      ],
+      "cells": [
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e101&quot;,&quot;a1b2c3d4e5f60001&quot;,&quot;2026-11-28T19:41:53Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 49,
+            "bottom": 96,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:41:53 UTC",
+          "textLines": ["Nov 28, 2026", "19:41:53 UTC"],
+          "time": {
+            "rect": {
+              "left": 241,
+              "right": 316,
+              "top": 56.5,
+              "bottom": 88.5,
+              "width": 75,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:41:53.000Z",
+            "scrollWidth": 75,
+            "clientWidth": 75,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 72.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 71.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 88.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 87.5,
+                "width": 74,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 56.5,
+                  "bottom": 72.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:41:53 UTC",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 72.5,
+                  "bottom": 88.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e102&quot;,&quot;a1b2c3d4e5f60002&quot;,&quot;2026-11-28T19:38:07Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 97,
+            "bottom": 144,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:38:07 UTC",
+          "textLines": ["Nov 28, 2026", "19:38:07 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 104.5,
+              "bottom": 136.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:38:07.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 120.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 119.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 136.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 135.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 104.5,
+                  "bottom": 120.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:38:07 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 120.5,
+                  "bottom": 136.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e103&quot;,&quot;a1b2c3d4e5f60003&quot;,&quot;2026-11-28T18:04:14Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 145,
+            "bottom": 192,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 18:04:14 UTC",
+          "textLines": ["Nov 28, 2026", "18:04:14 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 152.5,
+              "bottom": 184.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T18:04:14.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 168.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 167.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 184.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 183.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 152.5,
+                  "bottom": 168.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "18:04:14 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 168.5,
+                  "bottom": 184.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e104&quot;,&quot;a1b2c3d4e5f60004&quot;,&quot;2026-11-28T17:22:40Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 193,
+            "bottom": 240,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 17:22:40 UTC",
+          "textLines": ["Nov 28, 2026", "17:22:40 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 200.5,
+              "bottom": 232.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T17:22:40.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 216.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 215.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 232.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 231.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 200.5,
+                  "bottom": 216.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "17:22:40 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 216.5,
+                  "bottom": 232.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e105&quot;,&quot;a1b2c3d4e5f60005&quot;,&quot;2026-11-28T09:18:02Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 241,
+            "bottom": 288,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 09:18:02 UTC",
+          "textLines": ["Nov 28, 2026", "09:18:02 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 248.5,
+              "bottom": 280.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T09:18:02.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 264.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 263.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 280.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 279.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 248.5,
+                  "bottom": 264.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "09:18:02 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 264.5,
+                  "bottom": 280.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "[&quot;11111111-2222-4333-8444-555555555555&quot;,&quot;9f1c2d3e4b5a69788796a5b4c3d2e106&quot;,&quot;a1b2c3d4e5f60006&quot;,&quot;2026-11-27T23:59:59Z&quot;]",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 289,
+            "bottom": 336,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 27, 2026 23:59:59 UTC",
+          "textLines": ["Nov 27, 2026", "23:59:59 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 296.5,
+              "bottom": 328.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-27T23:59:59.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 312.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 311.5,
+                "width": 74,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 328.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 327.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 27, 2026",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 296.5,
+                  "bottom": 312.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              },
+              {
+                "text": "23:59:59 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 312.5,
+                  "bottom": 328.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        }
+      ],
+      "rowCount": 6,
+      "isPhoneMedia": true,
+      "docWidth": 360,
+      "errors": [],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "pass": true,
+      "verdict": "PASS",
+      "rule": "every [col-id=start_time] cell in .ag-center-cols-container within centre viewport [174.5, 345.5]",
+      "consoleErrors": [
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "****************************************************************************************************************************",
+        "************************************************ AG Grid Enterprise License ************************************************",
+        "************************************************** License Key Not Found ***************************************************",
+        "* All AG Grid Enterprise features are unlocked for trial.                                                                  *",
+        "* If you want to hide the watermark please email info@ag-grid.com for a trial license key.                                 *",
+        "****************************************************************************************************************************",
+        "****************************************************************************************************************************"
+      ]
+    },
+    {
+      "grid": "traces",
+      "width": 390,
+      "height": 844,
+      "scroll": {
+        "max": 1586,
+        "requested": 494,
+        "delta": -300,
+        "scrollLeft": 494,
+        "scrollbarLeft": 494,
+        "headerScrollLeft": 494,
+        "controller": "horizontal-scrollbar"
+      },
+      "centreViewport": {
+        "left": 176,
+        "right": 374,
+        "top": 49,
+        "bottom": 710,
+        "width": 198,
+        "height": 661
+      },
+      "headerViewport": {
+        "left": 176,
+        "right": 374,
+        "top": 16,
+        "bottom": 49,
+        "width": 198,
+        "height": 33
+      },
+      "pinnedLeft": {
+        "left": 16,
+        "right": 176,
+        "top": 49,
+        "bottom": 337,
+        "width": 160,
+        "height": 288
+      },
+      "pinnedLeftHeader": {
+        "left": 16,
+        "right": 176,
+        "top": 16,
+        "bottom": 49,
+        "width": 160,
+        "height": 33
+      },
+      "gridRoot": {
+        "left": 16,
+        "right": 374,
+        "top": 16,
+        "bottom": 743,
+        "width": 358,
+        "height": 727
+      },
+      "header": {
+        "rect": {
+          "left": 176,
+          "right": 336,
+          "top": 16,
+          "bottom": 48,
+          "width": 160,
+          "height": 32
+        },
+        "text": "Timestamp",
+        "labelRect": {
+          "left": 210,
+          "right": 274,
+          "top": 23.59375,
+          "bottom": 40.390625,
+          "width": 64,
+          "height": 16.796875
+        },
+        "unscrolledRect": null
+      },
+      "column": {
+        "actualWidth": 160,
+        "minWidth": 160,
+        "maxWidth": 160,
+        "initialWidth": 160,
+        "flex": 0,
+        "resizable": false
+      },
+      "columnOrder": [
+        "trace_name:160(pinned)",
+        "ag-Grid-SelectionColumn:50",
+        "bookmark:44",
+        "input:200",
+        "output:200",
+        "start_time:160",
+        "status:160",
+        "latency:140",
+        "total_tokens:240",
+        "cost:200",
+        "model:120",
+        "tags:150",
+        "user_id:120"
+      ],
+      "cells": [
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e101",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 49,
+            "bottom": 96,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:41:53 UTC",
+          "textLines": ["Nov 28, 2026", "19:41:53 UTC"],
+          "time": {
+            "rect": {
+              "left": 241,
+              "right": 316,
+              "top": 56.5,
+              "bottom": 88.5,
+              "width": 75,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:41:53.000Z",
+            "scrollWidth": 75,
+            "clientWidth": 75,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 72.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 71.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 88.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 87.5,
+                "width": 74,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 56.5,
+                  "bottom": 72.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:41:53 UTC",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 72.5,
+                  "bottom": 88.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e102",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 97,
+            "bottom": 144,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:38:07 UTC",
+          "textLines": ["Nov 28, 2026", "19:38:07 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 104.5,
+              "bottom": 136.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:38:07.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 120.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 119.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 136.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 135.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 104.5,
+                  "bottom": 120.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:38:07 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 120.5,
+                  "bottom": 136.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e103",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 145,
+            "bottom": 192,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 18:04:14 UTC",
+          "textLines": ["Nov 28, 2026", "18:04:14 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 152.5,
+              "bottom": 184.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T18:04:14.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 168.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 167.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 184.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 183.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 152.5,
+                  "bottom": 168.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "18:04:14 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 168.5,
+                  "bottom": 184.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e104",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 193,
+            "bottom": 240,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 17:22:40 UTC",
+          "textLines": ["Nov 28, 2026", "17:22:40 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 200.5,
+              "bottom": 232.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T17:22:40.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 216.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 215.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 232.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 231.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 200.5,
+                  "bottom": 216.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "17:22:40 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 216.5,
+                  "bottom": 232.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e105",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 241,
+            "bottom": 288,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 09:18:02 UTC",
+          "textLines": ["Nov 28, 2026", "09:18:02 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 248.5,
+              "bottom": 280.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T09:18:02.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 264.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 263.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 280.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 279.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 248.5,
+                  "bottom": 264.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "09:18:02 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 264.5,
+                  "bottom": 280.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e106",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 289,
+            "bottom": 336,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 27, 2026 23:59:59 UTC",
+          "textLines": ["Nov 27, 2026", "23:59:59 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 296.5,
+              "bottom": 328.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-27T23:59:59.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 312.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 311.5,
+                "width": 74,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 328.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 327.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 27, 2026",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 296.5,
+                  "bottom": 312.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              },
+              {
+                "text": "23:59:59 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 312.5,
+                  "bottom": 328.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        }
+      ],
+      "rowCount": 6,
+      "isPhoneMedia": true,
+      "docWidth": 390,
+      "errors": [],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "pass": true,
+      "verdict": "PASS",
+      "rule": "every [col-id=start_time] cell in .ag-center-cols-container within centre viewport [174.5, 375.5]",
+      "consoleErrors": [
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "****************************************************************************************************************************",
+        "************************************************ AG Grid Enterprise License ************************************************",
+        "************************************************** License Key Not Found ***************************************************",
+        "* All AG Grid Enterprise features are unlocked for trial.                                                                  *",
+        "* If you want to hide the watermark please email info@ag-grid.com for a trial license key.                                 *",
+        "****************************************************************************************************************************",
+        "****************************************************************************************************************************"
+      ]
+    },
+    {
+      "grid": "traces",
+      "width": 360,
+      "height": 800,
+      "scroll": {
+        "max": 1616,
+        "requested": 494,
+        "delta": -282,
+        "scrollLeft": 494,
+        "scrollbarLeft": 494,
+        "headerScrollLeft": 494,
+        "controller": "horizontal-scrollbar"
+      },
+      "centreViewport": {
+        "left": 176,
+        "right": 344,
+        "top": 49,
+        "bottom": 666,
+        "width": 168,
+        "height": 617
+      },
+      "headerViewport": {
+        "left": 176,
+        "right": 344,
+        "top": 16,
+        "bottom": 49,
+        "width": 168,
+        "height": 33
+      },
+      "pinnedLeft": {
+        "left": 16,
+        "right": 176,
+        "top": 49,
+        "bottom": 337,
+        "width": 160,
+        "height": 288
+      },
+      "pinnedLeftHeader": {
+        "left": 16,
+        "right": 176,
+        "top": 16,
+        "bottom": 49,
+        "width": 160,
+        "height": 33
+      },
+      "gridRoot": {
+        "left": 16,
+        "right": 344,
+        "top": 16,
+        "bottom": 699,
+        "width": 328,
+        "height": 683
+      },
+      "header": {
+        "rect": {
+          "left": 176,
+          "right": 336,
+          "top": 16,
+          "bottom": 48,
+          "width": 160,
+          "height": 32
+        },
+        "text": "Timestamp",
+        "labelRect": {
+          "left": 210,
+          "right": 274,
+          "top": 23.59375,
+          "bottom": 40.390625,
+          "width": 64,
+          "height": 16.796875
+        },
+        "unscrolledRect": null
+      },
+      "column": {
+        "actualWidth": 160,
+        "minWidth": 160,
+        "maxWidth": 160,
+        "initialWidth": 160,
+        "flex": 0,
+        "resizable": false
+      },
+      "columnOrder": [
+        "trace_name:160(pinned)",
+        "ag-Grid-SelectionColumn:50",
+        "bookmark:44",
+        "input:200",
+        "output:200",
+        "start_time:160",
+        "status:160",
+        "latency:140",
+        "total_tokens:240",
+        "cost:200",
+        "model:120",
+        "tags:150",
+        "user_id:120"
+      ],
+      "cells": [
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e101",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 49,
+            "bottom": 96,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:41:53 UTC",
+          "textLines": ["Nov 28, 2026", "19:41:53 UTC"],
+          "time": {
+            "rect": {
+              "left": 241,
+              "right": 316,
+              "top": 56.5,
+              "bottom": 88.5,
+              "width": 75,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:41:53.000Z",
+            "scrollWidth": 75,
+            "clientWidth": 75,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 72.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 56.5,
+                "bottom": 71.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 88.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 72.5,
+                "bottom": 87.5,
+                "width": 74,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 56.5,
+                  "bottom": 72.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:41:53 UTC",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 72.5,
+                  "bottom": 88.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e102",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 97,
+            "bottom": 144,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 19:38:07 UTC",
+          "textLines": ["Nov 28, 2026", "19:38:07 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 104.5,
+              "bottom": 136.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T19:38:07.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 120.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 104.5,
+                "bottom": 119.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 136.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 120.5,
+                "bottom": 135.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 104.5,
+                  "bottom": 120.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "19:38:07 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 120.5,
+                  "bottom": 136.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e103",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 145,
+            "bottom": 192,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 18:04:14 UTC",
+          "textLines": ["Nov 28, 2026", "18:04:14 UTC"],
+          "time": {
+            "rect": {
+              "left": 240,
+              "right": 316,
+              "top": 152.5,
+              "bottom": 184.5,
+              "width": 76,
+              "height": 32
+            },
+            "datetime": "2026-11-28T18:04:14.000Z",
+            "scrollWidth": 76,
+            "clientWidth": 76,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 168.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 152.5,
+                "bottom": 167.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 184.5,
+                "width": 76,
+                "height": 16
+              },
+              {
+                "left": 240,
+                "right": 316,
+                "top": 168.5,
+                "bottom": 183.5,
+                "width": 76,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 152.5,
+                  "bottom": 168.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "18:04:14 UTC",
+                "rect": {
+                  "left": 240,
+                  "right": 316,
+                  "top": 168.5,
+                  "bottom": 184.5,
+                  "width": 76,
+                  "height": 16
+                },
+                "scrollWidth": 76,
+                "clientWidth": 76,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e104",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 193,
+            "bottom": 240,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 17:22:40 UTC",
+          "textLines": ["Nov 28, 2026", "17:22:40 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 200.5,
+              "bottom": 232.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T17:22:40.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 216.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 200.5,
+                "bottom": 215.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 232.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 216.5,
+                "bottom": 231.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 200.5,
+                  "bottom": 216.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "17:22:40 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 216.5,
+                  "bottom": 232.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e105",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 241,
+            "bottom": 288,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 28, 2026 09:18:02 UTC",
+          "textLines": ["Nov 28, 2026", "09:18:02 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 248.5,
+              "bottom": 280.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-28T09:18:02.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 264.5,
+                "width": 75,
+                "height": 16
+              },
+              {
+                "left": 241,
+                "right": 316,
+                "top": 248.5,
+                "bottom": 263.5,
+                "width": 75,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 280.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 264.5,
+                "bottom": 279.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 28, 2026",
+                "rect": {
+                  "left": 241,
+                  "right": 316,
+                  "top": 248.5,
+                  "bottom": 264.5,
+                  "width": 75,
+                  "height": 16
+                },
+                "scrollWidth": 75,
+                "clientWidth": 75,
+                "lines": 1
+              },
+              {
+                "text": "09:18:02 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 264.5,
+                  "bottom": 280.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        },
+        {
+          "rowId": "9f1c2d3e4b5a69788796a5b4c3d2e106",
+          "rect": {
+            "left": 176,
+            "right": 336,
+            "top": 289,
+            "bottom": 336,
+            "width": 160,
+            "height": 47
+          },
+          "text": "Nov 27, 2026 23:59:59 UTC",
+          "textLines": ["Nov 27, 2026", "23:59:59 UTC"],
+          "time": {
+            "rect": {
+              "left": 239,
+              "right": 316,
+              "top": 296.5,
+              "bottom": 328.5,
+              "width": 77,
+              "height": 32
+            },
+            "datetime": "2026-11-27T23:59:59.000Z",
+            "scrollWidth": 77,
+            "clientWidth": 77,
+            "overflows": false,
+            "whiteSpace": "nowrap",
+            "textOverflow": "clip",
+            "display": "flex",
+            "font": "12px / 16px Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            "lines": 2,
+            "wraps": true,
+            "runs": [
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 312.5,
+                "width": 74,
+                "height": 16
+              },
+              {
+                "left": 242,
+                "right": 316,
+                "top": 296.5,
+                "bottom": 311.5,
+                "width": 74,
+                "height": 15
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 328.5,
+                "width": 77,
+                "height": 16
+              },
+              {
+                "left": 239,
+                "right": 316,
+                "top": 312.5,
+                "bottom": 327.5,
+                "width": 77,
+                "height": 15
+              }
+            ],
+            "parts": [
+              {
+                "text": "Nov 27, 2026",
+                "rect": {
+                  "left": 242,
+                  "right": 316,
+                  "top": 296.5,
+                  "bottom": 312.5,
+                  "width": 74,
+                  "height": 16
+                },
+                "scrollWidth": 74,
+                "clientWidth": 74,
+                "lines": 1
+              },
+              {
+                "text": "23:59:59 UTC",
+                "rect": {
+                  "left": 239,
+                  "right": 316,
+                  "top": 312.5,
+                  "bottom": 328.5,
+                  "width": 77,
+                  "height": 16
+                },
+                "scrollWidth": 77,
+                "clientWidth": 77,
+                "lines": 1
+              }
+            ],
+            "insideCell": true,
+            "insideViewport": true
+          }
+        }
+      ],
+      "rowCount": 6,
+      "isPhoneMedia": true,
+      "docWidth": 360,
+      "errors": [],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "pass": true,
+      "verdict": "PASS",
+      "rule": "every [col-id=start_time] cell in .ag-center-cols-container within centre viewport [174.5, 345.5]",
+      "consoleErrors": [
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "****************************************************************************************************************************",
+        "************************************************ AG Grid Enterprise License ************************************************",
+        "************************************************** License Key Not Found ***************************************************",
+        "* All AG Grid Enterprise features are unlocked for trial.                                                                  *",
+        "* If you want to hide the watermark please email info@ag-grid.com for a trial license key.                                 *",
+        "****************************************************************************************************************************",
+        "****************************************************************************************************************************"
+      ]
+    }
+  ],
+  "viteVersion": "5.4.21",
+  "chromium": "130.0.6723.31",
+  "apiRequests": [
+    "spans@390 POST /tracer/observation-span/list_spans_observe/ -> 200",
+    "spans@360 POST /tracer/observation-span/list_spans_observe/ -> 200",
+    "traces@390 POST /tracer/trace/list_traces_of_session/ -> 200",
+    "traces@360 POST /tracer/trace/list_traces_of_session/ -> 200"
+  ],
+  "finished": "2026-11-29T08:28:48.642Z",
+  "summary": [
+    {
+      "grid": "spans",
+      "width": 390,
+      "verdict": "PASS",
+      "centreLeft": 176,
+      "centreRight": 374,
+      "pinnedLeft": [16, 176],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "header": [176, 336, 16, 48],
+      "columnWidth": 160,
+      "text": ["Nov 28, 2026", "19:41:53 UTC"],
+      "timeWraps": true,
+      "timeOverflows": false
+    },
+    {
+      "grid": "spans",
+      "width": 360,
+      "verdict": "PASS",
+      "centreLeft": 176,
+      "centreRight": 344,
+      "pinnedLeft": [16, 176],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "header": [176, 336, 16, 48],
+      "columnWidth": 160,
+      "text": ["Nov 28, 2026", "19:41:53 UTC"],
+      "timeWraps": true,
+      "timeOverflows": false
+    },
+    {
+      "grid": "traces",
+      "width": 390,
+      "verdict": "PASS",
+      "centreLeft": 176,
+      "centreRight": 374,
+      "pinnedLeft": [16, 176],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "header": [176, 336, 16, 48],
+      "columnWidth": 160,
+      "text": ["Nov 28, 2026", "19:41:53 UTC"],
+      "timeWraps": true,
+      "timeOverflows": false
+    },
+    {
+      "grid": "traces",
+      "width": 360,
+      "verdict": "PASS",
+      "centreLeft": 176,
+      "centreRight": 344,
+      "pinnedLeft": [16, 176],
+      "cellLeftMin": 176,
+      "cellRightMax": 336,
+      "timeLeftMin": 239,
+      "timeRightMax": 316,
+      "header": [176, 336, 16, 48],
+      "columnWidth": 160,
+      "text": ["Nov 28, 2026", "19:41:53 UTC"],
+      "timeWraps": true,
+      "timeOverflows": false
+    }
+  ],
+  "pass": true,
+  "passAllGrids": true
+}

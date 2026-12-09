@@ -381,10 +381,13 @@ def test_narrow_replay_matches_final_over_every_churn_shape(
     assert survivors, "the fixture must leave some public rows"
     if breakdown is None:
         assert len(replayed) == 1
-        assert replayed[0][-1] == pytest.approx(sum(survivors) / len(survivors))
+        _, value, estimated = replayed[0]
+        assert value == pytest.approx(sum(survivors) / len(survivors))
+        assert not estimated  # No fixture span has a validated sampling ratio.
     else:
         # C's newest version moved it to its own breakdown bucket.
-        assert {bucket: value for _, bucket, value in replayed} == {
+        assert all(not estimated for _, _, _, estimated in replayed)
+        assert {bucket: value for _, bucket, value, _ in replayed} == {
             "alpha": pytest.approx(60.5),
             "beta": pytest.approx(31.0),
         }

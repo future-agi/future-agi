@@ -25,6 +25,9 @@ from aiohttp import web
 
 MODEL = "vertex_ai/gemini-3.7-flash"
 WIRE_MODEL = "claude-sonnet-4-6"
+# Completion refusals the gateway answers before dispatching to the provider
+# (validation, authentication, payload size, rate limit): no tokens are spent.
+PRE_DISPATCH_REFUSALS = frozenset({400, 401, 413, 429})
 
 
 def gateway_tls_verify() -> ssl.SSLContext | bool:
@@ -149,6 +152,7 @@ class AgentCCTransport:
         self.url = ""
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
         self.request_count = 0
+        self.known_usage_requests = 0
         self._client = None
 
     def sdk_env(self, config_dir: str) -> dict[str, str]:
@@ -181,10 +185,37 @@ class AgentCCTransport:
         if value.get("type") == "message_start":
             message = value.get("message", {})
             message["model"] = WIRE_MODEL
-            usage.update(message.get("usage") or {})
+            counters = message.get("usage")
         elif value.get("type") == "message_delta":
-            usage.update(value.get("usage") or {})
-        return value
+            counters = value.get("usage")
+        else:
+            return
+        if isinstance(counters, dict):
+            usage.update(counters)
+
+    @staticmethod
+    def _refusal_usage(status: int, body: bytes, usage: dict) -> bool:
+        """Record what a refused completion (4xx) spent into ``usage``; return
+        whether its output usage is known.
+
+        Usage the refusal reports is recorded as reported. Without it, only a
+        refusal the gateway answers before dispatching to the provider is a
+        known zero. Any other 4xx, notably the 403 an output guardrail returns
+        after the provider generated (and billed) the withheld answer, may
+        have spent tokens and stays unknown.
+        """
+        try:
+            value = json.loads(body)
+        except (TypeError, ValueError):
+            value = None
+        reported = value.get("usage") if isinstance(value, dict) else None
+        if isinstance(reported, dict) and reported:
+            usage.update(reported)
+            return "output_tokens" in usage
+        if status in PRE_DISPATCH_REFUSALS:
+            usage.update(input_tokens=0, output_tokens=0)
+            return True
+        return False
 
     async def _handle(self, request: web.Request):
         if not secrets.compare_digest(
@@ -205,12 +236,20 @@ class AgentCCTransport:
         # A count_tokens request cannot spend inference tokens.
         is_completion = request.path == "/v1/messages"
         usage = {}
+        final_output_reported = False
         response = None
+        if is_completion:
+            # A dispatched request with no response cannot prove a known total.
+            self.request_count += 1
         try:
             async with self._client.stream(
                 "POST", self.config.url + request.path, json=payload, headers=headers
             ) as upstream:
                 if upstream.status_code >= 400:
+                    if is_completion and 400 <= upstream.status_code < 500:
+                        final_output_reported = self._refusal_usage(
+                            upstream.status_code, await upstream.aread(), usage
+                        )
                     # Never relay credential-bearing provider diagnostics to the SDK log.
                     return web.json_response(
                         {
@@ -222,12 +261,12 @@ class AgentCCTransport:
                         },
                         status=upstream.status_code,
                     )
-                if is_completion:
-                    self.request_count += 1
                 if "text/event-stream" not in upstream.headers.get("content-type", ""):
                     value = json.loads(await upstream.aread())
                     if is_completion:
-                        usage.update(value.get("usage") or {})
+                        if isinstance(value.get("usage"), dict):
+                            usage.update(value["usage"])
+                            final_output_reported = "output_tokens" in usage
                         value["model"] = WIRE_MODEL
                     return web.json_response(value)
                 response = web.StreamResponse(
@@ -240,9 +279,14 @@ class AgentCCTransport:
                 async for line in upstream.aiter_lines():
                     if line.startswith("data: "):
                         try:
-                            line = "data: " + json.dumps(
-                                self._event(json.loads(line[6:]), usage)
-                            )
+                            value = json.loads(line[6:])
+                            self._event(value, usage)
+                            if value.get("type") == "message_delta":
+                                # message_start output is provisional; only the
+                                # delta reports cumulative generated tokens.
+                                counters = value.get("usage")
+                                final_output_reported = isinstance(counters, dict) and "output_tokens" in counters
+                            line = "data: " + json.dumps(value)
                         except json.JSONDecodeError:
                             pass
                     await response.write((line + "\n").encode())
@@ -270,13 +314,16 @@ class AgentCCTransport:
                 status=502,
             )
         finally:
-            # Anthropic message_delta reports cumulative output, not a delta.
-            # Tokens read from cache are counted apart from input_tokens; the
-            # prompt is the two together.
-            self.usage["prompt_tokens"] += int(usage.get("input_tokens") or 0) + int(
-                usage.get("cache_read_input_tokens") or 0
-            )
-            self.usage["completion_tokens"] += int(usage.get("output_tokens") or 0)
+            if is_completion:
+                known = final_output_reported
+                for source, target in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")):
+                    count = usage.get(source)
+                    if type(count) is int and count >= 0:
+                        self.usage[target] += count  # retain the observed subtotal
+                    else:
+                        known = False
+                if known:
+                    self.known_usage_requests += 1
 
     @asynccontextmanager
     async def serve(self):

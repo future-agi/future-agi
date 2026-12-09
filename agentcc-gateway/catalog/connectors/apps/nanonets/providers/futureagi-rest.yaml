@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "nanonets"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nanonets/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Nanonets API key"
+      help: "API credential from your Nanonets developer settings."
+      helpUrl: "https://nanonets.com/documentation"
+  verify:
+    tool: "list_ocr_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://nanonets.com/documentation"
+    format: "openapi-3"
+    sha256: "67d8d337c152d6124736c124935933926494c439bee8c0966ada9306c4596733"
+    licence: "Vendor API specification at nanonets.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://nanonets.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

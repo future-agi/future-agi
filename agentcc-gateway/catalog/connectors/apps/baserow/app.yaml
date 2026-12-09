@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "baserow"
+version: "1.0.0"
+name: "Baserow"
+description: "Open-source no-code collaborative database for structured tables, views, and rows."
+vendor:
+  name: "Baserow"
+  domains:
+    - "baserow.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "no-code-db"
+  - "spreadsheets"
+  - "workspace"
+tags:
+  - "baserow"
+  - "tables"
+  - "views"
+  - "rows"
+docsUrl: "https://baserow.io/api-docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://baserow.io/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

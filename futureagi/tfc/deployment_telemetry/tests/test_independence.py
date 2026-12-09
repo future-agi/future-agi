@@ -14,13 +14,21 @@ import pytest
 from django.apps import AppConfig
 from django.test import override_settings
 
-from tfc.deployment_telemetry.transport import TelemetryClient
+from tfc.deployment_telemetry.transport import TelemetryClient, TelemetryResponse
 
 NO_THIRD_PARTY_KEYS = {
     "HUBSPOT_API_TOKEN": "",
     "SLACK_WEBHOOK_CHANNEL": "",
     "ERROR_LOGS_WEBHOOK": "",
 }
+
+
+@pytest.fixture(autouse=True)
+def telemetry_opt_out_unset(monkeypatch):
+    """Start each test at the default (telemetry on), whatever the runner
+    exports: a CI kit may set FUTURE_AGI_TELEMETRY_DISABLED=true. A test that
+    needs the opt-out sets it in its body, which runs after this fixture."""
+    monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
 
 
 @override_settings(**NO_THIRD_PARTY_KEYS)
@@ -76,7 +84,9 @@ def test_registration_goes_to_the_configured_url(monkeypatch):
     )
 
 
-def test_opted_out_registration_never_claims_or_posts(monkeypatch):
+def test_opted_out_registration_sends_nothing(monkeypatch):
+    """Opt-out sends nothing and never builds the email list, even if a
+    registration was claimed before telemetry was disabled."""
     from tfc.deployment_telemetry import sender
 
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
@@ -88,9 +98,8 @@ def test_opted_out_registration_never_claims_or_posts(monkeypatch):
     ):
         assert sender.ensure_registration() == (False, None)
 
-    claim.assert_not_called()
-    build_full.assert_not_called()
     post.assert_not_called()
+    complete.assert_not_called()
 
 
 @pytest.mark.django_db

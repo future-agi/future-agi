@@ -14,11 +14,11 @@ except ImportError:
     RagRankEval = _ee_stub("RagRankEval")
     EvalTextLLM = _ee_stub("EvalTextLLM")
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.functions import (
     get_criteria_judegement_score_ragrank,
     get_summary_judgement_ragrank_v2,
 )
+from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals.eval_type import FutureAgiEvalTypeId
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.fi_model import Model
@@ -30,6 +30,8 @@ logger = structlog.get_logger(__name__)
 
 class RankingEvaluator(LLM):
     """Evaluates and ranks contexts based on given criteria."""
+
+    paid_call_started = False
 
     def __init__(
         self,
@@ -95,7 +97,7 @@ class RankingEvaluator(LLM):
             # Handle different context formats
             try:
                 kwargs["context"] = json.loads(kwargs["context"])
-            except:
+            except Exception:
                 pass
             if isinstance(kwargs["context"], str):
                 context_str = kwargs["context"].strip()
@@ -118,7 +120,7 @@ class RankingEvaluator(LLM):
                         raise ValueError(
                             "Context must be either a list or dictionary format string"
                         )
-                except json.JSONDecodeError:
+                except json.JSONDecodeError as exc:
                     # If JSON parsing fails, try manual parsing for common formats
                     if context_str.startswith("[") and context_str.endswith("]"):
                         # Handle list-like string with various quote combinations
@@ -168,7 +170,7 @@ class RankingEvaluator(LLM):
                     else:
                         raise ValueError(
                             "Invalid context format. Must be either a list format string like \"['context1', 'context2']\" or a dictionary format string like \"{'context1': 'text1', 'context2': 'text2'}\""
-                        )
+                        ) from exc
             else:
                 # Handle direct list/dict input
                 if isinstance(kwargs["context"], list):
@@ -197,8 +199,8 @@ class RankingEvaluator(LLM):
                 {"role": "assistant", "content": kwargs.get("output")},
             ]
             return chat_history
-        except KeyError:
-            raise ValueError("Missing required 'context' in kwargs")
+        except KeyError as exc:
+            raise ValueError("Missing required 'context' in kwargs") from exc
 
     def _evaluate(self, **kwargs) -> EvalResult:
         """
@@ -237,6 +239,9 @@ class RankingEvaluator(LLM):
             context=results[0]["context"],
             subqueries=results[0]["subqueries"],
         )
+        # Read straight after the summary completion: run_batch shares this
+        # instance across threads, and a later completion replaces it.
+        answered_model = self.answered_model
 
         formatted_summary = []
         if summary_judgement:
@@ -292,7 +297,7 @@ class RankingEvaluator(LLM):
             "reason": score_results.get("summary_judgement") or "",
             "metadata": metadata,
             "runtime": eval_runtime_ms,
-            "model": self.model_name,
+            "model": answered_model,
             "metrics": [
                 {
                     "id": self.__class__.__name__,

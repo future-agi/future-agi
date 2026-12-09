@@ -445,6 +445,38 @@ describe("OpenAPI runtime contract", () => {
     ).toMatchObject({ ok: true });
   });
 
+  it("validates JSON parts as objects without decoding ordinary text or JSON body fields", () => {
+    const check = (data) =>
+      validateContractedRequestConfig({
+        url: "/model-hub/develops/create-dataset-from-local-file/",
+        method: "post",
+        data,
+      });
+    const body = new FormData();
+    const options = '{"flatten":true,"parse_json":false}';
+    body.set("new_dataset_name", '{"still":"a name"}');
+    body.set("import_options", options);
+    body.set("column_roles", '{"question":"input"}');
+    expect(check(body)).toMatchObject({
+      ok: true,
+      endpoint: { method: "post" },
+    });
+    expect(body.get("import_options")).toBe(options);
+    expect(check({ import_options: options }).ok).toBe(false);
+    expect(check({ import_options: JSON.parse(options) }).ok).toBe(true);
+
+    for (const invalid of [
+      "not JSON",
+      "[]",
+      "null",
+      '{"unknown":true}',
+      '{"flatten":"true"}',
+    ]) {
+      body.set("import_options", invalid);
+      expect(check(body).error.message, invalid).toContain("import_options");
+    }
+  });
+
   it("accepts multipart files for read-only file fields in request schemas", () => {
     const body = new FormData();
     body.set("dataset_id", "eeacd5c1-6491-42a6-b72d-5d36ebeee72d");

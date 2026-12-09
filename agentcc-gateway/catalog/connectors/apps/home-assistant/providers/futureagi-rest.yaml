@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "home-assistant"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/home-assistant/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Home Assistant API key"
+      help: "API credential from your Home Assistant developer settings."
+      helpUrl: "https://developers.home-assistant.io/docs/api/rest/"
+  verify:
+    tool: "list_ha_states"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.home-assistant.io/docs/api/rest/"
+    format: "openapi-3"
+    sha256: "9b46af24ad7ffc6f5a92b4c24f0918fa359789393b042aa6cfb166d61659c9ff"
+    licence: "Vendor API specification at home-assistant.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.home-assistant.io/docs/api/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

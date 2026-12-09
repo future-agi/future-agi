@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "clipdrop"
+version: "1.0.0"
+name: "Clipdrop"
+description: "Run AI photo cleanup, uncrop outpainting, text removal, and relighting with Clipdrop APIs."
+vendor:
+  name: "Jasper Clipdrop"
+  domains:
+    - "clipdrop.co"
+    - "clipdrop-api.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "imaging"
+  - "ai-media"
+  - "creative"
+tags:
+  - "clipdrop"
+  - "cleanup"
+  - "relight"
+  - "uncrop"
+docsUrl: "https://clipdrop.co/apis/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://clipdrop.co/apis/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

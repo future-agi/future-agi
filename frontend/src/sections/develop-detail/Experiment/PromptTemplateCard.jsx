@@ -364,6 +364,7 @@ const PromptTemplateCard = ({
                 }
                 showButtons={true}
                 extraParams={{ model_type: watchedModelType }}
+                preselectManaged
               />
               <Typography
                 typography={"s3"}

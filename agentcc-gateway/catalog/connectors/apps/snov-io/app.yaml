@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "snov-io"
+version: "1.0.0"
+name: "Snov.io"
+description: "Sales outreach suite for B2B email discovery, deliverability verification, and drip campaigns."
+vendor:
+  name: "Snov.io"
+  domains:
+    - "snov.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-engagement"
+  - "lead-enrichment"
+  - "email-finder"
+tags:
+  - "email-finder"
+  - "verification"
+  - "drip"
+  - "prospecting"
+docsUrl: "https://snov.io/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://snov.io/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

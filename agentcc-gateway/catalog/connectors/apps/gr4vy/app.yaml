@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "gr4vy"
+version: "1.0.0"
+name: "Gr4vy"
+description: "Cloud-native payment orchestration deploying dedicated merchant payment vaults and Flow rules."
+vendor:
+  name: "Gr4vy"
+  domains:
+    - "gr4vy.com"
+    - "gr4vy.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "orchestration"
+  - "cloud"
+tags:
+  - "gr4vy"
+  - "checkout"
+  - "flow-rules"
+  - "vault"
+docsUrl: "https://docs.gr4vy.com/reference/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gr4vy.com/reference/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

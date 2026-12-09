@@ -1,0 +1,725 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sap.com/ariba.html",
+    "sha256": "6c77102c01579bb6924c0923b8b587659b27c41266c0a5fbbb17a2faad81a527"
+  },
+  "tools": [
+    {
+      "name": "list_ariba_sourcing_events",
+      "title": "List SAP Ariba ariba sourcing events",
+      "description": "Retrieve a paginated list of ariba sourcing events from SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/PendingSelection/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ariba sourcing events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ariba_sourcing_event",
+      "title": "Get SAP Ariba ariba sourcing event",
+      "description": "Fetch full details for one SAP Ariba ariba sourcing event by ariba_sourcing_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/events/{ariba_sourcing_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/PendingSelection/Completed"
+          },
+          "ariba_sourcing_event_id": {
+            "type": "string",
+            "description": "SAP Ariba ariba sourcing event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "ariba_sourcing_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ariba_sourcing_event",
+      "title": "Create SAP Ariba ariba sourcing event",
+      "description": "Create a new ariba sourcing event record in SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sourcing-event/v2/prod/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/PendingSelection/Completed"
+          },
+          "title": {
+            "type": "string",
+            "description": "RFP or auction title"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "RFP/RFI/Auction"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Sourcing template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "title",
+          "event_type",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ariba_sourcing_event",
+      "title": "Update SAP Ariba ariba sourcing event",
+      "description": "Update fields on an existing SAP Ariba ariba sourcing event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sourcing-event/v2/prod/events/{ariba_sourcing_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/PendingSelection/Completed"
+          },
+          "ariba_sourcing_event_id": {
+            "type": "string",
+            "description": "SAP Ariba ariba sourcing event identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "RFP or auction title"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "RFP/RFI/Auction"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Sourcing template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "ariba_sourcing_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ariba_supplier_orgs",
+      "title": "List SAP Ariba ariba supplier orgs",
+      "description": "Retrieve a paginated list of ariba supplier orgs from SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qualification_status": {
+            "type": "string",
+            "description": "Qualified/Pending/Disqualified"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ariba supplier orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ariba_supplier_org",
+      "title": "Get SAP Ariba ariba supplier org",
+      "description": "Fetch full details for one SAP Ariba ariba supplier org by ariba_supplier_org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/suppliers/{ariba_supplier_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qualification_status": {
+            "type": "string",
+            "description": "Qualified/Pending/Disqualified"
+          },
+          "ariba_supplier_org_id": {
+            "type": "string",
+            "description": "SAP Ariba ariba supplier org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "ariba_supplier_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ariba_supplier_orgs",
+      "title": "Search SAP Ariba ariba supplier orgs",
+      "description": "Search and filter SAP Ariba ariba supplier orgs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/suppliers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qualification_status": {
+            "type": "string",
+            "description": "Qualified/Pending/Disqualified"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ariba supplier orgs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ariba_supplier_org",
+      "title": "Create SAP Ariba ariba supplier org",
+      "description": "Create a new ariba supplier org record in SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sourcing-event/v2/prod/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qualification_status": {
+            "type": "string",
+            "description": "Qualified/Pending/Disqualified"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier legal name"
+          },
+          "sm_vendor_id": {
+            "type": "string",
+            "description": "SLP vendor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "name",
+          "sm_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ariba_supplier_org",
+      "title": "Update SAP Ariba ariba supplier org",
+      "description": "Update fields on an existing SAP Ariba ariba supplier org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sourcing-event/v2/prod/suppliers/{ariba_supplier_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qualification_status": {
+            "type": "string",
+            "description": "Qualified/Pending/Disqualified"
+          },
+          "ariba_supplier_org_id": {
+            "type": "string",
+            "description": "SAP Ariba ariba supplier org identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier legal name"
+          },
+          "sm_vendor_id": {
+            "type": "string",
+            "description": "SLP vendor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "ariba_supplier_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ariba_approvables",
+      "title": "List SAP Ariba ariba approvables",
+      "description": "Retrieve a paginated list of ariba approvables from SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/pendingApprovables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approver": {
+            "type": "string",
+            "description": "Approver username"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ariba approvables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ariba_approvable",
+      "title": "Get SAP Ariba ariba approvable",
+      "description": "Fetch full details for one SAP Ariba ariba approvable by ariba_approvable_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/pendingApprovables/{ariba_approvable_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approver": {
+            "type": "string",
+            "description": "Approver username"
+          },
+          "ariba_approvable_id": {
+            "type": "string",
+            "description": "SAP Ariba ariba approvable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "ariba_approvable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ariba_approvables",
+      "title": "Search SAP Ariba ariba approvables",
+      "description": "Search and filter SAP Ariba ariba approvables by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/pendingApprovables/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approver": {
+            "type": "string",
+            "description": "Approver username"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ariba approvables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ariba_contracts",
+      "title": "List SAP Ariba ariba contracts",
+      "description": "Retrieve a paginated list of ariba contracts from SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/contractWorkspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Published/Expired"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ariba contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ariba_contract",
+      "title": "Get SAP Ariba ariba contract",
+      "description": "Fetch full details for one SAP Ariba ariba contract by ariba_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sourcing-event/v2/prod/contractWorkspaces/{ariba_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Published/Expired"
+          },
+          "ariba_contract_id": {
+            "type": "string",
+            "description": "SAP Ariba ariba contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "ariba_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ariba_contract",
+      "title": "Create SAP Ariba ariba contract",
+      "description": "Create a new ariba contract record in SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sourcing-event/v2/prod/contractWorkspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Published/Expired"
+          },
+          "title": {
+            "type": "string",
+            "description": "Procurement workspace title"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "title",
+          "supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ariba_contract",
+      "title": "Update SAP Ariba ariba contract",
+      "description": "Update fields on an existing SAP Ariba ariba contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sourcing-event/v2/prod/contractWorkspaces/{ariba_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Published/Expired"
+          },
+          "ariba_contract_id": {
+            "type": "string",
+            "description": "SAP Ariba ariba contract identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Procurement workspace title"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "ariba_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_ariba_doc",
+      "title": "Approve SAP Ariba Requisition",
+      "description": "Approve or deny a pending Ariba requisition or invoice task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sourcing-event/v2/prod/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvable_id": {
+            "type": "string",
+            "description": "Ariba document ID"
+          },
+          "action": {
+            "type": "string",
+            "description": "approve or deny"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Audit comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "approvable_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_ariba_event",
+      "title": "Cancel Ariba Sourcing Event",
+      "description": "Cancel an active RFP or reverse auction on SAP Ariba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sourcing-event/v2/prod/events/{event_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Sourcing event ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Cancellation reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.ariba.com",
+        "required": [
+          "event_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

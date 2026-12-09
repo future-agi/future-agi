@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "process-street"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/process-street/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-KEY"
+      secret: true
+      label: "Process Street API key"
+      help: "API credential from your Process Street developer settings."
+      helpUrl: "https://developer.process.st"
+  verify:
+    tool: "list_ps_workflows"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.process.st"
+    format: "openapi-3"
+    sha256: "d481fd3c19a1228e44d2df7188501c6490f66b08eca6d136784a239d61c2f515"
+    licence: "Vendor API specification at process.st"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.process.st"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

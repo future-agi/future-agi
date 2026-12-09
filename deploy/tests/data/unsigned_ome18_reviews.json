@@ -1,0 +1,178 @@
+{
+  "_comment": "The nine OME-18 rows as they stood unsigned (reviewer PENDING-OWNER) before they became exact-digest exclusions in deploy/update/clickhouse-sources.json. Test input only: the gate must keep refusing them as reviews.",
+  "changes": [
+    {
+      "path": "docs/release/sql/0108_app_organization_fk_cascade.sql",
+      "before_sha256": null,
+      "after_sha256": "b4177bf8f8dcfd6bfc1d8fb87ba6952ebd0a54fb66c3e51f28a95c730ebcbda9",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:accounts_organization",
+          "postgres:agentcc_mcp_upstream_client",
+          "postgres:django_migrations"
+        ],
+        "mitigation": "OME-18 0108 remedy SQL: PostgreSQL remedy checks the recorded migration and foreign-key shape, bounds lock acquisition, and replaces the constraint transactionally only on the expected old shape. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/adversarial/common.sh",
+      "before_sha256": null,
+      "after_sha256": "2be32387429132e066a629c51063664f077ffda756bd76099a67f6521ca65f1a",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:agentcc_mcp_upstream_client",
+          "postgres:django_migrations"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL proof helper clones and drops disposable databases and reads the recorded 0108 state. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/adversarial/drift.sh",
+      "before_sha256": null,
+      "after_sha256": "7194643857a1f61f9472102049e7c35a188bcf31f2f6aa11bf1422561cb8ae47",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:accounts_organization",
+          "postgres:agentcc_mcp_upstream_client"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL drift proof changes foreign-key shapes and creates a shadow organization table in disposable proof databases. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/adversarial/order.sh",
+      "before_sha256": null,
+      "after_sha256": "04ea53a1204bfed1b8b3a356826cbed1d0fddfd66da24c8e4b8f44e38de96f14",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:accounts_organization",
+          "postgres:agentcc_mcp_upstream_client"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL ordering proof exercises an organization delete and the associated client foreign key in disposable proof databases. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/adversarial/reverse.sh",
+      "before_sha256": null,
+      "after_sha256": "d7f84603f01cca95414c803d03491883a0409994428de2a60007a551d8e8e45c",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:agentcc_mcp_upstream_client"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL reverse-migration proof exercises client-row collisions in disposable proof databases. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/adversarial/workload.sh",
+      "before_sha256": null,
+      "after_sha256": "a1c8203457a0144a34def51c323d617e6aae2f9edd4f75be227eb17f8de09f90",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:accounts_organization",
+          "postgres:agentcc_mcp_upstream_client"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL workload proof exercises organization deletes and the associated client foreign key in disposable proof databases. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/final/remedy-final.sh",
+      "before_sha256": null,
+      "after_sha256": "6df1224dcdcb848a645d4532e8d82e2a24924392901f5b098b85f9fac5cdc326",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:accounts_organization",
+          "postgres:agentcc_mcp_upstream_client",
+          "postgres:django_migrations"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL final remedy proof exercises constraint replacement and records migration state in disposable proof databases. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/schema/run.sh",
+      "before_sha256": null,
+      "after_sha256": "b468f43c7e6cf47384986ddbe49f4278cee37f1203275201ac4fdef9d31c146a",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:accounts_organization",
+          "postgres:agentcc_mcp_upstream_client",
+          "postgres:django_migrations"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL schema comparison exercises organization and client deletes and compares migration state in disposable proof databases. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    },
+    {
+      "path": "proof/ome18-0108/tests/run.sh",
+      "before_sha256": null,
+      "after_sha256": "414615018fd50faf841ff2de4a9072632992333ee9b7102ce617dc966e54c1c9",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "postgres:agentcc_mcp_upstream_client",
+          "postgres:django_migrations"
+        ],
+        "mitigation": "OME-18 0108 proof script: PostgreSQL test runner clones and drops disposable databases and compares the client foreign key and recorded 0108 state. No ClickHouse tables are involved. Human review is pending.",
+        "review": null,
+        "reviewer": "PENDING-OWNER",
+        "large_volume_rehearsal": false
+      }
+    }
+  ]
+}

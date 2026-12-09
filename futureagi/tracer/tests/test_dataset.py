@@ -689,7 +689,7 @@ class TestAddToNewDatasetAPI:
 
     @pytest.mark.requires_ee
     def test_dataset_creation_limit_reached(
-        self, auth_client, organization, observe_project, observe_spans
+        self, auth_client, observe_project, observe_spans, ch_seed
     ):
         """A reached limit answers like every other dataset-create route.
 
@@ -699,8 +699,7 @@ class TestAddToNewDatasetAPI:
         Dataset rows, not usage rows. It is a quota refusal, not a failure,
         so nothing is logged as an error.
         """
-        from ee.usage.models.usage import APICallLog
-
+        ch_seed(observe_spans)
         with (
             patch(
                 "tracer.views.dataset.check_if_dataset_creation_is_allowed"

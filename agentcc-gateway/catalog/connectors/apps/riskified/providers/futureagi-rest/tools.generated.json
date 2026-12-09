@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apiref.riskified.com/",
+    "sha256": "df97b6debc3a211debd2761c2c066bc598896e62ba72f5ca7ad7dbb8b3ac16c1"
+  },
+  "tools": [
+    {
+      "name": "list_rk_orders",
+      "title": "List Riskified rk orders",
+      "description": "Retrieve a paginated list of rk orders from Riskified.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/declined/submitted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rk orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rk_order",
+      "title": "Get Riskified rk order",
+      "description": "Fetch full details for one Riskified rk order by rk_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders/{rk_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/declined/submitted"
+          },
+          "rk_order_id": {
+            "type": "string",
+            "description": "Riskified rk order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "rk_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rk_order",
+      "title": "Create Riskified rk order",
+      "description": "Create a new rk order record in Riskified.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/declined/submitted"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "total_price": {
+            "type": "number",
+            "description": "Order total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "order_id",
+          "total_price",
+          "currency",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rk_order",
+      "title": "Update Riskified rk order",
+      "description": "Update fields on an existing Riskified rk order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/orders/{rk_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/declined/submitted"
+          },
+          "rk_order_id": {
+            "type": "string",
+            "description": "Riskified rk order identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "total_price": {
+            "type": "number",
+            "description": "Order total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "rk_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rk_chargebacks",
+      "title": "List Riskified rk chargebacks",
+      "description": "Retrieve a paginated list of rk chargebacks from Riskified.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/chargeback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/submitted/won"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rk chargebacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rk_chargeback",
+      "title": "Get Riskified rk chargeback",
+      "description": "Fetch full details for one Riskified rk chargeback by rk_chargeback_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/chargeback/{rk_chargeback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/submitted/won"
+          },
+          "rk_chargeback_id": {
+            "type": "string",
+            "description": "Riskified rk chargeback identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "rk_chargeback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rk_chargeback",
+      "title": "Create Riskified rk chargeback",
+      "description": "Create a new rk chargeback record in Riskified.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/chargeback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/submitted/won"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Disputed order ID"
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Card network reason code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Disputed amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "order_id",
+          "reason_code",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rk_chargeback",
+      "title": "Update Riskified rk chargeback",
+      "description": "Update fields on an existing Riskified rk chargeback.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/chargeback/{rk_chargeback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/submitted/won"
+          },
+          "rk_chargeback_id": {
+            "type": "string",
+            "description": "Riskified rk chargeback identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Disputed order ID"
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Card network reason code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Disputed amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "rk_chargeback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rk_fulfillments",
+      "title": "List Riskified rk fulfillments",
+      "description": "Retrieve a paginated list of rk fulfillments from Riskified.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fulfill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rk fulfillments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rk_fulfillment",
+      "title": "Get Riskified rk fulfillment",
+      "description": "Fetch full details for one Riskified rk fulfillment by rk_fulfillment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fulfill/{rk_fulfillment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rk_fulfillment_id": {
+            "type": "string",
+            "description": "Riskified rk fulfillment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "rk_fulfillment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rk_fulfillment",
+      "title": "Create Riskified rk fulfillment",
+      "description": "Create a new rk fulfillment record in Riskified.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fulfill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Shipped order ID"
+          },
+          "tracking_company": {
+            "type": "string",
+            "description": "Carrier name"
+          },
+          "tracking_numbers": {
+            "type": "string",
+            "description": "Shipment tracking code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "order_id",
+          "tracking_company",
+          "tracking_numbers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rk_fulfillment",
+      "title": "Update Riskified rk fulfillment",
+      "description": "Update fields on an existing Riskified rk fulfillment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/fulfill/{rk_fulfillment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rk_fulfillment_id": {
+            "type": "string",
+            "description": "Riskified rk fulfillment identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Shipped order ID"
+          },
+          "tracking_company": {
+            "type": "string",
+            "description": "Carrier name"
+          },
+          "tracking_numbers": {
+            "type": "string",
+            "description": "Shipment tracking code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "rk_fulfillment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rk_policy_claims",
+      "title": "List Riskified rk policy claims",
+      "description": "Retrieve a paginated list of rk policy claims from Riskified.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/policy/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "approve/decline"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rk policy claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rk_policy_claim",
+      "title": "Get Riskified rk policy claim",
+      "description": "Fetch full details for one Riskified rk policy claim by rk_policy_claim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/policy/claims/{rk_policy_claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "approve/decline"
+          },
+          "rk_policy_claim_id": {
+            "type": "string",
+            "description": "Riskified rk policy claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "rk_policy_claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rk_policy_claims",
+      "title": "Search Riskified rk policy claims",
+      "description": "Search and filter Riskified rk policy claims by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/policy/claims/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "approve/decline"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rk policy claims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "decide_rk_order",
+      "title": "Request Riskified Order Decision",
+      "description": "Submit an eCommerce order for instant chargeback-guaranteed approval.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/decide"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "total_price": {
+            "type": "number",
+            "description": "Order price"
+          },
+          "gateway": {
+            "type": "string",
+            "description": "PSP gateway slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "order_id",
+          "total_price",
+          "gateway"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_rk_order",
+      "title": "Cancel Riskified Order Coverage",
+      "description": "Notify Riskified that a covered order was canceled or refunded.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "cancel_reason": {
+            "type": "string",
+            "description": "Cancellation reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wh.riskified.com",
+        "required": [
+          "order_id",
+          "cancel_reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

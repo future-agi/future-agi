@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "superannotate"
+version: "1.0.0"
+name: "SuperAnnotate"
+description: "Enterprise AI data labeling pipelines, RLHF fine-tuning sets, and QA workflows."
+vendor:
+  name: "SuperAnnotate"
+  domains:
+    - "superannotate.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-labeling"
+  - "rlhf"
+  - "training-data"
+tags:
+  - "superannotate"
+  - "labeling"
+  - "rlhf"
+  - "qa"
+docsUrl: "https://doc.superannotate.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://doc.superannotate.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "partnerstack"
+version: "1.0.0"
+name: "PartnerStack"
+description: "B2B partner ecosystem platform managing reseller deals, referral pipelines, and partner payouts."
+vendor:
+  name: "PartnerStack"
+  domains:
+    - "partnerstack.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "partner-crm"
+  - "prm"
+  - "channel-sales"
+tags:
+  - "prm"
+  - "resellers"
+  - "referrals"
+  - "b2b"
+docsUrl: "https://docs.partnerstack.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.partnerstack.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

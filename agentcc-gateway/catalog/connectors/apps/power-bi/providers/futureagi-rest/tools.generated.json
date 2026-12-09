@@ -1,0 +1,650 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/power-bi",
+    "sha256": "787572a08512a8de75ac0f0e53deb9b2db02bc85b8a81e770911498fdb3de80e"
+  },
+  "tools": [
+    {
+      "name": "list_pbi_reports",
+      "title": "List Microsoft Power BI pbi reports",
+      "description": "Retrieve a paginated list of pbi reports from Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pbi reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pbi_report",
+      "title": "Get Microsoft Power BI pbi report",
+      "description": "Fetch full details for one Microsoft Power BI pbi report by pbi_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/reports/{pbi_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pbi_report_id": {
+            "type": "string",
+            "description": "Microsoft Power BI pbi report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "pbi_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pbi_report",
+      "title": "Create Microsoft Power BI pbi report",
+      "description": "Create a new pbi report record in Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/myorg/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Report name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Semantic model GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "name",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pbi_report",
+      "title": "Update Microsoft Power BI pbi report",
+      "description": "Update fields on an existing Microsoft Power BI pbi report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/myorg/reports/{pbi_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pbi_report_id": {
+            "type": "string",
+            "description": "Microsoft Power BI pbi report identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Report name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Semantic model GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "pbi_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pbi_report",
+      "title": "Delete Microsoft Power BI pbi report",
+      "description": "Permanently delete a pbi report from Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/myorg/reports/{pbi_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pbi_report_id": {
+            "type": "string",
+            "description": "Microsoft Power BI pbi report identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "pbi_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_semantic_models",
+      "title": "List Microsoft Power BI semantic models",
+      "description": "Retrieve a paginated list of semantic models from Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum semantic models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_semantic_model",
+      "title": "Get Microsoft Power BI semantic model",
+      "description": "Fetch full details for one Microsoft Power BI semantic model by semantic_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/datasets/{semantic_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "semantic_model_id": {
+            "type": "string",
+            "description": "Microsoft Power BI semantic model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "semantic_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_semantic_model",
+      "title": "Create Microsoft Power BI semantic model",
+      "description": "Create a new semantic model record in Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/myorg/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Semantic model name"
+          },
+          "default_mode": {
+            "type": "string",
+            "description": "Push or DirectLake"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "name",
+          "default_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_semantic_model",
+      "title": "Update Microsoft Power BI semantic model",
+      "description": "Update fields on an existing Microsoft Power BI semantic model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/myorg/datasets/{semantic_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "semantic_model_id": {
+            "type": "string",
+            "description": "Microsoft Power BI semantic model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Semantic model name"
+          },
+          "default_mode": {
+            "type": "string",
+            "description": "Push or DirectLake"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "semantic_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pbi_workspaces",
+      "title": "List Microsoft Power BI pbi workspaces",
+      "description": "Retrieve a paginated list of pbi workspaces from Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pbi workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pbi_workspace",
+      "title": "Get Microsoft Power BI pbi workspace",
+      "description": "Fetch full details for one Microsoft Power BI pbi workspace by pbi_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/groups/{pbi_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pbi_workspace_id": {
+            "type": "string",
+            "description": "Microsoft Power BI pbi workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "pbi_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pbi_workspace",
+      "title": "Create Microsoft Power BI pbi workspace",
+      "description": "Create a new pbi workspace record in Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/myorg/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pbi_workspace",
+      "title": "Update Microsoft Power BI pbi workspace",
+      "description": "Update fields on an existing Microsoft Power BI pbi workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/myorg/groups/{pbi_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pbi_workspace_id": {
+            "type": "string",
+            "description": "Microsoft Power BI pbi workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "pbi_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pbi_dataflows",
+      "title": "List Microsoft Power BI pbi dataflows",
+      "description": "Retrieve a paginated list of pbi dataflows from Microsoft Power BI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/dataflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Workspace GUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pbi dataflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pbi_dataflow",
+      "title": "Get Microsoft Power BI pbi dataflow",
+      "description": "Fetch full details for one Microsoft Power BI pbi dataflow by pbi_dataflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/dataflows/{pbi_dataflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Workspace GUID"
+          },
+          "pbi_dataflow_id": {
+            "type": "string",
+            "description": "Microsoft Power BI pbi dataflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "pbi_dataflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pbi_dataflows",
+      "title": "Search Microsoft Power BI pbi dataflows",
+      "description": "Search and filter Microsoft Power BI pbi dataflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/myorg/dataflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Workspace GUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pbi dataflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_semantic_model",
+      "title": "Refresh Power BI semantic model",
+      "description": "Trigger an on-demand dataset refresh in Power BI Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/myorg/datasets/{dataset_id}/refreshes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset GUID"
+          },
+          "notify_option": {
+            "type": "string",
+            "description": "MailOnFailure or NoNotification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_dax_query",
+      "title": "Execute Power BI DAX query",
+      "description": "Run a read-only DAX EVALUATE query against a semantic model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/myorg/datasets/{dataset_id}/executeQueries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset GUID"
+          },
+          "dax_query": {
+            "type": "string",
+            "description": "DAX EVALUATE expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.powerbi.com",
+        "required": [
+          "dataset_id",
+          "dax_query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "remote-com"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/remote-com/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Remote API key"
+      help: "API credential from your Remote developer settings."
+      helpUrl: "https://remote.com/resources/api"
+  verify:
+    tool: "list_eor_employments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://remote.com/resources/api"
+    format: "openapi-3"
+    sha256: "c33b5cf2b61aa4f9536bae62748954b99eca0d30406e7a64a0076fe8c7609ab2"
+    licence: "Vendor API specification at remote.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://remote.com/resources/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

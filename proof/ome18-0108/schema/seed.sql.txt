@@ -1,0 +1,24 @@
+-- Use this same file and flags for both fixtures. The only intentionally
+-- nondeterministic fields are created_at and registered_at.
+BEGIN;
+\if :stage1
+INSERT INTO accounts_organization
+    (id, name, display_name, is_new, ws_enabled, region, require_2fa,
+     require_2fa_grace_period_days, created_at)
+VALUES
+    ('01801080-0000-4000-8000-000000000001', 'Synthetic App One', 'Synthetic App One', true, true, 'us', false, 7, CURRENT_TIMESTAMP),
+    ('01801080-0000-4000-8000-000000000002', 'Synthetic App Two', 'Synthetic App Two', true, true, 'us', false, 7, CURRENT_TIMESTAMP),
+    ('01801080-0000-4000-8000-000000000003', 'Synthetic App Three', 'Synthetic App Three', true, true, 'us', false, 7, CURRENT_TIMESTAMP);
+INSERT INTO agentcc_mcp_upstream_client (issuer, redirect_uri, client_id, registered_at)
+VALUES
+    ('https://issuer-one.synthetic.example.test', :'old_callback', 'synthetic-shared-one', CURRENT_TIMESTAMP),
+    ('https://issuer-two.synthetic.example.test', :'old_callback', 'synthetic-shared-two', CURRENT_TIMESTAMP);
+\else
+INSERT INTO agentcc_mcp_upstream_client
+    (issuer, redirect_uri, client_id, registered_at, app_organization_id, metadata_digest)
+VALUES
+    ('https://issuer-one.synthetic.example.test', :'hosted_callback', 'synthetic-per-app-one', CURRENT_TIMESTAMP, '01801080-0000-4000-8000-000000000001', repeat('a',64)),
+    ('https://issuer-one.synthetic.example.test', :'hosted_callback', 'synthetic-per-app-two', CURRENT_TIMESTAMP, '01801080-0000-4000-8000-000000000002', repeat('b',64)),
+    ('https://issuer-two.synthetic.example.test', :'hosted_callback', 'synthetic-per-app-three', CURRENT_TIMESTAMP, '01801080-0000-4000-8000-000000000003', repeat('c',64));
+\endif
+COMMIT;

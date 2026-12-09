@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "semantic-scholar"
+version: "1.0.0"
+name: "Semantic Scholar"
+description: "AI2 academic citation graph and 200M+ scientific literature search MCP server."
+vendor:
+  name: "Allen Institute for AI"
+  domains:
+    - "semanticscholar.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "academic-search"
+  - "citations"
+  - "research-ai"
+tags:
+  - "semantic-scholar"
+  - "ai2"
+  - "papers"
+  - "citation-graph"
+docsUrl: "https://api.semanticscholar.org/api-docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.semanticscholar.org/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

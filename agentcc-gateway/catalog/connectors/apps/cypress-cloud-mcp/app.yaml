@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cypress-cloud-mcp"
+version: "1.0.0"
+name: "Cypress Cloud MCP"
+description: "Remote MCP server for inspecting Cypress Cloud E2E runs, spec errors, and flake analytics."
+vendor:
+  name: "Cypress.io"
+  domains:
+    - "cypress.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "e2e-testing"
+  - "qa-testing"
+  - "mcp"
+tags:
+  - "cypress"
+  - "e2e"
+  - "flaky-tests"
+  - "mcp"
+docsUrl: "https://docs.cypress.io/cloud/get-started/introduction"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cypress.io/cloud/get-started/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

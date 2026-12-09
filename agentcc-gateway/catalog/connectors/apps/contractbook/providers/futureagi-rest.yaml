@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "contractbook"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/contractbook/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Api-Key"
+      secret: true
+      label: "Contractbook API key"
+      help: "API credential from your Contractbook developer settings."
+      helpUrl: "https://docs.contractbook.com/"
+  verify:
+    tool: "list_cb_contracts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.contractbook.com/"
+    format: "openapi-3"
+    sha256: "6001606717a9da54611941fcfe1bb3257ca97cffaa603057a90c0eba9496a534"
+    licence: "Vendor API specification at contractbook.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.contractbook.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

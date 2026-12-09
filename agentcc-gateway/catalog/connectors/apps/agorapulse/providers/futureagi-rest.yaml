@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "agorapulse"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/agorapulse/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Agorapulse API key"
+      help: "API credential from your Agorapulse developer settings."
+      helpUrl: "https://developers.agorapulse.com/"
+  verify:
+    tool: "list_inbox_items"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.agorapulse.com/"
+    format: "openapi-3"
+    sha256: "24f55a4e5ade1a623d01e1f5639ee15f3fbf12e5a6b6edfa475305c04b4709e4"
+    licence: "Vendor API specification at agorapulse.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.agorapulse.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

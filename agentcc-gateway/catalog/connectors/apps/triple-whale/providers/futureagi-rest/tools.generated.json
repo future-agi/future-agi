@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.triplewhale.com",
+    "sha256": "7491e2f5b05121f8b684a854aae50796cfeaa81be4991c46daf790f5e92312ce"
+  },
+  "tools": [
+    {
+      "name": "list_pixel_metrics",
+      "title": "List Triple Whale pixel metrics",
+      "description": "Retrieve a paginated list of pixel metrics from Triple Whale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/attribution/get-orders-with-journeys-v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pixel metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pixel_metric",
+      "title": "Get Triple Whale pixel metric",
+      "description": "Fetch full details for one Triple Whale pixel metric by pixel_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/attribution/get-orders-with-journeys-v2/{pixel_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "pixel_metric_id": {
+            "type": "string",
+            "description": "Triple Whale pixel metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "pixel_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pixel_metrics",
+      "title": "Search Triple Whale pixel metrics",
+      "description": "Search and filter Triple Whale pixel metrics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/attribution/get-orders-with-journeys-v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pixel metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_summary_kpis",
+      "title": "List Triple Whale summary kpis",
+      "description": "Retrieve a paginated list of summary kpis from Triple Whale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/summary-page/get-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum summary kpis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_summary_kpi",
+      "title": "Get Triple Whale summary kpi",
+      "description": "Fetch full details for one Triple Whale summary kpi by summary_kpi_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/summary-page/get-data/{summary_kpi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "summary_kpi_id": {
+            "type": "string",
+            "description": "Triple Whale summary kpi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "summary_kpi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_summary_kpis",
+      "title": "Search Triple Whale summary kpis",
+      "description": "Search and filter Triple Whale summary kpis by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/summary-page/get-data/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for summary kpis"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tw_custom_expenses",
+      "title": "List Triple Whale tw custom expenses",
+      "description": "Retrieve a paginated list of tw custom expenses from Triple Whale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tw custom expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tw_custom_expense",
+      "title": "Get Triple Whale tw custom expense",
+      "description": "Fetch full details for one Triple Whale tw custom expense by tw_custom_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/expenses/{tw_custom_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tw_custom_expense_id": {
+            "type": "string",
+            "description": "Triple Whale tw custom expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "tw_custom_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tw_custom_expense",
+      "title": "Create Triple Whale tw custom expense",
+      "description": "Create a new tw custom expense record in Triple Whale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Expense label"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Expense amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "name",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tw_custom_expense",
+      "title": "Update Triple Whale tw custom expense",
+      "description": "Update fields on an existing Triple Whale tw custom expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/expenses/{tw_custom_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tw_custom_expense_id": {
+            "type": "string",
+            "description": "Triple Whale tw custom expense identifier"
+          },
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Expense label"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Expense amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "tw_custom_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tw_custom_expense",
+      "title": "Delete Triple Whale tw custom expense",
+      "description": "Permanently delete a tw custom expense from Triple Whale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/expenses/{tw_custom_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tw_custom_expense_id": {
+            "type": "string",
+            "description": "Triple Whale tw custom expense identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "tw_custom_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tw_sql_tables",
+      "title": "List Triple Whale tw sql tables",
+      "description": "Retrieve a paginated list of tw sql tables from Triple Whale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/orcabase/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tw sql tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tw_sql_table",
+      "title": "Get Triple Whale tw sql table",
+      "description": "Fetch full details for one Triple Whale tw sql table by tw_sql_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/orcabase/tables/{tw_sql_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tw_sql_table_id": {
+            "type": "string",
+            "description": "Triple Whale tw sql table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "tw_sql_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tw_sql_table",
+      "title": "Create Triple Whale tw sql table",
+      "description": "Create a new tw sql table record in Triple Whale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/orcabase/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Custom table name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "table_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tw_sql_table",
+      "title": "Update Triple Whale tw sql table",
+      "description": "Update fields on an existing Triple Whale tw sql table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/orcabase/tables/{tw_sql_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tw_sql_table_id": {
+            "type": "string",
+            "description": "Triple Whale tw sql table identifier"
+          },
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Custom table name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "tw_sql_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_tw_sql",
+      "title": "Query Triple Whale SQL",
+      "description": "Execute analytical SQL over Triple Whale attribution and store tables.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/orcabase/api/sql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "query": {
+            "type": "string",
+            "description": "ClickHouse SQL statement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ask_moby_agent",
+      "title": "Ask Triple Whale Moby AI",
+      "description": "Ask Moby AI for cohort LTV, MER, or ad creative performance insights.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/moby/chat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Store domain"
+          },
+          "question": {
+            "type": "string",
+            "description": "Analytics question"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.triplewhale.com",
+        "required": [
+          "shop_id",
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+import importlib
+
+import django
+
+django.setup()
+from django.core.management.base import CommandError
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from agentcc.hosted_migrations import phase_targets, validate_plan
+import agentcc.migrations
+
+print('agentcc.migrations imported from', agentcc.migrations.__file__)
+loader = MigrationExecutor(connection)
+loader.loader.check_consistent_history(connection)
+name = ('prism', '0108_mcp_upstream_client_per_app')
+print('0108 on_disk=', name in loader.loader.disk_migrations,
+      'recorded=', name in loader.loader.applied_migrations)
+if name in loader.loader.disk_migrations:
+    module = importlib.import_module('agentcc.migrations.' + name[1])
+    print('0108 imported from', module.__file__, 'RunSQL ops=',
+          sum(op.__class__.__name__ == 'RunSQL' for op in module.Migration.operations))
+try:
+    targets = phase_targets(loader.loader, 'check')
+    plan = loader.migration_plan(targets)
+    print('check targets=', len(targets), 'pending=', len(plan))
+    validate_plan(loader.loader, plan, 'check')
+except CommandError as exc:
+    print('validate_plan check REJECTED:', exc)
+    raise SystemExit(1) from None
+print('validate_plan check ACCEPTED')

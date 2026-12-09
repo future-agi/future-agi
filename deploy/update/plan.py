@@ -20,8 +20,8 @@ from typing import Any, Collection, Dict, Iterable, List, Mapping, Optional, Seq
 from .envfile import _VALUE_RE as TAG_VALUE_RE
 from .envfile import example_keys
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, VERSION_VARIABLES, Installation, component_for
-from .manifest import (ManifestError, _skipped_in_directory_hash, component_tag, deployment_hashes, is_version,
-                       manifest_hash, parse_image_ref, parse_version)
+from .manifest import (ImageRef, ManifestError, _skipped_in_directory_hash, component_tag, deployment_hashes,
+                       is_version, manifest_hash, parse_image_ref, parse_version)
 from .readiness import NotReady, standalone_settings
 from .settings import Settings
 from .trust import Verification
@@ -60,6 +60,28 @@ _GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OB
                            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
 # How many paths a drift reason names before it points at the git command that lists them all.
 _NAMED_PATHS = 8
+
+
+# Secrets the production Compose files require without a default (`${NAME:?...}`); deploy/setup.sh generates them.
+PRODUCTION_GENERATED_SECRETS = frozenset({"CODE_EXECUTOR_API_TOKEN"})
+
+# Components whose compose default is digest-pinned (`${CODE_EXECUTOR_VERSION:-vX.Y.Z@sha256:...}`), with the
+# checkout's record of that pin. With the key unset, the default is the release's own pin, not one the operator
+# wrote: bin/update accepts it and writes the plain tag of the release it updates to.
+SHIPPED_PINS = {"code_executor": "deploy/code-executor-image.json"}
+
+
+def _shipped_pin(root: Path, component: str) -> Optional[ImageRef]:
+    """The image `component`'s pin record in the checkout at `root` names (image:version@digest), or None."""
+
+    name = SHIPPED_PINS.get(component)
+    if not name:
+        return None
+    try:
+        record = json.loads((root / name).read_text(encoding="utf-8"))
+        return parse_image_ref(f"{record['image']}:{record['version']}@{record['digest']}")
+    except (OSError, ValueError, KeyError, TypeError, ManifestError):
+        return None
 
 
 def unfinished(history: Optional[Iterable[Optional[Mapping[str, Any]]]],
@@ -749,7 +771,10 @@ def build_plan(manifest: Mapping[str, Any], verification: Verification, installa
                 "and does not support registry mirrors yet: update this install by hand ("
                 f"{production_procedure(installation) if installation.production else INSTALL_UPGRADE_DOC}), or "
                 f"point {service['service']} at {expected.name}, then check again")
-        if ref.digest:
+        if ref.digest and not info["configured"] and ref == _shipped_pin(installation.root, name):
+            # The compose default the checkout ships (SHIPPED_PINS), with the key unset: the update writes the key.
+            info["shipped_pin"] = True
+        elif ref.digest:
             digest_services.add(service["service"])
             variable = info["variable"]
             if "@" in info["configured"]:
@@ -969,6 +994,8 @@ def build_plan(manifest: Mapping[str, Any], verification: Verification, installa
         elif all(tag_versions.values()):
             tag = info["tags"][0]
             current, source = tag_versions[tag], f"{info['variable']} in {env_name}"
+            if info.get("shipped_pin"):
+                source = f"the compose default {SHIPPED_PINS[name]} pins ({info['variable']} unset in {env_name})"
             if stopped and {tag, current} & stopped_values:
                 # An unfinished run (`apply --stage`, or a rollout that stopped part-way) wrote this tag: the
                 # containers run what they ran before, or part of it.
@@ -1038,10 +1065,11 @@ def build_plan(manifest: Mapping[str, Any], verification: Verification, installa
                 # No container runs anything newer than the release (or none carries a label): the env file selects it.
                 downgrades.append(f"{info['variable']} in {env_name} selects {current} for {name}, newer than this "
                                   f"release ({target}); bin/update never downgrades")
-        if shown == target and info["tags"] == [target_tag]:
+        if shown == target and info["tags"] == [target_tag] and not info.get("shipped_pin"):
             action = "keep"
-        elif shown == target and not names_version:
-            # It follows :latest (or another tag that names no version) and runs the release: pinned to its tag.
+        elif shown == target and (not names_version or info.get("shipped_pin")):
+            # It follows :latest (or another tag that names no version), or the shipped digest pin, and runs the
+            # release: pinned to its tag.
             action = "pin"
         else:
             # Includes an unfinished run's component that still runs the release while the env file selects
@@ -1184,9 +1212,18 @@ def build_plan(manifest: Mapping[str, Any], verification: Verification, installa
                else [key for key in example_keys(example) if key not in installation.env])
     if missing:
         if installation.production:
-            notes.append(
-                f"{env_name} lacks keys that deploy/.env.production.example sets: {', '.join(missing)}. "
-                "Compose uses their defaults; add them explicitly if you need other values")
+            # Secrets the production Compose files require (no default): deploy/setup.sh generates them.
+            generated = [key for key in missing if key in PRODUCTION_GENERATED_SECRETS]
+            others = [key for key in missing if key not in PRODUCTION_GENERATED_SECRETS]
+            if others:
+                notes.append(
+                    f"{env_name} lacks keys that deploy/.env.production.example sets: {', '.join(others)}. "
+                    "Compose uses their defaults; add them explicitly if you need other values")
+            if generated:
+                notes.append(
+                    f"{env_name} lacks {', '.join(generated)}, which production requires: run "
+                    f"`{cd_prefix(installation)}./deploy/setup.sh --skip-up`, the install secrets step, to "
+                    "generate it (it keeps every existing value), then check again")
         else:
             unmergeable = _install_cannot_merge(installation.env_file)
             if unmergeable:
@@ -1248,8 +1285,13 @@ def build_plan(manifest: Mapping[str, Any], verification: Verification, installa
                 f"{how}. Finish it ({checkout}{jobs_step}then {finish}) or roll it back "
                 f"({_undo_command(command, stopped)}) first")
 
-    if any(item["action"] == "pin" for item in planned):
+    shipped = {name for name, info in components.items() if info.get("shipped_pin")}
+    if any(item["action"] == "pin" and item["component"] not in shipped for item in planned):
         notes.append("images that follow :latest are pinned to the release's version tag when an update runs")
+    for name in sorted(shipped):
+        variable = COMPONENT_VARIABLES[name]
+        notes.append(f"{name} runs the digest {SHIPPED_PINS[name]} pins ({variable} unset); an update sets {variable} "
+                     "to the release's version tag")
 
     something_to_do = not ahead and (resume or any(item["action"] == "update" for item in planned))
     _judge_strays(strays, installation, planned, stopped if resume else None, target, env_name,

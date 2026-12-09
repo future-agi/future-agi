@@ -20,6 +20,7 @@ from typing import Any
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
+    annotation_score_value_expr,
 )
 
 
@@ -229,11 +230,12 @@ class AnnotationGraphQueryBuilder(BaseQueryBuilder):
         # JSONExtractString(value, 'value') = 'up' / 'down'
         match_str = "up" if value_to_match else "down"
         self.params["bool_match"] = match_str
+        bool_value = annotation_score_value_expr("bool", match_param="bool_match")
 
         query = f"""
         SELECT
             {bucket_fn}(created_at) AS time_bucket,
-            avg(CASE WHEN JSONExtractString(value, 'value') = %(bool_match)s THEN 100.0 ELSE 0.0 END) AS value
+            avg({bool_value}) AS value
         FROM {self.TABLE} FINAL
         WHERE is_deleted = 0
           AND deleted = 0
@@ -255,19 +257,14 @@ class AnnotationGraphQueryBuilder(BaseQueryBuilder):
             return self._build_float_query()
 
         self.params["choice_value"] = self.value
+        choice_value = annotation_score_value_expr(
+            "str_list", match_param="choice_value"
+        )
 
         query = f"""
         SELECT
             {bucket_fn}(created_at) AS time_bucket,
-            avg(
-                CASE
-                    WHEN has(
-                        JSONExtract(value, 'selected', 'Array(String)'),
-                        %(choice_value)s
-                    ) THEN 100.0
-                    ELSE 0.0
-                END
-            ) AS value
+            avg({choice_value}) AS value
         FROM {self.TABLE} FINAL
         WHERE is_deleted = 0
           AND deleted = 0

@@ -1,0 +1,16 @@
+=== RUN   TestRedactSecretEchoesTimeIsLinearInTheInput
+
+    redact_echo_cost_test.go:180: chain: 4MB 707.5 ms, 16MB 2933.6 ms, 16/4 4.15
+
+    redact_echo_cost_test.go:180: prefixes: 4MB 212.1 ms, 16MB 869.8 ms, 16/4 4.10
+
+    redact_echo_cost_test.go:180: leftward: 4MB 1284.8 ms, 16MB 5296.1 ms, 16/4 4.12
+
+    redact_echo_cost_test.go:180: periodic: 4MB 905.3 ms, 16MB 3671.1 ms, 16/4 4.06
+
+    redact_echo_cost_test.go:180: fan-left: 4MB 8006.0 ms, 16MB 32456.3 ms, 16/4 4.05
+
+    redact_echo_cost_test.go:180: fan-right: 4MB 8066.8 ms, 16MB 32142.2 ms, 16/4 3.98
+
+--- PASS: TestRedactSecretEchoesTimeIsLinearInTheInput (312.33s)
+

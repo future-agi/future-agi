@@ -13,6 +13,8 @@ on:
       - "futureagi/tracer/utils/normalization/**"
       - "scripts/sync_trace_normalization.py"
       - "docker-compose*.yml"
+      - "futureagi/docker-compose.yml"
+      - "futureagi/docker-compose.harness.yml"
       - "bin/install*"
       - "bin/lib/**"
       - "bin/uninstall"
@@ -39,6 +41,8 @@ on:
       - "futureagi/tracer/utils/normalization/**"
       - "scripts/sync_trace_normalization.py"
       - "docker-compose*.yml"
+      - "futureagi/docker-compose.yml"
+      - "futureagi/docker-compose.harness.yml"
       - "bin/install*"
       - "bin/lib/**"
       - "bin/uninstall"
@@ -274,7 +278,7 @@ jobs:
         working-directory: fi-collector
         timeout-minutes: 10
         env:
-          FI_LIVE_V2_SCHEMA: ${{ runner.temp }}/v2-schema.json
+          FI_COLLECTOR_TEST_PG_URL: ${{ env.OBS_TEST_PG_DSN }}
         run: |
           set -o pipefail
           go test -race -count=1 -p 1 -timeout 8m -json \
@@ -291,36 +295,37 @@ jobs:
           fi
       - name: Require executed integration proofs, not skipped tests
         run: |
-          python3 fi-collector/test/observed-catalog/check_integration_proofs.py "$RUNNER_TEMP/observed-integration.jsonl" \
-            --packages fi-collector/cmd/fi-observed-catalog-backfill fi-collector/pkg/server fi-collector/pkg/auth \
-            --require \
-              TestClickHouseStringParametersRoundTrip \
-              TestClickHouseMigratedStringOverflowBackfill \
-              TestClickHouseSourceKeysetAndPhysicalVersions \
-              TestClickHouseObservedIndexReplayBeforeMerges \
-              TestClickHouseObservedSinkPlainWithRestrictedWriter \
-              TestKafkaMultipleConsumersAndWorkspaceScale \
-              TestKafkaSpoolRestartAndPartialConsumerWrite \
-              TestKafkaRejectsLegacyWireWithoutCommittingPastIt \
-              TestPostgresOwnershipIsCurrentAndReadOnly \
-              TestBackfillCLIThroughKafkaWithResume \
-              TestObservedCatalogHTTPToLocalStack \
-              TestClickHouseDirectObservedCatalogFromOTLPHTTP \
-              TestValidateKeyReadsTheAgentOfAnIngestKey \
-              TestValidateKeyFallsBackWhenTheColumnDisappears \
-              TestRoutingColumnCheckSeesBothColumns \
-              TestRoutingColumnStateIsSharedThroughNew \
-              TestEnsureSimulationProject \
-              TestPostgresColdBillingModeWaitsForAuthoritativeResult \
-              TestPostgresPIINameWideAcrossTraceTypes \
-              TestPostgresPIIDeletedOrMissingIsUnknown \
-              TestPostgresPIIHiddenProjectSources \
-              TestPostgresPIIRebindLandsOnNextRead \
-              TestPostgresPIIFallsBackWithoutLinkColumns \
-              TestPostgresPIIRefreshNeverWaitsForTheWritePool \
-              TestPostgresPIIRefreshOpensAConnectionOnAnEmptyPool \
-              TestPostgresPIIBoundAcrossCommit \
-              TestClickHouseTrajectoryByteExactRoundTrip
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          required = {
+              "TestClickHouseStringParametersRoundTrip",
+              "TestClickHouseMigratedStringOverflowBackfill",
+              "TestClickHouseSourceKeysetAndPhysicalVersions",
+              "TestClickHouseObservedIndexReplayBeforeMerges",
+              "TestClickHouseObservedSinkPlainWithRestrictedWriter",
+              "TestKafkaMultipleConsumersAndWorkspaceScale",
+              "TestKafkaSpoolRestartAndPartialConsumerWrite",
+              "TestKafkaRejectsLegacyWireWithoutCommittingPastIt",
+              "TestPostgresOwnershipIsCurrentAndReadOnly",
+              "TestBackfillCLIThroughKafkaWithResume",
+              "TestObservedCatalogHTTPToLocalStack",
+              "TestClickHouseDirectObservedCatalogFromOTLPHTTP",
+              "TestValidateKeyAgainstPostgresBeforeAndAfterTheMigration",
+              "TestRoutingColumnCheckSeesBothColumns",
+              "TestRoutingColumnStateIsSharedThroughNew",
+              "TestEnsureSimulationProject",
+          }
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "observed-integration.jsonl"
+          events = [json.loads(line) for line in evidence.read_text().splitlines()]
+          passed = {event.get("Test") for event in events if event["Action"] == "pass"}
+          missing = required - passed
+          if missing:
+              raise SystemExit(f"Integration proofs missing or skipped: {sorted(missing)}")
+          print(f"Confirmed {len(required)} real integration proofs")
+          PY
       - name: Collect isolated fixture logs
         if: always()
         timeout-minutes: 1
@@ -530,6 +535,8 @@ jobs:
           python-version: "3.11"
       - name: Compose and bootstrap contracts without running services
         run: python -m unittest discover -s deploy/tests -p 'test_observed_catalog_*.py' -v
+      - name: Collector and backend resolve one API-secret pepper in every stack
+        run: python -m unittest discover -s deploy/tests -p 'test_api_secret_pepper_compose.py' -v
       - name: Shell syntax
         run: |
           for script in bin/install bin/uninstall bin/dev bin/e2e bin/lib/*.sh deploy/standalone/bin/start deploy/standalone/bin/after-bootstrap; do

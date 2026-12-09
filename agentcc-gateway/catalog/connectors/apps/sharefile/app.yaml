@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sharefile"
+version: "1.0.0"
+name: "ShareFile"
+description: "Secure client file portals, document request lists, and collaboration workflows."
+vendor:
+  name: "Progress Software"
+  domains:
+    - "sharefile.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "file-collaboration"
+  - "document-workflows"
+  - "client-portal"
+tags:
+  - "sharefile"
+  - "client-portal"
+  - "files"
+  - "workflows"
+docsUrl: "https://api.sharefile.com/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.sharefile.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

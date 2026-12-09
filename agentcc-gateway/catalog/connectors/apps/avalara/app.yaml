@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "avalara"
+version: "1.0.0"
+name: "Avalara AvaTax"
+description: "Automated indirect tax calculation, nexus tracking, exemption certificates, and statutory returns."
+vendor:
+  name: "Avalara"
+  domains:
+    - "avalara.com"
+    - "avatax.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "tax-compliance"
+  - "accounting"
+  - "ecommerce"
+tags:
+  - "avalara"
+  - "avatax"
+  - "sales-tax"
+  - "vat"
+  - "exemption"
+docsUrl: "https://developer.avalara.com/api-reference/avatax/rest/v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.avalara.com/api-reference/avatax/rest/v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

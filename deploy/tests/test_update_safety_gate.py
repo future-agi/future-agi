@@ -1,12 +1,15 @@
 """Daemon-free developer-gate contract and bad/safe fixtures (stdlib only)."""
+import ast
 import copy
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,12 +32,64 @@ def reviewed(risks):
             "reviewer": "fixture-reviewer", "large_volume_rehearsal": True}
 
 
+# Independent oracle for the gate's placeholder deny list: PENDING*, TBD, TODO,
+# OWNER, PLACEHOLDER, NONE, N/A or <...>, case-insensitive, whole value.
+PLACEHOLDER_REVIEWER = re.compile(r"\s*(?:pending.*|tbd|todo|owner|placeholder|none|n/a|<.*>)\s*", re.IGNORECASE | re.DOTALL)
+PLACEHOLDER_REVIEWERS = ("PENDING-OWNER", "pending-owner", "Pending", "PENDINGREVIEW", "pending-review-by-owner",
+                         "TBD", "tbd", "TODO", "todo", "OWNER", "Owner", "PLACEHOLDER", "placeholder",
+                         "NONE", "None", "none", "N/A", "n/a", "<reviewer>", "<actual-github-login>", "<>", " TBD ")
+REAL_LOOKING_REVIEWERS = ("nik13", "fixture-reviewer", "octocat", "a", "nonesuch", "towner", "todo-app-dev",
+                          "owner-of-repo", "x" * 39)
+# The nine OME-18 0108 change reviews registered in r2 with reviewer PENDING-OWNER.
+UNSIGNED_OME18_REVIEWS = (
+    "docs/release/sql/0108_app_organization_fk_cascade.sql",
+    "proof/ome18-0108/adversarial/common.sh",
+    "proof/ome18-0108/adversarial/drift.sh",
+    "proof/ome18-0108/adversarial/order.sh",
+    "proof/ome18-0108/adversarial/reverse.sh",
+    "proof/ome18-0108/adversarial/workload.sh",
+    "proof/ome18-0108/final/remedy-final.sh",
+    "proof/ome18-0108/schema/run.sh",
+    "proof/ome18-0108/tests/run.sh",
+)
+# The six credential migrations whose edits deploy/update/migration-edit-reviews.json
+# records (OME-194 signing), and prism 0108, whose RunSQL is new in this release.
+CREDENTIAL_MIGRATIONS = (
+    "futureagi/agentcc/migrations/0056_mcp_secrets_to_vault.py",
+    "futureagi/agentcc/migrations/0075_webhook_credential_columns.py",
+    "futureagi/agentcc/migrations/0076_encrypt_webhook_credentials.py",
+    "futureagi/agentcc/migrations/0077_remove_webhook_plaintext.py",
+    "futureagi/simulate/migrations/0103_encrypt_agent_definition_api_key.py",
+    "futureagi/simulate/migrations/0104_remove_agent_definition_api_key.py",
+)
+UPSTREAM_CLIENT_0108 = "futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py"
+# What only the owner can give, in a syntactically valid fixture form. A test value, never evidence.
+OWNER_FIXTURE = {"reviewer": "fixture-reviewer", "review": "https://github.com/future-agi/future-agi/pull/123#discussion_r456"}
+
+
+def pending_owner_fixture(source):
+    """A real filled declaration put back in the pending form, as a fixture for the owner-item rules."""
+    text = source.decode()
+    for filled, pending in (('"reviewer": "fi-security (AI review session)",', '"reviewer": "PENDING-OWNER",'),
+                            ('"review": "release/security/reviews/FA-H-PR14-3-MIGRATION-SAFETY-REVIEW-r1-FISEC.json'
+                             '#sha256=e2d30b0a8ef64bbff72730826cbf26b9991d2896bbc32482e2ebf3a971e49452",',
+                             '"review": "PENDING-OWNER",'),
+                            ('"large_volume_rehearsal": False,\n    "rehearsal_reference": "pending OME-533 staging rehearsal",',
+                             '"large_volume_rehearsal": True,')):
+        assert text.count(filled) == 1, filled
+        text = text.replace(filled, pending)
+    return text.encode()
+
+
 class LayoutTests(unittest.TestCase):
     def setUp(self):
         self.contract = gate.document(ROOT / "deploy/update/automatic-layout.json")
         self.model = {"services": {}, "volumes": copy.deepcopy(self.contract["volumes"])}
         for name, row in self.contract["services"].items():
             self.model["services"][name] = {"profiles": row["profiles"], "restart": row["restart"], "volumes": copy.deepcopy(row["mounts"])}
+            if row.get("tmpfs"):
+                # Compose renders each tmpfs entry as "target[:options]".
+                self.model["services"][name]["tmpfs"] = [target + ":rw,nosuid,nodev" for target in row["tmpfs"]]
 
     def fails(self):
         with self.assertRaisesRegex(gate.GateError, "update .*automatic-layout|update docker-compose"):
@@ -113,6 +168,73 @@ class LayoutTests(unittest.TestCase):
 
     def test_external_volume_fails(self):
         self.model["volumes"]["app-data"] = {"external": True}
+        self.fails()
+
+    def test_code_executor_runs_by_default_with_reviewed_tmpfs_scratch(self):
+        self.assertEqual(self.contract["services"]["code-executor"],
+                         {"profiles": [], "restart": "unless-stopped", "mounts": [], "tmpfs": ["/sandbox/scripts", "/tmp"]})
+        self.assertEqual(self.contract["service_storage"]["code-executor"]["ephemeral"], True)
+        gate.check_layout(self.model, self.contract)
+
+    def test_tmpfs_options_do_not_change_the_reviewed_target(self):
+        for entries in (["/tmp", "/sandbox/scripts"], ["/tmp:size=64m", "/sandbox/scripts:rw,noexec,uid=65534"]):
+            with self.subTest(entries=entries):
+                self.model["services"]["code-executor"]["tmpfs"] = entries
+                gate.check_layout(self.model, self.contract)
+
+    def test_every_tmpfs_target_must_be_named(self):
+        service = self.model["services"]["code-executor"]
+        for entries in (["/tmp"], ["/tmp", "/sandbox/scripts", "/scratch"], ["/tmp", "/sandbox/other"],
+                        ["/tmp", "/tmp:size=1m", "/sandbox/scripts"]):
+            with self.subTest(entries=entries):
+                service["tmpfs"] = entries
+                self.fails()
+        del service["tmpfs"]
+        self.fails()
+        self.model["services"]["app"]["tmpfs"] = ["/scratch"]
+        self.fails()
+
+    def test_tmpfs_target_cannot_shadow_a_mount(self):
+        self.model["services"]["app"]["tmpfs"] = ["/data"]
+        self.contract["services"]["app"]["tmpfs"] = ["/data"]
+        self.fails()
+
+    def test_hub_services_and_volumes_are_named_as_not_covered(self):
+        unsupported = self.contract["automatic_unsupported"]
+        self.assertTrue({"hub-checker", "hub-runner"} <= set(unsupported["services"]))
+        hub_volumes = {"hub-runner-ca", "hub-runner-client", "hub-runner-data", "hub-runner-server"}
+        self.assertEqual(set(unsupported["volumes"]), hub_volumes)
+        self.assertFalse(hub_volumes & set(self.contract["backup_coverage"]))
+        for name in ("hub-checker", "hub-runner"):
+            self.assertEqual(self.contract["services"][name]["profiles"], ["hub"])
+        gate.check_layout(self.model, self.contract)
+
+    def test_not_covered_entries_need_a_reason_and_a_known_name(self):
+        for kind, name in (("services", "hub-runner"), ("volumes", "hub-runner-data")):
+            with self.subTest(kind=kind):
+                original = self.contract["automatic_unsupported"][kind][name]
+                self.contract["automatic_unsupported"][kind][name] = "  "
+                self.fails()
+                self.contract["automatic_unsupported"][kind][name] = original
+        self.contract["automatic_unsupported"]["services"]["writer"] = "Not defined by Compose"
+        self.fails()
+        del self.contract["automatic_unsupported"]["services"]["writer"]
+        del self.contract["automatic_unsupported"]
+        self.fails()
+
+    def test_a_not_covered_volume_takes_no_backup_and_no_covered_service_mounts_it(self):
+        self.contract["backup_coverage"]["hub-runner-data"] = copy.deepcopy(self.contract["backup_coverage"]["app-data"])
+        self.fails()
+        del self.contract["backup_coverage"]["hub-runner-data"]
+        mount = {"type": "volume", "source": "hub-runner-data", "target": "/runner", "read_only": False}
+        self.model["services"]["app"]["volumes"].append(copy.deepcopy(mount))
+        self.contract["services"]["app"]["mounts"].append(copy.deepcopy(mount))
+        self.contract["services"]["app"]["mounts"].sort(key=lambda m: m["target"])
+        self.contract["service_storage"]["app"]["volumes"].append("hub-runner-data")
+        self.fails()
+
+    def test_an_unnamed_volume_still_needs_coverage(self):
+        del self.contract["automatic_unsupported"]["volumes"]["hub-runner-data"]
         self.fails()
 
 
@@ -700,12 +822,192 @@ class ClickHouseRegistryTests(unittest.TestCase):
             self.assertFalse(gate.excluded_source(path, sources['exclusions'], content))
             self.assertEqual(gate.schema_statements(content), [])
 
+    def test_experiment_create_view_docstring_needs_no_registration_or_review(self):
+        # Exact isolated excerpt from _create_eval_metrics_inline's docstring.
+        source = ('def _create_eval_metrics_inline(resolved=None):\n'
+                  '    """Create UserEvalMetric records inline during experiment creation/update.\n'
+                  '\n'
+                  '        resolved: Optional ``[(template, pin)]`` from ``resolve_eval_entries``\n'
+                  '            (the create view resolves before writing); resolved here if absent.\n'
+                  '            The template must be one the organization can use, and the pin is\n'
+                  '            stored on ``pinned_version`` (the runners read it).\n'
+                  '    """\n'
+                  '    return resolved\n')
+        self.path = 'futureagi/model_hub/views/experiments.py'
+        self.sources['sources'] = []
+        self.before = source.encode()
+        self.write(source + '# Unrelated routing edit.\n')
+        self.assertEqual(gate.check_source_coverage(self.root, self.sources, [self.path]), [])
+        self.assertEqual(self.check(), [])
+
+    def test_python_comments_and_docstrings_are_ignored_in_historical_blobs(self):
+        from unittest.mock import patch
+        before = b'"""CREATE VIEW documentation."""\nvalue = 1 # DROP TABLE prose\n'
+        after = b'async def build():\n    """ALTER TABLE documentation."""\n    pass\n'
+        with patch.object(gate, 'base_bytes', side_effect=[before, after]):
+            self.assertEqual(gate.clickhouse_review_candidates(
+                self.root, [('M', self.path)], 'fixture-base', self.sources, head='fixture-head'), [])
+
+    def test_python_sql_keeps_registration_review_hashes_and_original_lines(self):
+        from unittest.mock import patch
+        source = ('"""CREATE VIEW documentation."""\n'
+                  '# DROP TABLE documentation\n'
+                  'query = """\n'
+                  'CREATE VIEW spans_view AS SELECT * FROM spans\n'
+                  '"""\n'
+                  'client.command("CREATE VIEW other_view AS SELECT 1") # ALTER TABLE prose\n')
+        self.write(source)
+        with patch.object(gate, 'base_bytes', return_value=self.before):
+            candidates = gate.clickhouse_review_candidates(
+                self.root, [('M', self.path)], 'fixture-base', self.sources)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]['before_statements'], [])
+        self.assertEqual(candidates[0]['after_statements'], [
+            {'keyword': 'CREATE VIEW', 'line': 4}, {'keyword': 'CREATE VIEW', 'line': 6}])
+        self.assertEqual(candidates[0]['before_sha256'], gate.content_sha(self.before))
+        self.assertEqual(candidates[0]['after_sha256'], gate.content_sha(source.encode()))
+        with self.assertRaisesRegex(gate.GateError, 'unregistered schema/mutation'):
+            gate.check_source_coverage(self.root, {**self.sources, 'sources': []}, [self.path])
+        self.assertEqual(gate.check_source_coverage(self.root, self.sources, [self.path]), [self.path])
+        with self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
+            self.check()
+        self.review()
+        self.assertEqual(self.check()[0]['tables'], ['clickhouse:spans'])
+        self.write(source + '# Comment-only edits still invalidate reviewed hashes.\n')
+        with self.assertRaisesRegex(gate.GateError, 'exact base-to-head change'):
+            self.check()
+
+    def test_python_old_sql_still_needs_review_after_docstring_replacement_or_deletion(self):
+        self.before = b'"""CREATE VIEW documentation."""\nquery = "CREATE VIEW spans_view AS SELECT 1"\n'
+        target = self.write('"""CREATE VIEW is only documentation now."""\n')
+        for status in ('M', 'D'):
+            if status == 'D':
+                target.unlink()
+            self.reviews['changes'] = []
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations') as failure:
+                    self.check(status)
+                self.assertIn('"before_statements": [{"keyword": "CREATE VIEW", "line": 2}]',
+                              str(failure.exception))
+                self.assertIn('"after_statements": []', str(failure.exception))
+                self.review()
+                self.assertEqual(len(self.check(status)), 1)
+
+
+class PythonSchemaStatementsTests(unittest.TestCase):
+    def scan(self, source):
+        return gate.schema_statements(source.encode('utf-8'), path='product/schema.py')
+
+    def test_module_class_function_and_async_docstrings_are_ignored(self):
+        for source in ('"""CREATE VIEW documentation.\nALTER TABLE prose."""\n',
+                       'class Schema:\n    """CREATE VIEW documentation."""\n    pass\n',
+                       'def build():\n    """CREATE VIEW documentation."""\n    pass\n',
+                       'async def build():\n    """CREATE VIEW documentation."""\n    pass\n',
+                       'class Schema:\n    def build(self):\n        r"""CREATE VIEW documentation."""\n',
+                       '@decorator\nasync def build():\n    u"CREATE VIEW documentation."\n'):
+            with self.subTest(source=source):
+                self.assertEqual(self.scan(source), [])
+
+    def test_parenthesized_and_implicitly_concatenated_docstrings_are_ignored(self):
+        source = ('("CREATE VIEW documentation. " # DROP TABLE prose\n'
+                  ' "ALTER TABLE documentation.")\n'
+                  'def build():\n'
+                  '    ("CREATE VIEW documentation. "\n'
+                  '     "DELETE FROM documentation.")\n')
+        self.assertEqual(self.scan(source), [])
+
+    def test_strings_outside_true_docstring_positions_remain_discoverable(self):
+        variants = (
+            ('query = """CREATE VIEW spans_view AS SELECT 1"""\n', 1),
+            ('client.command("""CREATE VIEW spans_view AS SELECT 1""")\n', 1),
+            ('def build():\n    return """CREATE VIEW spans_view AS SELECT 1"""\n', 2),
+            ('"""Module documentation."""\n"""CREATE VIEW spans_view AS SELECT 1"""\n', 2),
+            ('def build():\n    pass\n    """CREATE VIEW spans_view AS SELECT 1"""\n', 3),
+            ('class Schema:\n    pass\n    """CREATE VIEW spans_view AS SELECT 1"""\n', 3),
+            ('if True:\n    """CREATE VIEW spans_view AS SELECT 1"""\n', 2),
+            ('f"CREATE VIEW spans_view AS SELECT 1"\n', 1),
+            ('b"CREATE VIEW spans_view AS SELECT 1"\n', 1),
+        )
+        for source, line in variants:
+            with self.subTest(source=source):
+                self.assertEqual(self.scan(source), [{'keyword': 'CREATE VIEW', 'line': line}])
+
+    def test_hash_and_other_comment_markers_inside_strings_are_preserved(self):
+        source = ('# CREATE VIEW documentation\n'
+                  'query = """# CREATE VIEW first_view AS SELECT 1\n'
+                  '// CREATE VIEW second_view AS SELECT 1\n'
+                  '-- CREATE VIEW third_view AS SELECT 1\n'
+                  '"""\n'
+                  'client.command("# CREATE VIEW fourth_view AS SELECT 1") # DROP TABLE prose\n')
+        self.assertEqual(self.scan(source), [
+            {'keyword': 'CREATE VIEW', 'line': line} for line in (2, 3, 4, 6)])
+
+    def test_inline_and_whole_line_python_comments_are_ignored(self):
+        source = ('# CREATE VIEW documentation\n'
+                  'label = "café" # DROP TABLE documentation\n'
+                  'client.command("CREATE VIEW spans_view AS SELECT 1") # ALTER TABLE prose\n')
+        self.assertEqual(self.scan(source), [{'keyword': 'CREATE VIEW', 'line': 3}])
+
+    def test_non_ascii_before_docstrings_and_comments_preserves_adjacent_sql(self):
+        source = ('class Café: "CREATE VIEW documentation"; query = "CREATE VIEW café AS SELECT 1"\n'
+                  'def café(): "ALTER TABLE documentation"; return "CREATE VIEW v AS SELECT 1" # DROP TABLE prose\n'
+                  'async def café_async(): "DELETE FROM documentation"; return "CREATE VIEW v AS SELECT 1"\n')
+        self.assertEqual(self.scan(source), [
+            {'keyword': 'CREATE VIEW', 'line': line} for line in (1, 2, 3)])
+
+    def test_unicode_line_separator_inside_string_does_not_shift_source_lines(self):
+        source = ('label = "before after" # DROP TABLE documentation\n'
+                  'class Café: "CREATE VIEW documentation"; query = "CREATE VIEW v AS SELECT 1"\n')
+        self.assertEqual(self.scan(source), [{'keyword': 'CREATE VIEW', 'line': 2}])
+
+    def test_python_newline_variants_preserve_diagnostic_lines(self):
+        source = ('"""CREATE VIEW documentation.\nSecond documentation line."""\n'
+                  '# DROP TABLE documentation\n'
+                  'query = "CREATE VIEW spans_view AS SELECT 1"\n')
+        for newline in ('\n', '\r\n', '\r'):
+            with self.subTest(newline=repr(newline)):
+                self.assertEqual(self.scan(source.replace('\n', newline)),
+                                 [{'keyword': 'CREATE VIEW', 'line': 4}])
+
+    def test_invalid_python_retains_discovery_without_partial_masking(self):
+        variants = (
+            ('def broken(:\n    """CREATE VIEW documentation."""\n', 2),
+            ('query = """\n# CREATE VIEW spans_view AS SELECT 1\n', 2),
+            ('"""CREATE VIEW documentation."""\nquery = (\n', 1),
+            ('CREATE VIEW spans_view AS SELECT 1\n', 1),
+        )
+        for source, line in variants:
+            with self.subTest(source=source):
+                self.assertEqual(self.scan(source), [{'keyword': 'CREATE VIEW', 'line': line}])
+
+    def test_legacy_and_non_python_calls_keep_existing_keyword_behavior(self):
+        source = b'"""CREATE VIEW spans_view AS SELECT 1"""\n# ALTER TABLE ignored\nvalue = 1 # DROP TABLE kept\n'
+        expected = [{'keyword': 'CREATE VIEW', 'line': 1}, {'keyword': 'DROP TABLE', 'line': 3}]
+        self.assertEqual(gate.schema_statements(source), expected)
+        for path in (None, 'schema.sql', 'schema.go', 'schema.sh', 'schema.bash', 'schema', 'schema.command'):
+            with self.subTest(path=path):
+                self.assertEqual(gate.schema_statements(source, path=path), expected)
+        self.assertEqual(gate.schema_statements(None), [])
+        self.assertEqual(gate.schema_statements(None, path='schema.py'), [])
+
+    def test_shell_shebang_is_not_treated_as_a_python_docstring(self):
+        source = b'#!/bin/sh\n"CREATE VIEW spans_view AS SELECT 1"\n'
+        for path in ('schema.py', 'schema.sh', 'schema'):
+            with self.subTest(path=path):
+                self.assertEqual(gate.schema_statements(source, path=path),
+                                 [{'keyword': 'CREATE VIEW', 'line': 2}])
+
+    def test_inspected_python_is_not_executed(self):
+        source = ('raise AssertionError("inspected source must not execute")\n'
+                  'client.command("CREATE VIEW spans_view AS SELECT 1")\n')
+        self.assertEqual(self.scan(source), [{'keyword': 'CREATE VIEW', 'line': 2}])
+
 
 class InspectedNonClickHousePinsTests(unittest.TestCase):
     """Exact inspected blobs, not filename or SQL-dialect exemptions.
 
     These pins cover the benchmark fixtures and the dev blobs in its CI merge.
-    Their before blobs were also inspected: three additions, and error_codes.py
+    Their before blobs were also inspected: two additions, and error_codes.py
     previously contained the same display text. A matching after pin skips the
     whole change, so a pin must never be added without that before-blob review.
     """
@@ -718,9 +1020,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a', 'CREATE USER', 360),
-        'futureagi/tracer/services/instant_eval_answers.py':
-            ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
+            ('c5eca20482f1da408ce82c26655bb34b2d7f9f42c462ea695977ec0a0f3aaba0', 'CREATE USER', 356),
     }
 
     def setUp(self):
@@ -811,6 +1111,33 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
                 with self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
                     self.check(path, None, blob)
 
+    def test_gateway_non_test_go_file_gaining_or_losing_drop_table_still_needs_review(self):
+        # The gateway's Go test files are cleared one exact blob at a time; its
+        # production Go files never are.
+        path = 'agentcc-gateway/internal/server/unreviewed_store.go'
+        plain = b'package server\n'
+        changed = plain + self.mutation(path)
+        self.assertFalse(gate.excluded_source(path, self.sources['exclusions'], changed))
+        for before, after in ((plain, changed), (changed, plain)):
+            with self.subTest(gains=after is changed):
+                with self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
+                    self.check(path, before, after)
+
+    def test_pinned_gateway_test_blob_clears_a_base_blob_that_held_the_text(self):
+        # v1.58.0's toolguard_test.go held a DROP TABLE sample; the line's blob
+        # holds none and is pinned. The pin clears that change, and only for
+        # this exact blob.
+        path = 'agentcc-gateway/internal/guardrails/mcpsec/toolguard_test.go'
+        pinned = (ROOT / path).read_bytes()
+        self.assertEqual(gate.schema_statements(pinned), [])
+        before = pinned + self.mutation(path)
+        self.assertTrue(gate.excluded_source(path, self.sources['exclusions'], pinned))
+        self.assertEqual(self.check(path, before, pinned), [])
+        edited = pinned + b'\n// changed fixture\n'
+        self.assertFalse(gate.excluded_source(path, self.sources['exclusions'], edited))
+        with self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
+            self.check(path, before, edited)
+
 
 class StaticEntryPointTests(unittest.TestCase):
     def setUp(self):
@@ -825,10 +1152,20 @@ class StaticEntryPointTests(unittest.TestCase):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
+        # These tests exercise the entry point on their own fixture changes. The
+        # repository's unsigned rows fail the gate on their own; that refusal is
+        # pinned by RepositoryReviewRegistryTests, so the copy keeps signed rows only.
+        reviews_copy = self.root / 'deploy/update/clickhouse-change-reviews.json'
+        reviews = json.loads(reviews_copy.read_text())
+        reviews['changes'] = [row for row in reviews['changes']
+                              if not PLACEHOLDER_REVIEWER.fullmatch(str(row['declaration'].get('reviewer')))]
+        reviews_copy.write_text(json.dumps(reviews, indent=2) + '\n')
+        self.write_edit_reviews()
         contract = gate.document(self.root / 'deploy/update/automatic-layout.json')
         self.model = self.root / 'model.json'
         self.model.write_text(json.dumps({'volumes': contract['volumes'], 'services': {
-            name: {'profiles': row['profiles'], 'restart': row['restart'], 'volumes': row['mounts']}
+            name: dict({'profiles': row['profiles'], 'restart': row['restart'], 'volumes': row['mounts']},
+                       **({'tmpfs': row['tmpfs']} if row.get('tmpfs') else {}))
             for name, row in contract['services'].items()}}))
 
     def run_changed_source(self, path, source, status='M', before=None, flags=('--static',)):
@@ -950,6 +1287,108 @@ class StaticEntryPointTests(unittest.TestCase):
                 self.assertEqual(code, 1, err)
                 self.assertIn('histories are immutable', err)
 
+    def write_edit_reviews(self, *rows):
+        target = self.root / 'deploy/update/migration-edit-reviews.json'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({'schema_version': 1, 'reviews': list(rows)}))
+
+    def edit_review(self, before, after, path=None, reason='Uses the migration connection; no schema operation changed.'):
+        return {'path': path or self.migration, 'before_sha256': [gate.content_sha(before.encode())],
+                'after_sha256': gate.content_sha(after.encode()), 'reason': reason}
+
+    @property
+    def aliased(self):
+        return self.migration_source.replace(
+            '    pass', '    apps.get_model("tracer", "Trace").objects.using(schema_editor.connection.alias).count()')
+
+    def test_reviewed_edit_of_an_existing_migration_passes_on_an_exact_match(self):
+        self.write_edit_reviews(self.edit_review(self.migration_source, self.aliased))
+        code, stdout, err = self.run_changed_source(self.migration, self.aliased, before=self.migration_source.encode())
+        self.assertEqual(code, 0, err)
+        # An applied history reviewed byte for byte, not a new migration.
+        self.assertEqual(json.loads(stdout)['new_migrations'], 0)
+
+    def test_reviewed_edit_accepts_any_listed_base_version(self):
+        other_base = self.migration_source.replace('dependencies = []', 'dependencies = [("tracer", "0001_initial")]')
+        review = self.edit_review(self.migration_source, self.aliased)
+        review['before_sha256'].append(gate.content_sha(other_base.encode()))
+        self.write_edit_reviews(review)
+        code, _, err = self.run_changed_source(self.migration, self.aliased, before=other_base.encode())
+        self.assertEqual(code, 0, err)
+
+    def test_reviewed_edit_refuses_any_other_head_bytes(self):
+        self.write_edit_reviews(self.edit_review(self.migration_source, self.aliased))
+        for after in (self.aliased + '\n', self.aliased.replace('count()', 'exists()')):
+            with self.subTest(after=after):
+                code, _, err = self.run_changed_source(self.migration, after, before=self.migration_source.encode())
+                self.assertEqual(code, 1, err)
+                self.assertIn('histories are immutable', err)
+
+    def test_reviewed_edit_refuses_an_unlisted_base_version(self):
+        self.write_edit_reviews(self.edit_review(self.migration_source, self.aliased))
+        other_base = self.migration_source.replace('dependencies = []', 'dependencies = [("tracer", "0001_initial")]')
+        code, _, err = self.run_changed_source(self.migration, self.aliased, before=other_base.encode())
+        self.assertEqual(code, 1, err)
+        self.assertIn('histories are immutable', err)
+
+    def test_review_of_another_path_does_not_cover_this_one(self):
+        self.write_edit_reviews(self.edit_review(self.migration_source, self.aliased,
+                                                 path='futureagi/tracer/migrations/other.py'))
+        code, _, err = self.run_changed_source(self.migration, self.aliased, before=self.migration_source.encode())
+        self.assertEqual(code, 1, err)
+        self.assertIn('histories are immutable', err)
+
+    def test_review_never_covers_a_deleted_migration(self):
+        self.write_edit_reviews(self.edit_review(self.migration_source, self.aliased))
+        code, _, err = self.run_changed_source(self.migration, None, 'D', self.migration_source.encode())
+        self.assertEqual(code, 1, err)
+        self.assertIn('histories are immutable', err)
+
+    def test_review_file_is_closed_and_every_entry_names_a_reason(self):
+        review = self.edit_review(self.migration_source, self.aliased)
+        invalid = (({**review, 'reason': '  '}, 'needs a reason'),
+                   ({**review, 'before_sha256': []}, 'before_sha256'),
+                   ({**review, 'before_sha256': ['not-a-sha']}, 'before_sha256'),
+                   ({**review, 'after_sha256': 'not-a-sha'}, 'after_sha256'),
+                   ({**review, 'path': 'futureagi/tracer/models.py'}, 'migration path'),
+                   ({**review, 'reviewer': 'someone'}, 'expected exactly'))
+        for row, message in invalid:
+            with self.subTest(message=message, row=row):
+                self.write_edit_reviews(row)
+                code, _, err = self.run_changed_source(self.migration, self.aliased, before=self.migration_source.encode())
+                self.assertEqual(code, 1, err)
+                self.assertIn(message, err)
+        self.write_edit_reviews(review, review)
+        code, _, err = self.run_changed_source(self.migration, self.aliased, before=self.migration_source.encode())
+        self.assertEqual(code, 1, err)
+        self.assertIn('migration path', err)
+
+    helper_source = 'def seed(apps, using):\n    return None\n'
+
+    def test_new_migration_helper_module_is_not_a_migration(self):
+        from unittest.mock import patch
+        for helper in ('futureagi/agentcc/migrations/_frozen_helpers.py',
+                       'futureagi/agentcc/migrations/~scratch.py'):
+            seen = []
+            def gate_paths(root, paths, mapping, registry):
+                seen.extend(paths)
+                return []
+            with self.subTest(helper=helper), patch.object(gate, 'django_gate', side_effect=gate_paths):
+                code, stdout, err = self.run_changed_source(helper, self.helper_source, 'A', None, ('--static', '--django'))
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(stdout)['new_migrations'], 0)
+                self.assertNotIn(helper, seen)
+
+    def test_existing_migration_helper_stays_immutable(self):
+        helper = 'futureagi/agentcc/migrations/_frozen_helpers.py'
+        # An added UPDATE_SAFETY assignment is no exemption for a helper: it is imported, never loaded as a migration.
+        for status, source in (('M', self.helper_source.replace('None', '0')), ('D', None),
+                               ('M', self.migration_declaration() + self.helper_source)):
+            with self.subTest(status=status, source=source):
+                code, _, err = self.run_changed_source(helper, source, status, self.helper_source.encode())
+                self.assertEqual(code, 1, err)
+                self.assertIn('histories are immutable', err)
+
     def test_renaming_an_existing_migration_is_immutable(self):
         renamed = self.migration.replace('existing.py', 'renamed.py')
         target = self.root / renamed
@@ -1032,6 +1471,118 @@ class StaticEntryPointTests(unittest.TestCase):
         code, stdout, err = self.run_changed_source('deploy/tests/fixture.py', 'client.command("DROP TABLE spans")')
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(stdout)['large_volume_rehearsal_required'], [])
+
+    def test_from_prod_run_refuses_each_pending_rehearsal_and_the_dev_run_names_it(self):
+        # The run before a production update compares the release production runs
+        # with this one. The real files, their real after_sha256 and fi-security's
+        # real record are used.
+        real = gate.migration_edit_reviews(gate.document(ROOT / gate.EDIT_REVIEWS))
+        edited = sorted(CREDENTIAL_MIGRATIONS)
+        for path in edited + [UPSTREAM_CLIENT_0108, REAL_RECORD]:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / path).read_bytes())
+        base = b'# fixture base version\n'
+        self.write_edit_reviews(*({**real[path], 'before_sha256': [gate.content_sha(base)]} for path in edited))
+        cases = (
+            # Production already runs a version of each: reviewed edits, not new migrations.
+            ('reviewed edits', [('M', path) for path in edited], {path: base for path in edited}, edited, 0),
+            # Production predates them: each is a new migration.
+            ('new migrations', [('A', path) for path in edited + [UPSTREAM_CLIENT_0108]], {},
+             sorted(edited + [UPSTREAM_CLIENT_0108]), 7),
+        )
+        for name, changes, before, expected, new in cases:
+            named = [{'path': path, 'rehearsal_reference': PENDING_REHEARSAL} for path in expected]
+            with self.subTest(name, run='dev'):
+                code, stdout, err = self.run_changes(changes, before)
+                self.assertEqual(code, 0, err)
+                result = json.loads(stdout)
+                self.assertEqual(result['status'], 'passed')
+                self.assertEqual(result['new_migrations'], new)
+                self.assertEqual(result['rehearsal_pending'], named)
+                self.assertIn(f'update-safety: {len(expected)} pending items: large-volume rehearsal pending', err)
+                for path in expected:
+                    self.assertIn(f'update-safety: {path}: pending item: large-volume rehearsal is pending', err)
+                self.assertNotIn('owner item', err)
+            with self.subTest(name, run='production'):
+                code, stdout, err = self.run_changes(changes, before, ('--static', '--production'))
+                self.assertEqual(code, 1, err)
+                result = json.loads(stdout)
+                self.assertEqual(result['status'], 'rehearsal_pending')
+                self.assertEqual(result['new_migrations'], new)
+                self.assertEqual(result['owner_items'], [])
+                self.assertEqual(result['rehearsal_pending'], named)
+                self.assertIn(f'update-safety: {len(expected)} pending large-volume rehearsals; the production run refuses', err)
+                for path in expected:
+                    self.assertIn(f"update-safety: {path}: large-volume rehearsal is pending (rehearsal_reference "
+                                  f"'{PENDING_REHEARSAL}'); production needs the rehearsal record", err)
+                self.assertNotIn('owner item', err)
+
+    def test_owner_items_do_not_hide_another_refusal(self):
+        path = CREDENTIAL_MIGRATIONS[0]
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(pending_owner_fixture((ROOT / path).read_bytes()))
+        unsigned = self.root / self.migration
+        unsigned.parent.mkdir(parents=True, exist_ok=True)
+        unsigned.write_text(self.migration_source +
+                            self.migration_declaration().replace("'fixture-reviewer'", "'<reviewer>'"))
+        # The owner item is found first, in path order; the placeholder still refuses.
+        code, stdout, err = self.run_changes([('A', path), ('A', self.migration)], {})
+        self.assertEqual(code, 1, err)
+        self.assertEqual(stdout, '')
+        self.assertIn('reviewer is a placeholder', err)
+        self.assertIn(f'update-safety: {path}: owner item:', err)
+
+    def test_django_run_lints_each_pending_reviewed_edit_with_the_loader(self):
+        from unittest.mock import patch
+        real = gate.migration_edit_reviews(gate.document(ROOT / gate.EDIT_REVIEWS))
+        edited = sorted(CREDENTIAL_MIGRATIONS)
+        fixtures = {path: pending_owner_fixture((ROOT / path).read_bytes()) for path in edited}
+        for path in edited:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(fixtures[path])
+        base = b'# fixture base version\n'
+        self.write_edit_reviews(*({**real[path], 'before_sha256': [gate.content_sha(base)],
+                                   'after_sha256': gate.content_sha(fixtures[path])} for path in edited))
+        uncovered = edited[-1]
+        calls = []
+
+        def loader_pass(root, paths, mapping, registry, pending_edits=()):
+            # Stands in for the real loader: every declaration covers what it
+            # detects except the last one, which detects an undeclared table.
+            calls.append((list(paths), list(pending_edits)))
+            for path in pending_edits:
+                value = gate.declaration((root / path).read_text(), path)
+                risks = [{'table': table, 'risk_class': value['risk_classes'][0]} for table in value['tables']]
+                if path == uncovered:
+                    risks.append({'table': 'postgres:undeclared_table', 'risk_class': 'data_migration'})
+                gate.collect_owner_item(None, gate.validate_declaration, value, risks, registry, path)
+            return []
+
+        with patch.object(gate, 'django_gate', side_effect=loader_pass):
+            code, stdout, err = self.run_changes([('M', path) for path in edited], {path: base for path in edited},
+                                                 ('--django',))
+        # A reviewed edit is not a new migration, but --django lints its pending declaration.
+        self.assertEqual(calls, [([], edited)])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(stdout, '')
+        self.assertIn(f'{uncovered}: declaration does not cover detected tables', err)
+        for path in edited[:-1]:
+            self.assertIn(f'update-safety: {path}: owner item:', err)
+        self.assertNotIn(f'update-safety: {uncovered}: owner item:', err)
+
+
+class MigrationEditReviewFileTests(unittest.TestCase):
+    def test_every_reviewed_edit_matches_the_tree_and_names_a_reason(self):
+        reviews = gate.migration_edit_reviews(gate.document(ROOT / 'deploy/update/migration-edit-reviews.json'))
+        self.assertTrue(reviews)
+        for path, row in reviews.items():
+            with self.subTest(path=path):
+                # A later edit of a reviewed migration needs its own review.
+                self.assertEqual(gate.content_sha((ROOT / path).read_bytes()), row['after_sha256'])
+                self.assertNotIn(row['after_sha256'], row['before_sha256'])
 
 
 class WorkflowWiringTests(unittest.TestCase):
@@ -1218,20 +1769,37 @@ class DeclarationTests(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(gate.GateError):
                 gate.validate_declaration({**self.value, key: value}, self.risks, registry(), 'migration.py')
 
-    def test_placeholder_reviewer_fails(self):
-        for name in ("PENDING-OWNER", "Pending", "pending-review", "tbd", "TODO",
-                     "Owner", "REVIEWER", "none", "NA", "n-a", "Unknown",
-                     "placeholder", "xxx", "someone", "reviewer-login"):
-            value = {**self.value, "reviewer": name}
-            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, "placeholder"):
-                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+    def test_placeholder_reviewers_are_refused(self):
+        for reviewer in PLACEHOLDER_REVIEWERS:
+            self.assertTrue(PLACEHOLDER_REVIEWER.fullmatch(reviewer), reviewer)
+            with self.subTest(reviewer=reviewer), self.assertRaisesRegex(
+                    gate.GateError,
+                    r"^migration\.py: reviewer is a placeholder \(PENDING\*, TBD, TODO, OWNER, PLACEHOLDER, NONE, N/A or <\.\.\.>\); "
+                    r"mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory; safe patterns: .+; "
+                    r"update migration\.py UPDATE_SAFETY \(see deploy/update/UPDATE_SAFETY\.md\)$"):
+                gate.validate_declaration({**self.value, 'reviewer': reviewer}, self.risks, registry(), 'migration.py')
 
-    def test_real_looking_reviewer_passes(self):
-        for name in ("nik13", "NVJKKartik", "reviewer-ops", "owner-ops", "nathan",
-                     "tbd-team"):
-            value = {**self.value, "reviewer": name}
-            with self.subTest(name=name):
-                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+    def test_placeholder_reviewer_is_refused_in_a_clickhouse_change_review(self):
+        value = {**reviewed([{'table': 'clickhouse:spans', 'risk_class': 'clickhouse_change'}]), 'reviewer': 'PENDING-OWNER'}
+        reviews = {'schema_version': 1, 'changes': [
+            {'path': 'product/schema.py', 'before_sha256': None, 'after_sha256': 'a' * 64, 'declaration': value}]}
+        sources = {'schema_version': 1, 'sources': [{'pattern': 'product/**', 'reason': 'Product schema sources require review.'}],
+                   'exclusions': []}
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(gate.GateError, 'reviewer is a placeholder'):
+            gate.check_clickhouse_changes(Path(directory), [], 'fixture-base', sources, reviews, registry())
+
+    def test_real_looking_logins_pass_the_reviewer_syntax_check(self):
+        for reviewer in REAL_LOOKING_REVIEWERS:
+            self.assertFalse(PLACEHOLDER_REVIEWER.fullmatch(reviewer), reviewer)
+            with self.subTest(reviewer=reviewer):
+                gate.validate_declaration({**self.value, 'reviewer': reviewer}, self.risks, registry(), 'migration.py')
+
+    def test_placeholder_check_keeps_every_other_mandatory_field(self):
+        for key, value in (('review', None), ('review', 'approved'), ('large_volume_rehearsal', False),
+                           ('mitigation', 'TODO'), ('reviewer', 'x' * 40), ('reviewer', None)):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(
+                    gate.GateError, 'mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory'):
+                gate.validate_declaration({**self.value, key: value}, self.risks, registry(), 'migration.py')
 
     def test_duplicate_and_unknown_registry_fail(self):
         duplicate = registry()
@@ -1264,6 +1832,588 @@ class DeclarationTests(unittest.TestCase):
     def test_migration_filename_not_limited_to_numbers(self):
         self.assertTrue(gate.migration_path("futureagi/new/migrations/feature_name.py"))
         self.assertFalse(gate.migration_path("futureagi/new/migrations/__init__.py"))
+
+
+class RepositoryReviewRegistryTests(unittest.TestCase):
+    """The committed ClickHouse reviews and exact-digest PostgreSQL exclusions."""
+
+    def setUp(self):
+        self.reviews = gate.document(ROOT / 'deploy/update/clickhouse-change-reviews.json')
+        self.sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
+        self.registry = gate.document(ROOT / 'deploy/update/high-volume-tables.json')
+        self.path = str(gate.DATA / 'clickhouse-change-reviews.json')
+
+    def test_the_nine_ome18_paths_are_digest_bound_exclusions_not_reviews(self):
+        reviews = {row['path'] for row in self.reviews['changes']}
+        for path in UNSIGNED_OME18_REVIEWS:
+            with self.subTest(path=path):
+                self.assertNotIn(path, reviews)
+                pins = [row for row in self.sources['exclusions'] if row['pattern'] == path]
+                self.assertEqual(len(pins), 1)
+                content = (ROOT / path).read_bytes()
+                self.assertTrue(gate.excluded_source(path, pins, content))
+                self.assertFalse(gate.excluded_source(path, self.sources['exclusions'], content + b'\n'))
+
+    def test_each_unsigned_ome18_review_fails_on_its_placeholder_reviewer(self):
+        # The shipping registry no longer holds these rows, so the unsigned form is pinned as a fixture.
+        unsigned = gate.document(Path(__file__).with_name('data') / 'unsigned_ome18_reviews.json')['changes']
+        self.assertEqual(sorted(row['path'] for row in unsigned), sorted(UNSIGNED_OME18_REVIEWS))
+        for row in unsigned:
+            with self.subTest(path=row['path']), self.assertRaisesRegex(gate.GateError, 'reviewer is a placeholder'):
+                gate.validate_declaration(row['declaration'], [{'risk_class': 'clickhouse_change'}], self.registry, self.path)
+            with self.subTest(path=row['path'], signed_reviewer_only=True), self.assertRaisesRegex(
+                    gate.GateError, 'mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory'):
+                # A real login alone is not a signature: the review URL and the rehearsal claim stay mandatory.
+                gate.validate_declaration({**row['declaration'], 'reviewer': 'nik13'},
+                                          [{'risk_class': 'clickhouse_change'}], self.registry, self.path)
+
+    def test_the_signed_rows_pass_declaration_validation(self):
+        signed = [row for row in self.reviews['changes'] if row['path'] not in UNSIGNED_OME18_REVIEWS]
+        self.assertTrue(signed)
+        for row in signed:
+            with self.subTest(path=row['path']):
+                gate.validate_declaration(row['declaration'], [{'risk_class': 'clickhouse_change'}], self.registry, self.path)
+
+    def test_the_repository_registry_passes_the_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(gate.check_clickhouse_changes(
+                Path(directory), [], 'fixture-base', self.sources, self.reviews, self.registry), [])
+
+
+class CredentialMigrationEditReviewTests(unittest.TestCase):
+    """Each credential migration's edit-review row, through the real validate_declaration.
+
+    The row is read from deploy/update/migration-edit-reviews.json and the
+    declaration from the file it names. Its reviewer and review name fi-security's
+    committed record (ruling R2) and its large-volume rehearsal is pending
+    (ruling R3): the dev/staging run accepts it, the production run refuses it.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.reviews = gate.migration_edit_reviews(gate.document(ROOT / gate.EDIT_REVIEWS))
+        cls.registry = gate.document(ROOT / 'deploy/update/high-volume-tables.json')
+
+    def check_row(self, path):
+        self.assertIn(path, CREDENTIAL_MIGRATIONS)
+        row = self.reviews[path]
+        source = (ROOT / row['path']).read_bytes()
+        self.assertEqual(gate.content_sha(source), row['after_sha256'])
+        value = gate.declaration(source.decode(), row['path'])
+        self.assertIsNotNone(value)
+        self.check_filled(value, row['path'])
+        # The row's reason states the fill as the latest change.
+        self.assertTrue(row['reason'].endswith(FILL_REASON), row['reason'])
+
+    def check_filled(self, value, path):
+        risks = [{'risk_class': 'data_migration'}]
+        self.assertEqual(value['reviewer'], FI_SECURITY)
+        self.assertEqual(value['review'], f'{REAL_RECORD}#sha256={REAL_RECORD_SHA}')
+        self.assertIs(value['large_volume_rehearsal'], False)
+        self.assertEqual(value['rehearsal_reference'], PENDING_REHEARSAL)
+        gate.validate_declaration(value, risks, self.registry, path, root=ROOT)
+        with self.assertRaises(gate.RehearsalPending) as caught:
+            gate.validate_declaration(value, risks, self.registry, path, root=ROOT, production=True)
+        self.assertEqual(caught.exception.path, path)
+        # With the rehearsal done the same declaration passes the production run: nothing else is missing.
+        done = {key: field for key, field in value.items() if key != 'rehearsal_reference'}
+        gate.validate_declaration({**done, 'large_volume_rehearsal': True}, risks, self.registry, path, root=ROOT,
+                                  production=True)
+
+    def test_agentcc_0056_row(self):
+        self.check_row('futureagi/agentcc/migrations/0056_mcp_secrets_to_vault.py')
+
+    def test_agentcc_0075_row(self):
+        self.check_row('futureagi/agentcc/migrations/0075_webhook_credential_columns.py')
+
+    def test_agentcc_0076_row(self):
+        self.check_row('futureagi/agentcc/migrations/0076_encrypt_webhook_credentials.py')
+
+    def test_agentcc_0077_row(self):
+        self.check_row('futureagi/agentcc/migrations/0077_remove_webhook_plaintext.py')
+
+    def test_simulate_0103_row(self):
+        self.check_row('futureagi/simulate/migrations/0103_encrypt_agent_definition_api_key.py')
+
+    def test_simulate_0104_row(self):
+        self.check_row('futureagi/simulate/migrations/0104_remove_agent_definition_api_key.py')
+
+    def test_prism_0108_declares_its_run_sql(self):
+        path = UPSTREAM_CLIENT_0108
+        value = gate.declaration((ROOT / path).read_text(), path)
+        self.assertIsNotNone(value, f'{path}: its RunSQL needs an UPDATE_SAFETY declaration')
+        self.assertEqual(value['tables'], ['postgres:accounts_organization', 'postgres:agentcc_mcp_upstream_client'])
+        self.check_filled(value, path)
+
+    def test_the_pending_form_is_exactly_both_owner_fields(self):
+        value = reviewed([{'table': 'postgres:hot_events', 'risk_class': 'data_migration'}])
+        pending = {**value, 'reviewer': 'PENDING-OWNER', 'review': 'PENDING-OWNER'}
+        with self.assertRaises(gate.OwnerItem):
+            gate.validate_declaration(pending, [], registry(), 'migration.py')
+        for half in ({**value, 'reviewer': 'PENDING-OWNER'}, {**value, 'review': 'PENDING-OWNER'},
+                     {**pending, 'reviewer': 'pending-owner'}):
+            with self.subTest(half=half), self.assertRaises(gate.GateError) as caught:
+                gate.validate_declaration(half, [], registry(), 'migration.py')
+            self.assertNotIsInstance(caught.exception, gate.OwnerItem)
+        # The pending form still needs every other field as the gate requires it.
+        for key, bad in (('large_volume_rehearsal', False), ('mitigation', 'TODO'), ('tables', ['postgres:*'])):
+            with self.subTest(key=key), self.assertRaises(gate.GateError) as caught:
+                gate.validate_declaration({**pending, key: bad}, [], registry(), 'migration.py')
+            self.assertNotIsInstance(caught.exception, gate.OwnerItem)
+        with self.assertRaises(gate.GateError) as caught:
+            gate.validate_declaration(pending, [{'table': 'postgres:hot_events', 'risk_class': 'index'}],
+                                      registry(), 'migration.py')
+        self.assertNotIsInstance(caught.exception, gate.OwnerItem)
+
+
+class DeclaredDataMigrationTests(unittest.TestCase):
+    """The pending-migration table-scope probe's own rule on real data migrations.
+
+    The probe in scripts/rehearse_update_compatibility.py takes the tables of a
+    RunPython or RunSQL step only from one module-level UPDATE_SAFETY literal and
+    refuses a migration that has none. Its declared() runs here unchanged.
+    """
+
+    migrations = ROOT / "futureagi/model_hub/migrations"
+    risk_classes = ["data_migration"]
+    reference = (
+        ROOT
+        / "futureagi/tracer/migrations"
+        / "0132_seed_alert_issue_occurrences_high_water.py"
+    )
+    tables = {
+        "0125_backfill_score_value_updated_at.py": [
+            "clickhouse:model_hub_score",
+            "postgres:model_hub_score",
+        ],
+        "0127_experimentrun_ordinal_datasetbaseline.py": [
+            "postgres:model_hub_dataset_version",
+            "postgres:model_hub_experimentrun",
+        ],
+        "0143_row_activity.py": [
+            "postgres:model_hub_cell",
+            "postgres:model_hub_column",
+            "postgres:model_hub_row",
+            "postgres:model_hub_rowactivity",
+        ],
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        script = ast.parse(
+            (ROOT / "scripts/rehearse_update_compatibility.py").read_text()
+        )
+        probe = next(
+            ast.literal_eval(node.value)
+            for node in script.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "PENDING_TABLE_SCOPE"
+                for target in node.targets
+            )
+        )
+        wanted = {"IDENT", "resolved", "declared"}
+        body = [
+            node
+            for node in ast.parse(probe).body
+            if (isinstance(node, ast.FunctionDef) and node.name in wanted)
+            or (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id in wanted
+                    for target in node.targets
+                )
+            )
+        ]
+        cls.env = {
+            "ast": ast,
+            "re": re,
+            "Path": Path,
+            # declared() reads the source file of the migration's class.
+            "inspect": SimpleNamespace(getsourcefile=lambda klass: klass.path),
+            "schemas": {"postgres": "public", "clickhouse": "default"},
+        }
+        exec(
+            compile(ast.Module(body=body, type_ignores=[]), "<scope-probe>", "exec"),
+            cls.env,
+        )
+
+    def declared(self, path):
+        migration = type("Migration", (), {"path": str(path)})()
+        return self.env["declared"](migration)
+
+    def test_probe_refuses_a_data_migration_without_a_declaration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "0001_backfill.py"
+            path.write_text(
+                "from django.db import migrations\n\n\n"
+                "class Migration(migrations.Migration):\n"
+                "    operations = [migrations.RunPython(migrations.RunPython.noop)]\n"
+            )
+            with self.assertRaisesRegex(
+                AssertionError, "opaque_operation_table_scope_unavailable"
+            ):
+                self.declared(path)
+
+    def test_probe_reads_each_data_step_table_scope(self):
+        for name, tables in self.tables.items():
+            with self.subTest(migration=name):
+                try:
+                    scope = self.declared(self.migrations / name)
+                except AssertionError as exc:
+                    self.fail(f"{name}: {exc}")
+                schemas = self.env["schemas"]
+                expected = set()
+                for table in tables:
+                    engine, table_name = table.split(":", 1)
+                    expected.add((engine, schemas[engine] + "." + table_name))
+                self.assertEqual(scope, expected)
+
+    def test_declarations_keep_the_reviewed_shape(self):
+        reference = gate.declaration(self.reference.read_text(), self.reference)
+        for name, tables in self.tables.items():
+            with self.subTest(migration=name):
+                path = self.migrations / name
+                value = gate.declaration(path.read_text(), path)
+                self.assertIsNotNone(value, f"{name}: no UPDATE_SAFETY declaration")
+                pending = set(value) == set(reference) | {"rehearsal_reference"}
+                self.assertEqual(set(value), set(reference) | ({"rehearsal_reference"} if pending else set()))
+                self.assertEqual(value["schema_version"], 1)
+                self.assertEqual(value["risk_classes"], self.risk_classes)
+                self.assertEqual(value["tables"], tables)
+                self.assertTrue(30 <= len(value["mitigation"].strip()) <= 2000)
+                if pending:
+                    # Ruling R3: a pending staging rehearsal, which the production run refuses.
+                    self.assertIs(value["large_volume_rehearsal"], False)
+                    self.assertEqual(value["rehearsal_reference"], "pending OME-533 staging rehearsal")
+                else:
+                    self.assertIs(value["large_volume_rehearsal"], True)
+
+
+class DeclaredConnectorCredentialMigrationTests(DeclaredDataMigrationTests):
+    """The same rule on ee/falcon_ai 0010, which rewrites connector credentials."""
+
+    migrations = ROOT / "futureagi/ee/falcon_ai/migrations"
+    tables = {
+        "0010_encrypt_connector_credentials.py": [
+            "postgres:falcon_ai_mcpconnector",
+        ],
+    }
+
+
+class DeclaredUpstreamClientMigrationTests(DeclaredDataMigrationTests):
+    """The same rule on prism 0108, whose RunSQL replaces the app_organization foreign key."""
+
+    migrations = ROOT / "futureagi/agentcc/migrations"
+    risk_classes = ["constraint", "data_migration"]
+    tables = {
+        "0108_mcp_upstream_client_per_app.py": [
+            "postgres:accounts_organization",
+            "postgres:agentcc_mcp_upstream_client",
+        ],
+    }
+
+
+class DeclaredLedgerMigrationTests(DeclaredDataMigrationTests):
+    """The same rule on ee/usage 0032 and 0033, which seed the ledger buckets and backfill top-up PaymentIntents."""
+
+    migrations = ROOT / "futureagi/ee/usage/migrations"
+    tables = {
+        "0032_ledger_opening_buckets.py": [
+            "postgres:usage_managedcreditaccount",
+            "postgres:usage_managedcreditentry",
+        ],
+        "0033_backfill_topup_payment_intent.py": ["postgres:usage_managedcreditentry"],
+    }
+
+
+FI_SECURITY = "fi-security (AI review session)"
+PENDING_REHEARSAL = "pending OME-533 staging rehearsal"
+REAL_RECORD = "release/security/reviews/FA-H-PR14-3-MIGRATION-SAFETY-REVIEW-r1-FISEC.json"
+REAL_RECORD_SHA = "e2d30b0a8ef64bbff72730826cbf26b9991d2896bbc32482e2ebf3a971e49452"
+FILL_REASON = ("H-PR14-3 fill (release-lead rulings R2, R3): against the 411e7cfa version (listed as a base) only its "
+               "UPDATE_SAFETY declaration changed: reviewer 'fi-security (AI review session)', review "
+               f"{REAL_RECORD}#sha256={REAL_RECORD_SHA} (fi-security's committed record), large_volume_rehearsal False "
+               "and rehearsal_reference 'pending OME-533 staging rehearsal'; no operation changed.")
+
+
+class ReviewRecordAndRehearsalTests(unittest.TestCase):
+    """R2: fi-security's committed review record; R3: a large-volume rehearsal pending for production."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix='gate-records-')
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.risks = [{"table": "postgres:hot_events", "risk_class": "data_migration"}]
+        self.record = self.write('release/security/reviews/FIXTURE-REVIEW-r1.json', b'{"verdict": "SAFE_AS_DECLARED"}\n')
+        self.rehearsal = self.write('release/rehearsals/FIXTURE-REHEARSAL-r1.json', b'{"rows": 1000000}\n')
+
+    def write(self, relative, content):
+        target = self.root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        return relative + '#sha256=' + gate.content_sha(content)
+
+    def value(self, **fields):
+        return {**reviewed(self.risks), 'reviewer': FI_SECURITY, 'review': self.record, **fields}
+
+    def validate(self, value, production=False, root=None):
+        gate.validate_declaration(value, self.risks, registry(), 'migration.py', root=root or self.root,
+                                  production=production)
+
+    # (a) the record named by path and sha256, present in the tree, is accepted
+    def test_a_fi_security_review_naming_the_committed_record_is_accepted(self):
+        for production in (False, True):
+            with self.subTest(production=production):
+                self.validate(self.value(), production)
+
+    def test_a_the_real_committed_record_is_accepted_at_its_sha256(self):
+        self.assertEqual(gate.content_sha((ROOT / REAL_RECORD).read_bytes()), REAL_RECORD_SHA)
+        self.validate(self.value(review=f'{REAL_RECORD}#sha256={REAL_RECORD_SHA}'), root=ROOT)
+
+    def refuse_review(self, review, message='update migration.py'):
+        with self.assertRaisesRegex(gate.GateError, message):
+            self.validate(self.value(review=review))
+
+    def test_a_only_the_exact_fi_security_reviewer_takes_the_record_form(self):
+        for reviewer in ('fi-security', 'fi-security (ai review session)', 'fixture-reviewer', 'fi-security (AI review session) '):
+            with self.subTest(reviewer=reviewer), self.assertRaisesRegex(gate.GateError, 'update migration.py'):
+                self.validate(self.value(reviewer=reviewer))
+
+    def test_a_fi_security_with_a_pr_discussion_url_is_refused(self):
+        self.refuse_review('https://github.com/future-agi/future-agi/pull/123#discussion_r456',
+                           "needs review 'release/security/reviews/<RECORD>.json#sha256=<hex>'")
+
+    def test_a_a_review_without_or_with_a_malformed_sha256_is_refused(self):
+        path, digest = self.record.split('#sha256=')
+        for review in (path, f'{path}#sha256={digest.upper()}', f'{path}#sha256={digest[:-1]}', f'{path}#sha256='):
+            with self.subTest(review=review):
+                self.refuse_review(review, 'needs review')
+
+    def test_b_a_record_path_outside_release_security_reviews_is_refused(self):
+        content = (self.root / self.record.split('#sha256=')[0]).read_bytes()
+        for relative in ('release/security/OUTSIDE.json', 'release/OUTSIDE.json', 'docs/release/security/reviews/OUTSIDE.json',
+                         'release/security/reviews/sub/OUTSIDE.json'):
+            reference = self.write(relative, content)
+            with self.subTest(relative=relative):
+                self.refuse_review(reference, 'needs review')
+
+    def test_b_a_dot_dot_record_path_is_refused(self):
+        path, digest = self.record.split('#sha256=')
+        name = Path(path).name
+        for review in (f'release/security/reviews/../reviews/{name}#sha256={digest}',
+                       f'release/security/reviews/..#sha256={digest}', f'../release/security/reviews/{name}#sha256={digest}'):
+            with self.subTest(review=review):
+                self.refuse_review(review, 'needs review')
+
+    def test_b_an_absolute_record_path_is_refused(self):
+        path, digest = self.record.split('#sha256=')
+        for review in (f'/{path}#sha256={digest}', f'{self.root / path}#sha256={digest}'):
+            with self.subTest(review=review):
+                self.refuse_review(review, 'needs review')
+
+    def test_b_a_placeholder_review_with_the_fi_security_reviewer_is_refused(self):
+        for review in ('<actual-PR-review-discussion-permalink>', 'PENDING-OWNER', 'release/security/reviews/<RECORD>.json#sha256=<hex>'):
+            with self.subTest(review=review):
+                self.refuse_review(review, 'needs review')
+
+    # (b) a sha256 that is not the record's is refused
+    def test_b_a_sha256_mismatch_is_refused(self):
+        path = self.record.split('#sha256=')[0]
+        (self.root / path).write_bytes(b'{"verdict": "edited after review"}\n')
+        with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: review record {re.escape(path)} has sha256 [0-9a-f]{{64}}, '
+                                                    r'not the sha256 the review names'):
+            self.validate(self.value())
+
+    # (c) a record that is not in the tree is refused
+    def test_c_a_missing_record_is_refused(self):
+        path = self.record.split('#sha256=')[0]
+        (self.root / path).unlink()
+        with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: review record {re.escape(path)} is not in the tree'):
+            self.validate(self.value())
+
+    def test_c_a_symlinked_record_is_refused(self):
+        path = self.record.split('#sha256=')[0]
+        real = self.root / 'elsewhere.json'
+        real.write_bytes((self.root / path).read_bytes())
+        (self.root / path).unlink()
+        (self.root / path).symlink_to(real)
+        with self.assertRaisesRegex(gate.GateError, 'is not in the tree'):
+            self.validate(self.value())
+
+    # (d) the old placeholders stay refused
+    def test_d_the_old_placeholders_stay_refused(self):
+        placeholders = {'reviewer': '<actual-github-login>', 'review': '<actual-PR-review-discussion-permalink>'}
+        for rehearsal in ({}, {'large_volume_rehearsal': False, 'rehearsal_reference': PENDING_REHEARSAL}):
+            for fields in (placeholders, {'reviewer': placeholders['reviewer']},
+                           {'reviewer': 'fixture-reviewer', 'review': placeholders['review']},
+                           {'reviewer': FI_SECURITY, 'review': placeholders['review']}):
+                for production in (False, True):
+                    with self.subTest(fields=fields, rehearsal=rehearsal, production=production), \
+                            self.assertRaisesRegex(gate.GateError, 'update migration.py'):
+                        self.validate(self.value(**{**fields, **rehearsal}), production)
+
+    # (e) a GitHub login and a PR discussion URL are accepted as before
+    def test_e_a_github_login_and_pr_discussion_url_are_still_accepted(self):
+        for production in (False, True):
+            with self.subTest(production=production):
+                self.validate(reviewed(self.risks), production)
+
+    def test_e_the_existing_refusal_text_for_github_logins_is_kept(self):
+        with self.assertRaisesRegex(gate.GateError, 'mitigation, reviewer, review-comment URL and large-volume '
+                                                    'rehearsal are mandatory'):
+            self.validate({**reviewed(self.risks), 'review': 'approved'})
+
+    # (f) a pending rehearsal passes the dev/staging run and refuses the production run
+    def test_f_a_pending_rehearsal_is_accepted_outside_production(self):
+        for review in ({}, {'reviewer': FI_SECURITY, 'review': self.record}):
+            with self.subTest(review=review):
+                self.validate({**reviewed(self.risks), **review, 'large_volume_rehearsal': False,
+                               'rehearsal_reference': PENDING_REHEARSAL})
+
+    def test_f_a_pending_rehearsal_is_refused_in_production(self):
+        with self.assertRaisesRegex(gate.GateError, rf"^migration\.py: large-volume rehearsal is pending "
+                                                    rf"\(rehearsal_reference '{PENDING_REHEARSAL}'\); production needs "
+                                                    r"the rehearsal record: rehearsal_reference "
+                                                    r"'release/rehearsals/<RECORD>\.json#sha256=<hex>'"):
+            self.validate(self.value(large_volume_rehearsal=False, rehearsal_reference=PENDING_REHEARSAL), True)
+
+    def test_f_large_volume_rehearsal_false_needs_a_reference(self):
+        for fields in ({'large_volume_rehearsal': False}, {'large_volume_rehearsal': False, 'rehearsal_reference': ''},
+                       {'large_volume_rehearsal': False, 'rehearsal_reference': 'pending'},
+                       {'large_volume_rehearsal': False, 'rehearsal_reference': 'pending OME-533 rehearsal'},
+                       {'large_volume_rehearsal': False, 'rehearsal_reference': None},
+                       {'large_volume_rehearsal': True, 'rehearsal_reference': PENDING_REHEARSAL},
+                       {'large_volume_rehearsal': True, 'rehearsal_reference': self.rehearsal}):
+            for production in (False, True):
+                with self.subTest(fields=fields, production=production), \
+                        self.assertRaisesRegex(gate.GateError, 'update migration.py'):
+                    self.validate(self.value(**fields), production)
+
+    # (g) production accepts a committed rehearsal record, verified like the review record
+    def test_g_production_accepts_a_committed_rehearsal_record(self):
+        for production in (False, True):
+            with self.subTest(production=production):
+                self.validate(self.value(large_volume_rehearsal=False, rehearsal_reference=self.rehearsal), production)
+
+    def test_g_a_rehearsal_record_mismatch_or_absence_is_refused(self):
+        path = self.rehearsal.split('#sha256=')[0]
+        (self.root / path).write_bytes(b'{"rows": 10}\n')
+        with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: rehearsal record {re.escape(path)} has sha256'):
+            self.validate(self.value(large_volume_rehearsal=False, rehearsal_reference=self.rehearsal), True)
+        (self.root / path).unlink()
+        with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: rehearsal record {re.escape(path)} is not in the tree'):
+            self.validate(self.value(large_volume_rehearsal=False, rehearsal_reference=self.rehearsal), True)
+
+
+class ProductionRunEntryPointTests(unittest.TestCase):
+    """(f) through the entry point: the dev/staging run passes, the --production (FROM-PROD) run refuses."""
+
+    setUp = StaticEntryPointTests.setUp
+    run_changed_source = StaticEntryPointTests.run_changed_source
+    run_changes = StaticEntryPointTests.run_changes
+    write_edit_reviews = StaticEntryPointTests.write_edit_reviews
+    edit_review = StaticEntryPointTests.edit_review
+    migration_declaration = StaticEntryPointTests.migration_declaration
+    migration = StaticEntryPointTests.migration
+    migration_source = StaticEntryPointTests.migration_source
+
+    def pending_declaration(self, rehearsal=PENDING_REHEARSAL):
+        value = {**reviewed([{'table': 'postgres:tracer_trace', 'risk_class': 'data_migration'}]),
+                 'large_volume_rehearsal': False, 'rehearsal_reference': rehearsal}
+        return 'UPDATE_SAFETY = ' + repr(value) + '\n'
+
+    def test_f_new_migration_with_a_pending_rehearsal_dev_passes_production_refuses(self):
+        source = self.pending_declaration() + self.migration_source
+        code, stdout, err = self.run_changed_source(self.migration, source, 'A')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(stdout)['status'], 'passed')
+        code, stdout, err = self.run_changed_source(self.migration, source, 'A', flags=('--static', '--production'))
+        self.assertEqual(code, 1, err)
+        result = json.loads(stdout)
+        self.assertEqual(result['status'], 'rehearsal_pending')
+        self.assertEqual(result['owner_items'], [])
+        self.assertEqual(result['rehearsal_pending'], [{'path': self.migration, 'rehearsal_reference': PENDING_REHEARSAL}])
+        self.assertIn('update-safety: 1 pending large-volume rehearsal; the production run refuses', err)
+        self.assertIn(f"update-safety: {self.migration}: large-volume rehearsal is pending", err)
+        self.assertNotIn('owner item', err)
+
+    def test_f_a_pending_rehearsal_is_a_named_pending_item_on_the_dev_run_never_a_silent_pass(self):
+        source = self.pending_declaration() + self.migration_source
+        for flags in (('--static',), ('--static', '--production')):
+            with self.subTest(flags=flags):
+                code, stdout, err = self.run_changed_source(self.migration, source, 'A', flags=flags)
+                self.assertEqual(json.loads(stdout)['rehearsal_pending'],
+                                 [{'path': self.migration, 'rehearsal_reference': PENDING_REHEARSAL}])
+                self.assertIn(f'{self.migration}: ', err)
+                self.assertIn('large-volume rehearsal is pending', err)
+        code, stdout, err = self.run_changed_source(self.migration, source, 'A')
+        self.assertEqual(code, 0, err)
+        self.assertIn('update-safety: 1 pending item: large-volume rehearsal pending', err)
+        self.assertIn(f"update-safety: {self.migration}: pending item: large-volume rehearsal is pending "
+                      f"(rehearsal_reference '{PENDING_REHEARSAL}')", err)
+
+    def test_f_a_signed_declaration_names_no_pending_item(self):
+        code, stdout, err = self.run_changed_source(self.migration, self.migration_declaration() + self.migration_source, 'A')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn('rehearsal_pending', json.loads(stdout))
+        self.assertNotIn('pending item', err)
+
+    def test_f_reviewed_edit_with_a_pending_rehearsal_is_refused_in_production(self):
+        before = self.migration_declaration() + self.migration_source
+        after = self.pending_declaration() + self.migration_source
+        self.write_edit_reviews(self.edit_review(before, after))
+        code, _, err = self.run_changed_source(self.migration, after, before=before.encode())
+        self.assertEqual(code, 0, err)
+        code, _, err = self.run_changed_source(self.migration, after, before=before.encode(),
+                                               flags=('--static', '--production'))
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"update-safety: {self.migration}: large-volume rehearsal is pending", err)
+
+    def test_f_a_reviewed_edit_using_the_new_forms_is_always_validated(self):
+        before = self.migration_declaration() + self.migration_source
+        signed = reviewed([{'table': 'postgres:tracer_trace', 'risk_class': 'data_migration'}])
+        missing = 'release/security/reviews/ABSENT.json#sha256=' + 'a' * 64
+        for fields, message in (({'reviewer': FI_SECURITY, 'review': missing}, 'is not in the tree'),
+                                ({'large_volume_rehearsal': False, 'rehearsal_reference': 'garbage'}, 'mandatory'),
+                                ({'large_volume_rehearsal': False,
+                                  'rehearsal_reference': 'release/rehearsals/ABSENT.json#sha256=' + 'a' * 64},
+                                 'is not in the tree'),
+                                ({'rehearsal_reference': PENDING_REHEARSAL}, 'expected exactly')):
+            after = 'UPDATE_SAFETY = ' + repr({**signed, **fields}) + '\n' + self.migration_source
+            self.write_edit_reviews(self.edit_review(before, after))
+            for flags in (('--static',), ('--static', '--production')):
+                with self.subTest(fields=fields, flags=flags):
+                    code, _, err = self.run_changed_source(self.migration, after, before=before.encode(), flags=flags)
+                    self.assertEqual(code, 1, err)
+                    self.assertIn(message, err)
+
+    def test_f_production_names_both_a_pending_owner_item_and_its_pending_rehearsal(self):
+        value = {**reviewed([{'table': 'postgres:tracer_trace', 'risk_class': 'data_migration'}]),
+                 'reviewer': 'PENDING-OWNER', 'review': 'PENDING-OWNER', 'large_volume_rehearsal': False,
+                 'rehearsal_reference': PENDING_REHEARSAL}
+        source = 'UPDATE_SAFETY = ' + repr(value) + '\n' + self.migration_source
+        for flags in (('--static',), ('--static', '--production')):
+            with self.subTest(flags=flags):
+                code, stdout, err = self.run_changed_source(self.migration, source, 'A', flags=flags)
+                self.assertEqual(code, 1, err)
+                result = json.loads(stdout)
+                self.assertEqual(result['status'], 'owner_blocked')
+                self.assertEqual([item['path'] for item in result['owner_items']], [self.migration])
+                self.assertEqual(result['rehearsal_pending'], [{'path': self.migration, 'rehearsal_reference': PENDING_REHEARSAL}])
+                self.assertIn(f'update-safety: {self.migration}: owner item:', err)
+                self.assertIn(f'update-safety: {self.migration}: pending item: large-volume rehearsal is pending', err)
+
+    def test_g_production_run_passes_with_a_committed_rehearsal_record(self):
+        content = b'{"rows": 1000000}\n'
+        target = self.root / 'release/rehearsals/FIXTURE-REHEARSAL-r1.json'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        reference = 'release/rehearsals/FIXTURE-REHEARSAL-r1.json#sha256=' + gate.content_sha(content)
+        code, stdout, err = self.run_changed_source(self.migration, self.pending_declaration(reference) + self.migration_source,
+                                                    'A', flags=('--static', '--production'))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(stdout)['status'], 'passed')
 
 
 if __name__ == "__main__":

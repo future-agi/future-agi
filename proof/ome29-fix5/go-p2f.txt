@@ -1,0 +1,8 @@
+cmd/agentcc::TestOrgIPACLAppliesWithGlobalIPACLDisabled	pass	fail
+cmd/agentcc::TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API	pass	fail
+cmd/agentcc::TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync	pass	fail
+cmd/agentcc::TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API	pass	fail
+cmd/agentcc::TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync	pass	fail
+cmd/agentcc::TestR7KeyAllowedIPsEveryPipelineRoute	pass	fail
+cmd/agentcc::TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch	pass	fail
+cmd/agentcc::TestR7OrgIPACLReadsTheTrustedClientIP	pass	fail

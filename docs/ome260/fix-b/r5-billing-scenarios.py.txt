@@ -1,0 +1,528 @@
+# Scratch scenario file from the OME-260 B round 5 billing check. Not collected as a test (.txt).
+# To run: copy to futureagi/simulate/tests/test_zz_billing_scenarios.py and run pytest on it; delete it afterwards.
+"""Local prompt-chat integrity checks with synthetic providers."""
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from django.utils import timezone
+
+from simulate.models import CallExecution
+from simulate.models import TestExecution as SimulationExecution
+from simulate.models.chat_message import ChatMessageModel
+from simulate.models.chat_simulator import SDKPromptChatSend
+from simulate.pydantic_schemas.chat import ChatMessage, ChatRole
+from simulate.services import chat_sim, sdk_prompt_chat_send
+from simulate.services.chat_service_manager import ChatServiceManager
+from simulate.services.sdk_prompt_chat_send import SDK_PROMPT_CHAT_LAST_SEND_KEY
+from simulate.services.test_executor import PROMPT_CHAT_TERMINAL_KEY, PROMPT_CHAT_TURNS_KEY
+from simulate.services.types.chat import ChatProviderChoices, LLMUsage
+from simulate.services.vapi_chat import service as vapi
+from simulate.tasks import chat_sim as chat_tasks
+from simulate.tests.test_futureagi_chat_service import chat_assistant, chat_session
+from simulate.tests.test_prompt_chat_receipt_recovery import _registered_delivery, scheduled_sweep
+from simulate.tests.test_prompt_chat_rollout import pre_journal_transcript
+from simulate.tests.test_prompt_chat_sdk_send_usage import _mute_storage_side_effects
+from simulate.tests.test_prompt_chat_usage import (
+    _ExampleWorkerLost, _expected_event_id, _receipts, prompt_call,
+    receipt_conversation, record_text_events, rerun_prompt_call,
+)
+
+pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db(transaction=True)]
+
+
+@pytest.fixture
+def ctx(auth_client, prompt_call, pre_journal_transcript, record_text_events, monkeypatch):
+    call = prompt_call
+    dispatch, run = pre_journal_transcript
+    events, _, _ = record_text_events
+    SimulationExecution.objects.filter(pk=call.test_execution_id).update(
+        status=SimulationExecution.ExecutionStatus.RUNNING
+    )
+    jobs = []
+    monkeypatch.setattr(chat_tasks.store_chat_messages, "apply_async", lambda **job: jobs.append(job))
+    _mute_storage_side_effects(monkeypatch)
+
+    def send(key=None, text="a a a"):
+        return auth_client.post(
+            f"/simulate/call-executions/{call.pk}/chat/send-message/",
+            {"messages": [{"role": "user", "content": text}]}, format="json",
+            headers={"Idempotency-Key": str(key)} if key else {},
+        )
+
+    def cancel():
+        response = auth_client.post(
+            f"/simulate/test-executions/{call.test_execution_id}/cancel/", {}, format="json"
+        )
+        assert response.status_code == 200, response.content
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.CANCELLED
+
+    def seed(*, check=True):
+        # Keep the session and claim unchanged by losing the retry just after it seeds.
+        with monkeypatch.context() as crash:
+            crash.setattr(chat_sim, "initiate_chat", Mock(side_effect=_ExampleWorkerLost))
+            with pytest.raises(_ExampleWorkerLost):
+                _registered_delivery(dispatch, run, 2)
+        call.refresh_from_db()
+        if check:
+            (attempt,) = call.call_metadata[PROMPT_CHAT_TURNS_KEY].values()
+            assert attempt["turns"] == {"0": {"amount": 15, "turns": 2}}
+
+    return SimpleNamespace(
+        call=call, run=run, dispatch=dispatch, events=events, jobs=jobs,
+        send=send, cancel=cancel, seed=seed, journal=str(_expected_event_id(call, run)),
+    )
+
+
+def _ok(response):
+    assert response.status_code == 200, response.content
+    return response.json()
+
+
+def _store(ctx, *, legacy=False):
+    job = ctx.jobs.pop(0)
+    if legacy:
+        assert job["kwargs"]["flush_pending_usage"] is True
+        job["kwargs"]["prompt_attempt"].pop("receipt_key")
+    assert chat_tasks.store_chat_messages._original_func(*job["args"], **job["kwargs"]) is True
+
+
+def _events(ctx, *wanted):
+    observed = [(str(e.event_id), e.amount, e.properties["turns"]) for e in ctx.events]
+    assert sorted(observed) == sorted(wanted)
+    assert len({row[0] for row in observed}) == len(observed)
+
+
+def _sweep_twice(sweep):
+    first, second = sweep(), sweep()
+    assert first["publish_failures"] == second["publish_failures"] == 0
+    assert second["scanned"] == 0, (first, second)
+
+
+@pytest.fixture
+def native(ctx, chat_session, monkeypatch):
+    call = ctx.call
+    run_test = call.test_execution.run_test
+    call.call_metadata["chat_session_id"] = str(chat_session.pk)
+    call.save(update_fields=["call_metadata"])
+    ChatMessageModel.objects.filter(call_execution=call).update(session_id=str(chat_session.pk))
+    manager = ChatServiceManager(
+        provider=ChatProviderChoices.FUTUREAGI,
+        organization_id=str(run_test.organization_id), workspace_id=str(run_test.workspace_id),
+    )
+    llm = Mock(return_value={"content": "Example reply", "usage": LLMUsage(
+        input_tokens=11, output_tokens=6, total_tokens=17,
+    )})
+    monkeypatch.setattr(manager.engine, "_call_llm", llm)
+    monkeypatch.setattr(chat_sim, "_get_chat_service", lambda *_: manager)
+    return llm
+
+
+@pytest.fixture
+def remote(ctx, monkeypatch):
+    transport = SimpleNamespace(terminal=False, on_result=lambda: None, closes_session=False, closed=False, committed=[])
+
+    def respond(*, chat_session_id, messages):
+        assert not transport.closed
+        result = SimpleNamespace(
+            input=messages, output=[ChatMessage(role=ChatRole.USER, content="a a a a a a")],
+            id=str(uuid4()), has_chat_ended=transport.terminal, costs=[],
+        )
+        transport.committed.append(result)
+        if transport.terminal and transport.closes_session:
+            transport.closed = True
+        transport.on_result()
+        return result
+
+    transport.send_message_to_chat = Mock(side_effect=respond)
+    transport.get_chat_session = Mock(side_effect=lambda session: SimpleNamespace(
+        id=session, name="Example", status="ended" if transport.closed else "active",
+        assistant_id="example", messages=[m for turn in transport.committed for m in (*turn.input, *turn.output)],
+    ))
+    monkeypatch.setattr(vapi, "VapiService", lambda **_: transport)
+    manager = ChatServiceManager(provider=ChatProviderChoices.VAPI)
+    monkeypatch.setattr(chat_sim, "_get_chat_service", lambda *_: manager)
+    return transport
+
+
+def _keyed_id(ctx):
+    return str(SDKPromptChatSend.objects.get(call_execution=ctx.call).pk)
+
+
+def _lose_remote_commit(ctx, key, monkeypatch):
+    with monkeypatch.context() as crash:
+        crash.setattr(chat_sim, "_commit_sdk_prompt_outcome", Mock(side_effect=_ExampleWorkerLost))
+        with pytest.raises(_ExampleWorkerLost):
+            ctx.send(key)
+    return _expire_unrecorded_reservation(ctx)
+
+
+def _expire_unrecorded_reservation(ctx):
+    row = SDKPromptChatSend.objects.get(call_execution=ctx.call)
+    assert row.response is None
+    row.lease_expires_at = timezone.now() - timedelta(seconds=1)
+    row.save(update_fields=["lease_expires_at"])
+    return str(row.pk)
+
+
+def test_a1_native_sdk_then_rollout_retry(ctx, native, scheduled_sweep):
+    _ok(ctx.send(uuid4()))
+    _store(ctx)
+    sdk_id = _keyed_id(ctx)
+    ctx.seed()
+    ctx.cancel()
+    _sweep_twice(scheduled_sweep)
+    native.assert_called_once()
+    _events(ctx, (sdk_id, 17, 1), (ctx.journal, 15, 2))
+
+
+def test_a2_terminal_remote_handoff_swept_then_closed_retry(ctx, remote, scheduled_sweep, monkeypatch):
+    remote.terminal = True
+    with monkeypatch.context() as crash:
+        crash.setattr(chat_tasks.store_chat_messages, "apply_async", Mock(side_effect=_ExampleWorkerLost))
+        with pytest.raises(_ExampleWorkerLost):
+            ctx.send(uuid4())
+    sdk_id = _keyed_id(ctx)
+    assert ChatMessageModel.objects.filter(call_execution=ctx.call).count() == 3
+    _sweep_twice(scheduled_sweep)
+    ctx.call.refresh_from_db()
+    assert ctx.call.status == CallExecution.CallStatus.COMPLETED
+    assert ChatMessageModel.objects.filter(call_execution=ctx.call, has_sdk_prompt_receipt=True).count() == 2
+    assert _registered_delivery(ctx.dispatch, ctx.run, 2) is True
+    _sweep_twice(scheduled_sweep)
+    remote.send_message_to_chat.assert_called_once()
+    _events(ctx, (sdk_id, 9, 1), (ctx.journal, 15, 2))
+
+
+def test_a3_same_key_after_seed_then_distinct_key(ctx, native, scheduled_sweep):
+    key = uuid4()
+    original = _ok(ctx.send(key))
+    _store(ctx)
+    sdk_id = _keyed_id(ctx)
+    ctx.seed()
+    assert _ok(ctx.send(key)) == original
+    native.assert_called_once()
+    _ok(ctx.send(uuid4()))
+    _store(ctx)
+    assert native.call_count == 2
+    next_id = str(SDKPromptChatSend.objects.filter(call_execution=ctx.call).exclude(pk=sdk_id).get().pk)
+    ctx.cancel()
+    _sweep_twice(scheduled_sweep)
+    _events(ctx, (sdk_id, 17, 1), (next_id, 17, 1), (ctx.journal, 15, 2))
+
+
+@pytest.mark.parametrize("provider, amount", [("native", 17), ("remote", 9)], ids=["native", "remote"])
+def test_a4_unkeyed_retry_after_seed(ctx, request, scheduled_sweep, provider, amount):
+    engine = request.getfixturevalue(provider)
+    send_to_provider = engine if provider == "native" else engine.send_message_to_chat
+    _ok(ctx.send())
+    _store(ctx)
+    (sdk_id,) = _receipts(ctx.call)
+    ctx.seed()
+    cursor = ctx.call.call_metadata[SDK_PROMPT_CHAT_LAST_SEND_KEY]
+    assert 0 < cursor["expires_at"] - timezone.now().timestamp() <= 900
+    assert cursor["receipt"] == sdk_id
+    _ok(ctx.send())
+    for _ in list(ctx.jobs):
+        _store(ctx)
+    ctx.cancel()
+    _sweep_twice(scheduled_sweep)
+    _events(ctx, (sdk_id, amount, 1), (ctx.journal, 15, 2))
+    send_to_provider.assert_called_once()
+
+
+def test_a5_remote_unknown_then_independent_key(ctx, remote, scheduled_sweep, monkeypatch):
+    ctx.seed()
+    old_key = uuid4()
+    old_id = _lose_remote_commit(ctx, old_key, monkeypatch)
+    assert len(remote.committed) == 1
+    for _ in range(2):
+        response = ctx.send(old_key)
+        assert (response.status_code, response.json()["code"]) == (409, "send_outcome_unknown")
+    remote.send_message_to_chat.assert_called_once()
+    remote.terminal = True
+    assert _ok(ctx.send(uuid4(), text="a a a a"))["result"]["chat_ended"]
+    new_id = str(SDKPromptChatSend.objects.filter(call_execution=ctx.call).exclude(pk=old_id).get().pk)
+    _sweep_twice(scheduled_sweep)
+    ctx.call.refresh_from_db()
+    assert ctx.call.status == CallExecution.CallStatus.COMPLETED
+    response = ctx.send(old_key)
+    assert (response.status_code, response.json()["code"]) == (409, "send_outcome_unknown")
+    assert remote.send_message_to_chat.call_count == len(remote.committed) == 2
+    _events(ctx, (old_id, 9, 1), (new_id, 10, 1), (ctx.journal, 15, 2))
+
+
+@pytest.mark.parametrize("whole_execution, provider", [(False, "native"), (True, "remote")], ids=["one-call", "whole-execution"])
+def test_a6_a7_rerun_sdk_mixed_prefix(ctx, provider, whole_execution, request, rerun_prompt_call, scheduled_sweep):
+    engine = request.getfixturevalue(provider)
+    send_to_provider = engine if provider == "native" else engine.send_message_to_chat
+    _ok(ctx.send(None if whole_execution else uuid4()))
+    _store(ctx)
+    (sdk_id,) = _receipts(ctx.call)
+    ctx.cancel()
+    rerun_prompt_call(whole_execution=whole_execution)
+    assert not ChatMessageModel.objects.filter(call_execution=ctx.call).exists()
+    _sweep_twice(scheduled_sweep)
+    send_to_provider.assert_called_once()
+    _events(ctx, (sdk_id, 9 if whole_execution else 17, 1), (ctx.journal, 15, 2))
+
+
+@pytest.mark.parametrize("seed_first", [True, False], ids=["seed-first", "store-first"])
+def test_a8_legacy_queued_write_at_seed_boundary(ctx, native, scheduled_sweep, seed_first, monkeypatch):
+    with monkeypatch.context() as outage:
+        outage.setattr("simulate.services.test_executor.publish_acknowledged", Mock(side_effect=OSError))
+        _ok(ctx.send())
+    ((sdk_id, receipt),) = _receipts(ctx.call).items()
+    assert receipt["state"] == "pending"
+    if seed_first:
+        ctx.seed()
+    _store(ctx, legacy=True)
+    if not seed_first:
+        ctx.seed()
+    assert ChatMessageModel.objects.filter(call_execution=ctx.call, has_sdk_prompt_receipt=True).count() == 2
+    ctx.cancel()
+    _sweep_twice(scheduled_sweep)
+    native.assert_called_once()
+    _events(ctx, (sdk_id, 17, 1), (ctx.journal, 15, 2))
+
+
+def test_a9_pre_0114_sdk_rows_then_rollout_retry(ctx, native, scheduled_sweep):
+    _ok(ctx.send(uuid4()))
+    _store(ctx)
+    sdk_id = _keyed_id(ctx)
+    # Represent rows inserted before 0114; the migration adds a false default only.
+    assert ChatMessageModel.objects.filter(call_execution=ctx.call, has_sdk_prompt_receipt=True).update(
+        has_sdk_prompt_receipt=False
+    ) == 2
+    ctx.seed(check=False)
+    ctx.cancel()
+    _sweep_twice(scheduled_sweep)
+    native.assert_called_once()
+    _events(ctx, (sdk_id, 17, 1), (ctx.journal, 15, 2))
+
+
+@pytest.mark.parametrize("early_sweep", [False, True], ids=["result-before-seed", "seed-before-result"])
+def test_a10_a11_cancel_remote_result_with_legacy_prefix(ctx, remote, scheduled_sweep, early_sweep):
+    remote.terminal = True
+
+    def stop():
+        ctx.cancel()
+        if early_sweep:
+            # No prior receipt, so the sweep can discover the old transcript.
+            assert scheduled_sweep()["scanned"] == 1
+
+    remote.on_result = stop
+    response = ctx.send(uuid4())
+    assert response.status_code == 400, response.content
+    sdk_id = _keyed_id(ctx)
+    _sweep_twice(scheduled_sweep)
+    ctx.call.refresh_from_db()
+    assert ctx.call.status == CallExecution.CallStatus.CANCELLED
+    assert not ctx.jobs
+    remote.send_message_to_chat.assert_called_once()
+    _events(ctx, (sdk_id, 9, 1), (ctx.journal, 15, 2))
+
+
+def test_a12_remote_handoff_transient_outage_beyond_replay_limit(ctx, remote, scheduled_sweep, monkeypatch):
+    ctx.seed()
+    old_key, old_id = _lose_before_remote_send(ctx, remote, monkeypatch)
+    remote.terminal = True
+    key = uuid4()
+    original = _ok(ctx.send(key))  # Do not deliver the captured storage job.
+    (sdk_id,) = _receipts(ctx.call)
+    assert sdk_id != old_id
+    response = ctx.send(old_key)
+    assert (response.status_code, response.json()["code"]) == (409, "send_outcome_unknown")
+    with monkeypatch.context() as outage:
+        outage.setattr(ChatMessageModel.objects, "bulk_create", Mock(side_effect=OSError("example temporary failure")))
+        assert [scheduled_sweep()["scanned"] for _ in range(3)] == [1, 1, 1]
+    assert _ok(ctx.send(key)) == original
+    _sweep_twice(scheduled_sweep)
+    CallExecution.objects.filter(pk=ctx.call.pk).update(created_at=timezone.now() - timedelta(hours=1))
+    chat_tasks.monitor_chat_timeout_call_executions._original_func()
+    ctx.call.refresh_from_db()
+    _events(ctx, (sdk_id, 9, 1), (ctx.journal, 15, 2))
+    remote.send_message_to_chat.assert_called_once()
+    assert ctx.call.status in (CallExecution.CallStatus.COMPLETED, CallExecution.CallStatus.FAILED), (
+        ctx.call.status, ctx.call.call_metadata[PROMPT_CHAT_TERMINAL_KEY].get("replay_failures"),
+    )
+
+
+def test_a13_remote_unknown_terminal_ages_out_without_resend(ctx, remote, scheduled_sweep):
+    ctx.seed()
+    remote.terminal = remote.closes_session = True
+    remote.on_result = Mock(side_effect=_ExampleWorkerLost)
+    key = uuid4()
+    with pytest.raises(_ExampleWorkerLost):
+        ctx.send(key)  # The remote turn committed, but the app never got its reply.
+    sdk_id = _expire_unrecorded_reservation(ctx)
+    assert remote.closed and len(remote.committed) == 1
+    CallExecution.objects.filter(pk=ctx.call.pk).update(created_at=timezone.now() - timedelta(hours=1))
+    chat_tasks.monitor_chat_timeout_call_executions._original_func()
+    _sweep_twice(scheduled_sweep)
+    ctx.call.refresh_from_db()
+    assert ctx.call.status == CallExecution.CallStatus.FAILED
+    response = ctx.send(key)
+    assert (response.status_code, response.json()["code"]) == (409, "send_outcome_unknown")
+    remote.send_message_to_chat.assert_called_once()
+    _events(ctx, (sdk_id, 9, 1), (ctx.journal, 15, 2))
+
+
+@pytest.mark.parametrize("keyed", [True, False], ids=["keyed", "unkeyed"])
+def test_a14_remote_result_after_cancel_and_rerun(ctx, remote, rerun_prompt_call, scheduled_sweep, keyed):
+    ctx.seed()  # Isolate the SDK receipt from the separate legacy-prefix bug.
+    remote.terminal = True
+    send_ids = []
+
+    def replace_before_result():
+        if keyed:
+            send_ids.append(_keyed_id(ctx))
+        ctx.cancel()
+        rerun_prompt_call(whole_execution=True)
+
+    remote.on_result = replace_before_result
+    response = ctx.send(uuid4() if keyed else None)
+    assert response.status_code == 400, response.content
+    remote.send_message_to_chat.assert_called_once()
+    assert len(remote.committed) == 1
+    _sweep_twice(scheduled_sweep)
+    if keyed:
+        (sdk_id,) = send_ids
+    else:
+        (sdk_id,) = set(_receipts(ctx.call)) - {ctx.journal}
+    _events(ctx, (sdk_id, 9, 1), (ctx.journal, 15, 2))
+
+
+def test_a15_sweep_mixed_cancelled_prefix_with_pending_sdk_receipt(ctx, native, scheduled_sweep, monkeypatch):
+    with monkeypatch.context() as outage:
+        outage.setattr("simulate.services.test_executor.publish_acknowledged", Mock(side_effect=OSError))
+        _ok(ctx.send(uuid4()))
+        _store(ctx)
+    sdk_id = _keyed_id(ctx)
+    assert _receipts(ctx.call)[sdk_id]["state"] == "pending"
+    assert not ctx.events
+    ctx.cancel()
+    _sweep_twice(scheduled_sweep)
+    native.assert_called_once()
+    _events(ctx, (sdk_id, 17, 1), (ctx.journal, 15, 2))
+
+
+def _lose_before_remote_send(ctx, remote, monkeypatch):
+    key = uuid4()
+    with monkeypatch.context() as crash:
+        crash.setattr(remote.get_chat_session, "side_effect", _ExampleWorkerLost)
+        with pytest.raises(_ExampleWorkerLost):
+            ctx.send(key)
+    remote.send_message_to_chat.assert_not_called()
+    row = SDKPromptChatSend.objects.get(call_execution=ctx.call)
+    assert row.response is None
+    row.lease_expires_at = timezone.now() - timedelta(seconds=1)
+    row.save(update_fields=["lease_expires_at"])
+    response = ctx.send(key)
+    assert (response.status_code, response.json()["code"]) == (409, "send_outcome_unknown")
+    remote.send_message_to_chat.assert_not_called()
+    return key, str(row.pk)
+
+
+def test_a16_worker_stops_after_reservation_before_remote_send(ctx, remote, scheduled_sweep, monkeypatch):
+    ctx.seed()
+    _, old_id = _lose_before_remote_send(ctx, remote, monkeypatch)
+    remote.terminal = True
+    assert _ok(ctx.send(uuid4()))["result"]["chat_ended"]
+    (sdk_id,) = _receipts(ctx.call)
+    assert sdk_id != old_id
+    _sweep_twice(scheduled_sweep)
+    ctx.call.refresh_from_db()
+    assert ctx.call.status == CallExecution.CallStatus.COMPLETED
+    remote.send_message_to_chat.assert_called_once()
+    _events(ctx, (sdk_id, 9, 1), (ctx.journal, 15, 2))
+
+
+def test_a17_native_terminal_commit_then_worker_stops_before_publish_or_queue(
+    ctx, native, chat_session, scheduled_sweep, monkeypatch,
+):
+    ctx.seed()
+    native.return_value["has_chat_ended"] = True
+    manager = chat_sim._get_chat_service(None, None)
+    send_to_provider = manager.engine.send_message
+
+    def lose_worker_after_commit(*args, **kwargs):
+        assert send_to_provider(*args, **kwargs).success
+        raise _ExampleWorkerLost
+
+    key = uuid4()
+    with monkeypatch.context() as crash:
+        crash.setattr(manager.engine, "send_message", lose_worker_after_commit)
+        with pytest.raises(_ExampleWorkerLost):
+            ctx.send(key)
+    chat_session.refresh_from_db()
+    assert chat_session.total_tokens == 17 and chat_session.has_chat_ended
+    sdk_id = _keyed_id(ctx)
+    assert _receipts(ctx.call)[sdk_id]["state"] == "pending"
+    assert not ctx.events and not ctx.jobs
+    _sweep_twice(scheduled_sweep)
+    assert _ok(ctx.send(key))["result"]["chat_ended"]
+    ctx.call.refresh_from_db()
+    assert ctx.call.status == CallExecution.CallStatus.COMPLETED
+    native.assert_called_once()
+    _events(ctx, (sdk_id, 17, 1), (ctx.journal, 15, 2))
+
+
+def test_a18_expired_remote_result_returns_after_new_key_and_sweep(ctx, remote, scheduled_sweep, monkeypatch):
+    ctx.seed()
+    old_key = uuid4()
+    send_ids = []
+
+    def finish_new_send_before_old_reply():
+        row = SDKPromptChatSend.objects.get(call_execution=ctx.call)
+        send_ids.append(str(row.pk))
+        # An elapsed lease changes the clock, not the original worker's fence.
+        with monkeypatch.context() as clock:
+            clock.setattr(sdk_prompt_chat_send, "timezone", SimpleNamespace(
+                now=lambda: row.lease_expires_at + timedelta(seconds=1),
+            ))
+            retry = ctx.send(old_key)
+        assert (retry.status_code, retry.json()["code"]) == (409, "send_outcome_unknown")
+        remote.send_message_to_chat.assert_called_once()
+        remote.on_result = lambda: None
+        remote.terminal = True
+        assert _ok(ctx.send(uuid4(), text="a a a a"))["result"]["chat_ended"]
+        send_ids.append(str(SDKPromptChatSend.objects.filter(call_execution=ctx.call).exclude(pk=row.pk).get().pk))
+        _sweep_twice(scheduled_sweep)
+        ctx.call.refresh_from_db()
+        assert ctx.call.status == CallExecution.CallStatus.COMPLETED
+
+    remote.on_result = finish_new_send_before_old_reply
+    response = ctx.send(old_key)
+    assert response.status_code == 400, response.content  # Stale reply, but the send is owed.
+    _sweep_twice(scheduled_sweep)
+    assert remote.send_message_to_chat.call_count == len(remote.committed) == 2
+    old_id, new_id = send_ids
+    _events(ctx, (old_id, 9, 1), (new_id, 10, 1), (ctx.journal, 15, 2))
+
+
+def test_a19_terminal_storage_worker_stops_after_transcript_commit(ctx, remote, scheduled_sweep, monkeypatch):
+    ctx.seed()
+    remote.terminal = True
+    key = uuid4()
+    reply = _ok(ctx.send(key))
+    sdk_id = _keyed_id(ctx)
+    with monkeypatch.context() as crash:
+        crash.setattr(chat_tasks, "_finish_stored_prompt_chat", Mock(side_effect=_ExampleWorkerLost))
+        with pytest.raises(_ExampleWorkerLost):
+            _store(ctx)
+    ctx.call.refresh_from_db()
+    assert ctx.call.status == CallExecution.CallStatus.COMPLETED
+    assert PROMPT_CHAT_TERMINAL_KEY in ctx.call.call_metadata
+    assert not ctx.call.call_metadata.get("eval_started")
+    _sweep_twice(scheduled_sweep)
+    assert _ok(ctx.send(key)) == reply
+    ctx.call.refresh_from_db()
+    assert ctx.call.call_metadata["eval_started"]
+    assert PROMPT_CHAT_TERMINAL_KEY not in ctx.call.call_metadata
+    assert ChatMessageModel.objects.filter(call_execution=ctx.call, has_sdk_prompt_receipt=True).count() == 2
+    remote.send_message_to_chat.assert_called_once()
+    _events(ctx, (sdk_id, 9, 1), (ctx.journal, 15, 2))

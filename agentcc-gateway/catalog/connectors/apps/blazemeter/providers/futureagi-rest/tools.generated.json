@@ -1,0 +1,643 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://guide.blazemeter.com/hc/en-us/sections/200315235-BlazeMeter-API",
+    "sha256": "8707ed25aef21b87050ebccb063c76bc1239ac8e9ff54fe5e9289fbfb247f912"
+  },
+  "tools": [
+    {
+      "name": "list_bm_tests",
+      "title": "List Perforce BlazeMeter bm tests",
+      "description": "Retrieve a paginated list of bm tests from Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bm tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bm_test",
+      "title": "Get Perforce BlazeMeter bm test",
+      "description": "Fetch full details for one Perforce BlazeMeter bm test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bm_test",
+      "title": "Create Perforce BlazeMeter bm test",
+      "description": "Create a new bm test record in Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Performance test name"
+          },
+          "projectId": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "JMeter/Taurus config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "name",
+          "projectId",
+          "configuration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bm_test",
+      "title": "Update Perforce BlazeMeter bm test",
+      "description": "Update fields on an existing Perforce BlazeMeter bm test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm test identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Performance test name"
+          },
+          "projectId": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "JMeter/Taurus config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bm_test",
+      "title": "Delete Perforce BlazeMeter bm test",
+      "description": "Permanently delete a bm test from Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bm_masters",
+      "title": "List Perforce BlazeMeter bm masters",
+      "description": "Retrieve a paginated list of bm masters from Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/masters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bm masters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bm_master",
+      "title": "Get Perforce BlazeMeter bm master",
+      "description": "Fetch full details for one Perforce BlazeMeter bm master by master_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/masters/{master_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "master_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm master identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "master_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bm_multi_tests",
+      "title": "List Perforce BlazeMeter bm multi tests",
+      "description": "Retrieve a paginated list of bm multi tests from Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/multi-tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bm multi tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bm_multi_test",
+      "title": "Get Perforce BlazeMeter bm multi test",
+      "description": "Fetch full details for one Perforce BlazeMeter bm multi test by multi_test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/multi-tests/{multi_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "multi_test_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm multi test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "multi_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bm_multi_test",
+      "title": "Create Perforce BlazeMeter bm multi test",
+      "description": "Create a new bm multi test record in Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/multi-tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Multi-test suite name"
+          },
+          "projectId": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "scenarios": {
+            "type": "array",
+            "description": "Child test IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "name",
+          "projectId",
+          "scenarios"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bm_multi_test",
+      "title": "Delete Perforce BlazeMeter bm multi test",
+      "description": "Permanently delete a bm multi test from Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/multi-tests/{multi_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "multi_test_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm multi test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "multi_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bm_mock_services",
+      "title": "List Perforce BlazeMeter bm mock services",
+      "description": "Retrieve a paginated list of bm mock services from Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/mock-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bm mock services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bm_mock_service",
+      "title": "Get Perforce BlazeMeter bm mock service",
+      "description": "Fetch full details for one Perforce BlazeMeter bm mock service by mock_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/mock-services/{mock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mock_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm mock service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "mock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bm_mock_service",
+      "title": "Create Perforce BlazeMeter bm mock service",
+      "description": "Create a new bm mock service record in Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/mock-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service virtualization mock name"
+          },
+          "workspaceId": {
+            "type": "integer",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "name",
+          "workspaceId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bm_mock_service",
+      "title": "Delete Perforce BlazeMeter bm mock service",
+      "description": "Permanently delete a bm mock service from Perforce BlazeMeter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/mock-services/{mock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mock_id": {
+            "type": "string",
+            "description": "Perforce BlazeMeter bm mock service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "mock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_bm_test",
+      "title": "Start BlazeMeter load test",
+      "description": "Launch a BlazeMeter JMeter or Taurus distributed load test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/tests/{test_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "integer",
+            "description": "Test ID"
+          },
+          "delayedStart": {
+            "type": "boolean",
+            "description": "Delay start until engines ready"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_bm_master",
+      "title": "Terminate BlazeMeter test run",
+      "description": "Immediately abort an executing BlazeMeter master test run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/masters/{master_id}/terminate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "master_id": {
+            "type": "integer",
+            "description": "Master run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "master_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bm_aggregate_stats",
+      "title": "Fetch BlazeMeter aggregate report",
+      "description": "Retrieve throughput, p90/p99 latency, and error percentages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/masters/{master_id}/reports/aggregatereport/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "master_id": {
+            "type": "integer",
+            "description": "Master run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.blazemeter.com",
+        "required": [
+          "master_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

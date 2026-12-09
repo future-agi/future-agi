@@ -21,6 +21,11 @@
 *_creds.json
 *_credentials.json
 **/credentials/*.json
+# E2E runtime cache files belong outside the checkout; never stage accidents.
+fernet-keys
+.fernet-keys.*
+code-executor-token
+.code-executor-token.*
 Vertex_AI_Creds.json
 Vertex.json
 vertex.json
@@ -80,6 +85,9 @@ __pycache__/
 *.egg
 build/
 dist/
+# The connector catalog's generated bundle is committed: Omega pins dist/catalog.json and dist/emit/* by version
+# and sha256 (CONNECTORS-PLAN.md section 2.5), so the Python dist/ rule above must not hide it.
+!agentcc-gateway/catalog/connectors/dist/
 wheels/
 pip-wheel-metadata/
 
@@ -267,3 +275,5 @@ docker-compose.override.yml
 
 # Local ALK wheel, copied to the build context for the dev simulation-runner image
 agent_learning_kit-*.whl
+
+dump.rdb

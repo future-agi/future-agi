@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sourcegraph"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sourcegraph/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "token "
+      secret: true
+      label: "Sourcegraph API key"
+      help: "API credential from your Sourcegraph developer settings."
+      helpUrl: "https://sourcegraph.com/docs/api"
+  verify:
+    tool: "list_sg_batch_changes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://sourcegraph.com/docs/api"
+    format: "openapi-3"
+    sha256: "0c467b0858c2351681dee1a9a7a4e7ca7ff66e04f8beeb05632971aaf8da9f1c"
+    licence: "Vendor API specification at sourcegraph.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://sourcegraph.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

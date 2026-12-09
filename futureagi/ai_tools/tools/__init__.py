@@ -35,7 +35,6 @@ from ai_tools.tools.tracing import submit_trace_scores  # noqa: F401
 
 # Organization, workspace, member and API key administration (17)
 from ai_tools.tools.users import add_workspace_member  # noqa: F401
-from ai_tools.tools.users import create_api_key  # noqa: F401
 from ai_tools.tools.users import create_workspace  # noqa: F401
 from ai_tools.tools.users import deactivate_user  # noqa: F401
 from ai_tools.tools.users import get_organization  # noqa: F401

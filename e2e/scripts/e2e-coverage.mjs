@@ -198,7 +198,7 @@ export const AREA_OF_E2E_DIR = {
   evals: "EVAL",
   tasks: "TASK",
   datasets: "DATA",
-  skills: "SKILLS",
+  experiments: "EXP",
   prompts: "PROMPT",
   agents: "AGENT",
   prototype: "PROTO",
@@ -211,9 +211,12 @@ export const AREA_OF_E2E_DIR = {
   alerts: "ALERT",
   dashboards: "DASH",
   settings: "SET",
+  integrations: "INT",
   "get-started": "GST",
   "falcon-ai": "FALCON",
   "sdk-ingestion": "SDK",
+  // The gateway walks (flows/walks/, e2e/walks/README.md).
+  walks: "WALK",
 };
 
 function areaOf(p) {

@@ -1,0 +1,24 @@
+▲ [WARNING] Duplicate key "lint:ds" in object literal [duplicate-object-key]
+
+    package.json:20:4:
+      20 │     "lint:ds": "eslint --no-eslintrc -c .eslintrc.ds.cjs \"src/**/...
+         ╵     ~~~~~~~~~
+
+  The original key "lint:ds" is here:
+
+    package.json:17:4:
+      17 │     "lint:ds": "node scripts/lint-ds-report.mjs",
+         ╵     ~~~~~~~~~
+
+
+ RUN  v3.2.3 /srv/fleet/work/w1-fe/frontend
+
+ ✓ src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx (2 tests) 1287ms
+   ✓ replacing a Mailgun key > clears the field refusal when the key is edited, before resubmission  963ms
+   ✓ replacing a Mailgun key > asks the user to retry the replacement and keeps the region hint  320ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  16:34:04
+   Duration  5.70s (transform 688ms, setup 397ms, collect 2.41s, tests 1.29s, environment 788ms, prepare 146ms)
+

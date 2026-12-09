@@ -1,0 +1,145 @@
+[
+  {
+    "app": "microsoft-entra-id",
+    "oauthModel": "preregistered",
+    "appConsoleUrl": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade/quickStartType~/null/isMSAApp~/false",
+    "appType": "Entra app registration, single-tenant, public client (redirect under Mobile and desktop applications); admin consent for MCP.Server.Access",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "offline_access",
+      "https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access",
+      "https://mcp.svc.cloud.microsoft/admin/User.Read",
+      "https://mcp.svc.cloud.microsoft/admin/EntitlementMgmt-SubjectAccess.ReadWrite"
+    ],
+    "sources": [
+      "https://github.com/microsoft/EnterpriseMCP",
+      "https://learn.microsoft.com/en-us/graph/mcp-server/overview",
+      "https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow",
+      "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols",
+      "https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens"
+    ],
+    "mcpUrl": "https://mcp.svc.cloud.microsoft/admin"
+  },
+  {
+    "app": "miro",
+    "oauthModel": "dcr",
+    "appType": "hosted MCP, DCR-only",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "boards:read",
+      "boards:write"
+    ],
+    "sources": [
+      "https://developers.miro.com/docs/miro-mcp",
+      "https://developers.miro.com/docs/connecting-to-miro-mcp",
+      "https://mcp.miro.com/.well-known/oauth-protected-resource",
+      "https://mcp.miro.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.miro.com/"
+  },
+  {
+    "app": "help-scout",
+    "oauthModel": "dcr",
+    "appType": "none (self-registering via DCR; Help Scout My Apps credentials explicitly do not work for the connector)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "helpscout"
+    ],
+    "sources": [
+      "https://docs.helpscout.com/article/1779-connect-your-ai-agent-with-help-scout-to-search-conversations-and-pull-reports",
+      "https://mcp.helpscout.net/.well-known/oauth-protected-resource",
+      "https://mcp.helpscout.net/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.helpscout.net/mcp"
+  },
+  {
+    "app": "capsule-crm",
+    "oauthModel": "preregistered",
+    "appConsoleUrl": "https://developer.capsulecrm.com/clients/new",
+    "appType": "Web Application",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "read",
+      "write"
+    ],
+    "sources": [
+      "https://developer.capsulecrm.com/v2/overview/custom-mcp-connections",
+      "https://mcp-server.capsulecrm.com/.well-known/oauth-protected-resource",
+      "https://api.capsulecrm.com/.well-known/oauth-authorization-server",
+      "https://developer.capsulecrm.com/v2/overview/authentication"
+    ],
+    "mcpUrl": "https://mcp-server.capsulecrm.com/mcp"
+  },
+  {
+    "app": "basecamp",
+    "oauthModel": "cimd",
+    "appType": "vendor_mcp, http, OAuth2 PKCE; registration cimd+dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "mcp",
+      "offline_access"
+    ],
+    "sources": [
+      "https://basecamp.com/mcp",
+      "https://mcp.basecamp.com/.well-known/oauth-protected-resource",
+      "https://mcp.basecamp.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.basecamp.com/mcp"
+  },
+  {
+    "app": "front",
+    "oauthModel": "preregistered",
+    "appConsoleUrl": "https://dev.frontapp.com/docs/mcp-server",
+    "appType": "Front developer app (Settings > Company > Developer, with the Front MCP feature added); confidential client with client id and secret",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://dev.frontapp.com/docs/mcp-server",
+      "https://mcp.frontapp.com/.well-known/oauth-protected-resource",
+      "https://app.frontapp.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.frontapp.com/mcp"
+  },
+  {
+    "app": "elevenlabs",
+    "oauthModel": "cimd",
+    "appType": "vendor_mcp",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "convai_read",
+      "convai_write",
+      "text_to_speech",
+      "speech_history_read",
+      "flows",
+      "image_video_generation",
+      "voice_generation",
+      "ads_read",
+      "ads_write",
+      "user_read",
+      "pronunciation_dictionaries_read",
+      "pronunciation_dictionaries_write"
+    ],
+    "sources": [
+      "https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp",
+      "https://api.elevenlabs.io/.well-known/oauth-protected-resource",
+      "https://api.elevenlabs.io/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://api.elevenlabs.io/v1/mcp"
+  },
+  {
+    "app": "railway",
+    "oauthModel": "cimd",
+    "appType": "hosted_mcp_oauth_cimd_dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "workspace:member",
+      "offline_access"
+    ],
+    "sources": [
+      "https://docs.railway.com/ai/mcp-server",
+      "https://mcp.railway.com/.well-known/oauth-protected-resource",
+      "https://mcp.railway.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.railway.com"
+  }
+]

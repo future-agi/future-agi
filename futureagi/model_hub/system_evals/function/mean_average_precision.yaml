@@ -26,12 +26,14 @@ config:
         import json
         def parse_items(v):
             if v is None: return []
-            if isinstance(v, list): return v
             if isinstance(v, str):
                 try:
-                    p = json.loads(v)
-                    if isinstance(p, list): return p
-                except: pass
+                    v = json.loads(v)
+                except (json.JSONDecodeError, ValueError):
+                    return [v]
+            if v is None: return []
+            if isinstance(v, list): return v
+            if isinstance(v, (tuple, set)): return list(v)
             return [v]
         ret = parse_items(kwargs.get("hypothesis", output))
         ref = parse_items(kwargs.get("reference", expected))

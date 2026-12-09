@@ -25,6 +25,36 @@ NOW = datetime(2026, 10, 24, 12, tzinfo=UTC)
 IDENTITY = FIXTURES["expected_installation"]
 
 
+def _trusted_directory(path):
+    """Mirror the reader: no group- or world-writable directory below "/"."""
+    path = Path(path).resolve()
+    if not path.is_dir() or not os.access(path, os.W_OK | os.X_OK):
+        return False
+    directories = [part for part in (path, *path.parents) if part != part.parent]
+    return all(not part.stat().st_mode & 0o022 for part in directories)
+
+
+def trusted_temp_base():
+    """Native temporary base the reader accepts: never a symlinked or shared tmp.
+
+    FI_HOST_UPDATE_TEST_TMPDIR wins when set. Otherwise use the first of the
+    home directory, the system temporary directory and this test directory
+    whose ancestors are not group- or world-writable. A home directory such as
+    a container's /tmp (mode 1777) is a shared ancestor the reader must reject.
+    """
+    configured = os.environ.get("FI_HOST_UPDATE_TEST_TMPDIR")
+    if configured:
+        return Path(configured).resolve()
+    candidates = (Path.home(), Path(tempfile.gettempdir()), Path(__file__).parent)
+    for candidate in candidates:
+        if _trusted_directory(candidate):
+            return candidate.resolve()
+    raise AssertionError(
+        "No writable directory without group- or world-writable ancestors among "
+        f"{[str(c) for c in candidates]}; set FI_HOST_UPDATE_TEST_TMPDIR to one."
+    )
+
+
 def raw(snapshot):
     return json.dumps(snapshot).encode()
 
@@ -355,7 +385,7 @@ class FileTests(unittest.TestCase):
     def setUp(self):
         # Native filesystem, no filesystem qualification mocks. Avoid symlinked
         # or world-writable system tmp ancestors, which the reader must reject.
-        base = Path(os.environ.get("FI_HOST_UPDATE_TEST_TMPDIR", Path.home())).resolve()
+        base = trusted_temp_base()
         self.temp = tempfile.TemporaryDirectory(prefix="s09-status-test-", dir=base)
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
@@ -1043,8 +1073,17 @@ class EndpointTests(DatabaseTestCase):
     ):
         from accounts.models.organization_membership import OrganizationMembership
 
+        # A line test's setup changes: removing a membership revokes only the
+        # tokens scoped to that organization (organization-scoped offboarding,
+        # 1cf52e4a97); an unscoped session is kept on purpose for switching
+        # tenants and answers 403 by live membership (fi-security ruling
+        # MAIN-UNSCOPED-TOKEN-AFTER-ORG-REMOVAL-DESIGN-RULING-5C631B9C-r1,
+        # 1bc74fd1). This test checks revocation, so its session is scoped.
+        self.token.scoped_organization = self.org
+        self.token.save(update_fields=["scoped_organization"])
         OrganizationMembership.all_objects.filter(pk=self.membership.pk).delete()
-        # The existing post_delete signal invalidates all of this user's tokens.
+        # The post_delete signal revokes this user's tokens scoped to the
+        # organization, this session's included.
         self.assertEqual(self.client.get(self.url).status_code, 401)
         self.token.refresh_from_db()
         self.assertFalse(self.token.is_active)
@@ -1061,8 +1100,12 @@ class EndpointTests(DatabaseTestCase):
         self.assertEqual(self.client.get(self.url).status_code, 401)
 
     def test_removed_human_owner_is_denied_even_after_token_cache_warmup(self):
+        from accounts.services.hard_erase import authorized_scope
+
         self.assertEqual(self.client.get(self.url).status_code, 200)
-        self.user.delete()
+        # Erasing a user whose membership is in an organization names that scope.
+        with authorized_scope([self.org.pk], using="default"):
+            self.user.delete()
         self.assertEqual(self.client.get(self.url).status_code, 401)
 
     def test_removed_selected_organization_denies_still_active_human(self):
@@ -1073,6 +1116,10 @@ class EndpointTests(DatabaseTestCase):
         # first so this tests organization existence, not just user revocation.
         self.user.organization = None
         self.user.save(update_fields=["organization"])
+        # A line test's setup changes, as in the missing-membership test above:
+        # only a session scoped to the removed organization is revoked with it.
+        self.token.scoped_organization = self.org
+        self.token.save(update_fields=["scoped_organization"])
         self.assertEqual(self.client.get(self.url).status_code, 200)
         removed_org_id = str(self.org.pk)
         # Complete membership removal/auditing while its parent still exists.
@@ -1215,8 +1262,10 @@ class EndpointTests(DatabaseTestCase):
             self.assertEqual(self.client.get(self.url).status_code, 403)
 
     def test_saml_scope_conflicts_and_revocation_use_real_tokens(self):
+        from django.utils import timezone as django_timezone
+
         from accounts.authentication import generate_encrypted_message
-        from accounts.models.auth_token import AuthTokenOrigin
+        from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
         from accounts.models.organization import Organization
         from saml2_auth.models import SAMLMetadataModel
 
@@ -1265,6 +1314,24 @@ class EndpointTests(DatabaseTestCase):
         self.assertEqual(self.client.get(self.url).status_code, 401)
         self.membership.is_active = True
         self.membership.save(update_fields=["is_active"])
+        # A line test's expected value changes: deactivating the membership revoked
+        # this organization-scoped session (revoke_departing_member_keys, with
+        # organization-scoped offboarding 1cf52e4a97), and reactivation does not
+        # revive it. The member signs in again; a fresh SAML session is live.
+        self.assertEqual(self.client.get(self.url).status_code, 401)
+        self.token = AuthToken.objects.create(
+            user=self.user,
+            auth_type=AuthTokenType.ACCESS,
+            last_used_at=django_timezone.now(),
+            auth_origin=AuthTokenOrigin.SAML,
+            scoped_organization=self.org,
+            origin_idp=idp,
+            origin_idp_generation=1,
+        )
+        bearer = generate_encrypted_message(
+            {"user_id": str(self.user.pk), "id": str(self.token.pk)}
+        )
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + bearer)
         self.assertEqual(self.client.get(self.url).status_code, 200)
         idp.security_generation = 2
         idp.save(update_fields=["security_generation"])
@@ -1336,7 +1403,7 @@ class EndpointTests(DatabaseTestCase):
     def test_env_type_does_not_define_host_production_identity(self):
         from django.test import override_settings
 
-        base = Path(os.environ.get("FI_HOST_UPDATE_TEST_TMPDIR", Path.home())).resolve()
+        base = trusted_temp_base()
         with tempfile.TemporaryDirectory(
             prefix="host-identity-", dir=base
         ) as directory:
@@ -1439,7 +1506,7 @@ class EndpointTests(DatabaseTestCase):
     def test_real_status_files_return_closed_results_without_mutation(self):
         from django.test import override_settings
 
-        base = Path(os.environ.get("FI_HOST_UPDATE_TEST_TMPDIR", Path.home())).resolve()
+        base = trusted_temp_base()
         with tempfile.TemporaryDirectory(prefix="s09-endpoint-", dir=base) as directory:
             mount = Path(directory) / "status.json"
             snapshot = copy.deepcopy(FIXTURES["valid_status"][0]["snapshot"])

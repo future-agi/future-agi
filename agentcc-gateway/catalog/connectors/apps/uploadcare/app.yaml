@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uploadcare"
+version: "1.0.0"
+name: "Uploadcare"
+description: "Handle secure user media uploads, document/video conversions, and adaptive image CDN in Uploadcare."
+vendor:
+  name: "Uploadcare"
+  domains:
+    - "uploadcare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "media-pipeline"
+  - "imaging"
+  - "uploads"
+tags:
+  - "uploadcare"
+  - "file-cdn"
+  - "adaptive-delivery"
+  - "conversion"
+docsUrl: "https://uploadcare.com/api-refs/rest-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://uploadcare.com/api-refs/rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "motive-fleet"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/motive-fleet/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Motive API key"
+      help: "API credential from your Motive developer settings."
+      helpUrl: "https://developer.gomotive.com/reference"
+  verify:
+    tool: "list_motive_vehicles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.gomotive.com/reference"
+    format: "openapi-3"
+    sha256: "f79b9890e067273facfa903cceb5565ad6edb39b01647c2c48b2c78885cf0317"
+    licence: "Vendor API specification at gomotive.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.gomotive.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

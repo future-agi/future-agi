@@ -30,13 +30,16 @@ export default function InviteAcceptedPage() {
   });
   const [errorMsg, setErrorMsg] = useState("");
   const [tokenStatus, setTokenStatus] = useState("loading"); // "loading" | "valid" | "invalid" | "wrong_user"
+  // The server's own sentence for a link from before an update, shown as is.
+  const [outdatedMsg, setOutdatedMsg] = useState("");
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const { login, logout } = useAuthContext();
 
-  const orgName = location.state?.orgName || "";
+  const [preview, setPreview] = useState(null);
+  const orgName = preview?.org_name || location.state?.orgName || "";
 
   // Validate invite token on mount
   useEffect(() => {
@@ -44,10 +47,11 @@ export default function InviteAcceptedPage() {
 
     const validateToken = async () => {
       try {
-        await axiosInstance.get(
+        const response = await axiosInstance.get(
           endpoints.invite.accept_invitation(uuid, token),
         );
         if (!cancelled) {
+          setPreview(response.data);
           setTokenStatus("valid");
         }
       } catch (error) {
@@ -59,6 +63,11 @@ export default function InviteAcceptedPage() {
               error?.error ||
                 "You are logged in as a different user. Please logout first.",
             );
+          } else if (error?.code === "invitation_link_outdated") {
+            setOutdatedMsg(
+              typeof error?.result === "string" ? error.result : error?.message,
+            );
+            setTokenStatus("invalid");
           } else {
             setTokenStatus("invalid");
           }
@@ -93,10 +102,15 @@ export default function InviteAcceptedPage() {
 
   const { mutate: setNewPassword, isPending } = useMutation({
     mutationFn: (body) =>
-      axiosInstance.post(endpoints.invite.accept_invitation(uuid, token), {
-        new_password: body.newPassword,
-        repeat_password: body.repeatPassword,
-      }),
+      axiosInstance.post(
+        endpoints.invite.accept_invitation(uuid, token),
+        preview?.requires_password === false
+          ? {}
+          : {
+              new_password: body.newPassword,
+              repeat_password: body.repeatPassword,
+            },
+      ),
     onSuccess: async (response) => {
       try {
         await login(response);
@@ -251,9 +265,15 @@ export default function InviteAcceptedPage() {
     </Stack>
   );
 
+  // The accept endpoint refuses a used, cancelled or expired invite with the
+  // same answer, and a malformed link with a similar one, so this page cannot
+  // tell them apart: one message that is true for each, and the next steps.
+  // A link from before an update has its own code, and its sentence from the
+  // server is shown as is in place of that message.
   const renderTokenInvalid = (
     <Stack sx={{ maxWidth: "440px" }} spacing={3}>
       <Typography
+        component="h1"
         fontWeight="fontWeightSemiBold"
         sx={{
           fontSize: "24px",
@@ -262,7 +282,7 @@ export default function InviteAcceptedPage() {
           lineHeight: "36px",
         }}
       >
-        Invite Link Expired
+        This invite link no longer works
       </Typography>
       <Alert
         icon={
@@ -276,7 +296,8 @@ export default function InviteAcceptedPage() {
           width: "100%",
         }}
       >
-        This invite link has expired or is invalid.
+        {outdatedMsg ||
+          "It may have been used already, cancelled, or it may have expired."}
       </Alert>
       <Typography
         variant="body2"
@@ -285,8 +306,19 @@ export default function InviteAcceptedPage() {
           fontFamily: "Inter",
         }}
       >
-        Contact your administrator for a new invite.
+        If you already accepted this invite, sign in. Otherwise, ask the person
+        who invited you to send it again from Settings &gt; Members.
       </Typography>
+      <Button
+        component={RouterLink}
+        href={paths.auth.jwt.login}
+        fullWidth
+        size="large"
+        variant="contained"
+        color="primary"
+      >
+        Sign in
+      </Button>
       <Link
         component={RouterLink}
         href={paths.auth.jwt["forget-password"]}
@@ -294,7 +326,7 @@ export default function InviteAcceptedPage() {
         color="primary"
         underline="hover"
       >
-        Go to Forgot Password
+        Reset your password
       </Link>
     </Stack>
   );
@@ -376,6 +408,32 @@ export default function InviteAcceptedPage() {
     if (tokenStatus === "loading") return renderLoading;
     if (tokenStatus === "invalid") return renderTokenInvalid;
     if (tokenStatus === "wrong_user") return renderWrongUser;
+    if (preview?.requires_password === false) {
+      return (
+        <Stack spacing={3} maxWidth="440px">
+          <Typography variant="h4">Join {orgName}</Typography>
+          <Typography>Your existing password will not be changed.</Typography>
+          {errorMsg && <Alert severity="error">{errorMsg}</Alert>}
+          {preview.requires_login ? (
+            <Button
+              component={RouterLink}
+              variant="contained"
+              href={`${paths.auth.jwt.login}?returnTo=${encodeURIComponent(location.pathname)}`}
+            >
+              Sign in to accept invitation
+            </Button>
+          ) : (
+            <LoadingButton
+              variant="contained"
+              loading={isPending}
+              onClick={() => setNewPassword({})}
+            >
+              Accept invitation
+            </LoadingButton>
+          )}
+        </Stack>
+      );
+    }
     return (
       <form onSubmit={onSubmit}>
         {renderHead}

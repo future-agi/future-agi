@@ -1,0 +1,976 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/alloydb/docs/reference/rest",
+    "sha256": "d1b5198a5ce16e525938195ca6e4579a87f49386654dba42ca7a1a7368428741"
+  },
+  "tools": [
+    {
+      "name": "list_alloydb_clusters",
+      "title": "List Google AlloyDB alloydb clusters",
+      "description": "Retrieve a paginated list of alloydb clusters from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloydb clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloydb_cluster",
+      "title": "Get Google AlloyDB alloydb cluster",
+      "description": "Fetch full details for one Google AlloyDB alloydb cluster by cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloydb_cluster",
+      "title": "Create Google AlloyDB alloydb cluster",
+      "description": "Create a new alloydb cluster record in Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "AlloyDB cluster ID"
+          },
+          "networkConfig": {
+            "type": "object",
+            "description": "VPC network URI"
+          },
+          "initialUser": {
+            "type": "object",
+            "description": "Initial admin credentials"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "clusterId",
+          "networkConfig"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alloydb_cluster",
+      "title": "Update Google AlloyDB alloydb cluster",
+      "description": "Update fields on an existing Google AlloyDB alloydb cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb cluster identifier"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "AlloyDB cluster ID"
+          },
+          "networkConfig": {
+            "type": "object",
+            "description": "VPC network URI"
+          },
+          "initialUser": {
+            "type": "object",
+            "description": "Initial admin credentials"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alloydb_cluster",
+      "title": "Delete Google AlloyDB alloydb cluster",
+      "description": "Permanently delete a alloydb cluster from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloydb_instances",
+      "title": "List Google AlloyDB alloydb instances",
+      "description": "Retrieve a paginated list of alloydb instances from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloydb instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloydb_instance",
+      "title": "Get Google AlloyDB alloydb instance",
+      "description": "Fetch full details for one Google AlloyDB alloydb instance by instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloydb_instance",
+      "title": "Create Google AlloyDB alloydb instance",
+      "description": "Create a new alloydb instance record in Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "instanceType": {
+            "type": "string",
+            "description": "PRIMARY or READ_POOL"
+          },
+          "machineConfig": {
+            "type": "object",
+            "description": "vCPU count config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "instanceId",
+          "instanceType",
+          "machineConfig"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alloydb_instance",
+      "title": "Update Google AlloyDB alloydb instance",
+      "description": "Update fields on an existing Google AlloyDB alloydb instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb instance identifier"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "instanceType": {
+            "type": "string",
+            "description": "PRIMARY or READ_POOL"
+          },
+          "machineConfig": {
+            "type": "object",
+            "description": "vCPU count config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alloydb_instance",
+      "title": "Delete Google AlloyDB alloydb instance",
+      "description": "Permanently delete a alloydb instance from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloydb_backups",
+      "title": "List Google AlloyDB alloydb backups",
+      "description": "Retrieve a paginated list of alloydb backups from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloydb backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloydb_backup",
+      "title": "Get Google AlloyDB alloydb backup",
+      "description": "Fetch full details for one Google AlloyDB alloydb backup by backup.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/backups/{backup}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "backup": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "backup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloydb_backup",
+      "title": "Create Google AlloyDB alloydb backup",
+      "description": "Create a new alloydb backup record in Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "backupId": {
+            "type": "string",
+            "description": "Backup ID"
+          },
+          "clusterName": {
+            "type": "string",
+            "description": "Source cluster URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "backupId",
+          "clusterName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alloydb_backup",
+      "title": "Delete Google AlloyDB alloydb backup",
+      "description": "Permanently delete a alloydb backup from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/backups/{backup}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "backup": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "backup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloydb_users",
+      "title": "List Google AlloyDB alloydb users",
+      "description": "Retrieve a paginated list of alloydb users from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloydb users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloydb_user",
+      "title": "Get Google AlloyDB alloydb user",
+      "description": "Fetch full details for one Google AlloyDB alloydb user by user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/users/{user}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "user": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "user"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloydb_user",
+      "title": "Create Google AlloyDB alloydb user",
+      "description": "Create a new alloydb user record in Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "userId": {
+            "type": "string",
+            "description": "PostgreSQL role ID"
+          },
+          "userType": {
+            "type": "string",
+            "description": "ALLOYDB_BUILT_IN or ALLOYDB_IAM_USER"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "userId",
+          "userType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alloydb_user",
+      "title": "Delete Google AlloyDB alloydb user",
+      "description": "Permanently delete a alloydb user from Google AlloyDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/users/{user}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "user": {
+            "type": "string",
+            "description": "Google AlloyDB alloydb user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "user"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "failover_alloydb_instance",
+      "title": "Failover AlloyDB primary instance",
+      "description": "Trigger a high-availability failover on an AlloyDB primary instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/instances/{instance}:failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Primary instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_alloydb_secondary",
+      "title": "Promote AlloyDB secondary cluster",
+      "description": "Promote a cross-region secondary AlloyDB cluster to independent primary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}:promote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Secondary cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://alloydb.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

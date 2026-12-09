@@ -17,6 +17,7 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    SandboxHarnessJob,
 )
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import TestExecution as SimulationTestExecution
@@ -1161,6 +1162,9 @@ def test_sandbox_create_forwards_mapped_flat_payload(user):
 
     assert response.status_code == 202
     assert response.json() == expected
+    binding = SandboxHarnessJob.objects.get(job_id="job-1")
+    assert binding.organization_id == user.organization_id
+    assert binding.workspace_id is None
     forwarded = submit.call_args.args[0]
     assert forwarded["github_repository"] == "acme/agent"
     assert forwarded["connector"] == "auto"
@@ -1554,15 +1558,17 @@ def test_harness_job_adjustment_is_validated_and_forwarded(user):
         "client_request_id": "browser-1",
     }
 
-    # The job belongs to this caller: it was created through the same API.
+    # A legacy/unregistered ID is not authority. Submit through the real create
+    # route so the same caller owns the job before attempting an adjustment.
     with patch(
         "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
-        return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
-    ):
+        return_value={"job": {"job_id": "job-1"}},
+    ) as submit:
         created = client.post(
             "/simulate/api/harness-jobs/", _v1_payload(), format="json"
         )
-    assert created.status_code == 202
+    assert created.status_code == 202, created.content
+    submit.assert_called_once()
 
     with patch(
         "simulate.services.harness_sandbox.HarnessSandboxClient.adjust",

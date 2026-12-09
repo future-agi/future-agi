@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fiscal-ai"
+version: "1.0.0"
+name: "Fiscal.ai"
+description: "Institutional company KPIs, segment revenue breakdowns, and public equity fundamental intelligence."
+vendor:
+  name: "Fiscal.ai"
+  domains:
+    - "fiscal.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "equity-research"
+  - "fundamentals"
+  - "ai-finance"
+tags:
+  - "fiscal-ai"
+  - "finchat"
+  - "segment-kpis"
+  - "transcripts"
+docsUrl: "https://fiscal.ai/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fiscal.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

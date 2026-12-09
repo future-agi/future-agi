@@ -373,7 +373,7 @@ export function useDashboardList() {
   return useQuery({
     queryKey: DASHBOARD_KEYS.list(),
     queryFn: () => axios.get(endpoints.dashboard.list),
-    select: (res) => res.data?.result || [],
+    select: (res) => (Array.isArray(res?.data?.result) ? res.data.result : []),
   });
 }
 

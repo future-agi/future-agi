@@ -22,6 +22,7 @@ export default function DuplicateTaskDialog({
   defaultName = "",
   onSubmit,
   isSubmitting = false,
+  note,
 }) {
   const theme = useTheme();
 
@@ -115,6 +116,16 @@ export default function DuplicateTaskDialog({
             Create a new task by duplicating the current configuration
           </Typography>
         </Box>
+        {note && (
+          <Typography
+            variant="s2"
+            component="p"
+            color="text.secondary"
+            sx={{ mt: -2, mb: 3 }}
+          >
+            {note}
+          </Typography>
+        )}
 
         <Controller
           name="taskName"
@@ -187,4 +198,5 @@ DuplicateTaskDialog.propTypes = {
   defaultName: PropTypes.string,
   onSubmit: PropTypes.func.isRequired,
   isSubmitting: PropTypes.bool,
+  note: PropTypes.string,
 };

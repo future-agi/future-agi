@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "harness-mcp"
+version: "1.0.0"
+name: "Harness CI/CD MCP"
+description: "Official Harness remote MCP server for CI pipelines, CD rollouts, and test intelligence."
+vendor:
+  name: "Harness"
+  domains:
+    - "harness.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "continuous-delivery"
+  - "mcp"
+tags:
+  - "harness"
+  - "pipelines"
+  - "deployments"
+  - "mcp"
+docsUrl: "https://developer.harness.io/docs/platform/mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.harness.io/docs/platform/mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

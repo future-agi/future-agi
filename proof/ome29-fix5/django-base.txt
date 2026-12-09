@@ -1,0 +1,15 @@
+........................................................................ [ 21%]
+........................................................................ [ 42%]
+....................................F................................... [ 63%]
+........................................................................ [ 85%]
+..................................................                       [100%]
+=================================== FAILURES ===================================
+_ TestMigrationChain.test_index_migration_runs_concurrently_outside_a_transaction _
+agentcc/tests/test_schema_mcp.py:879: in test_index_migration_runs_concurrently_outside_a_transaction
+    assert {op.index.name for op in migration.operations} == set(TOOL_CALL_INDEXES)
+            ^^^^^^^^
+E   AttributeError: 'SeparateDatabaseAndState' object has no attribute 'index'
+=========================== short test summary info ============================
+FAILED agentcc/tests/test_schema_mcp.py::TestMigrationChain::test_index_migration_runs_concurrently_outside_a_transaction
+1 failed, 337 passed in 2598.97s (0:43:18)
+pytest exit 1

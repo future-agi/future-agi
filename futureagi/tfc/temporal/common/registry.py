@@ -45,7 +45,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
-    "model_hub.tasks.skills_hub_v11",
+    "model_hub.services.dataset_imports",
     # model_hub views
     "model_hub.views.run_prompt",
     "model_hub.views.experiment_runner",
@@ -60,6 +60,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # tracer tasks
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
+    "tracer.tasks.embedding_projection",
     "tracer.tasks.eval_task_sweeper",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
@@ -83,10 +84,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.alk_sim",
     "simulate.tasks.environment_source_imports",
     "simulate.tasks.hosted_harness_usage",
-    "simulate.tasks.hosted_harness_cancel",
-    "simulate.tasks.agent_scans",
-    # The ask's job and its later settle
-    "simulate.services.ask_engine",
+    "simulate.tasks.prompt_chat_usage",
+    "simulate.tasks.stranded_runs_sweep",
     # voice tasks
     "ee.voice.tasks.call_log_tasks",
     # integration tasks
@@ -95,8 +94,12 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.transformers.langfuse_transformer",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
+    # FA -> Omega EE revocation events (READINESS 1.2a)
+    "tfc.temporal.schedules.omega_host_events",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
+    # Omega Hub durable outbox, lease reaper, retention and rules notices
+    "omega_hub.temporal",
     # Deployment telemetry receiver-side integrations (PostHog, HubSpot, Slack)
     "ee.cloud.telemetry.deployment_telemetry_integrations",
     # Bounded SAML login-state retention.
@@ -579,6 +582,17 @@ def _ensure_workflows_registered() -> None:
         get_logger(__name__).warning(
             "could_not_load_monthly_closing_workflow", error=str(e)
         )
+
+    # Webhooks dispatcher loops (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_workflows as get_webhooks_workflows
+
+        register_for_queues(queues=[WEBHOOKS_QUEUE], workflows=get_webhooks_workflows())
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_webhooks_workflows", error=str(e))
 
     _workflows_registered = True
 
@@ -1080,6 +1094,17 @@ def _ensure_activities_registered() -> None:
 
     # Register usage metering activities (consumer, sync, monthly reset)
     _register_usage_temporal_activities(log)
+
+    # Webhooks dispatcher activities (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_activities as get_webhooks_activities
+
+        webhooks_activities = get_webhooks_activities()
+        register_for_queues(queues=[WEBHOOKS_QUEUE], activities=webhooks_activities)
+        log.info("registered_webhooks_activities", count=len(webhooks_activities))
+    except ImportError as e:
+        log.warning("could_not_load_webhooks_activities", error=str(e))
 
     _activities_registered = True
 

@@ -1,10 +1,11 @@
-"""OTel ingestion → ObservationSpan write path.
+"""OTel span ingestion for the REST span route.
 
-CH25-TODO: KEEP-PG. This entire module is the OTel ingest write
-endpoint — every ObservationSpan.objects.create() / Trace.objects.get/
-create is a dual-write source-of-truth operation (D-027). CH receives
-the row via PeerDB CDC after the PG transaction commits. There is no
-CH-write path by design; CHSpanReader cannot be applied here.
+Each span and its trace are written to Postgres, the system of record. After
+those writes commit, the app's mirrors copy the span and the trace row into
+ClickHouse, where the Observe lists read them. A REST request sends its copy
+once its whole transaction commits, and waits seconds at most for ClickHouse.
+A mirror never fails the request: a batch ClickHouse does not accept is
+logged with its row count and left for the operator backfill to copy.
 """
 
 from typing import Any
@@ -17,6 +18,7 @@ from model_hub.models.prompt_label import PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2 import trace_writer
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
     CuratedSession,
@@ -24,6 +26,10 @@ from tracer.services.clickhouse.v2.curated_writer import (
 from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
+)
+from tracer.services.clickhouse.v2.span_writer import (
+    mirror_spans_to_clickhouse,
+    span_to_pg_row,
 )
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.otel import convert_otel_span_to_observation_span
@@ -52,140 +58,87 @@ _ADAPTER_CONTENT_KEY_PREFIXES = (
     "langfuse.trace.metadata",
 )
 
+def _with_trace_session(row, trace_pk):
+    """The span row with the session its trace carries once the write commits.
 
-def _project_name(span: dict) -> str | None:
-    """The name the project is resolved by; the lookup compares it as text."""
-    name = span.get("project_name")
-    return None if name is None or name == "" else str(name)
-
-
-def _flat_view(span: dict) -> dict:
-    """The span in the shape the batch scrubber reads.
-
-    This payload nests resource attributes under ``resource``; the scrubber reads
-    them from ``resource_attributes``. Span events are under ``events`` in both,
-    and conversion stores them as the span's events.
+    The spans of one REST request are written on separate worker threads, so
+    a sibling span can stamp the trace's session after this span loaded the
+    trace. One read of the session column. If the trace has no session, or
+    the read fails, the row keeps the session this thread saw: the copy is
+    best-effort and never fails the request.
     """
-    resource = span.get("resource")
-    if not isinstance(resource, dict):
-        resource = {}
-    return {
-        "project_name": _project_name(span),
-        "attributes": span.get("attributes"),
-        "resource_attributes": resource.get("attributes"),
-        "events": span.get("events"),
-    }
+    try:
+        session_id = (
+            Trace.all_objects.filter(pk=trace_pk)
+            .values_list("session_id", flat=True)
+            .first()
+        )
+    except Exception:
+        logger.warning("rest_span_session_read_failed", exc_info=True)
+        return row
+    if session_id is None:
+        return row
+    return {**row, "trace_session_id": session_id}
 
 
-def _unscannable(view: dict, pii_settings: dict[str, bool]) -> bool:
-    """Resource attributes the scrubber would pass through raw, of a project that
-    redacts. Conversion stores them as sent."""
-    value = view["resource_attributes"]
-    enabled = pii_settings.get(view["project_name"], False)
-    return enabled and bool(value) and not isinstance(value, dict)
+class _CopyAtCommit:
+    """Copies each row into ClickHouse as soon as its write commits.
 
-
-def _scrub_adapter_content(view: dict) -> None:
-    """Scrub the attributes named by ``_ADAPTER_CONTENT_KEY_PREFIXES``."""
-    attributes = view["attributes"]
-    if not isinstance(attributes, dict):
-        return
-    scrubbed = {}
-    for key, value in attributes.items():
-        redact = isinstance(key, str) and key.startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
-        scrubbed[key] = scrub_pii_in_value(value, strict=True) if redact else value
-    view["attributes"] = scrubbed
-
-
-def _write_back(span: dict, view: dict) -> None:
-    """Keep the scrubbed copies: the scrubber replaces dicts and never edits them."""
-    if view["attributes"] is not span.get("attributes"):
-        span["attributes"] = view["attributes"]
-    resource = span.get("resource")
-    scrubbed = view["resource_attributes"]
-    if isinstance(resource, dict) and scrubbed is not resource.get("attributes"):
-        resource["attributes"] = scrubbed
-    if view["events"] is not span.get("events"):
-        span["events"] = view["events"]
-
-
-def scrub_pii_in_otel_spans(
-    spans: object,
-    organization_id: UUID | str,
-    workspace_id: UUID | str | None = None,
-) -> None:
-    """Redact PII in place in the spans whose project enables PII redaction.
-
-    Applies the batch ingestion scrubber, whose content-key rule covers the keys
-    conversion reads into the input and output columns, and also scrubs the
-    adapter attributes this path stores as sent (``_ADAPTER_CONTENT_KEY_PREFIXES``).
-    Raises ``PIIScrubError`` when a span of such a project cannot be scrubbed, and
-    ``ValueError`` when its resource attributes are not an object; the caller must
-    then store none of them. Other malformed payloads are left for conversion to
-    reject.
+    For a span written outside a REST request, with no request to send it.
     """
-    if not isinstance(spans, list):
-        return
-    span_dicts = [span for span in spans if isinstance(span, dict)]
-    # A project is identified as conversion resolves it: by name, project type and
-    # the request's workspace.
-    projects: set[tuple[str, str | None]] = set()
-    for span in span_dicts:
-        name = _project_name(span)
-        if name:
-            # Conversion stores a span with a non-text type under "experiment",
-            # as the lookup does for None; a list or dict could not be hashed.
-            kind = span.get("project_type")
-            projects.add((name, kind if isinstance(kind, str) else None))
-    if not projects:
-        return
-    pii_settings = get_pii_settings_for_projects(
-        projects, str(organization_id), workspace_id
-    )
-    views = [_flat_view(span) for span in span_dicts]
-    if any(_unscannable(view, pii_settings) for view in views):
-        raise ValueError("resource.attributes must be an object")
-    scrub_pii_in_span_batch(views, pii_settings)
-    for view in views:
-        if pii_settings.get(view["project_name"], False):
-            _scrub_adapter_content(view)
-    for span, view in zip(span_dicts, views, strict=True):
-        _write_back(span, view)
+
+    def add_span(self, row):
+        mirror_spans_to_clickhouse((row,))
+
+    def add_trace(self, trace_id):
+        trace_writer.mirror_traces_to_clickhouse([trace_id])
 
 
-def _trace_by_id(trace_id) -> Trace | None:
-    """The Trace row with this id, read from the primary, or None.
+class RestClickHouseCopy:
+    """The ClickHouse copy of one REST request, sent once the request commits.
 
-    The row is found by id alone, whichever project owns it, and a
-    soft-deleted row is included: it still holds its id.
+    Each span's commit callback adds its row, and a root span's its trace id;
+    a request that rolls back runs none of them. ``send`` is registered as the
+    request's last commit callback, so it runs after every add. The trace
+    rows go first, then every span in one insert, through the writers'
+    short-wait client: a ClickHouse that accepts and never answers costs the
+    request one short wait, not a long wait per span. If the trace rows fail,
+    the spans are skipped, with one log line that counts them. Postgres keeps
+    every span either way, for the operator backfill.
     """
-    return Trace.all_objects.using("default").filter(id=trace_id).first()
 
+    def __init__(self):
+        self._trace_ids = []
+        self._span_rows = []
 
-def _refuse_out_of_scope(trace: Trace | None, project) -> None:
-    """Raise unless ``trace`` is absent, or live and owned by ``project``.
+    def add_span(self, row):
+        self._span_rows.append(row)
 
-    Ownership is checked first: the caller sees the message, so a deleted
-    trace of another project must read like a live one of another project.
-    """
-    if trace is None:
-        return
-    if trace.project_id != project.id:
-        raise ValueError("Trace does not belong to the resolved project")
-    if trace.deleted:
-        raise ValueError("Trace is deleted")
+    def add_trace(self, trace_id):
+        self._trace_ids.append(trace_id)
+
+    def send(self):
+        trace_ids, self._trace_ids = self._trace_ids, []
+        span_rows, self._span_rows = self._span_rows, []
+        with trace_writer.short_waits():
+            if trace_ids and not trace_writer.mirror_traces_to_clickhouse(trace_ids):
+                if span_rows:
+                    logger.warning("rest_span_copy_skipped", n_spans=len(span_rows))
+                return
+            if span_rows:
+                mirror_spans_to_clickhouse(span_rows)
 
 
 def create_single_otel_span(
-    data: Any,
-    organization_id: UUID | str,
-    user_id: UUID | str | None,
-    workspace_id: UUID | str | None = None,
-    *,
-    pii_scrubbed: bool = False,
+    data, organization_id, user_id, workspace_id=None, clickhouse_copy=None
 ):
-    if not pii_scrubbed:
-        scrub_pii_in_otel_spans([data], organization_id, workspace_id)
+    """Write one OTel span from a REST request to Postgres.
+
+    ``clickhouse_copy`` is the request's ``RestClickHouseCopy``; without one,
+    each ClickHouse copy goes as soon as its write commits.
+    """
+    if clickhouse_copy is None:
+        clickhouse_copy = _CopyAtCommit()
     parsed_data = convert_otel_span_to_observation_span(
         data, organization_id, user_id, workspace_id
     )
@@ -345,19 +298,30 @@ def create_single_otel_span(
             project.session_config = get_default_project_session_config()
             project.save(update_fields=["session_config"])
 
+    # Mirror every span, root or child, into ClickHouse ``spans``: the Observe
+    # trace list reads that table. The row is captured here, so a later change
+    # to the span cannot alter what the callback sends. Only the trace's
+    # session is read again, in the callback once the write has committed: a
+    # sibling span on another thread may have stamped it since this span
+    # loaded the trace.
+    span_row = span_to_pg_row(observation_span, trace.session_id)
+    # Same trace id text as the trace row, whatever form the sender used: the
+    # trace id field reads every form the trace row itself accepted.
+    span_row["trace_id"] = str(Trace._meta.pk.to_python(span_row["trace_id"]))
+    transaction.on_commit(
+        lambda row=span_row, trace_pk=trace.pk: clickhouse_copy.add_span(
+            _with_trace_session(row, trace_pk)
+        )
+    )
+
     # CH25: mirror the trace into the CH `traces` table (the app-level
     # replacement for the removed PeerDB CDC path that fed trace_dict). Gate on
     # the ROOT span — it carries the trace's identity + input/output, so this
     # fires ~once per trace instead of once per span. Post-commit + best-effort
-    # so a CH hiccup never breaks PG ingestion.
+    # so a CH hiccup never breaks PG ingestion. A REST request sends it ahead
+    # of its spans (``RestClickHouseCopy``).
     if observation_span.parent_span_id is None:
-        from tracer.services.clickhouse.v2.trace_writer import (
-            mirror_traces_to_clickhouse,
-        )
-
-        transaction.on_commit(
-            lambda tid=str(trace.id): mirror_traces_to_clickhouse([tid])
-        )
+        transaction.on_commit(lambda tid=str(trace.id): clickhouse_copy.add_trace(tid))
 
         # CH25 (P3b flip): mirror the curated EndUser / TraceSession into CH
         # `end_users` / `trace_sessions`, keyed by the DETERMINISTIC id stamped

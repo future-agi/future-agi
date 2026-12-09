@@ -1,0 +1,723 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.planoly.com/",
+    "sha256": "2962139be43648a05a67f071987fd6c209603e21fbd7289808b4218a84a9f6b1"
+  },
+  "tools": [
+    {
+      "name": "list_grid_items",
+      "title": "List Planoly grid items",
+      "description": "Retrieve a paginated list of grid items from Planoly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/grids/{grid_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grid_id": {
+            "type": "string",
+            "description": "Planoly grid id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grid items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "grid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grid_item",
+      "title": "Get Planoly grid item",
+      "description": "Fetch full details for one Planoly grid item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/grids/{grid_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grid_id": {
+            "type": "string",
+            "description": "Planoly grid id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Planoly grid item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "grid_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grid_item",
+      "title": "Create Planoly grid item",
+      "description": "Create a new grid item record in Planoly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/grids/{grid_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grid_id": {
+            "type": "string",
+            "description": "Planoly grid id parameter"
+          },
+          "media_url": {
+            "type": "string",
+            "description": "Visual asset URL"
+          },
+          "caption": {
+            "type": "string",
+            "description": "Post copy"
+          },
+          "position": {
+            "type": "integer",
+            "description": "Visual grid slot index"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "grid_id",
+          "media_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grid_item",
+      "title": "Update Planoly grid item",
+      "description": "Update fields on an existing Planoly grid item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/grids/{grid_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grid_id": {
+            "type": "string",
+            "description": "Planoly grid id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Planoly grid item identifier"
+          },
+          "media_url": {
+            "type": "string",
+            "description": "Visual asset URL"
+          },
+          "caption": {
+            "type": "string",
+            "description": "Post copy"
+          },
+          "position": {
+            "type": "integer",
+            "description": "Visual grid slot index"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "grid_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grid_item",
+      "title": "Delete Planoly grid item",
+      "description": "Permanently delete a grid item from Planoly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/grids/{grid_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grid_id": {
+            "type": "string",
+            "description": "Planoly grid id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Planoly grid item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "grid_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hashtag_groups",
+      "title": "List Planoly hashtag groups",
+      "description": "Retrieve a paginated list of hashtag groups from Planoly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/hashtag-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hashtag groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hashtag_group",
+      "title": "Get Planoly hashtag group",
+      "description": "Fetch full details for one Planoly hashtag group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/hashtag-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Planoly hashtag group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hashtag_group",
+      "title": "Create Planoly hashtag group",
+      "description": "Create a new hashtag group record in Planoly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/hashtag-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Hashtag collection name"
+          },
+          "hashtags": {
+            "type": "array",
+            "description": "Hashtag strings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "name",
+          "hashtags"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hashtag_group",
+      "title": "Update Planoly hashtag group",
+      "description": "Update fields on an existing Planoly hashtag group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/hashtag-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Planoly hashtag group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hashtag collection name"
+          },
+          "hashtags": {
+            "type": "array",
+            "description": "Hashtag strings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_content_ideas",
+      "title": "List Planoly content ideas",
+      "description": "Retrieve a paginated list of content ideas from Planoly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content ideas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_idea",
+      "title": "Get Planoly content idea",
+      "description": "Fetch full details for one Planoly content idea by idea_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ideas/{idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "Planoly content idea identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_idea",
+      "title": "Create Planoly content idea",
+      "description": "Create a new content idea record in Planoly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Content brief title"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Creative direction notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_content_idea",
+      "title": "Delete Planoly content idea",
+      "description": "Permanently delete a content idea from Planoly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/ideas/{idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "Planoly content idea identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sellit_links",
+      "title": "List Planoly sellit links",
+      "description": "Retrieve a paginated list of sellit links from Planoly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sellit/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sellit links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sellit_link",
+      "title": "Get Planoly sellit link",
+      "description": "Fetch full details for one Planoly sellit link by link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sellit/links/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Planoly sellit link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sellit_link",
+      "title": "Create Planoly sellit link",
+      "description": "Create a new sellit link record in Planoly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sellit/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Sellit bio link title"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target storefront URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "label",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sellit_link",
+      "title": "Update Planoly sellit link",
+      "description": "Update fields on an existing Planoly sellit link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sellit/links/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Planoly sellit link identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Sellit bio link title"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target storefront URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reorder_planoly_grid",
+      "title": "Reorder Planoly visual grid",
+      "description": "Rearrange unscheduled visual draft slots on an Instagram planning grid.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/grids/{grid_id}/reorder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grid_id": {
+            "type": "string",
+            "description": "Grid ID"
+          },
+          "item_order": {
+            "type": "array",
+            "description": "Ordered item IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "grid_id",
+          "item_order"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_planoly_grid_insights",
+      "title": "Get Planoly engagement insights",
+      "description": "Retrieve likes, saves, reach, and follower delta across published grid posts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/grids/{grid_id}/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grid_id": {
+            "type": "string",
+            "description": "Grid ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planoly.com",
+        "required": [
+          "grid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

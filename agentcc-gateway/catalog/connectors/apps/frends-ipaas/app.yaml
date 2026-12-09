@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "frends-ipaas"
+version: "1.0.0"
+name: "Frends iPaaS"
+description: "Low-code hybrid iPaaS running BPMN 2.0 integration processes across cloud and on-prem."
+vendor:
+  name: "Frends Technology"
+  domains:
+    - "frends.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ipaas"
+  - "bpmn"
+  - "hybrid-integration"
+tags:
+  - "frends"
+  - "ipaas"
+  - "bpmn"
+  - "agents"
+docsUrl: "https://docs.frends.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.frends.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "float-com"
+version: "1.0.0"
+name: "Float"
+description: "Team resource scheduling, project allocations, time off, and utilization forecasts."
+vendor:
+  name: "Float"
+  domains:
+    - "float.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "resource-management"
+  - "capacity-planning"
+  - "scheduling"
+tags:
+  - "float"
+  - "allocations"
+  - "resources"
+  - "utilization"
+docsUrl: "https://developer.float.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.float.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -68,3 +68,16 @@ class ChatSimulatorSession(BaseModel):
 
     class Meta:
         app_label = "simulate"
+
+
+class SDKPromptChatSend(models.Model):
+    """Private retry state for an explicitly identified send, not public call metadata."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    call_execution = models.ForeignKey(
+        "simulate.CallExecution", on_delete=models.CASCADE
+    )
+    operation_digest = models.CharField(max_length=64, unique=True)
+    payload_digest = models.CharField(max_length=64)
+    lease_expires_at = models.DateTimeField()
+    response = models.JSONField(null=True)

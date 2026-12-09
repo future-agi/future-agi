@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "onsolve-mir3"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/onsolve-mir3/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "OnSolve API key"
+      help: "API credential from your OnSolve developer settings."
+      helpUrl: "https://developer.onsolve.com/"
+  verify:
+    tool: "list_os_alerts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.onsolve.com/"
+    format: "openapi-3"
+    sha256: "b0f11dd34dd34d3a7aeadc39b0a7df715f3546b24452a76017ce13d2f5dc4a6d"
+    licence: "Vendor API specification at onsolve.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.onsolve.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

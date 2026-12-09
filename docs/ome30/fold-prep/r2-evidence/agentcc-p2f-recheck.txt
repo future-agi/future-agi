@@ -1,0 +1,27 @@
+Recheck of the 2 files with first-pass P2F ids, one fresh worker database cloned from each tree's seed, 300 s cap:
+== base-recheck
+file	exit_code	duration_seconds	timeout	collect_error	worker
+agentcc/tests/test_auto_reload_trigger_money_r1.py	0	157.472	no	no	2
+agentcc/tests/test_gateway_membership_733.py	0	24.601	no	no	1
+files	2
+tests_total	23
+passed	23
+skipped	0
+failed	0
+error	0
+timeouts	0
+collect_errors	0
+empty_or_fully_deselected_files	0
+== tip-recheck
+file	exit_code	duration_seconds	timeout	collect_error	worker
+agentcc/tests/test_auto_reload_trigger_money_r1.py	0	162.374	no	no	2
+agentcc/tests/test_gateway_membership_733.py	0	31.205	no	no	1
+files	2
+tests_total	23
+passed	23
+skipped	0
+failed	0
+error	0
+timeouts	0
+collect_errors	0
+empty_or_fully_deselected_files	0

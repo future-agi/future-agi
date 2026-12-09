@@ -7,6 +7,8 @@ import {
   Typography,
   TextField,
   InputAdornment,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import React, { useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
@@ -47,7 +49,20 @@ const evalTemplateTags = (evalItem) =>
     ? evalItem.eval_template_tags
     : [];
 
+// On a phone: one pane at a time, covering the drawer at full width.
+const phonePaneSx = {
+  position: "absolute",
+  inset: 0,
+  width: "100%",
+  height: "100%",
+  borderRight: "none",
+  backgroundColor: "background.paper",
+  zIndex: 20,
+};
+
 const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const [searchText, setSearchText] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
 
@@ -116,6 +131,10 @@ const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
         borderRight: "1px solid",
         borderColor: "divider",
         overflowY: "auto",
+        // On a phone this pane is the drawer's only pane: it covers the whole
+        // drawer paper (position fixed, so the containing block) at full
+        // width over the evaluations list. From sm up it sits beside the list.
+        [theme.breakpoints.down("sm")]: phonePaneSx,
       }}
     >
       <Box
@@ -136,9 +155,21 @@ const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
           <Typography fontWeight={600} color="text.primary">
             Preset Evaluations
           </Typography>
-          <Button variant="soft" size="small" onClick={onClose}>
-            Close
-          </Button>
+          {isPhone ? (
+            <Button
+              variant="soft"
+              size="small"
+              onClick={onClose}
+              aria-label="Back to evaluations"
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+            >
+              Back
+            </Button>
+          ) : (
+            <Button variant="soft" size="small" onClick={onClose}>
+              Close
+            </Button>
+          )}
         </Box>
 
         <Box sx={{ px: "20px", pb: 2 }}>
@@ -152,7 +183,8 @@ const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
               startAdornment: (
                 <InputAdornment position="start">
                   <Iconify
-                    icon="solar:magnifier-linear" width={16}
+                    icon="solar:magnifier-linear"
+                    width={16}
                     sx={{ color: "text.secondary" }}
                   />
                 </InputAdornment>
@@ -167,7 +199,8 @@ const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
             borderColor: "divider",
           }}
         >
-          <Tabs sx={{ boxShadow: "none" }}
+          <Tabs
+            sx={{ boxShadow: "none" }}
             value={selectedCategory}
             onChange={(e, value) => setSelectedCategory(value)}
             TabScrollButtonProps={{
@@ -218,6 +251,7 @@ const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
           gridTemplateColumns: "repeat(2, 1fr)",
           gap: "8px",
           padding: "20px",
+          [theme.breakpoints.down("sm")]: { gridTemplateColumns: "1fr" },
         }}
       >
         {loadingEvalList && <EvalTypesSkeleton />}

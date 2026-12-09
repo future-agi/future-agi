@@ -1,0 +1,620 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.coursera.org/",
+    "sha256": "73d26a9390de23f889d4be9fe85346de49610fa8883b5452bd87df48bfbf71da"
+  },
+  "tools": [
+    {
+      "name": "list_ent_programs",
+      "title": "List Coursera Enterprise ent programs",
+      "description": "Retrieve a paginated list of ent programs from Coursera Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/programs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ent programs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ent_program",
+      "title": "Get Coursera Enterprise ent program",
+      "description": "Fetch full details for one Coursera Enterprise ent program by program_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/programs/{program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "program_id": {
+            "type": "string",
+            "description": "Coursera Enterprise ent program identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ent_programs",
+      "title": "Search Coursera Enterprise ent programs",
+      "description": "Search and filter Coursera Enterprise ent programs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/programs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ent programs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_program_invitations",
+      "title": "List Coursera Enterprise program invitations",
+      "description": "Retrieve a paginated list of program invitations from Coursera Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum program invitations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_program_invitation",
+      "title": "Get Coursera Enterprise program invitation",
+      "description": "Fetch full details for one Coursera Enterprise program invitation by invitation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/invitations/{invitation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "invitation_id": {
+            "type": "string",
+            "description": "Coursera Enterprise program invitation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "invitation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_program_invitation",
+      "title": "Create Coursera Enterprise program invitation",
+      "description": "Create a new program invitation record in Coursera Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ent/api/businesses.v1/{org_id}/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee email to invite"
+          },
+          "program_id": {
+            "type": "string",
+            "description": "Coursera program UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "email",
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_program_invitation",
+      "title": "Delete Coursera Enterprise program invitation",
+      "description": "Permanently delete a program invitation from Coursera Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/ent/api/businesses.v1/{org_id}/invitations/{invitation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "invitation_id": {
+            "type": "string",
+            "description": "Coursera Enterprise program invitation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "invitation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_grades",
+      "title": "List Coursera Enterprise course grades",
+      "description": "Retrieve a paginated list of course grades from Coursera Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/courseGrades"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum course grades per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_course_grade",
+      "title": "Get Coursera Enterprise course grade",
+      "description": "Fetch full details for one Coursera Enterprise course grade by grade_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/courseGrades/{grade_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "grade_id": {
+            "type": "string",
+            "description": "Coursera Enterprise course grade identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "grade_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_course_grades",
+      "title": "Search Coursera Enterprise course grades",
+      "description": "Search and filter Coursera Enterprise course grades by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/courseGrades/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for course grades"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ent_contents",
+      "title": "List Coursera Enterprise ent contents",
+      "description": "Retrieve a paginated list of ent contents from Coursera Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/contents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ent contents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ent_content",
+      "title": "Get Coursera Enterprise ent content",
+      "description": "Fetch full details for one Coursera Enterprise ent content by content_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/contents/{content_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "content_id": {
+            "type": "string",
+            "description": "Coursera Enterprise ent content identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "content_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ent_contents",
+      "title": "Search Coursera Enterprise ent contents",
+      "description": "Search and filter Coursera Enterprise ent contents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/contents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coursera Enterprise org UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ent contents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_learner_progress",
+      "title": "Fetch Coursera learner completions",
+      "description": "Retrieve completed courses, learning hours, and verified certificate URLs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/progress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "program_id": {
+            "type": "string",
+            "description": "Program UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_program_seat",
+      "title": "Remove Coursera program seat",
+      "description": "Reclaim an enterprise Coursera license seat from an inactive employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/ent/api/businesses.v1/{org_id}/memberships/{membership_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "membership_id": {
+            "type": "string",
+            "description": "Learner membership ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id",
+          "membership_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_skill_benchmarks",
+      "title": "Fetch Coursera SkillSets progress",
+      "description": "Retrieve workforce proficiency scores across AI, data, and cloud SkillSets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ent/api/businesses.v1/{org_id}/skillsets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coursera.org",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

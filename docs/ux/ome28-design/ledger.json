@@ -1,0 +1,823 @@
+{
+  "spec": "docs/ux/ome28-design/SPEC.md",
+  "build": "a439f7fd602c8114986bcb840f05e793fc35d527",
+  "sources": {
+    "G1": "grade r1 (task #18607) of walk r3 36f3fcdf",
+    "G2": "grade r2 GRADE-R2.md 998e2757 of walk r4 448311e5",
+    "W3": "walk r3 walk/walk-lead/ome28-82ab01eb 36f3fcdf docs/qa/ome28-walk/walk.md",
+    "W4": "walk r4 walk/walk-lead/ome28-a439f7fd 448311e5 docs/qa/ome28-walk4/walk.md + WALK-R4.md 8aed4558"
+  },
+  "raw_findings": 206,
+  "provenance_only": [
+    "W4-00a",
+    "W4-00b",
+    "W4-00e",
+    "W4-00f",
+    "W4-00i",
+    "W4-03h"
+  ],
+  "counts": {
+    "OPEN": 29,
+    "FIXED": 17,
+    "GUARD": 12,
+    "REGRESSED": 1,
+    "total": 59
+  },
+  "entries": [
+    {
+      "id": "L-01-01",
+      "step": "01",
+      "widths": ["1440 light", "1440 dark"],
+      "title": "Agent Graph cuts both child cards at the pane edges on open",
+      "sources": ["G2-01a", "G2-01b", "W4-01b", "W4-01c", "W4-01h", "W4-01i"],
+      "status": "OPEN",
+      "status_evidence": "walk r4 01-drawer-top-1440-light/-dark: child cards clipped ('child...answer-mx057otr','walk4-child...review-mx'); grade r2 01=3",
+      "code_refs": [
+        "frontend/src/components/traceDetail/TraceLeftPanel.jsx:115-131",
+        "frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx:1293-1296",
+        "frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx:1549-1603",
+        "frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx:1908-1919"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-01-02",
+      "step": "01",
+      "widths": ["390 light"],
+      "title": "Agent Graph child labels identical on phone ('walk4-child-ll...')",
+      "sources": ["G2-01c", "W4-01j"],
+      "status": "OPEN",
+      "status_evidence": "01-drawer-top-390-light: both children read 'walk4-child-ll...'",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx:833-869"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-01-03",
+      "step": "01",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Tree eval badges '1/2' and '1' do not say what they count",
+      "sources": ["G1-01a", "G1-01b", "G1-01c", "W3-02i", "W3-02j", "W3-02k"],
+      "status": "FIXED",
+      "status_evidence": "a4f2e807/33cd4652: badges read 'N of M passed' / '1 failed'; walk r4 01-span-tree-* and grade r2 ('Trace Tree ... fine')",
+      "code_refs": ["frontend/src/components/traceDetail/TraceTreeV2.jsx"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-01-04",
+      "step": "01",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Trace ID shortened; desktop hides the ID suffix",
+      "sources": [
+        "G1-01d",
+        "G1-01e",
+        "G1-01f",
+        "W3-01b",
+        "W3-01c",
+        "W4-01e",
+        "W4-01f"
+      ],
+      "status": "FIXED",
+      "status_evidence": "55b70743: suffix kept; walk r4 fact 'trace ID suffix at 1440 ccdc4b71'; grade r2 Trace ID fine",
+      "code_refs": [
+        "frontend/src/components/traceDetail/DrawerHeader.jsx:87-127"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-01-05",
+      "step": "01",
+      "widths": ["1440 dark"],
+      "title": "Dark Trace Tree heading and search field faint",
+      "sources": ["G1-01g", "G1-01h"],
+      "status": "FIXED",
+      "status_evidence": "grade r2 checked 01-span-tree-1440-dark: 'The Trace Tree ... fine' (no code change targeted it; guard only)",
+      "code_refs": ["frontend/src/components/traceDetail/TraceTreeV2.jsx"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-01-06",
+      "step": "01",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Label reads 'Trace ID :' (space before colon)",
+      "sources": ["W3-01d", "W3-01e", "W3-01f", "W4-01d"],
+      "status": "OPEN",
+      "status_evidence": "walk r4 fact: label still reads 'Trace ID :'",
+      "code_refs": ["frontend/src/components/traceDetail/DrawerHeader.jsx"],
+      "disposition": "in scope (copy nit)"
+    },
+    {
+      "id": "L-01-07",
+      "step": "01",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Loose 'Find in trace' strip above the drawer header (~28 px, covers nothing)",
+      "sources": ["W3-01j", "W3-01k", "W3-01l"],
+      "status": "OPEN",
+      "status_evidence": "walk r3 observation; not re-walked in r4",
+      "code_refs": [],
+      "disposition": "deferred (not graded; OME-146 drawer chrome)"
+    },
+    {
+      "id": "L-01-08",
+      "step": "01",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Imagine tab greyed at all widths",
+      "sources": ["W3-01m", "W3-01n", "W3-01o"],
+      "status": "OPEN",
+      "status_evidence": "walk r3 observation; OSS gating",
+      "code_refs": [],
+      "disposition": "deferred (product gating, by design)"
+    },
+    {
+      "id": "L-01-09",
+      "step": "01",
+      "widths": ["1440 light"],
+      "title": "Clicking the already-selected root in the tree deselects it",
+      "sources": ["W3-01p"],
+      "status": "OPEN",
+      "status_evidence": "walk r3 observation; not re-walked",
+      "code_refs": [],
+      "disposition": "deferred (not graded)"
+    },
+    {
+      "id": "L-01-10",
+      "step": "01",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Span attributes show doubled quotes ('\"\"Pass\"\"')",
+      "sources": ["W3-01r", "W3-01s", "W3-01t"],
+      "status": "OPEN",
+      "status_evidence": "walk r3: the seeded value itself contains quotes",
+      "code_refs": [],
+      "disposition": "not a product defect (seed data); no change"
+    },
+    {
+      "id": "L-01-11",
+      "step": "01",
+      "widths": ["390 light"],
+      "title": "GUARD: phone drawer full width; Trace ID, toolbar, chips, tabs do not overlap; tree/detail switch with 'Back to spans'",
+      "sources": [
+        "G2-01d",
+        "G2-01e",
+        "W4-01a",
+        "W4-01g",
+        "W3-01a",
+        "W3-01q",
+        "W3-02d"
+      ],
+      "status": "GUARD",
+      "status_evidence": "walk r4 01 GUARD 390 PASS; grade r2",
+      "code_refs": [],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-01-12",
+      "step": "01",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "GUARD: tree root label middle-cut keeps the tail, full name in title",
+      "sources": ["W3-01g", "W3-01h", "W3-01i"],
+      "status": "GUARD",
+      "status_evidence": "walk r3 coverage caveat (not triggered by short root names)",
+      "code_refs": ["frontend/src/components/traceDetail/TraceTreeV2.jsx"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-01-13",
+      "step": "01",
+      "widths": ["1440 light", "390 light"],
+      "title": "GUARD: Agent Graph root label middle-cut keeps the tail (unchanged when sibling labels change), full name is the accessible name",
+      "sources": ["W4-01k"],
+      "status": "GUARD",
+      "status_evidence": "walk r4 fact 'root label cut in the middle only in Agent Graph' (added in spec r2 after review r1 coverage finding 4); B1 is not applied to cards without siblings",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx:847-881",
+        "frontend/src/sections/projects/LLMTracing/GraphSection/AgentGraph.jsx:643-698"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-01",
+      "step": "02",
+      "widths": ["390 light"],
+      "title": "Root Evals at 390: pinned Action column covers Span ('Sp'/'llm'); View span destinations indistinguishable",
+      "sources": ["G1-02a", "G1-02b", "W3-02a"],
+      "status": "FIXED",
+      "status_evidence": "5f561a96/f6d5b2ae: root rows stack; walk r4 'root stacked at 390 with full names'",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:383-385"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-02",
+      "step": "02",
+      "widths": ["390 light"],
+      "title": "Action header and View span flush to the right screen edge",
+      "sources": ["G1-02c", "W3-02b"],
+      "status": "FIXED",
+      "status_evidence": "walk r4: View span 33 px / 270 px from the edges",
+      "code_refs": ["frontend/src/components/traceDetail/EvalsTabView.jsx:637"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-03",
+      "step": "02",
+      "widths": ["1440 light"],
+      "title": "Child-span Evals: Span cell cut to 'walk4-child-llm-re...'",
+      "sources": ["G2-02a", "W4-02c", "W4-02j"],
+      "status": "OPEN",
+      "status_evidence": "02-evals-child-1440-light; 196/199 px names in 120 px cells",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:197-229",
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:611-634"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-04",
+      "step": "02",
+      "widths": ["390 light"],
+      "title": "Child-span Evals: Span cell cut to 'walk4-child-ll...' (pass and fail)",
+      "sources": ["G2-02b", "W4-02a", "W4-02h", "W3-02c"],
+      "status": "OPEN",
+      "status_evidence": "02-evals-child-390-light, 02-evals-child-pass-390-light (r3 already 'llm-answer-s...')",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:611-634"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-05",
+      "step": "02",
+      "widths": ["390 light"],
+      "title": "Child rows stay in columns at 390 while root rows stack",
+      "sources": ["G2-02c", "W4-02b", "W4-02i"],
+      "status": "OPEN",
+      "status_evidence": "phone stack is gated on showActions, which is false on a leaf",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:852-853",
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:883"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-06",
+      "step": "02",
+      "widths": ["1440 light"],
+      "title": "Root Evals Span cells cut at 1440 ('-an...' vs '-re...'), rows not told apart",
+      "sources": ["G2-02d"],
+      "status": "REGRESSED",
+      "status_evidence": "passed in r3 (G1-02g '1440 ... fine', W3-02f) with short seed names; fails in r4 with longer names: 120 px noWrap cap unchanged",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:197-229",
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:611-634"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-07",
+      "step": "02",
+      "widths": ["390 light"],
+      "title": "Mobile Evals has two vertical scrollers; the Fail row's View span is reachable only by scrolling the outer pane",
+      "sources": ["G2-02e", "W4-02e"],
+      "status": "OPEN",
+      "status_evidence": "02-evals-root-scrolled-390-light vs 02-evals-root-outer-scrolled-390-light; second button at y=856",
+      "code_refs": [
+        "frontend/src/components/traceDetail/TraceDetailDrawerV2.jsx:1818-1854",
+        "frontend/src/components/traceDetail/SpanDetailPane.jsx:2649-2667",
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:1193",
+        "frontend/src/components/traceDetail/SpanDetailPane.jsx:2286",
+        "frontend/src/components/traceDetail/SpanDetailPane.jsx:2489-2499",
+        "frontend/src/components/traceDetail/TraceDetailDrawerV2.jsx:1852-1854"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-08",
+      "step": "02",
+      "widths": ["390 light", "1440 light"],
+      "title": "Breakdown toggle 'Show per-span breakdown (1)': (1) reads as a span count",
+      "sources": ["G1-02d", "G1-02e", "W3-05f", "W3-05g"],
+      "status": "FIXED",
+      "status_evidence": "33cd4652: 'Show per-span breakdown · 1 eval across 2 spans' (walk r4 05 guard)",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalRollupSection/EvalRollupBreakdown.jsx"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-09",
+      "step": "02",
+      "widths": ["390 light", "1440 light"],
+      "title": "Root Evals tab has no cue that it lists the child spans' evals",
+      "sources": ["W3-02g", "W3-02h"],
+      "status": "OPEN",
+      "status_evidence": "walk r3 known item; unchanged",
+      "code_refs": ["frontend/src/components/traceDetail/EvalsTabView.jsx"],
+      "disposition": "in scope (covered by 'This span' rows + Span column)"
+    },
+    {
+      "id": "L-02-10",
+      "step": "02",
+      "widths": ["1440 light"],
+      "title": "Switching spans does not keep the Evals tab selected",
+      "sources": ["W3-02l"],
+      "status": "OPEN",
+      "status_evidence": "walk r3 observation",
+      "code_refs": ["frontend/src/components/traceDetail/SpanDetailPane.jsx"],
+      "disposition": "deferred (not graded)"
+    },
+    {
+      "id": "L-02-11",
+      "step": "02",
+      "widths": ["1440 light"],
+      "title": "Evals table scroller extends below the 900 px viewport (y 936)",
+      "sources": ["W3-02m"],
+      "status": "OPEN",
+      "status_evidence": "walk r3 observation; same nested-scroller root cause as L-02-07",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:1176-1193"
+      ],
+      "disposition": "deferred (1440 sticky-header scroller kept; phone single scroller is the drawer detail wrapper, SPEC §3.2 Scrollers)"
+    },
+    {
+      "id": "L-02-12",
+      "step": "02",
+      "widths": ["390 light", "1440 light"],
+      "title": "GUARD: no View span / no Action column for the span already open (leaf child)",
+      "sources": ["W4-02d", "W4-02f", "W4-02k"],
+      "status": "GUARD",
+      "status_evidence": "walk r4 'as required'",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:852-853"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-02-13",
+      "step": "02",
+      "widths": ["390 light", "1440 light"],
+      "title": "GUARD: metric names whole on one line; breakdown names spans",
+      "sources": ["W3-02e", "W3-02f", "G1-02f", "G1-02g"],
+      "status": "GUARD",
+      "status_evidence": "walk r3/r4",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:449-453"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-03-01",
+      "step": "03",
+      "widths": ["390 light", "1440 light"],
+      "title": "Task Details time window '28 Nov 2026, 7:18 AM – 9:18 AM': 12-hour, no zone, unlike the header",
+      "sources": ["G2-03a", "G2-03b", "W4-03a", "W4-03b", "W4-03i", "W4-03j"],
+      "status": "OPEN",
+      "status_evidence": "03-task-details-window-1440/390-light",
+      "code_refs": [
+        "frontend/src/sections/tasks/components/TaskSchedulingSection.jsx:207-228",
+        "frontend/src/sections/projects/timeWindowPresets.js:141-165",
+        "frontend/src/sections/tasks/components/sampling_selection_summary.jsx:23-29"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-03-02",
+      "step": "03",
+      "widths": ["390 light", "1440 light"],
+      "title": "Task header 'Fixed window ... 3:00 AM' 12-hour",
+      "sources": ["G1-03f", "G1-03g", "W3-03k", "W3-03l"],
+      "status": "FIXED",
+      "status_evidence": "db614696: header reads 24-hour UTC (walk r4 'header 24-h UTC window')",
+      "code_refs": [
+        "frontend/src/sections/tasks/components/sampling_selection_summary.jsx:45-66"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-03-03",
+      "step": "03",
+      "widths": ["390 light"],
+      "title": "Usage grid at 390 needs an unmarked sideways swipe to reach 'Ran at'; identity scrolls away",
+      "sources": ["G1-03a", "G1-03b", "G1-03c", "W3-03i"],
+      "status": "FIXED",
+      "status_evidence": "db614696 compact phone row; walk r4 phone 'Result'/'Ran at'",
+      "code_refs": ["frontend/src/sections/tasks/components/TaskUsageTab.jsx"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-03-04",
+      "step": "03",
+      "widths": ["390 light", "1440 light"],
+      "title": "'Yesterday' date chip cut at the chip row edge",
+      "sources": ["G1-03d", "W3-03j", "W4-03e", "W4-03f", "W4-06h", "W4-02g"],
+      "status": "FIXED",
+      "status_evidence": "chip strip wraps (db614696); walk r4 saw 'Yesterday' whole in Usage and Details",
+      "code_refs": [
+        "frontend/src/sections/tasks/components/TaskSchedulingSection.jsx:31"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-03-05",
+      "step": "03",
+      "widths": ["1440 light"],
+      "title": "'Successful evaluation runs' lists a Failed run",
+      "sources": ["G1-03e", "W3-03h"],
+      "status": "FIXED",
+      "status_evidence": "renamed 'Completed evaluation runs' (db614696); walk r4",
+      "code_refs": ["frontend/src/sections/tasks/components/TaskUsageTab.jsx"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-03-06",
+      "step": "03",
+      "widths": ["390 light", "1440 light"],
+      "title": "Task Logs Started/Completed and Usage run detail 'Ran at' are plain text, not <time dateTime>",
+      "sources": ["W3-03d", "W3-03e", "W3-03f", "W3-03g"],
+      "status": "OPEN",
+      "status_evidence": "walk r3 observation",
+      "code_refs": ["frontend/src/sections/tasks/components/TaskUsageTab.jsx"],
+      "disposition": "in scope (small)"
+    },
+    {
+      "id": "L-03-07",
+      "step": "03",
+      "widths": ["1440 light"],
+      "title": "Task Details tab shows no run time",
+      "sources": ["W3-03c"],
+      "status": "OPEN",
+      "status_evidence": "walk r3: Logs and Usage hold the times",
+      "code_refs": [],
+      "disposition": "no change (by design; Logs/Usage own run times)"
+    },
+    {
+      "id": "L-03-08",
+      "step": "03",
+      "widths": ["1440 light"],
+      "title": "Details picker shows '28/11/2026 - 28/11/2026' and 'No matching rows' beside the window",
+      "sources": ["W4-03g"],
+      "status": "OPEN",
+      "status_evidence": "walk r4 observation",
+      "code_refs": [
+        "frontend/src/sections/tasks/components/TaskSchedulingSection.jsx:231-240"
+      ],
+      "disposition": "deferred (picker owned by shared DateTimeRangePicker)"
+    },
+    {
+      "id": "L-03-09",
+      "step": "03",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "GUARD: every run time in Evals, Usage and Logs has year + UTC ('Nov 28, 2026 08:23:09 UTC')",
+      "sources": [
+        "G1-03h",
+        "G2-03c",
+        "G2-03d",
+        "W3-03a",
+        "W3-03b",
+        "W4-03c",
+        "W4-03d"
+      ],
+      "status": "GUARD",
+      "status_evidence": "walk r3/r4",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:855-866"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-04-01",
+      "step": "04",
+      "widths": ["390 light", "1440 light"],
+      "title": "Copy feedback only a tiny check; no visible 'Copied' label",
+      "sources": ["G1-04a", "G1-04b", "G1-04c", "G1-04d", "W3-04c", "W3-04d"],
+      "status": "FIXED",
+      "status_evidence": "6a8baad5; walk r4 'Copied'",
+      "code_refs": ["frontend/src/components/traceDetail/EvalsTabView.jsx"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-04-02",
+      "step": "04",
+      "widths": ["390 light", "1440 light"],
+      "title": "Copy tooltip covers the Span cell",
+      "sources": ["G1-04e", "G1-04f", "W3-04e"],
+      "status": "FIXED",
+      "status_evidence": "port r4: tooltip opens left, no intersection; grade r2 04 L=5",
+      "code_refs": ["frontend/src/components/traceDetail/EvalsTabView.jsx"],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-04-03",
+      "step": "04",
+      "widths": ["390 light", "1440 light"],
+      "title": "Clicking the score cell does not open the explanation (name/chevron does)",
+      "sources": ["W3-04f", "W3-04g"],
+      "status": "OPEN",
+      "status_evidence": "walk r3",
+      "code_refs": [],
+      "disposition": "deferred (step 04 frozen as a guard)"
+    },
+    {
+      "id": "L-04-04",
+      "step": "04",
+      "widths": ["390 light", "1440 light"],
+      "title": "GUARD: 'Explanation' · 'Fail' · 'Judged by <model>' · copy → 'Copied'",
+      "sources": [
+        "G2-04a",
+        "G2-04b",
+        "W3-04a",
+        "W3-04b",
+        "W4-04a",
+        "W4-04b",
+        "W4-04c",
+        "W4-04d"
+      ],
+      "status": "GUARD",
+      "status_evidence": "walk r4 GUARD PASS; grade r2 04=5",
+      "code_refs": [],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-05-01",
+      "step": "05",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Breakdown caption, search and card flush to panel edges",
+      "sources": ["G1-05a", "G1-05b", "W3-05c", "W3-05d", "W3-05e"],
+      "status": "FIXED",
+      "status_evidence": "7ea30380: 12 px insets",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalRollupSection/EvalRollupBreakdown.jsx"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-05-02",
+      "step": "05",
+      "widths": ["390 light", "1440 light"],
+      "title": "'S' badge in the breakdown card is not explained",
+      "sources": ["G2-05a"],
+      "status": "OPEN",
+      "status_evidence": "05-count-breakdown-root-1440-light",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalRollupSection/EvalSingleRow.jsx:15",
+        "frontend/src/components/traceDetail/EvalRollupSection/EvalTargetGlyph.jsx:7-31",
+        "frontend/src/sections/projects/LLMTracing/evalGlyph.js:4-8"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-05-03",
+      "step": "05",
+      "widths": ["390 light", "1440 light"],
+      "title": "Breakdown verdict 'pass'/'fail' lowercase while the table uses 'Pass'/'Fail' pills",
+      "sources": ["G2-05b", "G2-05c"],
+      "status": "OPEN",
+      "status_evidence": "grade r2 nit",
+      "code_refs": [
+        "frontend/src/components/traceDetail/EvalRollupSection/BreakdownRow.jsx:8-24",
+        "frontend/src/components/traceDetail/EvalsTabView.jsx:393-409",
+        "e2e/flows/observe/eval-count-tiles.spec.ts:735-737"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-05-04",
+      "step": "05",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "GUARD: 'Show how 0/1 is counted' ↔ 'Hide how 0/1 is counted', latest-completed caption, 'Show per-span breakdown · 1 eval across 2 spans'",
+      "sources": [
+        "G2-05d",
+        "G2-05e",
+        "W3-05a",
+        "W3-05b",
+        "W4-05a",
+        "W4-05b",
+        "W4-05c",
+        "W4-05d",
+        "W4-05e"
+      ],
+      "status": "GUARD",
+      "status_evidence": "walk r4 GUARD PASS; grade r2 05=5",
+      "code_refs": [],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-01",
+      "step": "06",
+      "widths": ["1440 light", "1440 dark"],
+      "title": "Trace list at 1440: Trace Name not pinned; scrolls away from the eval chips",
+      "sources": ["G1-06b", "G2-06f", "W4-06g", "W4-06o", "W3-06b", "W3-06c"],
+      "status": "OPEN",
+      "status_evidence": "06-pinned-trace-1440-light-scrolled; desktop pin reverted in b9de7fad",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/defaultColumns.js:66-81",
+        "frontend/src/sections/projects/LLMTracing/TraceGrid.jsx:767-827",
+        "e2e/flows/observe/eval-count-tiles.spec.ts:564-585"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-02",
+      "step": "06",
+      "widths": ["1440 light", "1440 dark"],
+      "title": "Span list at 1440: Span Name not pinned beside the chips",
+      "sources": ["G2-06e"],
+      "status": "OPEN",
+      "status_evidence": "06-pinned-spans-1440-light-scrolled",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/defaultColumns.js:66-81",
+        "frontend/src/sections/projects/LLMTracing/SpanGrid.jsx:490-541",
+        "e2e/flows/observe/eval-count-tiles.spec.ts:642-660"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-03",
+      "step": "06",
+      "widths": ["390 light"],
+      "title": "Phone pinned names all shorten to the same 'walk4-…'",
+      "sources": ["G2-06d", "W4-06f", "W4-06n"],
+      "status": "OPEN",
+      "status_evidence": "06-pinned-spans-390-light-scrolled: 128 px pin, end ellipsis, 40 px funnel reserve",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/Renderers/NameCell.jsx:28-56",
+        "frontend/src/sections/projects/LLMTracing/defaultColumns.js:71"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-04",
+      "step": "06",
+      "widths": ["390 light"],
+      "title": "Phone: scrolling to eval chips / Timestamp takes the row names off screen",
+      "sources": ["G1-06a", "W3-06a", "W3-06g"],
+      "status": "FIXED",
+      "status_evidence": "b9de7fad pins the name on phones (walk r4: 'pinned'); identity now fails on L-06-03 instead",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/defaultColumns.js:66-81"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-05",
+      "step": "06",
+      "widths": ["1440 light"],
+      "title": "Trace list's first visible header cut to 'atency'",
+      "sources": ["G2-06g"],
+      "status": "OPEN",
+      "status_evidence": "06-tiles-trace-1440-light / 06-pinned-trace-1440-light-scrolled: the grid is scrolled sideways with no pinned column, so the first header is clipped by the viewport edge",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/TraceGrid.jsx:767-827"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-06",
+      "step": "06",
+      "widths": ["1440 light"],
+      "title": "Span list at 1440 needs a sideways scroll to reach Timestamp",
+      "sources": ["G1-06c", "W3-06h"],
+      "status": "FIXED",
+      "status_evidence": "47eab28d; walk r4 'Full Timestamp values without scrolling'",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/SpanGrid.jsx:709-722"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-07",
+      "step": "06",
+      "widths": ["390 light"],
+      "title": "Pager 'Results per page' wraps to 3 lines",
+      "sources": ["G1-06d", "W3-06i"],
+      "status": "FIXED",
+      "status_evidence": "8613f77d; walk r4 pager PASS",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/CursorGridPagination.jsx"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-08",
+      "step": "06",
+      "widths": ["390 light"],
+      "title": "Pager Next runs into the gutter",
+      "sources": ["G1-06e", "W3-06j"],
+      "status": "FIXED",
+      "status_evidence": "8613f77d; Next right 355 inside 374",
+      "code_refs": [
+        "frontend/src/sections/projects/LLMTracing/CursorGridPagination.jsx"
+      ],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-09",
+      "step": "06",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "Eval chips left-aligned while '-' placeholders centred",
+      "sources": ["W3-06l", "W3-06m", "W3-06n"],
+      "status": "OPEN",
+      "status_evidence": "walk r3",
+      "code_refs": ["frontend/src/sections/projects/LLMTracing/common.js"],
+      "disposition": "in scope (nit, one sx line)"
+    },
+    {
+      "id": "L-06-10",
+      "step": "06",
+      "widths": ["1440 light", "1440 dark"],
+      "title": "Tokens '-' sits top-right",
+      "sources": ["W3-06o", "W3-06p"],
+      "status": "OPEN",
+      "status_evidence": "walk r3",
+      "code_refs": [],
+      "disposition": "deferred (not graded)"
+    },
+    {
+      "id": "L-06-11",
+      "step": "06",
+      "widths": ["1440 light", "1440 dark"],
+      "title": "Total Cost info icon sits raised",
+      "sources": ["W3-06q", "W3-06r"],
+      "status": "OPEN",
+      "status_evidence": "walk r3",
+      "code_refs": [],
+      "disposition": "deferred (not graded)"
+    },
+    {
+      "id": "L-06-12",
+      "step": "06",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "GUARD: count tiles '1 pass' / '1 fail' match the breakdown",
+      "sources": [
+        "G1-06f",
+        "G2-06a",
+        "W4-06a",
+        "W4-06b",
+        "W4-06c",
+        "W4-06i",
+        "W4-06j",
+        "W4-06k"
+      ],
+      "status": "GUARD",
+      "status_evidence": "walk r4 tiles PASS",
+      "code_refs": [],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-13",
+      "step": "06",
+      "widths": ["390 light", "1440 light"],
+      "title": "GUARD: Timestamp whole ('Nov 28, 2026 08:18:04 UTC'), pager on screen",
+      "sources": [
+        "G2-06b",
+        "G2-06c",
+        "W4-06d",
+        "W4-06e",
+        "W4-06l",
+        "W4-06m",
+        "W3-06k"
+      ],
+      "status": "GUARD",
+      "status_evidence": "walk r4 Timestamp+pager PASS",
+      "code_refs": [],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-06-14",
+      "step": "06",
+      "widths": ["390 light", "1440 light", "1440 dark"],
+      "title": "GUARD: eval column heading whole ('answer-correctness-judge')",
+      "sources": ["W3-06d", "W3-06e", "W3-06f"],
+      "status": "GUARD",
+      "status_evidence": "walk r3",
+      "code_refs": [],
+      "disposition": "in scope"
+    },
+    {
+      "id": "L-00-01",
+      "step": "00",
+      "widths": ["n/a"],
+      "title": "OBS-E2E-037 not proven on the r4 walk VM (harness stack inspector STOP before seeding)",
+      "sources": ["W4-00c", "W4-00g"],
+      "status": "OPEN",
+      "status_evidence": "walk r4: env, not product; port r4 ran it green on its stack",
+      "code_refs": ["e2e/flows/observe/eval-count-tiles.spec.ts"],
+      "disposition": "proof requirement for the build"
+    },
+    {
+      "id": "L-00-02",
+      "step": "00",
+      "widths": ["n/a"],
+      "title": "GUARD: EVAL-E2E-001 eval-task.spec.ts passes",
+      "sources": ["W4-00d", "W4-00h"],
+      "status": "GUARD",
+      "status_evidence": "walk r4 PASS 1/1",
+      "code_refs": ["e2e/flows/evals/eval-task.spec.ts"],
+      "disposition": "in scope"
+    }
+  ],
+  "raw_findings_added_r2": [
+    "W4-01k (walk r4 fact: root label cut in the middle only in Agent Graph)"
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-rds"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-rds/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "AWS4-HMAC-SHA256 "
+      secret: true
+      label: "Amazon RDS API key"
+      help: "API credential from your Amazon RDS developer settings."
+      helpUrl: "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/"
+  verify:
+    tool: "list_rds_db_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/"
+    format: "openapi-3"
+    sha256: "410b0d223a63d624dfd988ef71057b987eb4a15d06903012d4d0f800735842a0"
+    licence: "Vendor API specification at aws.amazon.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

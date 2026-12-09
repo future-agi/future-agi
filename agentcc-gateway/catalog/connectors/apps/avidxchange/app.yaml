@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "avidxchange"
+version: "1.0.0"
+name: "AvidXchange"
+description: "Mid-market AP automation and supplier payment network streamlining invoice capture and disbursement."
+vendor:
+  name: "AvidXchange"
+  domains:
+    - "avidxchange.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "payments"
+  - "mid-market"
+tags:
+  - "avidxchange"
+  - "payables"
+  - "supplier-network"
+docsUrl: "https://developer.avidxchange.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.avidxchange.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

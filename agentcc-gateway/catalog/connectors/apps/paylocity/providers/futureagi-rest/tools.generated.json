@@ -1,0 +1,827 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.paylocity.com",
+    "sha256": "74ba8b5ba7b07a7045108cb6e856900d35219693d4ea3ec20f9ff8ea70b5d1c3"
+  },
+  "tools": [
+    {
+      "name": "list_pcty_employees",
+      "title": "List Paylocity pcty employees",
+      "description": "Retrieve a paginated list of pcty employees from Paylocity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcty employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pcty_employee",
+      "title": "Get Paylocity pcty employee",
+      "description": "Fetch full details for one Paylocity pcty employee by pcty_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{pcty_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "pcty_employee_id": {
+            "type": "string",
+            "description": "Paylocity pcty employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "pcty_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pcty_employee",
+      "title": "Create Paylocity pcty employee",
+      "description": "Create a new pcty employee record in Paylocity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_id}/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "status_code": {
+            "type": "string",
+            "description": "A, T, or L"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "first_name",
+          "last_name",
+          "status_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pcty_employee",
+      "title": "Update Paylocity pcty employee",
+      "description": "Update fields on an existing Paylocity pcty employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/companies/{company_id}/employees/{pcty_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "pcty_employee_id": {
+            "type": "string",
+            "description": "Paylocity pcty employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "status_code": {
+            "type": "string",
+            "description": "A, T, or L"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "pcty_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pcty_employee",
+      "title": "Delete Paylocity pcty employee",
+      "description": "Permanently delete a pcty employee from Paylocity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/companies/{company_id}/employees/{pcty_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "pcty_employee_id": {
+            "type": "string",
+            "description": "Paylocity pcty employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "pcty_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pcty_earnings",
+      "title": "List Paylocity pcty earnings",
+      "description": "Retrieve a paginated list of pcty earnings from Paylocity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/earnings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcty earnings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pcty_earning",
+      "title": "Get Paylocity pcty earning",
+      "description": "Fetch full details for one Paylocity pcty earning by pcty_earning_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/earnings/{pcty_earning_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pcty_earning_id": {
+            "type": "string",
+            "description": "Paylocity pcty earning identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "pcty_earning_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pcty_earning",
+      "title": "Create Paylocity pcty earning",
+      "description": "Create a new pcty earning record in Paylocity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/earnings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "earning_code": {
+            "type": "string",
+            "description": "Earning code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Dollar amount"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "earning_code",
+          "amount",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pcty_earning",
+      "title": "Update Paylocity pcty earning",
+      "description": "Update fields on an existing Paylocity pcty earning.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/earnings/{pcty_earning_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pcty_earning_id": {
+            "type": "string",
+            "description": "Paylocity pcty earning identifier"
+          },
+          "earning_code": {
+            "type": "string",
+            "description": "Earning code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Dollar amount"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "pcty_earning_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pcty_deductions",
+      "title": "List Paylocity pcty deductions",
+      "description": "Retrieve a paginated list of pcty deductions from Paylocity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/deductions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcty deductions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pcty_deduction",
+      "title": "Get Paylocity pcty deduction",
+      "description": "Fetch full details for one Paylocity pcty deduction by pcty_deduction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/deductions/{pcty_deduction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pcty_deduction_id": {
+            "type": "string",
+            "description": "Paylocity pcty deduction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "pcty_deduction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pcty_deduction",
+      "title": "Create Paylocity pcty deduction",
+      "description": "Create a new pcty deduction record in Paylocity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/deductions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "deduction_code": {
+            "type": "string",
+            "description": "Deduction code"
+          },
+          "rate": {
+            "type": "number",
+            "description": "Deduction rate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "deduction_code",
+          "rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pcty_deduction",
+      "title": "Update Paylocity pcty deduction",
+      "description": "Update fields on an existing Paylocity pcty deduction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/deductions/{pcty_deduction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pcty_deduction_id": {
+            "type": "string",
+            "description": "Paylocity pcty deduction identifier"
+          },
+          "deduction_code": {
+            "type": "string",
+            "description": "Deduction code"
+          },
+          "rate": {
+            "type": "number",
+            "description": "Deduction rate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "pcty_deduction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pcty_paystatements",
+      "title": "List Paylocity pcty paystatements",
+      "description": "Retrieve a paginated list of pcty paystatements from Paylocity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/paystatement/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcty paystatements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pcty_paystatement",
+      "title": "Get Paylocity pcty paystatement",
+      "description": "Fetch full details for one Paylocity pcty paystatement by pcty_paystatement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/paystatement/summary/{pcty_paystatement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pcty_paystatement_id": {
+            "type": "string",
+            "description": "Paylocity pcty paystatement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "pcty_paystatement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pcty_paystatements",
+      "title": "Search Paylocity pcty paystatements",
+      "description": "Search and filter Paylocity pcty paystatements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_id}/employees/{employee_id}/paystatement/summary/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pcty paystatements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "employee_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_paylocity_batch",
+      "title": "Submit Paylocity pay entry batch",
+      "description": "Push time and bonus pay entries into an open Paylocity payroll batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_id}/payentry/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "batch_name": {
+            "type": "string",
+            "description": "Batch name"
+          },
+          "records": {
+            "type": "array",
+            "description": "Employee pay entry records",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "batch_name",
+          "records"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_pcty_onboarding",
+      "title": "Launch Paylocity onboarding packet",
+      "description": "Send self-service new-hire onboarding packet to an incoming employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_id}/onboarding/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Personal email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paylocity.com",
+        "required": [
+          "company_id",
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

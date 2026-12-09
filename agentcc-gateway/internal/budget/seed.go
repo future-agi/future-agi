@@ -2,22 +2,109 @@ package budget
 
 import (
 	"log/slog"
+	"sort"
 	"time"
 )
 
-// SeedSpend seeds the level's current window. For a validated snapshot,
-// use SeedSpendAt so a rollover cannot change the target window.
-func (t *Tracker) SeedSpend(level, key string, totalSpend float64, modelSpend map[string]float64) {
-	if lb := t.lookupLevel(level, key); lb != nil {
-		t.SeedSpendAt(level, key, lb.period, time.Now().UTC(), totalSpend, modelSpend)
+// SeedHeldLevel reports the first of a call's levels that the start-up spend
+// seed must have read before it can be checked (OME-1159): a level that
+// blocks past its limit (hard), counts over the seeded period (the node's
+// default period; SeedSpend seeds no other) and has a limit for the call, in
+// total or for one of models. Until the seed succeeds such a level's counter
+// starts from zero, so an exhausted budget would admit again. A soft
+// (warn-only) level, a level of another period and a level the call is not
+// held to are never reported. It reads configuration only, never spend.
+func (t *Tracker) SeedHeldLevel(team string, users []string, keyName string, models []string, tags map[string]string) (level, key string, held bool) {
+	holds := func(lb *levelBudget) bool {
+		if lb == nil || !lb.hard || RefusalPeriod(lb.period) != RefusalPeriod(t.defaultPeriod) {
+			return false
+		}
+		if lb.limit > 0 {
+			return true
+		}
+		for _, m := range models {
+			if m != "" && lb.perModel[m] > 0 {
+				return true
+			}
+		}
+		return false
 	}
+	if holds(t.org) {
+		return "org", "org", true
+	}
+	if lb, ok := t.teams[team]; ok && team != "" && holds(lb) {
+		return "team", team, true
+	}
+	for _, user := range distinctUsers(users) {
+		if lb, ok := t.users[user]; ok && holds(lb) {
+			return "user", user, true
+		}
+	}
+	if lb, ok := t.keys[keyName]; ok && keyName != "" && holds(lb) {
+		return "key", keyName, true
+	}
+	tagKeys := make([]string, 0, len(tags))
+	for k, v := range tags {
+		tagKeys = append(tagKeys, k+":"+v)
+	}
+	sort.Strings(tagKeys)
+	for _, tag := range tagKeys {
+		if lb, ok := t.tags[tag]; ok && holds(lb) {
+			return "tag", tag, true
+		}
+	}
+	return "", "", false
+}
+
+// SeedSpend sets the initial spend for a budget level so that counters
+// survive gateway restarts. Called at startup with the control plane's
+// spend summary, which is read for the node's default period: a level that
+// counts over another period is not seeded (it counts from the start).
+// A seed never lowers a counter: a level already in the current period keeps
+// the larger of what it counted and the seed, in total and per model (both
+// count real spend, the seed from the request logs).
+// For a validated snapshot, use SeedSpendAt so a rollover cannot change the target window.
+func (t *Tracker) SeedSpend(level, key string, totalSpend float64, modelSpend map[string]float64) {
+	t.SeedSpendFor(t.defaultPeriod, level, key, totalSpend, modelSpend)
+}
+
+// OtherSeedPeriods lists the distinct periods, other than the default, that
+// configured levels count over: each needs its own summary read to be seeded
+// at start-up. It reads configuration only, in a fixed order.
+func (t *Tracker) OtherSeedPeriods() []string {
+	seen := map[string]bool{RefusalPeriod(t.defaultPeriod): true}
+	var out []string
+	add := func(lb *levelBudget) {
+		if lb == nil {
+			return
+		}
+		p := RefusalPeriod(lb.period)
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	add(t.org)
+	for _, m := range []map[string]*levelBudget{t.teams, t.users, t.keys, t.tags} {
+		for _, lb := range m {
+			add(lb)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SeedSpendFor seeds a level from a summary read for period. A level that
+// counts over another period is not seeded: wrong-period spend never seeds.
+func (t *Tracker) SeedSpendFor(period, level, key string, totalSpend float64, modelSpend map[string]float64) {
+	t.SeedSpendAt(level, key, period, time.Now().UTC(), totalSpend, modelSpend)
 }
 
 // SeedSpendAt restores only the validated window, even if a request has
 // already advanced the counter to the next period.
 func (t *Tracker) SeedSpendAt(level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) {
 	lb := t.lookupLevel(level, key)
-	if lb == nil || lb.period != period {
+	if lb == nil || RefusalPeriod(lb.period) != RefusalPeriod(period) {
 		return
 	}
 
@@ -33,13 +120,21 @@ func (t *Tracker) SeedSpendAt(level, key, period string, at time.Time, totalSpen
 		lb.counter.totalSpend = 0
 		lb.counter.modelSpend = make(map[string]float64)
 	}
+	if lb.counter.modelSpend == nil {
+		lb.counter.modelSpend = make(map[string]float64)
+	}
 
 	// The local counter is the fallback view used while the shared ledger is
 	// unreadable, so it is seeded exactly as it is without a ledger.
-	lb.counter.totalSpend = totalSpend
-	for m, s := range modelSpend {
-		lb.counter.modelSpend[m] = s
+	if totalSpend > lb.counter.totalSpend {
+		lb.counter.totalSpend = totalSpend
 	}
+	for m, s := range modelSpend {
+		if s > lb.counter.modelSpend[m] {
+			lb.counter.modelSpend[m] = s
+		}
+	}
+	seeded := lb.counter.totalSpend
 	lb.counter.mu.Unlock()
 
 	if backend, ok := t.durable.(interface {
@@ -53,5 +148,5 @@ func (t *Tracker) SeedSpendAt(level, key, period string, at time.Time, totalSpen
 		backend.SeedSpendFloorAt("", "global_"+level, key, period, at, totalSpend, modelSpend)
 	}
 
-	slog.Info("budget seeded", "level", level, "key", key, "spend", totalSpend)
+	slog.Info("budget seeded", "level", level, "key", key, "spend", seeded)
 }

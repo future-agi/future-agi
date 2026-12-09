@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rows-com"
+version: "1.0.0"
+name: "Rows"
+description: "Modern connected spreadsheets with live cell formulas, tables, and API appends."
+vendor:
+  name: "Rows"
+  domains:
+    - "rows.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spreadsheets"
+  - "reporting"
+  - "workspace"
+tags:
+  - "rows"
+  - "spreadsheets"
+  - "tables"
+  - "cells"
+docsUrl: "https://developers.rows.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.rows.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

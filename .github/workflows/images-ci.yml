@@ -10,8 +10,13 @@
 #       against a fake registry, and the budget file against the compose
 #       files, release-images.yml and deploy/images.toml (the images page
 #       of the docs site is rendered from it by scripts/docs_site.py)
-#   deploy/tests/test_image_scan.py  scripts/image_scan.py on scanner and
-#       statement fixtures, including report mode and enforce-mode fail-closed
+#   scripts/test_verify_code_executor_pin.py  the executor digest pin's
+#       verifier against a fake registry, and that the compose defaults equal
+#       deploy/code-executor-image.json (the registry check itself, which
+#       reads Docker Hub, is a release step:
+#       python3 -I scripts/verify-code-executor-pin.py)
+#   bin/tests/test-sandbox-host.sh  the host checks bin/install runs, and
+#       apparmor_parser -Q -K (parse only) on deploy/apparmor's two profiles
 name: Images CI
 
 on:
@@ -28,8 +33,7 @@ on:
       - "deploy/tests/test_image_*.py"
       - "frontend/nginx.conf"
       - "frontend/security-headers.conf"
-      - "frontend/docker-entrypoint.sh"
-      - "frontend/frontend-healthcheck.sh"
+      - "frontend/vercel.json"
       - "docker-compose*.yml"
       - "scripts/verify-image-contents.sh"
       - "scripts/image_size_budget.*"
@@ -37,6 +41,12 @@ on:
       - "deploy/release-statements.lock"
       - "deploy/tests/fixtures/image-scan/**"
       - "scripts/code-executor-base-pin.sh"
+      - "scripts/test_verify_code_executor_pin.py"
+      - "scripts/verify-code-executor-pin.py"
+      - "deploy/code-executor-image.json"
+      - "deploy/apparmor/**"
+      - "bin/lib/sandbox-host.sh"
+      - "bin/tests/test-sandbox-host.sh"
       - "deploy/images.toml"
       - "scripts/docs_site.py"
       - ".hadolint.yaml"
@@ -59,8 +69,7 @@ on:
       - "deploy/tests/test_image_*.py"
       - "frontend/nginx.conf"
       - "frontend/security-headers.conf"
-      - "frontend/docker-entrypoint.sh"
-      - "frontend/frontend-healthcheck.sh"
+      - "frontend/vercel.json"
       - "docker-compose*.yml"
       - "scripts/verify-image-contents.sh"
       - "scripts/image_size_budget.*"
@@ -68,6 +77,12 @@ on:
       - "deploy/release-statements.lock"
       - "deploy/tests/fixtures/image-scan/**"
       - "scripts/code-executor-base-pin.sh"
+      - "scripts/test_verify_code_executor_pin.py"
+      - "scripts/verify-code-executor-pin.py"
+      - "deploy/code-executor-image.json"
+      - "deploy/apparmor/**"
+      - "bin/lib/sandbox-host.sh"
+      - "bin/tests/test-sandbox-host.sh"
       - "deploy/images.toml"
       - "scripts/docs_site.py"
       - ".hadolint.yaml"
@@ -96,6 +111,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Code executor digest pin
+        run: python -m unittest discover -s scripts -p 'test_verify_code_executor_pin.py' -v
+      # Parse only (-Q skips the kernel load, -K the cache): nothing is loaded
+      # on the runner. Live qualification is the other half of OME-594.
+      - name: Code executor AppArmor profiles parse
+        run: |
+          export PATH="$PATH:/usr/sbin:/sbin"
+          command -v apparmor_parser > /dev/null \
+            || { sudo apt-get update -q && sudo apt-get install -y -q apparmor; }
+          command -v apparmor_parser
+          bash bin/tests/test-sandbox-host.sh
       - name: Image size budget script and budgets
         run: python -m unittest discover -s deploy/tests -p 'test_image_size_budget.py' -v
       - name: Release image scan report

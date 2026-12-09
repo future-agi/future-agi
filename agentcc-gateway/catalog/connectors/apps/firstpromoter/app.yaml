@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "firstpromoter"
+version: "1.0.0"
+name: "FirstPromoter"
+description: "Affiliate and referral tracking platform tailored for SaaS subscriptions and recurring rewards."
+vendor:
+  name: "FirstPromoter"
+  domains:
+    - "firstpromoter.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "affiliate-marketing"
+  - "referral-marketing"
+  - "saas-growth"
+tags:
+  - "referrals"
+  - "saas-affiliates"
+  - "promoters"
+  - "rewards"
+docsUrl: "https://docs.firstpromoter.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.firstpromoter.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

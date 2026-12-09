@@ -1,0 +1,68 @@
+command: E2E_STACK=standalone DOCKER_CONTEXT=default E2E_WALK_MOCKS=1 E2E_WALK_MOCK_SERVICES="mcp-mock k2-mock otlp-sink siem-sink" bin/e2e test flows/observe/openrouter-usage.spec.ts --project=parallel 
+checkout head: a439f7fd602c8114986bcb840f05e793fc35d527
+spec sha256: ae1e03e6063f8d7508ea15e9276da5ce29f32c91bf323eeabe8e8f56a899ff89
+product image: sha256:d1741dffd7de32884a0ef0b748d6ac63c1b6d11eb221f1d6b52e8e215192326b
+started: Sat Nov 28 17:46:53 UTC 2026
+exit: 1  finished: Sat Nov 28 17:48:25 UTC 2026
+--- first 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/observe/openrouter-usage.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✘  1 [parallel] › flows/observe/openrouter-usage.spec.ts:45:1 › OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters, sorting and details @flow (1.1m)
+Error: 708 add.78 evidence REFUSED (value-free report: evidence-audit.json in the output directory): test-results: 1 finding(s), 0 unreadable, 1 worker refusal(s), 1 file(s) quarantined
+
+   at lib/trace-hygiene/global-teardown.ts:52
+
+  50 |   }
+  51 |   if (failures.length)
+> 52 |     throw new Error(`708 add.78 evidence REFUSED (value-free report: evidence-audit.json in the output directory): ` +
+     |           ^
+  53 |       failures.join('; '));
+  54 | }
+  55 |
+    at traceHygieneTeardown (/srv/fleet/work/w1-base/e2e/lib/trace-hygiene/global-teardown.ts:52:11)
+
+
+  1) [parallel] › flows/observe/openrouter-usage.spec.ts:45:1 › OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters, sorting and details @flow › B: actual Total Tokens greater than 20 filter 
+
+    TimeoutError: Step timeout of 60000ms exceeded.
+
+      293 |       return rows;
+      294 |     };
+    > 295 |     await test.step('B: actual Total Tokens greater than 20 filter', async () => {
+          |     ^
+      296 |       // Wait for the unfiltered root list response to carry every primary trace
+      297 |       // (by id, not by count), not for mounted grid rows: the grid virtualizes
+--- last 30 lines ---
+      33 |
+      34 | // Wire attributes pinned from fi-collector's recorded OR1 fixture at
+        at gridIds (/srv/fleet/work/w1-base/e2e/flows/observe/openrouter-usage.spec.ts:31:4)
+        at /srv/fleet/work/w1-base/e2e/flows/observe/openrouter-usage.spec.ts:277:31
+        at capturePage (/srv/fleet/work/w1-base/e2e/flows/observe/openrouter-usage.spec.ts:277:7)
+        at test.step.timeout (/srv/fleet/work/w1-base/e2e/flows/observe/openrouter-usage.spec.ts:324:22)
+
+    attachment #3: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/flows-observe-openrouter-u-8c4ce-filters-sorting-and-details-parallel/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/flows-observe-openrouter-u-8c4ce-filters-sorting-and-details-parallel/error-context.md
+
+    attachment #5: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/flows-observe-openrouter-u-8c4ce-filters-sorting-and-details-parallel/trace.zip
+    Usage:
+
+        yarn playwright show-trace test-results/flows-observe-openrouter-u-8c4ce-filters-sorting-and-details-parallel/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #6: evidence-refused (application/json) ─────────────────────────────────────────────
+    test-results/flows-observe-openrouter-u-8c4ce-filters-sorting-and-details-parallel/evidence-refused.json
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    [parallel] › flows/observe/openrouter-usage.spec.ts:45:1 › OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters, sorting and details @flow 
+  1 error was not a part of any test, see above for details
+error Command failed with exit code 1.
+info Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.

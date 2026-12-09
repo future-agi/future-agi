@@ -1,0 +1,644 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.automationanywhere.com",
+    "sha256": "8f47b30edbb8027bdeeffbd7a5049b280d95bd1b6cbe681b7a7a7ea8df2468cc"
+  },
+  "tools": [
+    {
+      "name": "list_aa_bots",
+      "title": "List Automation Anywhere aa bots",
+      "description": "Retrieve a paginated list of aa bots from Automation Anywhere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/repository/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Repository folder path"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aa bots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aa_bot",
+      "title": "Get Automation Anywhere aa bot",
+      "description": "Fetch full details for one Automation Anywhere aa bot by aa_bot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/repository/files/{aa_bot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Repository folder path"
+          },
+          "aa_bot_id": {
+            "type": "string",
+            "description": "Automation Anywhere aa bot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "aa_bot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_aa_bots",
+      "title": "Search Automation Anywhere aa bots",
+      "description": "Search and filter Automation Anywhere aa bots by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/repository/files/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Repository folder path"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for aa bots"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wlm_queues",
+      "title": "List Automation Anywhere wlm queues",
+      "description": "Retrieve a paginated list of wlm queues from Automation Anywhere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/wlm/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wlm queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wlm_queue",
+      "title": "Get Automation Anywhere wlm queue",
+      "description": "Fetch full details for one Automation Anywhere wlm queue by wlm_queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/wlm/queues/{wlm_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wlm_queue_id": {
+            "type": "string",
+            "description": "Automation Anywhere wlm queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "wlm_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wlm_queue",
+      "title": "Create Automation Anywhere wlm queue",
+      "description": "Create a new wlm queue record in Automation Anywhere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/wlm/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workload queue name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Queue description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wlm_queue",
+      "title": "Update Automation Anywhere wlm queue",
+      "description": "Update fields on an existing Automation Anywhere wlm queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/wlm/queues/{wlm_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wlm_queue_id": {
+            "type": "string",
+            "description": "Automation Anywhere wlm queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workload queue name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Queue description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "wlm_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wlm_queue",
+      "title": "Delete Automation Anywhere wlm queue",
+      "description": "Permanently delete a wlm queue from Automation Anywhere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/wlm/queues/{wlm_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wlm_queue_id": {
+            "type": "string",
+            "description": "Automation Anywhere wlm queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "wlm_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bot_schedules",
+      "title": "List Automation Anywhere bot schedules",
+      "description": "Retrieve a paginated list of bot schedules from Automation Anywhere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/automations/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bot schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bot_schedule",
+      "title": "Get Automation Anywhere bot schedule",
+      "description": "Fetch full details for one Automation Anywhere bot schedule by bot_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/automations/schedules/{bot_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_schedule_id": {
+            "type": "string",
+            "description": "Automation Anywhere bot schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "bot_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bot_schedule",
+      "title": "Create Automation Anywhere bot schedule",
+      "description": "Create a new bot schedule record in Automation Anywhere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/automations/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "file_id": {
+            "type": "integer",
+            "description": "Bot file ID"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "name",
+          "file_id",
+          "cron_expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bot_schedule",
+      "title": "Update Automation Anywhere bot schedule",
+      "description": "Update fields on an existing Automation Anywhere bot schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/automations/schedules/{bot_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_schedule_id": {
+            "type": "string",
+            "description": "Automation Anywhere bot schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "file_id": {
+            "type": "integer",
+            "description": "Bot file ID"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "bot_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bot_runners",
+      "title": "List Automation Anywhere bot runners",
+      "description": "Retrieve a paginated list of bot runners from Automation Anywhere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CONNECTED or DISCONNECTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bot runners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bot_runner",
+      "title": "Get Automation Anywhere bot runner",
+      "description": "Fetch full details for one Automation Anywhere bot runner by bot_runner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/devices/{bot_runner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CONNECTED or DISCONNECTED"
+          },
+          "bot_runner_id": {
+            "type": "string",
+            "description": "Automation Anywhere bot runner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "bot_runner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bot_runners",
+      "title": "Search Automation Anywhere bot runners",
+      "description": "Search and filter Automation Anywhere bot runners by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/devices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CONNECTED or DISCONNECTED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bot runners"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_aa_bot",
+      "title": "Deploy Automation Anywhere bot",
+      "description": "Launch an unattended RPA bot execution on a runner device pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/automations/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "integer",
+            "description": "Bot file ID"
+          },
+          "run_as_user_ids": {
+            "type": "array",
+            "description": "Bot runner user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bot_input": {
+            "type": "object",
+            "description": "Input variable dictionary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "file_id",
+          "run_as_user_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enqueue_wlm_items",
+      "title": "Enqueue WLM workload items",
+      "description": "Insert work items into an Automation Anywhere WLM queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/wlm/queues/{queue_id}/workitems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "integer",
+            "description": "Queue ID"
+          },
+          "work_items": {
+            "type": "array",
+            "description": "Work item records",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.automationanywhere.cloud",
+        "required": [
+          "queue_id",
+          "work_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

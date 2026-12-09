@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "hatchet-run"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hatchet-run/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Hatchet API key"
+      help: "API credential from your Hatchet developer settings."
+      helpUrl: "https://docs.hatchet.run"
+  verify:
+    tool: "list_hatchet_workflows"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.hatchet.run"
+    format: "openapi-3"
+    sha256: "d3fbb6b463fa077b104c2335fe37535b406c6e793942a492ca445105863280a1"
+    licence: "Vendor API specification at hatchet.run"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.hatchet.run"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

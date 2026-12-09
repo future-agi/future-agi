@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ionos-cloud"
+version: "1.0.0"
+name: "IONOS Cloud"
+description: "Orchestrate IONOS Cloud virtual data centers, compute servers, volumes, and managed Kubernetes."
+vendor:
+  name: "IONOS"
+  domains:
+    - "cloud.ionos.com"
+    - "ionos.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "european-cloud"
+  - "infrastructure"
+tags:
+  - "ionos"
+  - "datacenters"
+  - "dcd"
+  - "lan"
+docsUrl: "https://api.ionos.com/docs/cloud/v6/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.ionos.com/docs/cloud/v6/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

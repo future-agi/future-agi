@@ -1,3 +1,4 @@
+import { HOST_API } from "src/config-global";
 import PropTypes from "prop-types";
 import React, {
   createContext,
@@ -16,6 +17,40 @@ import {
   getCurrentAccessToken,
   refreshRejectedSocketToken,
 } from "./socket-auth";
+import { withSocketTicketRetry } from "./socket-recovery";
+
+export async function requestWebSocketUrl(token, path, query = {}) {
+  if (!token || !["/ws/connect/", "/ws/simulation-updates/", "/ws/prompt-stream/", "/ws/falcon-ai/"].includes(path)) {
+    throw new Error("Socket ticket refused");
+  }
+  return withSocketTicketRetry(token, async () => {
+    const base = HOST_API.replace(/\/+$/, "");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(`${base}/accounts/handoff/ws-ticket/`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ path, query }),
+        cache: "no-store",
+        // The site's own cookies only: an edge that authenticates by cookie (staging IAP) then passes this
+        // request on, and the ticket view still authenticates by the Authorization bearer alone.
+        credentials: "same-origin",
+        redirect: "error",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw Object.assign(new Error("Socket ticket refused"), { status: response.status });
+      const { ticket } = await response.json();
+      if (typeof ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) {
+        throw new Error("Socket ticket refused");
+      }
+      const socketBase = base.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+      return `${socketBase}${path}?ticket=${encodeURIComponent(ticket)}`;
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+}
 
 export const WebSocketContext = createContext();
 

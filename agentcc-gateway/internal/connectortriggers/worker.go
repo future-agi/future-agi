@@ -1,0 +1,305 @@
+package connectortriggers
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"sort"
+	"sync"
+	"time"
+)
+
+const defaultWorkerConcurrency = 16
+
+type SigningKeys interface {
+	SigningKey(context.Context, Binding) ([]byte, error)
+}
+type DeliverySender interface {
+	Send(context.Context, string, string, string, []byte, []byte, time.Time) AttemptResult
+}
+type Worker struct {
+	Service        *Service
+	Keys           SigningKeys
+	Sender         DeliverySender
+	MaxConcurrency int
+}
+
+// Claim reserves an attempt before network I/O. A crashed attempt consumes its
+// slot, but recovery keeps the same sealed body and receiver idempotency key.
+func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
+	var claimed Job
+	found := false
+	if w == nil || w.Service == nil {
+		return claimed, false, unavailable
+	}
+	err := w.Service.Update(ctx, org, func(state *State) error {
+		claimed, found = Job{}, false
+		now := w.Service.now()
+		ids := []string{}
+		for id, j := range state.Jobs {
+			if !j.DueAt.After(now) && (j.Lease == "" || !now.Before(j.LeaseUntil)) {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			return unchanged
+		}
+		sort.Slice(ids, func(i, j int) bool {
+			a, b := state.Jobs[ids[i]], state.Jobs[ids[j]]
+			if a.DueAt.Equal(b.DueAt) {
+				return ids[i] < ids[j]
+			}
+			return a.DueAt.Before(b.DueAt)
+		})
+		claimed = state.Jobs[ids[0]]
+		if claimed.Org != org || claimed.ID != ids[0] {
+			return unavailable
+		}
+		claimed.Lease, claimed.LeaseUntil = rand.Text(), now.Add(20*time.Second)
+		claimed.Attempts++
+		state.Jobs[claimed.ID] = claimed
+		found = true
+		return nil
+	})
+	return claimed, found && err == nil, err
+}
+func (w *Worker) current(ctx context.Context, job Job) (SubscriptionRecord, error) {
+	var record SubscriptionRecord
+	err := w.Service.Update(ctx, job.Org, func(state *State) error {
+		j, ok := state.Jobs[job.ID]
+		if !ok || j.Lease != job.Lease || !w.Service.now().Before(j.LeaseUntil) {
+			return &Error{409, "lease_lost"}
+		}
+		r, ok := state.Subscriptions[job.SubscriptionID]
+		if !ok || !r.DTO.Enabled || r.Version != job.Version || r.Scope.Org != job.Org || r.Scope.Agent != job.Agent {
+			return &Error{409, "binding_revoked"}
+		}
+		record = r
+		return unchanged
+	})
+	return record, err
+}
+func sameDeliveryBinding(a, b Binding) bool {
+	return a.Endpoint == b.Endpoint && a.Agent == b.Agent && a.Personal == b.Personal && a.Owner == b.Owner && a.Destination == b.Destination && a.SecretRef == b.SecretRef && b.Active
+}
+func (w *Worker) attempt(ctx context.Context, job Job) (AttemptResult, bool) {
+	r, err := w.current(ctx, job)
+	if err != nil {
+		var e *Error
+		rejected := errors.As(err, &e) && e.Code == "binding_revoked"
+		return AttemptResult{Retry: !rejected, Code: "binding_unavailable"}, rejected
+	}
+	b, events, err := w.Service.binding(ctx, r.Scope, r.DTO.ConnectorID, r.DTO.Event, r.DTO.ID)
+	if err != nil {
+		var e *Error
+		rejected := errors.As(err, &e) && (e.Status == 404 || e.Status == 409)
+		return AttemptResult{Retry: !rejected, Code: "binding_unavailable"}, rejected
+	}
+	if _, eventErr := subscriptionFilter(nil, events, r.DTO.Event); eventErr != nil || !sameDeliveryBinding(r.Binding, b) {
+		return AttemptResult{Code: "binding_revoked"}, true
+	}
+	body, err := w.Service.OpenJob(job)
+	if err != nil {
+		return AttemptResult{Code: "payload_unavailable"}, false
+	}
+	if w.Keys == nil || w.Sender == nil {
+		return AttemptResult{Retry: true, Code: "delivery_unavailable"}, false
+	}
+	key, err := w.Keys.SigningKey(ctx, b)
+	if err != nil || len(key) < 32 {
+		return AttemptResult{Retry: true, Code: "signing_unavailable"}, false
+	}
+	// Secret resolution may have blocked; refresh both the lease and live authorization.
+	if _, err := w.current(ctx, job); err != nil {
+		var e *Error
+		rejected := errors.As(err, &e) && e.Code == "binding_revoked"
+		return AttemptResult{Retry: !rejected, Code: "binding_unavailable"}, rejected
+	}
+	b, events, err = w.Service.binding(ctx, r.Scope, r.DTO.ConnectorID, r.DTO.Event, r.DTO.ID)
+	if err != nil {
+		var e *Error
+		rejected := errors.As(err, &e) && (e.Status == 404 || e.Status == 409)
+		return AttemptResult{Retry: !rejected, Code: "binding_unavailable"}, rejected
+	}
+	if _, eventErr := subscriptionFilter(nil, events, r.DTO.Event); eventErr != nil || !sameDeliveryBinding(r.Binding, b) {
+		return AttemptResult{Code: "binding_revoked"}, true
+	}
+	// Binding resolution can also block; fence subscription and lease again.
+	if _, err := w.current(ctx, job); err != nil {
+		var e *Error
+		rejected := errors.As(err, &e) && e.Code == "binding_revoked"
+		return AttemptResult{Retry: !rejected, Code: "binding_unavailable"}, rejected
+	}
+	if ctx.Err() != nil || !w.Service.now().Before(job.Deadline) {
+		return AttemptResult{Code: "delivery_expired"}, false
+	}
+	return w.Sender.Send(ctx, b.Destination, job.SubscriptionID, job.ID, body, key, w.Service.now()), false
+}
+func (w *Worker) Step(ctx context.Context, org string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	job, found, err := w.claim(ctx, org)
+	if err != nil || !found {
+		return false, err
+	}
+	result := AttemptResult{Code: "delivery_expired"}
+	rejected := false
+	remaining := job.Deadline.Sub(w.Service.now())
+	if remaining > 0 && job.Attempts <= 4 {
+		if remaining > 10*time.Second {
+			remaining = 10 * time.Second
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, remaining)
+		result, rejected = w.attempt(attemptCtx, job)
+		cancel()
+	}
+	// Cancellation is not a receipt: leave the durable lease for recovery.
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	if result.Retry {
+		if due, ok := NextAttempt(job.StartedAt, job.Attempts, w.Service.now()); ok && due.Before(job.Deadline) {
+			err = w.Service.Update(ctx, org, func(state *State) error {
+				j, ok := state.Jobs[job.ID]
+				if !ok || j.Lease != job.Lease || !w.Service.now().Before(j.LeaseUntil) {
+					return &Error{409, "lease_lost"}
+				}
+				j.DueAt, j.Lease, j.LeaseUntil = due, "", time.Time{}
+				state.Jobs[j.ID] = j
+				return nil
+			})
+			return true, err
+		}
+	}
+	receipt := Delivery{Status: "failed", Error: result.Code}
+	if rejected {
+		receipt.Status = "rejected"
+	}
+	if result.Delivered {
+		receipt.Status, receipt.Error, receipt.RunID = "delivered", "", result.RunID
+	}
+	return true, w.Service.Complete(ctx, org, job.ID, job.Lease, receipt)
+}
+
+// Run enumerates authoritative orgs, not process-local enqueue notifications,
+// so a fresh replica discovers pending work after a restart. Shutdown cancels sends.
+// Orgs are dispatched across a bounded concurrent worker pool with per-org
+// in-flight isolation so a slow downstream target for one tenant can never
+// head-of-line block deliveries for other tenants (DJ-105).
+func (w *Worker) Run(ctx context.Context, organizations func(context.Context) ([]string, error)) {
+	if organizations == nil {
+		return
+	}
+	maxConc := w.MaxConcurrency
+	if maxConc <= 0 {
+		maxConc = defaultWorkerConcurrency
+	}
+	sem := make(chan struct{}, maxConc)
+	var mu sync.Mutex
+	inFlight := make(map[string]struct{})
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	dispatch := func(org string) {
+		mu.Lock()
+		if _, busy := inFlight[org]; busy {
+			mu.Unlock()
+			return
+		}
+		select {
+		case sem <- struct{}{}:
+			inFlight[org] = struct{}{}
+			mu.Unlock()
+		default:
+			mu.Unlock()
+			return
+		}
+		wg.Add(1)
+		go func(o string) {
+			defer func() {
+				mu.Lock()
+				delete(inFlight, o)
+				mu.Unlock()
+				<-sem
+				wg.Done()
+			}()
+			_, _ = w.Step(ctx, o)
+		}(org)
+	}
+
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if orgs, err := organizations(ctx); err == nil {
+			for _, org := range orgs {
+				if ctx.Err() != nil {
+					return
+				}
+				dispatch(org)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Test queues one visibly synthetic envelope for this subscription only. It
+// never accepts caller-supplied payload, destination, signing key or tenant.
+func (s *Service) Test(ctx context.Context, scope Scope, id string) (string, error) {
+	r, err := s.record(ctx, scope, id)
+	if err != nil {
+		return "", err
+	}
+	if !r.DTO.Enabled {
+		return "", &Error{409, "trigger_disabled"}
+	}
+	b, events, err := s.binding(ctx, scope, r.DTO.ConnectorID, r.DTO.Event, id)
+	if err != nil {
+		return "", err
+	}
+	if _, err := subscriptionFilter(nil, events, r.DTO.Event); err != nil {
+		return "", err
+	}
+	if !sameDeliveryBinding(r.Binding, b) {
+		return "", &Error{409, "binding_changed"}
+	}
+	if s.Codec == nil {
+		return "", unavailable
+	}
+	jobID, at := rand.Text(), s.now()
+	body, err := json.Marshal(map[string]any{"event": r.DTO.Event, "connectorId": r.DTO.ConnectorID, "occurredAt": at.Format(time.RFC3339), "data": map[string]any{"synthetic": true}})
+	if err != nil {
+		return "", unavailable
+	}
+	raw, err := json.Marshal(jobPayload{scope.Org, id, jobID, body})
+	if err != nil {
+		return "", unavailable
+	}
+	sealed, err := s.Codec.Seal(triggerStatePurpose, raw, 3*time.Minute)
+	if err != nil {
+		return "", unavailable
+	}
+	err = s.Update(ctx, scope.Org, func(state *State) error {
+		current, ok := state.Subscriptions[id]
+		if !ok || !owns(current, scope) {
+			return notFound
+		}
+		if !current.DTO.Enabled || current.Version != r.Version {
+			return &Error{409, "trigger_conflict"}
+		}
+		state.Jobs[jobID] = Job{ID: jobID, SubscriptionID: id, Org: scope.Org, Agent: scope.Agent, Version: r.Version, Sealed: sealed, StartedAt: at, DueAt: at, Deadline: at.Add(120 * time.Second)}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return jobID, nil
+}

@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.inorbit.ai/",
+    "sha256": "4791fd9e9e1531142194d6b9f0f4b9ace76b384f1e14c30e542c446d94f936ad"
+  },
+  "tools": [
+    {
+      "name": "list_robops_robots",
+      "title": "List InOrbit robops robots",
+      "description": "Retrieve a paginated list of robops robots from InOrbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum robops robots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_robops_robot",
+      "title": "Get InOrbit robops robot",
+      "description": "Fetch full details for one InOrbit robops robot by robot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "InOrbit robops robot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_robops_robots",
+      "title": "Search InOrbit robops robots",
+      "description": "Search and filter InOrbit robops robots by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/robots/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for robops robots"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_robops_robot",
+      "title": "Update InOrbit robops robot",
+      "description": "Update fields on an existing InOrbit robops robot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "InOrbit robops robot identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Warehouse AMR unit name"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Warehouse floor site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_robot_missions",
+      "title": "List InOrbit robot missions",
+      "description": "Retrieve a paginated list of robot missions from InOrbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/missions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum robot missions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_robot_mission",
+      "title": "Get InOrbit robot mission",
+      "description": "Fetch full details for one InOrbit robot mission by mission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/missions/{mission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "InOrbit robot mission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "mission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_robot_mission",
+      "title": "Create InOrbit robot mission",
+      "description": "Create a new robot mission record in InOrbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/missions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Target AMR robot ID"
+          },
+          "definition_id": {
+            "type": "string",
+            "description": "Mission template ID"
+          },
+          "waypoints": {
+            "type": "array",
+            "description": "Ordered floor map coordinates",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "robot_id",
+          "definition_id",
+          "waypoints"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_robot_mission",
+      "title": "Update InOrbit robot mission",
+      "description": "Update fields on an existing InOrbit robot mission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/missions/{mission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "InOrbit robot mission identifier"
+          },
+          "robot_id": {
+            "type": "string",
+            "description": "Target AMR robot ID"
+          },
+          "definition_id": {
+            "type": "string",
+            "description": "Mission template ID"
+          },
+          "waypoints": {
+            "type": "array",
+            "description": "Ordered floor map coordinates",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "mission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_robot_mission",
+      "title": "Delete InOrbit robot mission",
+      "description": "Permanently delete a robot mission from InOrbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/missions/{mission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "InOrbit robot mission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "mission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_floor_maps",
+      "title": "List InOrbit floor maps",
+      "description": "Retrieve a paginated list of floor maps from InOrbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum floor maps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_floor_map",
+      "title": "Get InOrbit floor map",
+      "description": "Fetch full details for one InOrbit floor map by map_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/maps/{map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "InOrbit floor map identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_floor_map",
+      "title": "Create InOrbit floor map",
+      "description": "Create a new floor map record in InOrbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Facility occupancy grid map name"
+          },
+          "resolution_m": {
+            "type": "number",
+            "description": "Meters per pixel resolution"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "name",
+          "resolution_m"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_floor_map",
+      "title": "Update InOrbit floor map",
+      "description": "Update fields on an existing InOrbit floor map.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/maps/{map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "InOrbit floor map identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Facility occupancy grid map name"
+          },
+          "resolution_m": {
+            "type": "number",
+            "description": "Meters per pixel resolution"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_robops_incidents",
+      "title": "List InOrbit robops incidents",
+      "description": "Retrieve a paginated list of robops incidents from InOrbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum robops incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_robops_incident",
+      "title": "Get InOrbit robops incident",
+      "description": "Fetch full details for one InOrbit robops incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "InOrbit robops incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_robops_incident",
+      "title": "Create InOrbit robops incident",
+      "description": "Create a new robops incident record in InOrbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Affected robot ID"
+          },
+          "severity": {
+            "type": "string",
+            "description": "SEV1, SEV2, or SEV3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "robot_id",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_robops_incident",
+      "title": "Update InOrbit robops incident",
+      "description": "Update fields on an existing InOrbit robops incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "InOrbit robops incident identifier"
+          },
+          "robot_id": {
+            "type": "string",
+            "description": "Affected robot ID"
+          },
+          "severity": {
+            "type": "string",
+            "description": "SEV1, SEV2, or SEV3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_robot_mission",
+      "title": "Pause or resume AMR mission",
+      "description": "Send an operational pause or resume directive to an executing robot mission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/missions/{mission_id}/control"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "Mission UUID"
+          },
+          "action": {
+            "type": "string",
+            "description": "PAUSE, RESUME, or ABORT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "mission_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fleet_oee",
+      "title": "Fetch InOrbit RobOps OEE metrics",
+      "description": "Retrieve fleet utilization, mean time between interventions, and mission throughput.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/oee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Warehouse site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.inorbit.ai",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

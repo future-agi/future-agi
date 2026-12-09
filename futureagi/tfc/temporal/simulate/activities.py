@@ -10,9 +10,12 @@ NOTE: Each activity should be idempotent where possible.
 """
 
 import asyncio
+import hashlib
 import json
+import threading
 import traceback
 import types
+import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import json_repair
@@ -56,6 +59,10 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import Scenarios
+from simulate.services.scenario_failure import (  # noqa: E402
+    apply_failure_reason,
+    record_failure_reason,
+)
 from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creation; Graph Scenario Sub-Activity Types (v2+v3)
     AddScenarioColumnsInput,
     CategorizeAndValidateInput,
@@ -109,6 +116,58 @@ from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creat
 
 # Redis TTL for large payloads passed between activities (6 hours)
 SCENARIO_PAYLOAD_TTL = 21600
+
+# Namespace of the usage event ids of scenario-generation steps.
+_SCENARIO_USAGE_EVENT_NS = uuid.UUID("826cc5c2-43c0-47e2-b7f1-f8fd05e885ad")
+
+
+def _scenario_usage_scope() -> Optional[Tuple[str, str]]:
+    """The scheduled activity running this code: its workflow run and its
+    activity id.
+
+    Both stay the same when Temporal runs the activity again after a failed or
+    lost attempt, and are new when a workflow schedules the activity again or a
+    new run starts. None outside an activity or when either cannot be read.
+    A thread that a helper starts does not see the activity, so read the scope
+    in the activity's own thread and pass it to the thread.
+    """
+    try:
+        if not activity.in_activity():
+            return None
+        info = activity.info()
+        run_id = info.workflow_run_id
+        activity_id = info.activity_id
+    except Exception:
+        logger.warning("scenario_usage_scope_unreadable", exc_info=True)
+        return None
+    if not run_id or not activity_id:
+        return None
+    return (str(run_id), str(activity_id))
+
+
+def _scenario_usage_event_id(
+    scope: Optional[Tuple[str, str]], step: str, *slot: Any
+) -> Optional[str]:
+    """The usage event id of one metered scenario-generation step.
+
+    ``step`` names the metered step and ``slot`` identifies the work within the
+    scheduled activity ``scope`` (for example by branch identity). Retries of
+    the same work get the same id, so the consumer keeps one event. None when
+    ``scope`` or a part of ``slot`` is missing: the event then gets a fresh id
+    and is still recorded.
+    """
+    if scope is None or any(part is None for part in slot):
+        return None
+    name = json.dumps(
+        ["simulate_scenario_generation", *scope, step, *(str(p) for p in slot)]
+    )
+    return str(uuid.uuid5(_SCENARIO_USAGE_EVENT_NS, name))
+
+
+def _usage_event_id_kwargs(event_id: Optional[str]) -> Dict[str, str]:
+    """``UsageEvent`` keyword arguments for ``event_id``: none when it is
+    unknown, so the event gets a fresh id."""
+    return {"event_id": event_id} if event_id else {}
 
 # =============================================================================
 # Scenario Generation Activities
@@ -1915,6 +1974,7 @@ def _create_dataset_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -2071,6 +2131,7 @@ def _create_script_scenario_sync(
 
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -2103,6 +2164,9 @@ def _create_script_scenario_sync(
                     emit = None
 
                 _cost = enhanced_agent.llm.cost.get("total_cost", 0)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "script_scenario", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_org_id,
@@ -2114,6 +2178,7 @@ def _create_script_scenario_sync(
                             "raw_cost_usd": str(_cost),
                             **token_usage_properties(enhanced_agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -2134,6 +2199,7 @@ def _create_script_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -2985,6 +3051,7 @@ def _setup_graph_scenario_sync(
                 scenario_graph = graph_generator.generate_graph(save_to_db=True)
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -3003,6 +3070,7 @@ def _setup_graph_scenario_sync(
                     )
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to save graph data: {str(e)}")
 
@@ -3085,6 +3153,9 @@ def _setup_graph_scenario_sync(
 
                 _total_cost = graph_generator.sda.llm.cost.get("total_cost", 0)
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "graph_setup", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_sgs_org_id,
@@ -3098,6 +3169,7 @@ def _setup_graph_scenario_sync(
                                 graph_generator.sda.llm.token_usage
                             ),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -3122,6 +3194,7 @@ def _setup_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -3135,6 +3208,7 @@ def _setup_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -3190,6 +3264,8 @@ def _extract_intents_sync(
     agent_definition_data: dict,
     transcripts: Any,
     no_of_rows: int = 20,
+    *,
+    usage_scope: Optional[Tuple[str, str]] = None,
 ) -> dict:
     """Synchronous implementation of intent extraction."""
     from django.db import close_old_connections
@@ -3389,6 +3465,14 @@ def _extract_intents_sync(
                             credits = BillingConfig.get().calculate_ai_credits(
                                 _total_cost
                             )
+                            scope = (
+                                usage_scope
+                                if usage_scope is not None
+                                else _scenario_usage_scope()
+                            )
+                            event_id = _scenario_usage_event_id(
+                                scope, "intent_extraction"
+                            )
                             emit(
                                 UsageEvent(
                                     org_id=_ei_org_id,
@@ -3400,6 +3484,7 @@ def _extract_intents_sync(
                                         "raw_cost_usd": str(_total_cost),
                                         **token_usage_properties(llm.token_usage),
                                     },
+                                    **_usage_event_id_kwargs(event_id),
                                 )
                             )
                     except Exception:
@@ -4278,6 +4363,7 @@ def _finalize_graph_scenario_sync(
         # If no valid dataset_id, mark scenario as FAILED
         if not dataset_id:
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario)
             scenario.save()
             return {
                 "scenario_id": scenario_id,
@@ -4314,6 +4400,7 @@ def _finalize_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -4608,11 +4695,69 @@ async def process_single_branch_activity(
         )
 
 
+class _BranchUsageKeys:
+    """Hands out the usage slot of each branch that one prepare attempt
+    processes, keyed by the input the branch metadata step reads.
+
+    The key is a digest of the hydrated branch, with this attempt's graph id
+    replaced by a placeholder, plus an ordinal among branches whose digest is
+    equal. A retry that regenerates the graph keeps a branch's id when the
+    branch is hydrated to the same input, even under new node ids, and gives a
+    branch whose input changed (a new prompt under the same node ids) a new id.
+    Equal inputs are the same work, so it does not matter which of them takes
+    which ordinal. Only the digest goes into the event id, never the content.
+    Thread-safe: pool threads claim keys concurrently.
+    """
+
+    _GRAPH_PLACEHOLDER = "\x00graph\x00"
+
+    def __init__(self, graph_id: Any) -> None:
+        self._graph_id = str(graph_id) if graph_id else ""
+        self._lock = threading.Lock()
+        self._counts: Dict[str, int] = {}
+
+    def _without_graph_id(self, value: Any) -> Any:
+        if isinstance(value, str):
+            if self._graph_id:
+                return value.replace(self._graph_id, self._GRAPH_PLACEHOLDER)
+            return value
+        if isinstance(value, dict):
+            return {
+                self._without_graph_id(str(k)): self._without_graph_id(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, (list, tuple)):
+            return [self._without_graph_id(v) for v in value]
+        return value
+
+    def claim(self, detailed_branch: Any) -> Optional[Tuple[str, int]]:
+        """The key of one processed branch; None when the input cannot be
+        read, so its event gets a fresh id and is still recorded."""
+        try:
+            canonical = json.dumps(
+                self._without_graph_id(detailed_branch),
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+            digest = hashlib.sha256(canonical).hexdigest()
+        except Exception:
+            logger.warning("branch_usage_key_unreadable", exc_info=True)
+            return None
+        with self._lock:
+            ordinal = self._counts.get(digest, 0)
+            self._counts[digest] = ordinal + 1
+        return (digest, ordinal)
+
+
 def _process_single_branch_sync(
     branch: Dict[str, Any],
     graph_id: str,
     agent_context: Dict[str, Any],
     mode: str,
+    *,
+    usage_scope: Optional[Tuple[str, str]] = None,
+    branch_usage_keys: Optional[_BranchUsageKeys] = None,
 ) -> dict:
     """Synchronous implementation: process one branch with LLM."""
     from django.db import close_old_connections
@@ -4697,11 +4842,28 @@ def _process_single_branch_sync(
 
                 _total_cost = _branch_llm_cost.get("total_cost", 0)
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                if branch_usage_keys is None:
+                    # The direct per-branch activity already identifies the branch.
+                    event_id = _scenario_usage_event_id(
+                        usage_scope or _scenario_usage_scope(), "branch_metadata"
+                    )
+                else:
+                    # Several branches share the prepare activity's scope, so
+                    # each needs its own key; without one, no shared id.
+                    branch_usage_key = branch_usage_keys.claim(detailed_branch)
+                    event_id = (
+                        _scenario_usage_event_id(
+                            usage_scope, "branch_metadata", *branch_usage_key
+                        )
+                        if branch_usage_key is not None
+                        else None
+                    )
                 emit(
                     UsageEvent(
                         org_id=str(_psb_org_id),
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
+                        **_usage_event_id_kwargs(event_id),
                         properties={
                             "source": "simulate_process_single_branch",
                             "source_id": str(graph_id),
@@ -5253,6 +5415,7 @@ def _prepare_scenario_sync(
 
         # Steps 2 & 3: Extract intents + get branches in parallel
         # (both depend only on step 1 output, independent of each other)
+        _intents_usage_scope = _scenario_usage_scope()
         with ThreadPoolExecutor(max_workers=2) as pool:
             intents_future = pool.submit(
                 _extract_intents_sync,
@@ -5260,6 +5423,7 @@ def _prepare_scenario_sync(
                 agent_definition_data,
                 transcripts,
                 no_of_rows,
+                usage_scope=_intents_usage_scope,
             )
             branches_future = pool.submit(_get_branches_sync, graph_id, agent_context)
             intents_result = intents_future.result()
@@ -5285,11 +5449,20 @@ def _prepare_scenario_sync(
         # Step 4: Process branch metadata (ThreadPoolExecutor)
         all_branches_metadata = []
         num_workers = min(len(branches), 15)
+        # Pool threads do not inherit the Temporal activity context.
+        usage_scope = _scenario_usage_scope()
+        branch_usage_keys = _BranchUsageKeys(graph_id)
 
         with ThreadPoolExecutor(max_workers=num_workers) as pool:
             futures = {
                 pool.submit(
-                    _process_single_branch_sync, branch, graph_id, agent_context, mode
+                    _process_single_branch_sync,
+                    branch,
+                    graph_id,
+                    agent_context,
+                    mode,
+                    usage_scope=usage_scope,
+                    branch_usage_keys=branch_usage_keys,
                 ): i
                 for i, branch in enumerate(branches)
             }
@@ -5344,6 +5517,7 @@ def _prepare_scenario_sync(
 
     except Exception as e:
         logger.exception(f"System error in _prepare_scenario_sync: {e}")
+        record_failure_reason(scenario_id, e)
         return {
             "scenario_id": scenario_id,
             "status": "FAILED",

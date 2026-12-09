@@ -1,0 +1,233 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/pubsub/docs/reference/rest",
+    "sha256": "26558fef629039fcd3a67d240f96659ae8081c866877a0beb0156dd517241329"
+  },
+  "tools": [
+    {
+      "name": "list_topics",
+      "title": "List GCP Pub/Sub topics",
+      "description": "List Pub/Sub topics in a Google Cloud project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/pubsub"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project"
+        ],
+        "x-origin": "https://pubsub.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_messages",
+      "title": "Publish to GCP Pub/Sub topic",
+      "description": "Publish one or more base64-encoded messages to a Pub/Sub topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/pubsub"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/topics/{topic}:publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "topic": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "messages": {
+            "type": "array",
+            "description": "PubsubMessage objects",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "topic",
+          "messages"
+        ],
+        "x-origin": "https://pubsub.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_subscriptions",
+      "title": "List GCP Pub/Sub subscriptions",
+      "description": "List Pub/Sub subscriptions in a GCP project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/pubsub"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project"
+        ],
+        "x-origin": "https://pubsub.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pull_messages",
+      "title": "Pull GCP Pub/Sub messages",
+      "description": "Pull pending messages from a Pub/Sub subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/pubsub"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/subscriptions/{subscription}:pull"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "subscription": {
+            "type": "string",
+            "description": "Subscription name"
+          },
+          "maxMessages": {
+            "type": "integer",
+            "description": "Max messages",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "subscription",
+          "maxMessages"
+        ],
+        "x-origin": "https://pubsub.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "acknowledge_messages",
+      "title": "Acknowledge GCP Pub/Sub messages",
+      "description": "Acknowledge processed ackIds on a Pub/Sub subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/pubsub"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/subscriptions/{subscription}:acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "subscription": {
+            "type": "string",
+            "description": "Subscription name"
+          },
+          "ackIds": {
+            "type": "array",
+            "description": "Ack IDs to acknowledge",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "subscription",
+          "ackIds"
+        ],
+        "x-origin": "https://pubsub.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

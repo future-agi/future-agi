@@ -1,0 +1,775 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.enterprisedb.com/docs/biganimal/latest/reference/api/",
+    "sha256": "aa8d081e884c858401223e18f774b3d6f1093c9034a484f6f94a77408368b64a"
+  },
+  "tools": [
+    {
+      "name": "list_edb_clusters",
+      "title": "List EDB BigAnimal edb clusters",
+      "description": "Retrieve a paginated list of edb clusters from EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edb clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edb_cluster",
+      "title": "Get EDB BigAnimal edb cluster",
+      "description": "Fetch full details for one EDB BigAnimal edb cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_edb_cluster",
+      "title": "Create EDB BigAnimal edb cluster",
+      "description": "Create a new edb cluster record in EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "clusterName": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "pgType": {
+            "type": "object",
+            "description": "pgextended or epas"
+          },
+          "pgVersion": {
+            "type": "object",
+            "description": "PG version"
+          },
+          "region": {
+            "type": "object",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "clusterName",
+          "pgType",
+          "pgVersion",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_edb_cluster",
+      "title": "Update EDB BigAnimal edb cluster",
+      "description": "Update fields on an existing EDB BigAnimal edb cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb cluster identifier"
+          },
+          "clusterName": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "pgType": {
+            "type": "object",
+            "description": "pgextended or epas"
+          },
+          "pgVersion": {
+            "type": "object",
+            "description": "PG version"
+          },
+          "region": {
+            "type": "object",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_edb_cluster",
+      "title": "Delete EDB BigAnimal edb cluster",
+      "description": "Permanently delete a edb cluster from EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_edb_cluster_groups",
+      "title": "List EDB BigAnimal edb cluster groups",
+      "description": "Retrieve a paginated list of edb cluster groups from EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/cluster-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edb cluster groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edb_cluster_group",
+      "title": "Get EDB BigAnimal edb cluster group",
+      "description": "Fetch full details for one EDB BigAnimal edb cluster group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/cluster-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb cluster group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_edb_cluster_group",
+      "title": "Create EDB BigAnimal edb cluster group",
+      "description": "Create a new edb cluster group record in EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/cluster-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "Distributed Postgres group name"
+          },
+          "clusters": {
+            "type": "array",
+            "description": "Member regional clusters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "groupName",
+          "clusters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_edb_cluster_group",
+      "title": "Delete EDB BigAnimal edb cluster group",
+      "description": "Permanently delete a edb cluster group from EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/projects/{project_id}/cluster-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "EDB project ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb cluster group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_edb_pg_backups",
+      "title": "List EDB BigAnimal edb pg backups",
+      "description": "Retrieve a paginated list of edb pg backups from EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edb pg backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edb_pg_backup",
+      "title": "Get EDB BigAnimal edb pg backup",
+      "description": "Fetch full details for one EDB BigAnimal edb pg backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb pg backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_edb_pg_backup",
+      "title": "Create EDB BigAnimal edb pg backup",
+      "description": "Create a new edb pg backup record in EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "backupName": {
+            "type": "string",
+            "description": "Manual backup name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "backupName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_edb_pg_backup",
+      "title": "Delete EDB BigAnimal edb pg backup",
+      "description": "Permanently delete a edb pg backup from EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb pg backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_edb_cloud_regions",
+      "title": "List EDB BigAnimal edb cloud regions",
+      "description": "Retrieve a paginated list of edb cloud regions from EDB BigAnimal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/cloud-providers/{provider}/regions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "provider": {
+            "type": "string",
+            "description": "aws, azure, or gcp"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edb cloud regions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "provider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edb_cloud_region",
+      "title": "Get EDB BigAnimal edb cloud region",
+      "description": "Fetch full details for one EDB BigAnimal edb cloud region by region_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/cloud-providers/{provider}/regions/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "provider": {
+            "type": "string",
+            "description": "aws, azure, or gcp"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb cloud region identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "provider",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_edb_cloud_region",
+      "title": "Update EDB BigAnimal edb cloud region",
+      "description": "Update fields on an existing EDB BigAnimal edb cloud region.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/projects/{project_id}/cloud-providers/{provider}/regions/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "provider": {
+            "type": "string",
+            "description": "aws, azure, or gcp"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "EDB BigAnimal edb cloud region identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or SUSPENDED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "provider",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_edb_cluster",
+      "title": "Pause EDB BigAnimal cluster",
+      "description": "Pause compute instances of an EDB BigAnimal PostgreSQL cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_edb_cluster",
+      "title": "Resume EDB BigAnimal cluster",
+      "description": "Restart a paused EDB BigAnimal PostgreSQL cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/clusters/{cluster_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.biganimal.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

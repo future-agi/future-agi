@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "numeric-close"
+version: "1.0.0"
+name: "Numeric"
+description: "AI financial close platform automating GL monitors, close tasks, and flux narratives."
+vendor:
+  name: "Numeric"
+  domains:
+    - "numeric.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "financial-close"
+  - "accounting"
+  - "ai-accounting"
+tags:
+  - "numeric"
+  - "flux-analysis"
+  - "close-ops"
+  - "monitors"
+docsUrl: "https://docs.numeric.io/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.numeric.io/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

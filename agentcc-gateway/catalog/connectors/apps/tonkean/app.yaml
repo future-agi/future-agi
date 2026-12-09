@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tonkean"
+version: "1.0.0"
+name: "Tonkean"
+description: "Enterprise intake orchestration automating legal, procurement, and IT request triage."
+vendor:
+  name: "Tonkean"
+  domains:
+    - "tonkean.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "intake-orchestration"
+  - "process-automation"
+  - "operations"
+tags:
+  - "tonkean"
+  - "intake"
+  - "procurement-ops"
+  - "workflows"
+docsUrl: "https://docs.tonkean.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tonkean.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

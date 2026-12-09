@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "humanloop"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/humanloop/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-KEY"
+      secret: true
+      label: "Humanloop API key"
+      help: "API credential from your Humanloop developer settings."
+      helpUrl: "https://humanloop.com/docs"
+  verify:
+    tool: "list_hl_prompts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://humanloop.com/docs"
+    format: "openapi-3"
+    sha256: "2dd56d6b964771d1290934a5b0c07092e1ac5272142a5561d6cc3e2f9dc89650"
+    licence: "Vendor API specification at humanloop.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://humanloop.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

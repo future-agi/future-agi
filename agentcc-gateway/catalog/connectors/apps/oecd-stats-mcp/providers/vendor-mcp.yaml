@@ -1,0 +1,42 @@
+schema: "connector-manifest/v1#provider"
+app: "oecd-stats-mcp"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.sdmx.oecd.org/mcp"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "OECD Data Explorer MCP MCP token"
+      help: "MCP access token from your OECD Data Explorer MCP workspace."
+      helpUrl: "https://www.oecd.org/en/data/insights/data-explainers/2024/09/api.html"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://www.oecd.org/en/data/insights/data-explainers/2024/09/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jam-dev-mcp"
+version: "1.0.0"
+name: "Jam.dev Bug Report MCP"
+description: "Official Jam.dev remote MCP server for inspecting user bug recordings, HAR traces, and logs."
+vendor:
+  name: "Jam"
+  domains:
+    - "jam.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bug-reporting"
+  - "qa-testing"
+  - "mcp"
+tags:
+  - "jam"
+  - "console-logs"
+  - "har"
+  - "mcp"
+docsUrl: "https://jam.dev/docs/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://jam.dev/docs/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

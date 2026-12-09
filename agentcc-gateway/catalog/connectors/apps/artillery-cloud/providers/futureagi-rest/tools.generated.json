@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.artillery.io/docs/reference/cloud",
+    "sha256": "adc271eb480b5e632279396ba17665831465f3939c6529529b48b9f54c70b4c5"
+  },
+  "tools": [
+    {
+      "name": "list_art_test_runs",
+      "title": "List Artillery Cloud art test runs",
+      "description": "Retrieve a paginated list of art test runs from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/test-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum art test runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_art_test_run",
+      "title": "Get Artillery Cloud art test run",
+      "description": "Fetch full details for one Artillery Cloud art test run by test_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/test-runs/{test_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "string",
+            "description": "Artillery Cloud art test run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_art_test_run",
+      "title": "Update Artillery Cloud art test run",
+      "description": "Update fields on an existing Artillery Cloud art test run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/test-runs/{test_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "string",
+            "description": "Artillery Cloud art test run identifier"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Run metadata tags",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string",
+            "description": "Benchmark note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_art_test_run",
+      "title": "Delete Artillery Cloud art test run",
+      "description": "Permanently delete a art test run from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/test-runs/{test_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "string",
+            "description": "Artillery Cloud art test run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_art_scripts",
+      "title": "List Artillery Cloud art scripts",
+      "description": "Retrieve a paginated list of art scripts from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum art scripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_art_script",
+      "title": "Get Artillery Cloud art script",
+      "description": "Fetch full details for one Artillery Cloud art script by script_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scripts/{script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "Artillery Cloud art script identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_art_script",
+      "title": "Create Artillery Cloud art script",
+      "description": "Create a new art script record in Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Artillery YAML script name"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Load test YAML spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "name",
+          "yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_art_script",
+      "title": "Delete Artillery Cloud art script",
+      "description": "Permanently delete a art script from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/scripts/{script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "Artillery Cloud art script identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_art_checks",
+      "title": "List Artillery Cloud art checks",
+      "description": "Retrieve a paginated list of art checks from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum art checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_art_check",
+      "title": "Get Artillery Cloud art check",
+      "description": "Fetch full details for one Artillery Cloud art check by check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Artillery Cloud art check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_art_check",
+      "title": "Create Artillery Cloud art check",
+      "description": "Create a new art check record in Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Performance check name"
+          },
+          "metric": {
+            "type": "string",
+            "description": "http.response_time.p95"
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Threshold ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "name",
+          "metric",
+          "threshold"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_art_check",
+      "title": "Delete Artillery Cloud art check",
+      "description": "Permanently delete a art check from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Artillery Cloud art check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_art_alerts",
+      "title": "List Artillery Cloud art alerts",
+      "description": "Retrieve a paginated list of art alerts from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum art alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_art_alert",
+      "title": "Get Artillery Cloud art alert",
+      "description": "Fetch full details for one Artillery Cloud art alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Artillery Cloud art alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_art_alert",
+      "title": "Create Artillery Cloud art alert",
+      "description": "Create a new art alert record in Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Regression alert name"
+          },
+          "channel": {
+            "type": "string",
+            "description": "slack or webhook"
+          },
+          "targetUrl": {
+            "type": "string",
+            "description": "Webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "name",
+          "channel",
+          "targetUrl"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_art_alert",
+      "title": "Delete Artillery Cloud art alert",
+      "description": "Permanently delete a art alert from Artillery Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Artillery Cloud art alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_art_fargate_run",
+      "title": "Trigger Artillery Fargate test",
+      "description": "Dispatch a distributed Artillery load test onto AWS Fargate workers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scripts/{script_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "Script ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "AWS region"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Worker count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "script_id",
+          "region",
+          "count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_art_run_summary",
+      "title": "Fetch Artillery run percentiles",
+      "description": "Retrieve HTTP p50/p95/p99 latency, RPS, and Playwright Core Web Vitals.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/test-runs/{test_run_id}/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "string",
+            "description": "Test run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.artillery.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

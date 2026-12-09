@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "abacum"
+version: "1.0.0"
+name: "Abacum"
+description: "Collaborative mid-market FP&A platform automating actuals consolidation, headcount, and forecasts."
+vendor:
+  name: "Abacum"
+  domains:
+    - "abacum.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "planning"
+  - "finance"
+tags:
+  - "abacum"
+  - "headcount"
+  - "bva"
+  - "mid-market-fpa"
+docsUrl: "https://developers.abacum.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.abacum.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

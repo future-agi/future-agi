@@ -878,12 +878,24 @@ class TestSetDefaultVersion:
     def test_set_default_aligns_live_template_to_version(
         self, auth_client, user_template, user, organization
     ):
-        v1, v2 = self._make_two_versions(user_template, user, organization)
-        # Mutate v2's snapshot fields away from template defaults so we can
-        # observe the sync.
-        v2.pass_threshold = 0.91
-        v2.eval_tags = ["restored-tag"]
-        v2.save(update_fields=["pass_threshold", "eval_tags"])
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="v1",
+            model="turing_large",
+            user=user,
+            organization=organization,
+        )
+        # v2's snapshot fields differ from the template's so the sync is
+        # observable (a saved version never changes, so set them at creation).
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="v2",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            pass_threshold=0.91,
+            eval_tags=["restored-tag"],
+        )
 
         auth_client.put(_set_default_url(user_template.id, v2.id), {}, format="json")
         user_template.refresh_from_db()
@@ -1053,16 +1065,15 @@ class TestVersionListAcrossLifecycle:
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestDetailViewVersionNumber:
-    def test_draft_detail_shows_v1_placeholder(self, auth_client):
+    def test_draft_detail_reports_no_version(self, auth_client):
         create = auth_client.post(_CREATE_V2_URL, _draft_payload("llm"), format="json")
         template_id = create.data["result"]["id"]
         response = auth_client.get(_detail_url(template_id))
         assert response.status_code == 200, response.data
-        # Draft has zero version rows but FE renders "V{n}" — view coerces
-        # version_count to max(actual, 1) and current_version to "V1" so the
-        # placeholder is consistent across draft + post-publish states.
-        assert response.data["result"]["current_version"] == "V1"
-        assert response.data["result"]["version_count"] == 1
+        # A draft has no version rows, so it reports no version rather than a
+        # placeholder V1 (see test_eval_publication.py).
+        assert response.data["result"]["current_version"] == "Draft"
+        assert response.data["result"]["version_count"] == 0
         # Confirm the underlying state really has zero version rows.
         assert (
             EvalTemplateVersion.objects.filter(eval_template_id=template_id).count()

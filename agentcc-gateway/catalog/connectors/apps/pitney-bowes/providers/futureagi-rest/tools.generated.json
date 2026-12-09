@@ -1,0 +1,613 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.shippingapi.pitneybowes.com/",
+    "sha256": "8b2e6acaadd9617488aca87c98325c59bca1edb9bc8f098cd26c3d0b13ee6e22"
+  },
+  "tools": [
+    {
+      "name": "list_pb_shipments",
+      "title": "List Pitney Bowes pb shipments",
+      "description": "Retrieve a paginated list of pb shipments from Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pb shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pb_shipment",
+      "title": "Get Pitney Bowes pb shipment",
+      "description": "Fetch full details for one Pitney Bowes pb shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Pitney Bowes pb shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pb_shipment",
+      "title": "Create Pitney Bowes pb shipment",
+      "description": "Create a new pb shipment record in Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/shippingservices/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier": {
+            "type": "string",
+            "description": "USPS, PBPRESORT, or UPS"
+          },
+          "from_address": {
+            "type": "object",
+            "description": "Shipper address"
+          },
+          "to_address": {
+            "type": "object",
+            "description": "Consignee address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "carrier",
+          "from_address",
+          "to_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pb_shipment",
+      "title": "Delete Pitney Bowes pb shipment",
+      "description": "Permanently delete a pb shipment from Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/shippingservices/v1/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Pitney Bowes pb shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pb_manifests",
+      "title": "List Pitney Bowes pb manifests",
+      "description": "Retrieve a paginated list of pb manifests from Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/manifests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pb manifests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pb_manifest",
+      "title": "Get Pitney Bowes pb manifest",
+      "description": "Fetch full details for one Pitney Bowes pb manifest by manifest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/manifests/{manifest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manifest_id": {
+            "type": "string",
+            "description": "Pitney Bowes pb manifest identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "manifest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pb_manifest",
+      "title": "Create Pitney Bowes pb manifest",
+      "description": "Create a new pb manifest record in Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/shippingservices/v1/manifests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier": {
+            "type": "string",
+            "description": "Carrier name"
+          },
+          "submission_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD handoff date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "carrier",
+          "submission_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pb_pickups",
+      "title": "List Pitney Bowes pb pickups",
+      "description": "Retrieve a paginated list of pb pickups from Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/pickups/schedule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pb pickups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pb_pickup",
+      "title": "Get Pitney Bowes pb pickup",
+      "description": "Fetch full details for one Pitney Bowes pb pickup by pickup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/pickups/schedule/{pickup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_id": {
+            "type": "string",
+            "description": "Pitney Bowes pb pickup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "pickup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pb_pickup",
+      "title": "Create Pitney Bowes pb pickup",
+      "description": "Create a new pb pickup record in Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/shippingservices/v1/pickups/schedule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_address": {
+            "type": "object",
+            "description": "Dock pickup address"
+          },
+          "package_count": {
+            "type": "integer",
+            "description": "Number of parcels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "pickup_address",
+          "package_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pb_pickup",
+      "title": "Delete Pitney Bowes pb pickup",
+      "description": "Permanently delete a pb pickup from Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/shippingservices/v1/pickups/schedule/{pickup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_id": {
+            "type": "string",
+            "description": "Pitney Bowes pb pickup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "pickup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_carrier_merchants",
+      "title": "List Pitney Bowes carrier merchants",
+      "description": "Retrieve a paginated list of carrier merchants from Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/developers/merchants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum carrier merchants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_carrier_merchant",
+      "title": "Get Pitney Bowes carrier merchant",
+      "description": "Fetch full details for one Pitney Bowes carrier merchant by merchant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shippingservices/v1/developers/merchants/{merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Pitney Bowes carrier merchant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_carrier_merchant",
+      "title": "Create Pitney Bowes carrier merchant",
+      "description": "Create a new carrier merchant record in Pitney Bowes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/shippingservices/v1/developers/merchants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "Shipping location or merchant name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "company_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_carrier_merchant",
+      "title": "Update Pitney Bowes carrier merchant",
+      "description": "Update fields on an existing Pitney Bowes carrier merchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/shippingservices/v1/developers/merchants/{merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Pitney Bowes carrier merchant identifier"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Shipping location or merchant name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_pb_address",
+      "title": "Verify address via Pitney Bowes",
+      "description": "Cleansing and CASS-certified validation of postal delivery addresses.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/shippingservices/v1/addresses/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address_lines": {
+            "type": "array",
+            "description": "Street lines",
+            "items": {
+              "type": "string"
+            }
+          },
+          "postal_code": {
+            "type": "string",
+            "description": "Postal code"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "address_lines",
+          "postal_code",
+          "country_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_pb_rates",
+      "title": "Quote Pitney Bowes parcel rates",
+      "description": "Retrieve commercial-plus USPS and Pitney Bowes presort rates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/shippingservices/v1/rates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_zip": {
+            "type": "string",
+            "description": "Origin postal code"
+          },
+          "to_zip": {
+            "type": "string",
+            "description": "Destination postal code"
+          },
+          "weight_oz": {
+            "type": "number",
+            "description": "Parcel weight oz"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shipping-api.pitneybowes.com",
+        "required": [
+          "from_zip",
+          "to_zip",
+          "weight_oz"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

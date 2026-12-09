@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "prtg-paessler"
+version: "1.0.0"
+name: "Paessler PRTG"
+description: "Manage Paessler PRTG network probes, monitored devices, SNMP/WMI sensors, and alert pauses."
+vendor:
+  name: "Paessler"
+  domains:
+    - "paessler.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "network-monitoring"
+  - "infrastructure-monitoring"
+  - "observability"
+tags:
+  - "prtg"
+  - "sensors"
+  - "snmp"
+  - "netflow"
+docsUrl: "https://www.paessler.com/manuals/prtg/application_programming_interface_api_definition"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.paessler.com/manuals/prtg/application_programming_interface_api_definition"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

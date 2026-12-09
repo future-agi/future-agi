@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: schematic
+version: 1.0.0
+name: Schematic
+description: "Read and manage plans, features, entitlements and company overrides."
+vendor:
+  name: Schematic
+  domains: [schematichq.com]
+eeCategory: data
+group: other
+categories: [data, payments]
+tags: [billing, entitlements]
+docsUrl: https://docs.schematichq.com/building-with-ai
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.schematichq.com/building-with-ai
+    fetchedAt: 2026-11-18

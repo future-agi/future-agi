@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.ironcladapp.com/reference/getting-started",
+    "sha256": "deccc5168462c808017b7dc6225e61feb38d2497048d29e7861ea48f51c7dfed"
+  },
+  "tools": [
+    {
+      "name": "list_ic_workflows",
+      "title": "List Ironclad CLM ic workflows",
+      "description": "Retrieve a paginated list of ic workflows from Ironclad CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ic workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ic_workflow",
+      "title": "Get Ironclad CLM ic workflow",
+      "description": "Fetch full details for one Ironclad CLM ic workflow by ic_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/workflows/{ic_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed/canceled"
+          },
+          "ic_workflow_id": {
+            "type": "string",
+            "description": "Ironclad CLM ic workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "ic_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ic_workflows",
+      "title": "Search Ironclad CLM ic workflows",
+      "description": "Search and filter Ironclad CLM ic workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed/canceled"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ic workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ic_workflow",
+      "title": "Create Ironclad CLM ic workflow",
+      "description": "Create a new ic workflow record in Ironclad CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed/canceled"
+          },
+          "template": {
+            "type": "string",
+            "description": "Workflow template ID"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Counterparty and contract metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "template",
+          "attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ic_workflow",
+      "title": "Update Ironclad CLM ic workflow",
+      "description": "Update fields on an existing Ironclad CLM ic workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/v1/workflows/{ic_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed/canceled"
+          },
+          "ic_workflow_id": {
+            "type": "string",
+            "description": "Ironclad CLM ic workflow identifier"
+          },
+          "template": {
+            "type": "string",
+            "description": "Workflow template ID"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Counterparty and contract metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "ic_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ic_records",
+      "title": "List Ironclad CLM ic records",
+      "description": "Retrieve a paginated list of ic records from Ironclad CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ic records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ic_record",
+      "title": "Get Ironclad CLM ic record",
+      "description": "Fetch full details for one Ironclad CLM ic record by ic_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/records/{ic_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ic_record_id": {
+            "type": "string",
+            "description": "Ironclad CLM ic record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "ic_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ic_records",
+      "title": "Search Ironclad CLM ic records",
+      "description": "Search and filter Ironclad CLM ic records by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/records/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ic records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ic_record",
+      "title": "Create Ironclad CLM ic record",
+      "description": "Create a new ic record record in Ironclad CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "NDA/MSA/DPA/OrderForm"
+          },
+          "name": {
+            "type": "string",
+            "description": "Executed contract title"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Structured legal fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "type",
+          "name",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ic_record",
+      "title": "Update Ironclad CLM ic record",
+      "description": "Update fields on an existing Ironclad CLM ic record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/v1/records/{ic_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ic_record_id": {
+            "type": "string",
+            "description": "Ironclad CLM ic record identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "NDA/MSA/DPA/OrderForm"
+          },
+          "name": {
+            "type": "string",
+            "description": "Executed contract title"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Structured legal fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "ic_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ic_approvals",
+      "title": "List Ironclad CLM ic approvals",
+      "description": "Retrieve a paginated list of ic approvals from Ironclad CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/workflows/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/approved/rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ic approvals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ic_approval",
+      "title": "Get Ironclad CLM ic approval",
+      "description": "Fetch full details for one Ironclad CLM ic approval by ic_approval_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/workflows/approvals/{ic_approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/approved/rejected"
+          },
+          "ic_approval_id": {
+            "type": "string",
+            "description": "Ironclad CLM ic approval identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "ic_approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ic_approvals",
+      "title": "Search Ironclad CLM ic approvals",
+      "description": "Search and filter Ironclad CLM ic approvals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/workflows/approvals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/approved/rejected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ic approvals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ic_clickwrap_agrs",
+      "title": "List Ironclad CLM ic clickwrap agrs",
+      "description": "Retrieve a paginated list of ic clickwrap agrs from Ironclad CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/clickwrap/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Terms version string"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ic clickwrap agrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ic_clickwrap_agr",
+      "title": "Get Ironclad CLM ic clickwrap agr",
+      "description": "Fetch full details for one Ironclad CLM ic clickwrap agr by ic_clickwrap_agr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/clickwrap/agreements/{ic_clickwrap_agr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Terms version string"
+          },
+          "ic_clickwrap_agr_id": {
+            "type": "string",
+            "description": "Ironclad CLM ic clickwrap agr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "ic_clickwrap_agr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ic_clickwrap_agrs",
+      "title": "Search Ironclad CLM ic clickwrap agrs",
+      "description": "Search and filter Ironclad CLM ic clickwrap agrs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/clickwrap/agreements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Terms version string"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ic clickwrap agrs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_ic_workflow",
+      "title": "Cancel Ironclad Workflow",
+      "description": "Cancel an active contract negotiation workflow in Ironclad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/workflows/{workflow_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Ironclad workflow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_ic_approval",
+      "title": "Approve Ironclad Contract Step",
+      "description": "Record legal, finance, or security sign-off on an active workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/v1/workflows/{workflow_id}/approvals/{role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "role_id": {
+            "type": "string",
+            "description": "Approver role ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved or rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na1.ironcladapp.com",
+        "required": [
+          "workflow_id",
+          "role_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

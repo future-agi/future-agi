@@ -1,0 +1,14 @@
+$ go version
+go version go1.26.10 linux/amd64
+$ go env CC
+/srv/fleet/work/tc/bin/gcc
+$ $(go env CC) --version
+x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+$ cat $(go env CC)
+#!/bin/sh
+export LD_LIBRARY_PATH=/srv/fleet/work/tc/hostlibs
+exec /srv/fleet/work/tc/sysroot/usr/bin/x86_64-linux-gnu-gcc-13 --sysroot=/srv/fleet/work/tc/sysroot -B/srv/fleet/work/tc/sysroot/usr/libexec/gcc/x86_64-linux-gnu/13 -B/srv/fleet/work/tc/sysroot/usr/lib/gcc/x86_64-linux-gnu/13 -B/srv/fleet/work/tc/ldbin/ -B/srv/fleet/work/tc/sysroot/usr/lib/x86_64-linux-gnu "$@"

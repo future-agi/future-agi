@@ -1,7 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect } from "react";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -16,7 +15,9 @@ import {
   Autocomplete,
   Chip,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import { maskedKey } from "../providers/maskedKey";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 
 const PROVIDER_OPTIONS = [
@@ -70,7 +71,9 @@ const ProviderConfigDialog = ({
       if (isEdit && initialData) {
         setForm({
           name: providerName,
-          apiKey: initialData.api_key || initialData.apiKey || "",
+          // A saved key is never read back into the form: an empty field on edit
+          // means "keep the saved key".
+          apiKey: "",
           baseUrl: initialData.base_url || initialData.baseUrl || "",
           timeout: initialData.timeout || 30,
           weight: initialData.weight || 1.0,
@@ -105,7 +108,7 @@ const ProviderConfigDialog = ({
 
   const handleSave = () => {
     onSave(form.name, {
-      api_key: form.apiKey,
+      ...(form.apiKey ? { api_key: form.apiKey } : {}),
       base_url: form.baseUrl,
       timeout: form.timeout,
       weight: form.weight,
@@ -116,7 +119,7 @@ const ProviderConfigDialog = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -124,7 +127,7 @@ const ProviderConfigDialog = ({
       fullWidth
     >
       <DialogTitle>
-        {isEdit ? `Edit Provider: ${providerName}` : "Add Provider"}
+        {isEdit ? `Edit provider: ${providerName}` : "Add provider"}
       </DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
@@ -149,6 +152,11 @@ const ProviderConfigDialog = ({
             value={form.apiKey}
             onChange={(e) => setForm((p) => ({ ...p, apiKey: e.target.value }))}
             fullWidth
+            helperText={
+              isEdit
+                ? `Saved key ${maskedKey(initialData?.key_hint) || "•••• (hidden)"}. Leave empty to keep it.`
+                : undefined
+            }
             InputProps={{
               endAdornment: (
                 <InputAdornment position="end">
@@ -242,13 +250,14 @@ const ProviderConfigDialog = ({
         <Button onClick={onClose}>Cancel</Button>
         <Button
           variant="contained"
+          color="primary"
           onClick={handleSave}
-          disabled={!form.name || !form.apiKey}
+          disabled={!form.name || (!isEdit && !form.apiKey)}
         >
           Save
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

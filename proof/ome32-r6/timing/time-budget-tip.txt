@@ -1,0 +1,10 @@
+=== RUN   TestRedactSecretEchoesTimeBudget
+    redact_echo_cost_test.go:176: chain: 4MB 74.185602ms, 16MB 299.008191ms, reference at 16MB 247.189257ms
+    redact_echo_cost_test.go:176: prefixes: 4MB 113.046371ms, 16MB 452.922842ms, reference at 16MB 135.74137ms
+    redact_echo_cost_test.go:176: plain: 4MB 1.628726ms, 16MB 7.022877ms, reference at 16MB 7.212141ms
+    redact_echo_cost_test.go:176: leftward: 4MB 111.04387ms, 16MB 439.252062ms, reference at 16MB 40.48302ms
+    redact_echo_cost_test.go:176: periodic: 4MB 224.126141ms, 16MB 899.726894ms, reference at 16MB 72.227161ms
+    redact_echo_cost_test.go:176: fan-left: 4MB 720.278542ms, 16MB 2.922122108s, reference at 16MB 111.994989ms
+    redact_echo_cost_test.go:176: fan-right: 4MB 735.633901ms, 16MB 2.914996277s, reference at 16MB 110.51049ms
+--- PASS: TestRedactSecretEchoesTimeBudget (32.57s)
+PASS

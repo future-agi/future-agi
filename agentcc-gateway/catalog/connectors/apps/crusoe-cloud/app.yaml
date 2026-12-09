@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "crusoe-cloud"
+version: "1.0.0"
+name: "Crusoe Cloud"
+description: "Provision Crusoe Cloud GPU VMs, InfiniBand host partitions, shared filesystems, and VPC networks."
+vendor:
+  name: "Crusoe Energy"
+  domains:
+    - "crusoe.ai"
+    - "crusoecloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "gpu-cloud"
+  - "hpc"
+  - "cloud-compute"
+tags:
+  - "crusoe"
+  - "gpu"
+  - "infiniband"
+  - "clean-compute"
+docsUrl: "https://docs.crusoecloud.com/reference/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.crusoecloud.com/reference/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

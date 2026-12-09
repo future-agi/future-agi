@@ -1,14 +1,12 @@
-from typing import Any, Optional
-
 import structlog
 from django.conf import settings
 from pydantic import BaseModel as PydanticBaseModel
-
-logger = structlog.get_logger(__name__)
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
+
+logger = structlog.get_logger(__name__)
 
 
 class EvaluateWithAgentInput(PydanticBaseModel):
@@ -37,14 +35,14 @@ class EvaluateWithAgentInput(PydanticBaseModel):
             "Pass a list like ['Passed', 'Failed'] or ['Good', 'Acceptable', 'Poor'] for categorical evaluation."
         ),
     )
-    eval_template_id: Optional[str] = Field(
+    eval_template_id: str | None = Field(
         default=None,
         description=(
             "UUID of an existing eval template to associate with this evaluation. "
             "When provided, enables few-shot examples from past human feedback."
         ),
     )
-    kb_id: Optional[str] = Field(
+    kb_id: str | None = Field(
         default=None,
         description=(
             "UUID of a knowledge base to consult during evaluation. "
@@ -53,214 +51,110 @@ class EvaluateWithAgentInput(PydanticBaseModel):
     )
 
 
-def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool:
-    """Return whether the caller's organization and workspace can read a source.
+def _source_in_scope(input_scope, source_id, organization, workspace, *, user=None):
+    """Whether the actor can access this source in a live workspace."""
+    import uuid
 
-    Dataset rows and cells are reached through their dataset; spans, traces
-    and sessions through their project. Unknown scopes and malformed ids are
-    treated as not visible.
-    """
-    from django.core.exceptions import ValidationError
+    from django.db.models import F, Q
 
-    from model_hub.utils.workspace_scope import (
-        scoped_dataset_queryset,
-        workspace_filter,
-    )
+    from model_hub.models.develop_dataset import Cell, Row
+    from tfc.utils.tenant_scope import scope_to_accessible_workspace
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
 
-    organization = context.organization
-    if organization is None:
+    if organization is None or not source_id:
         return False
-
-    try:
-        if scope in ("dataset_row", "cell"):
-            from model_hub.models.develop_dataset import Cell, Row
-
-            datasets = scoped_dataset_queryset(context)
-            if scope == "dataset_row":
-                rows = Row.no_workspace_objects.filter(dataset__in=datasets)
-                return bool(rows.filter(id=source_id).exists())
-            cells = Cell.no_workspace_objects.filter(
-                row__dataset__in=datasets,
-                row__deleted=False,
-            )
-            return bool(cells.filter(id=source_id).exists())
-
-        queryset: Any
-        if scope == "span":
-            from tracer.models.observation_span import ObservationSpan
-
-            queryset = ObservationSpan.no_workspace_objects.all()
-        elif scope == "trace":
-            from tracer.models.trace import Trace
-
-            queryset = Trace.no_workspace_objects.all()
-        elif scope == "session":
-            from tracer.models.trace_session import TraceSession
-
-            queryset = TraceSession.no_workspace_objects.all()
-        else:
-            return False
-
-        return bool(
-            queryset.filter(
-                workspace_filter(context.workspace, field_name="project__workspace"),
-                id=source_id,
-                project__organization=organization,
-                project__deleted=False,
-            ).exists()
+    if input_scope == "span":
+        # Span ids are the tracer's own string ids, not UUIDs.
+        return scope_to_accessible_workspace(
+            ObservationSpan.no_workspace_objects.filter(id=str(source_id)),
+            organization,
+            workspace,
+            user=user,
+            organization_field="project__organization",
+            workspace_field="project__workspace",
+        ).exists() or _ch_source_in_scope(
+            input_scope, str(source_id), organization, workspace, user=user
         )
-    except (ValidationError, ValueError):
+    try:
+        source_uuid = uuid.UUID(str(source_id))
+    except (TypeError, ValueError, AttributeError):
         return False
-
-
-def _estimated_run_cost_usd() -> float:
-    """Price a full-length run before the scout has chosen a strategy."""
-    from agentic_eval.core.utils.model_config import ModelConfigs
-    from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
-    from ee.agenthub.eval_orchestrator import EvalOrchestrator
-
-    turns = EvalOrchestrator.MAX_TURNS + 2  # Include both forced-submission calls.
-    # (Model, calls, input tokens/call, output tokens/call). Allow for a short
-    # scout brief, accumulated tool history on every turn and large-model judges.
-    # Formalization has no separate cap: budget one per turn in addition to all
-    # judges. These token allowances are estimates, not enforced limits.
-    steps = (
-        (ModelConfigs.TURING_FLASH, 1, 4_000, 2_000),
-        (ModelConfigs.TURING_SMALL, turns, 16_000, 16_000),
-        (ModelConfigs.TURING_FLASH, turns, 8_000, 2_000),
-        (ModelConfigs.TURING_LARGE, EvalOrchestrator.MAX_EVAL_CALLS, 16_000, 4_000),
-    )
-    cost_usd = 0.0
-    for model, calls, prompt, completion in steps:
-        tokens = {
-            "prompt_tokens": calls * prompt,
-            "completion_tokens": calls * completion,
-        }
-        cost_usd += float(calculate_total_cost(model.model_name, tokens)["total_cost"])
-    return cost_usd
-
-
-def _usage_refusal(context: ToolContext) -> ToolResult | None:
-    """Check the cap and pause budgets against estimated credits; reserve nothing."""
-    org_id = str(context.organization_id)
-    try:
-        from ee.usage.schemas.event_types import BillingEventType
-        from ee.usage.services.budgets import with_pause_budgets
-        from ee.usage.services.config import BillingConfig
-        from ee.usage.services.metering import check_usage
-    except ImportError:
-        logger.warning(
-            "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="check"
+    if input_scope in ("trace", "session"):
+        model = Trace if input_scope == "trace" else TraceSession
+        rows = scope_to_accessible_workspace(
+            model.no_workspace_objects.filter(id=source_uuid),
+            organization,
+            workspace,
+            user=user,
+            organization_field="project__organization",
+            workspace_field="project__workspace",
         )
-        return None
-
-    try:
-        amount = BillingConfig.get().calculate_ai_credits(_estimated_run_cost_usd())
-        check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT, amount=amount)
-        check = with_pause_budgets(org_id, check, amount)
-    except Exception:  # noqa: BLE001 - billing's Redis or config; fail closed
-        logger.exception("evaluate_with_agent_usage_check_failed", org_id=org_id)
-        return ToolResult.error(
-            "AI credits could not be checked, so the evaluation did not run. "
-            "Try again shortly.",
-            error_code="USAGE_CHECK_UNAVAILABLE",
+    elif input_scope == "dataset_row":
+        rows = scope_to_accessible_workspace(
+            Row.no_workspace_objects.filter(id=source_uuid, dataset__deleted=False),
+            organization,
+            workspace,
+            user=user,
+            organization_field="dataset__organization",
+            workspace_field="dataset__workspace",
         )
-    if check.allowed:
-        return None
-    return ToolResult.error(
-        check.reason or "Usage limit exceeded",
-        error_code=check.error_code or "USAGE_LIMIT_EXCEEDED",
+    else:
+        # The row owns the cell; the duplicate dataset link may be absent,
+        # but a contradictory dataset or column link must never grant access.
+        rows = Cell.no_workspace_objects.filter(
+            Q(dataset__isnull=True) | Q(dataset_id=F("row__dataset_id")),
+            id=source_uuid,
+            row__dataset__deleted=False,
+            row__deleted=False,
+            column__dataset_id=F("row__dataset_id"),
+            column__deleted=False,
+            deleted=False,
+        )
+        rows = scope_to_accessible_workspace(
+            rows,
+            organization,
+            workspace,
+            user=user,
+            organization_field="row__dataset__organization",
+            workspace_field="row__dataset__workspace",
+        )
+    return rows.exists() or (
+        input_scope == "session"
+        and _ch_source_in_scope(
+            input_scope, str(source_uuid), organization, workspace, user=user
+        )
     )
 
 
-def _billable_usage(source: Any) -> list[dict]:
-    """``source.billable_usage()``: per-model token counts, or none."""
-    try:
-        entries = source.billable_usage()
-    except Exception:  # noqa: BLE001 - must not hide the run's own error
-        logger.exception("evaluate_with_agent_usage_read_failed")
-        return []
-    if not isinstance(entries, list):
-        return []
-    return [entry for entry in entries if isinstance(entry, dict)]
+def _ch_source_in_scope(input_scope, source_id, organization, workspace, *, user=None):
+    """Post-cutover sources have no PG row; their projects still authorize reads.
 
-
-def _charge_ai_credits(
-    context: ToolContext, params: EvaluateWithAgentInput, usage: list[dict]
-) -> None:
-    """Charge the organization AI credits for the evaluation's model calls.
-
-    Priced the way a Falcon chat turn is: each model's tokens at that
-    model's price, then billing's markup, under the same event type. One
-    event per tool call. Never raises: a metering failure must not fail
-    the evaluation.
+    Filter the canonical readers by the same project org/workspace rule as the
+    legacy checks. Never issue an unscoped CH lookup, including when the caller
+    has no projects (an empty project list is unscoped for the session reader).
     """
-    if not usage:
-        return
-    org_id = str(context.organization_id)
-    try:
-        from agentic_eval.core_evals.fi_utils.token_count_helper import (
-            calculate_total_cost,
-        )
-        from ee.usage.schemas.event_types import BillingEventType
-        from ee.usage.schemas.events import UsageEvent
-        from ee.usage.services.config import BillingConfig
-        from ee.usage.services.emitter import emit
-    except ImportError:
-        logger.warning(
-            "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="charge"
-        )
-        return
+    from tfc.utils.tenant_scope import scope_to_accessible_workspace
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+        resolve_session_fields,
+    )
 
-    try:
-        cost_usd = 0.0
-        prompt_tokens = 0
-        completion_tokens = 0
-        total_tokens = 0
-        models: list[str] = []
-        pricing_sources: list[str] = []
-        for entry in usage:
-            model = str(entry.get("model") or "")
-            tokens = {
-                "prompt_tokens": int(entry.get("prompt_tokens") or 0),
-                "completion_tokens": int(entry.get("completion_tokens") or 0),
-            }
-            cost = calculate_total_cost(model, tokens)
-            cost_usd += float(cost.get("total_cost") or 0)
-            prompt_tokens += tokens["prompt_tokens"]
-            completion_tokens += tokens["completion_tokens"]
-            total_tokens += entry["total_tokens"]
-            if model and model not in models:
-                models.append(model)
-            pricing_source = str(cost.get("pricing_source") or "")
-            if pricing_source and pricing_source not in pricing_sources:
-                pricing_sources.append(pricing_source)
-        # With reported tokens, let billing apply its minimum even at zero cost.
-        if not total_tokens:
-            return
-        credits = BillingConfig.get().calculate_ai_credits(cost_usd)
-        emit(
-            UsageEvent(
-                org_id=org_id,
-                event_type=BillingEventType.FALCON_AI_CHAT,
-                amount=credits,
-                properties={
-                    "source": "evaluate_with_agent",
-                    "source_id": params.source_id,
-                    "input_scope": params.input_scope,
-                    "model_used": ",".join(models),
-                    "input_tokens": prompt_tokens,
-                    "output_tokens": completion_tokens,
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": total_tokens,
-                    "raw_cost_usd": str(cost_usd),
-                    "pricing_source": ",".join(pricing_sources),
-                },
+    project_ids = list(
+        scope_to_accessible_workspace(
+            Project.no_workspace_objects.all(), organization, workspace, user=user
+        ).values_list("id", flat=True)
+    )
+    if not project_ids:
+        return False
+    if input_scope == "span":
+        with get_reader() as reader:
+            return source_id in reader.scope_by_ids(
+                [source_id], project_ids=project_ids
             )
-        )
-    except Exception:  # noqa: BLE001 - metering must not fail the evaluation
-        logger.exception("evaluate_with_agent_usage_emit_failed", org_id=org_id)
+    return source_id in resolve_session_fields([source_id], project_ids=project_ids)
 
 
 @register_tool
@@ -319,14 +213,36 @@ class EvaluateWithAgentTool(BaseTool):
                 f"Must be one of: {', '.join(sorted(self._VALID_SCOPES))}"
             )
 
-        # Refuse sources outside the caller's organization and workspace
-        # before any of their content is read or sent to a model.
-        if not _source_is_visible(params.input_scope, params.source_id, context):
+        # Evaluate only the caller's own item, with the caller's own knowledge
+        # base; any other id is not found.
+        if not _source_in_scope(
+            params.input_scope,
+            params.source_id,
+            context.organization,
+            context.workspace,
+            user=context.user,
+        ):
             return ToolResult.not_found(
-                params.input_scope.replace("_", " ").title(), params.source_id
+                params.input_scope.replace("_", " ").title(), str(params.source_id)
             )
         if params.kb_id:
-            from ai_tools.tools.web.kb_search import kb_visible_to_context
+            from model_hub.utils.workspace_scope import knowledge_base_id_for
+
+            if (
+                knowledge_base_id_for(
+                    context.organization, context.workspace, params.kb_id
+                )
+                is None
+            ):
+                return ToolResult.not_found("Knowledge base", str(params.kb_id))
+
+        # Gather external resources (KB, feedback examples, MCP tools)
+        available_resources = gather_available_resources(
+            organization_id=str(context.organization_id),
+            eval_template_id=params.eval_template_id,
+            kb_id=params.kb_id,
+            workspace=context.workspace,
+        )
 
             if not kb_visible_to_context(params.kb_id, context):
                 return ToolResult.not_found("Knowledge base", params.kb_id)
@@ -337,16 +253,19 @@ class EvaluateWithAgentTool(BaseTool):
         if refusal is not None:
             return refusal
 
-        # Tokens each model call used, charged once when the run ends,
-        # whether it finished or failed part way.
-        usage: list[dict] = []
-        try:
-            # Gather external resources (KB, feedback examples, MCP tools)
-            available_resources = gather_available_resources(
-                organization_id=str(context.organization_id),
-                eval_template_id=params.eval_template_id,
-                kb_id=params.kb_id,
-            )
+        # Build eval config
+        eval_config = EvalConfig(
+            criteria=params.criteria,
+            input_scope=params.input_scope,
+            source_id=params.source_id,
+            choices=params.choices,
+            eval_template_id=params.eval_template_id,
+            kb_id=params.kb_id,
+            available_resources=available_resources,
+            organization_id=str(context.organization_id),
+            workspace=context.workspace,
+            user=context.user,
+        )
 
             # Build a lightweight input summary for the Scout pre-pass
             input_summary = build_input_summary(params.input_scope, params.source_id)

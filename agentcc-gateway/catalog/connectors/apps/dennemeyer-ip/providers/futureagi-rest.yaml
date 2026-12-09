@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dennemeyer-ip"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dennemeyer-ip/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dennemeyer API key"
+      help: "API credential from your Dennemeyer developer settings."
+      helpUrl: "https://www.dennemeyer.com/ip-software/"
+  verify:
+    tool: "list_ip_patents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.dennemeyer.com/ip-software/"
+    format: "openapi-3"
+    sha256: "3765a32e3f6a93c1a9225267f3e996b3988c2ec6448877ee6d2831d970e945a4"
+    licence: "Vendor API specification at dennemeyer.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.dennemeyer.com/ip-software/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

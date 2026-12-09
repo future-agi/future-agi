@@ -97,7 +97,8 @@ IMAGES = {
     },
     "futureagi/code-executor/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        # Not root since 80ef18581a: executor_init.c refuses any uid but 65534.
+        "user": "65534:65534",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # An immutable version tag, published before the release builds this.
@@ -338,9 +339,10 @@ VARIANT_ARGS = (
     "STRIP_SO",
     "NLTK_DATA_PROFILE",
 )
-# The groups that were base dependencies before the image-size split, so the
-# default variant ships what earlier releases did, and pii (Presidio).
-STANDARD_EXTRAS = "sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii"
+# The groups that were base dependencies before the image-size split, plus
+# datasets, which both standard and slim install by default, and pii
+# (Presidio), which only standard installs.
+STANDARD_EXTRAS = "sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,datasets,pii"
 
 
 def resolve_variant(**env: str) -> subprocess.CompletedProcess:
@@ -390,7 +392,7 @@ class BackendVariants(unittest.TestCase):
             resolved(IMAGE_VARIANT="slim"),
             {
                 "IMAGE_VARIANT": "slim",
-                "EXTRAS": "",
+                "EXTRAS": "datasets",
                 "FFMPEG_FLAVOR": "minimal",
                 "WITH_GIT": "false",
                 "WITH_UV": "false",
@@ -979,14 +981,19 @@ class RuntimeSmoke(unittest.TestCase):
             ],
         )
 
-    def test_a_slim_runtime_needs_no_extras_uv_git_or_full_data(self):
+    def test_a_slim_runtime_needs_only_datasets_not_uv_git_or_full_data(self):
         self.tool("ffprobe")
         self.tool("ffmpeg", MP3_ENCODERS)
-        extras = {m for group in self.smoke.EXTRA_MODULES.values() for m in group}
+        other_extras = {
+            m
+            for group, modules in self.smoke.EXTRA_MODULES.items()
+            if group != "datasets"
+            for m in modules
+        }
 
         code, out = self.run_smoke(
             resolved(IMAGE_VARIANT="slim"),
-            missing={*extras, *self.smoke.NLTK_FULL_RESOURCES, "drive.v3"},
+            missing={*other_extras, *self.smoke.NLTK_FULL_RESOURCES, "drive.v3"},
         )
 
         self.assertEqual((code, out), (0, "runtime smoke test: OK\n"))
@@ -994,6 +1001,18 @@ class RuntimeSmoke(unittest.TestCase):
             self.docs, ["servicecontrol.v1", "cloudcommerceprocurement.v1"]
         )
         self.assertEqual(self.resources, list(self.smoke.NLTK_RESOURCES))
+
+    def test_a_slim_runtime_fails_when_datasets_is_missing(self):
+        self.tool("ffprobe")
+        self.tool("ffmpeg", MP3_ENCODERS)
+
+        code, out = self.run_smoke(
+            resolved(IMAGE_VARIANT="slim"), missing={"datasets"}
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertIn("import datasets: ModuleNotFoundError", code)
+        self.assertEqual(out, "")
 
     def test_every_missing_piece_is_reported_and_fails_the_build(self):
         self.tool("git")
@@ -2058,316 +2077,232 @@ def nginx_blocks(text: str, keyword: str) -> list[str]:
     return bodies
 
 
-def _der(tag: int, content: bytes) -> bytes:
-    size = len(content)
-    if size < 128:
-        return bytes([tag, size]) + content
-    length = size.to_bytes((size.bit_length() + 7) // 8, "big")
-    return bytes([tag, 0x80 | len(length)]) + length + content
+def nginx_location(text: str, uri: str) -> tuple[str, str]:
+    """Select a flat server location: exact, longest prefix, then ordered regex.
 
-
-def synthetic_certificate(not_after: str, *, name_padding: int = 0) -> str:
-    """A PEM certificate with that notAfter and a dummy signature.
-
-    The entrypoint reads only Validity.notAfter; nginx verifies the rest.
-    notAfter is a UTCTime (YYMMDDHHMMSSZ) or GeneralizedTime (YYYYMMDDHHMMSSZ).
-    name_padding makes the subject long enough for long-form DER lengths.
+    A ^~ longest prefix suppresses regex matching. Named locations are internal
+    redirects, not candidates for a client request.
     """
-    import base64
-    import textwrap
+    (server,) = nginx_blocks(text, "server")
+    matchers = re.findall(r"(?m)^\s*location\b([^{;]*)\{", server)
+    locations = [
+        (" ".join(matcher.split()), body)
+        for matcher, body in zip(matchers, nginx_blocks(server, "location"), strict=True)
+    ]
+    prefixes, regexes = [], []
+    for matcher, body in locations:
+        if matcher.startswith("= "):
+            if uri == matcher[2:]:
+                return matcher, body
+        elif matcher.startswith(("~ ", "~* ")):
+            regexes.append((matcher, body))
+        elif not matcher.startswith("@"):
+            prefix = matcher.removeprefix("^~ ")
+            if uri.startswith(prefix):
+                prefixes.append((matcher, body))
+    longest = max(prefixes, key=lambda pair: len(pair[0].removeprefix("^~ ")))
+    if longest[0].startswith("^~ "):
+        return longest
+    for matcher, body in regexes:
+        modifier, pattern = matcher.split(" ", 1)
+        if re.search(pattern, uri, re.IGNORECASE if modifier == "~*" else 0):
+            return matcher, body
+    return longest
 
-    oid_ecdsa_sha256 = _der(0x06, bytes.fromhex("2a8648ce3d040302"))
-    name = _der(
-        0x30,
-        _der(
-            0x31,
-            _der(
-                0x30,
-                _der(0x06, b"\x55\x04\x03") + _der(0x0C, b"x" * (1 + name_padding)),
-            ),
-        ),
+
+def omega_absence_paths() -> list[str]:
+    """Exercise the route wall's shapes, including EE-only and hidden families.
+
+    The gateway loads EE's route manifest at runtime and this public repository holds no copy of
+    it, so the paths come from the gateway's synthetic test manifest (made-up routes of every
+    kind: parameters, EE-only, hidden). The nginx location under test is a prefix, so any path
+    below /omega/api proves the same thing.
+    """
+    manifest = json.loads(
+        (
+            ROOT
+            / "services/omega-gateway/test/fixtures/console-route-manifest.fixture.json"
+        ).read_text(encoding="utf-8")
     )
-    time_tag = 0x17 if len(not_after) == 13 else 0x18
-    tbs = _der(
-        0x30,
-        _der(0xA0, _der(0x02, b"\x02"))
-        + _der(0x02, b"\x01")
-        + _der(0x30, oid_ecdsa_sha256)
-        + name
-        + _der(0x30, _der(0x17, b"000101000000Z") + _der(time_tag, not_after.encode()))
-        + name
-        + _der(0x30, b""),
-    )
-    der = _der(0x30, tbs + _der(0x30, oid_ecdsa_sha256) + _der(0x03, b"\x00" * 65))
-    body = "\n".join(textwrap.wrap(base64.b64encode(der).decode(), 64))
-    return f"-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n"
+    samples = {
+        "id": "probe",
+        "workspaceId": "11111111-1111-1111-1111-111111111111",
+    }
+
+    def concrete(match: re.Match) -> str:
+        name = match.group(1)
+        value = samples.get(name, "probe")
+        if not re.fullmatch(manifest["params"][name], value):
+            raise AssertionError(f"invalid route parameter sample: {name}")
+        return value
+
+    templates = [route["path"] for key in ("routes", "eeOnly") for route in manifest[key]]
+    templates.extend(path for feature in manifest["hidden"].values() for path in feature["paths"])
+    paths = {"/omega/api" + re.sub(r"\{(\w+)\}", concrete, path) for path in templates}
+    paths.update({
+        "/omega", "/omega/", "/omega/api", "/omega/api/", "/omega/api/anything",
+        "/omega/console/", "/omega/console/index.html", "/omega/console/assets/x.js",
+        # File-like tails must not fall through to the static-asset locations.
+        "/omega/api/x-fixture/probe.js", "/omega/api/x-fixture/folder/probe.html",
+    })
+    return sorted(paths)
 
 
-VALID_CERT = synthetic_certificate("21000101000000Z")
-EXPIRED_CERT = synthetic_certificate("991231235959Z")
+class NginxOmegaAbsence(unittest.TestCase):
+    """The public UI origin must not turn an absent Omega surface into a SPA 200."""
 
+    def test_manifest_routes_and_console_return_uncached_json_404(self):
+        for name, include in UI_NGINX_CONFIGS.items():
+            text = nginx_config(name)
+            for path in omega_absence_paths():
+                with self.subTest(config=name, path=path):
+                    _, body = nginx_location(text, path)
+                    self.assertIn('return 404 \'{"error":"not_found"}\';', body)
+                    # default_type alone still inherits mime.types for .html/.js.
+                    self.assertRegex(body, r"\btypes\s*\{\s*\}")
+                    self.assertIn("default_type application/json;", body)
+                    self.assertIn('add_header Cache-Control "no-store" always;', body)
+                    self.assertIn(f"include {include};", body)
+                    self.assertNotIn("try_files", body)
+                    self.assertNotIn("return 503", body)
 
-class FrontendEntrypoint(unittest.TestCase):
-    """Validate listener selection without requiring Docker or real certificates."""
+    def test_ordinary_spa_assets_and_runtime_config_keep_their_locations(self):
+        for name in UI_NGINX_CONFIGS:
+            text = nginx_config(name)
+            with self.subTest(config=name):
+                matcher, body = nginx_location(text, "/dashboard/home")
+                self.assertEqual(matcher, "/")
+                self.assertIn("try_files $uri $uri/ /index.html;", body)
+                # A .js asset selects the existing extension regex, not the SPA.
+                matcher, body = nginx_location(text, "/assets/a.js")
+                self.assertTrue(matcher.startswith("~* "))
+                self.assertIn('add_header Cache-Control "public, immutable";', body)
+                self.assertNotIn("try_files", body)
+                matcher, body = nginx_location(text, "/config.js")
+                self.assertEqual(matcher, "= /config.js")
+                self.assertIn('add_header Pragma "no-cache";', body)
+                self.assertEqual(nginx_location(text, "/omegaverse/home")[0], "/")
 
-    def run_entrypoint(self, **settings):
-        with tempfile.TemporaryDirectory() as directory:
-            env = {
-                key: value
-                for key, value in os.environ.items()
-                if not key.startswith("FRONTEND_")
-            }
-            env["CONFIG_PATH"] = str(Path(directory) / "config.js")
-            env.update(settings)
-            # The entrypoint writes a fixed path; never read a previous run's file.
-            listen = Path("/tmp/futureagi-nginx/listen.conf")
-            listen.unlink(missing_ok=True)
-            result = subprocess.run(
-                ["sh", str(ROOT / "frontend/docker-entrypoint.sh"), "true"],
-                env=env,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            content = listen.read_text() if result.returncode == 0 else ""
-            return result, content
-
-    def tls_files(self, directory, cert=VALID_CERT):
-        cert_file = Path(directory) / "cert.pem"
-        key_file = Path(directory) / "key.pem"
-        cert_file.write_text(cert)
-        key_file.write_text("synthetic placeholder key")
-        return {
-            "FRONTEND_TLS_ENABLED": "true",
-            "FRONTEND_TLS_CERT_FILE": str(cert_file),
-            "FRONTEND_TLS_KEY_FILE": str(key_file),
-        }
-
-    def test_default_listener_is_http_only(self):
-        result, listen = self.run_entrypoint()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
-
-    def test_requires_at_least_one_listener_and_tls_files(self):
-        result, _ = self.run_entrypoint(
-            FRONTEND_HTTP_ENABLED="false", FRONTEND_TLS_ENABLED="false"
-        )
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(
-            "[entrypoint] HTTP and TLS cannot both be disabled", result.stderr
-        )
-        result, _ = self.run_entrypoint(
-            FRONTEND_TLS_ENABLED="true", FRONTEND_TLS_CERT_FILE="/missing/cert"
-        )
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("[entrypoint] TLS file missing", result.stderr)
-        with tempfile.TemporaryDirectory() as directory:
-            tls = self.tls_files(directory)
-            Path(tls["FRONTEND_TLS_CERT_FILE"]).write_text("")
-            result, _ = self.run_entrypoint(**tls)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn(
-                "[entrypoint] TLS file missing, empty or unreadable", result.stderr
-            )
-
-    def test_refuses_out_of_range_numbers_busybox_cannot_compare(self):
-        with tempfile.TemporaryDirectory() as directory:
-            tls = self.tls_files(directory)
-            for setting, value in (
-                ("FRONTEND_TLS_RELOAD_INTERVAL", "9" * 30),
-                ("FRONTEND_TLS_RELOAD_INTERVAL", "61"),
-                ("FRONTEND_TLS_RELOAD_INTERVAL", "0"),
-                ("FRONTEND_TLS_PORT", "9" * 30),
-                ("FRONTEND_HTTP_PORT", "65536"),
-            ):
-                with self.subTest(setting=setting, value=value):
-                    result, _ = self.run_entrypoint(**tls, **{setting: value})
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn(setting, result.stderr)
-
-    def test_tls_only_generates_expected_nginx_directives(self):
-        with tempfile.TemporaryDirectory() as directory:
-            result, listen = self.run_entrypoint(
-                **self.tls_files(directory),
-                FRONTEND_HTTP_ENABLED="false",
-                FRONTEND_TLS_PORT="8443",
-                FRONTEND_TLS_RELOAD_INTERVAL="1",
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn("listen 80;", listen)
-            self.assertIn("listen 8443 ssl;", listen)
-            self.assertIn("listen [::]:8443 ssl;", listen)
-            self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", listen)
-            self.assertIn("ssl_session_tickets off;", listen)
-
-    def test_refuses_an_expired_or_unreadable_certificate_at_startup(self):
-        """The gateway refuses an expired leaf; so does the dashboard."""
-        refused = {
-            "UTCTime in the past": (EXPIRED_CERT, "expired at 1999-12-31T23:59:59Z"),
-            "UTCTime before 2050": (
-                synthetic_certificate("200101000000Z"),
-                "expired at 2020-01-01T00:00:00Z",
-            ),
-            "GeneralizedTime in the past": (
-                synthetic_certificate("20200101000000Z"),
-                "expired at 2020-01-01T00:00:00Z",
-            ),
-            "expired leaf before a valid CA": (
-                EXPIRED_CERT + VALID_CERT,
-                "expired at 1999-12-31T23:59:59Z",
-            ),
-            "not a certificate": ("synthetic placeholder cert", "cannot read"),
-            "a key, not a certificate": (
-                "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
-                "cannot read",
-            ),
-            "truncated": (
-                VALID_CERT[:120] + "\n-----END CERTIFICATE-----\n",
-                "cannot read",
-            ),
-            "fractional seconds": (
-                synthetic_certificate("21000101000000.5Z"),
-                "cannot read",
-            ),
-        }
-        accepted = {
-            "UTCTime before 2050": synthetic_certificate("491231235959Z"),
-            "GeneralizedTime": VALID_CERT,
-            "long-form DER lengths": synthetic_certificate(
-                "21000101000000Z", name_padding=400
-            ),
-            "chain, CRLF, text before the PEM": "Certificate:\r\n    synthetic\r\n"
-            + (VALID_CERT + EXPIRED_CERT).replace("\n", "\r\n"),
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            for case, (cert, message) in refused.items():
-                with self.subTest(refused=case):
-                    tls = self.tls_files(directory, cert)
-                    result, _ = self.run_entrypoint(**tls)
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn("[entrypoint] ", result.stderr)
-                    self.assertIn(message, result.stderr)
-                    self.assertIn(tls["FRONTEND_TLS_CERT_FILE"], result.stderr)
-            for case, cert in accepted.items():
-                with self.subTest(accepted=case):
-                    result, listen = self.run_entrypoint(
-                        **self.tls_files(directory, cert)
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("ssl_certificate ", listen)
-
-    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
-    def test_accepts_certificates_openssl_issues(self):
-        with tempfile.TemporaryDirectory() as directory:
-            for kind, days, extra in (
-                ("rsa:2048", "30", "/O=" + "o" * 60 + "/OU=" + "u" * 60),
-                ("ec", "36500", ""),  # notAfter after 2049: GeneralizedTime
-            ):
-                with self.subTest(kind=kind):
-                    cert = Path(directory) / "openssl.crt"
-                    subprocess.run(
-                        ["openssl", "req", "-x509", "-newkey", kind, "-nodes"]
-                        + (
-                            ["-pkeyopt", "ec_paramgen_curve:P-256"]
-                            if kind == "ec"
-                            else []
+    def test_gateway_probe_path_answers_no_gateway_with_a_200(self):
+        """The app asks GET /omega/api/healthz once per page load
+        (frontend/src/sections/omega/shell/gatewayProbe.js). Where no edge routes
+        /omega/api to the Omega gateway, the UI says so with 200 {"live":false}:
+        never a 404 the browser logs as a failed request, never the SPA. Only that
+        exact path; its neighbours keep the JSON 404 above."""
+        for name, include in UI_NGINX_CONFIGS.items():
+            text = nginx_config(name)
+            with self.subTest(config=name):
+                matcher, body = nginx_location(text, "/omega/api/healthz")
+                self.assertEqual(matcher, "= /omega/api/healthz")
+                self.assertIn("return 200 '{\"live\":false}';", body)
+                self.assertRegex(body, r"\btypes\s*\{\s*\}")
+                self.assertIn("default_type application/json;", body)
+                self.assertIn('add_header Cache-Control "no-store" always;', body)
+                self.assertIn(f"include {include};", body)
+                self.assertNotIn("try_files", body)
+                self.assertNotIn("return 503", body)
+                for path in (
+                    "/omega/api/healthz/",
+                    "/omega/api/healthzx",
+                    "/omega/api/readyz",
+                    "/omega/healthz",
+                ):
+                    with self.subTest(config=name, path=path):
+                        _, neighbour = nginx_location(text, path)
+                        self.assertIn(
+                            'return 404 \'{"error":"not_found"}\';', neighbour
                         )
-                        + ["-keyout", str(Path(directory) / "openssl.key")]
-                        + ["-out", str(cert), "-days", days]
-                        + ["-subj", "/CN=localhost" + extra],
-                        check=True,
-                        capture_output=True,
-                    )
-                    result, _ = self.run_entrypoint(
-                        **self.tls_files(directory, cert.read_text())
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_watcher_signals_nginx_only_for_a_servable_certificate(self):
-        """The hot-reload loop: HUP on a new certificate, none on an expired or
-        missing one, against a stand-in nginx that records the signals."""
-        import time
 
-        with tempfile.TemporaryDirectory() as directory:
-            bin_dir = Path(directory) / "bin"
-            bin_dir.mkdir()
-            hups = Path(directory) / "hups"
-            stderr_path = Path(directory) / "stderr"
-            nginx = bin_dir / "nginx"
-            nginx.write_text(
-                "#!/bin/sh\n"
-                "trap 'echo hup >> \"$HUP_LOG\"' HUP\n"
-                "trap 'exit 0' TERM\n"
-                "while :; do sleep 1 & wait $! || :; done\n"
-            )
-            nginx.chmod(0o755)
-            tls = self.tls_files(directory)
-            cert = Path(tls["FRONTEND_TLS_CERT_FILE"])
-            key = Path(tls["FRONTEND_TLS_KEY_FILE"])
-            env = {
-                key_: value
-                for key_, value in os.environ.items()
-                if not key_.startswith("FRONTEND_")
-            }
-            env.update(
-                tls,
-                FRONTEND_TLS_RELOAD_INTERVAL="1",
-                CONFIG_PATH=str(Path(directory) / "config.js"),
-                HUP_LOG=str(hups),
-                PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
-            )
+class ServiceWorkerCaching(unittest.TestCase):
+    """The unversioned worker must not inherit immutable asset caching."""
 
-            def count():
-                return hups.read_text().count("hup") if hups.exists() else 0
-
-            def wait_for(predicate, seconds=8):
-                deadline = time.monotonic() + seconds
-                while time.monotonic() < deadline:
-                    if predicate():
-                        return True
-                    time.sleep(0.1)
-                return False
-
-            with stderr_path.open("w") as stderr:
-                process = subprocess.Popen(
-                    ["sh", str(ROOT / "frontend/docker-entrypoint.sh"), "nginx"],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=stderr,
-                    start_new_session=True,
+    def test_nginx_service_worker_revalidates_without_spa_fallback(self):
+        for name, include in UI_NGINX_CONFIGS.items():
+            with self.subTest(config=name):
+                text = nginx_config(name)
+                matcher, body = nginx_location(text, "/service-worker.js")
+                self.assertEqual(matcher, "= /service-worker.js")
+                self.assertRegex(
+                    body, r'add_header Cache-Control "no-cache"(?: always)?;'
                 )
-            try:
-                time.sleep(1.5)
-                self.assertEqual(count(), 0, "no change, no reload")
-                cert.write_text(synthetic_certificate("20990101000000Z"))
-                self.assertTrue(wait_for(lambda: count() == 1), stderr_path.read_text())
-                cert.write_text(EXPIRED_CERT)
-                self.assertTrue(
-                    wait_for(lambda: "expired" in stderr_path.read_text()),
-                    stderr_path.read_text(),
+                self.assertNotRegex(body, r"(?i)\b(?:immutable|max-age|s-maxage)\b")
+                self.assertNotRegex(
+                    body, r"\b(?:expires|try_files|rewrite|return|alias|error_page)\b"
                 )
-                time.sleep(2.5)
-                self.assertEqual(count(), 1, "an expired certificate is not loaded")
-                log = stderr_path.read_text()
+                self.assertIn("default_type application/javascript;", body)
+                self.assertIn(f"include {include};", body)
+                _, runtime_config = nginx_location(text, "/config.js")
                 self.assertEqual(
-                    log.count("expired at 1999-12-31T23:59:59Z"), 1, "logged once"
+                    re.findall(r"\binclude\s+([^;]+);", body),
+                    re.findall(r"\binclude\s+([^;]+);", runtime_config),
                 )
-                self.assertIn("keeping current configuration", log)
-                key.unlink()
-                self.assertTrue(
-                    wait_for(
-                        lambda: (
-                            "missing, empty or unreadable" in stderr_path.read_text()
-                        )
-                    )
+                # Share the static asset root, not config.js's /tmp alias in Helm.
+                (server,) = nginx_blocks(text, "server")
+                root_pattern = r"(?m)^\s*root\s+([^;]+);"
+                inherited_root = re.findall(root_pattern, server.split("location", 1)[0])
+                _, static_asset = nginx_location(text, "/main.js")
+                worker_root = re.findall(root_pattern, body) or inherited_root
+                self.assertTrue(worker_root)
+                self.assertEqual(
+                    worker_root,
+                    re.findall(root_pattern, static_asset) or inherited_root,
                 )
-                key.write_text("synthetic placeholder key")
-                cert.write_text(VALID_CERT)
-                self.assertTrue(wait_for(lambda: count() == 2), stderr_path.read_text())
-                self.assertIsNone(process.poll(), "the stand-in nginx keeps running")
-            finally:
-                os.killpg(process.pid, 15)
-                process.wait(timeout=10)
+
+    def vercel_cache_controls(self, uri: str) -> list[str]:
+        config = json.loads((ROOT / "frontend/vercel.json").read_text(encoding="utf-8"))
+        values = []
+        for rule in config["headers"]:
+            # These sources are literals or regex groups, optionally named
+            # (:path(...)). Match the whole pathname, not a query string; fail
+            # closed if a future source uses other path-to-regexp syntax.
+            source = re.sub(r":\w+(?=\()", "", rule["source"])
+            self.assertNotRegex(
+                source, r"(?<!\?):\w", "extend the source matcher for new syntax"
+            )
+            if re.fullmatch(source, uri):
+                values.extend(
+                    header["value"].lower()
+                    for header in rule["headers"]
+                    if header["key"].lower() == "cache-control"
+                )
+        return values
+
+    def test_vercel_service_worker_revalidates_regardless_of_header_order(self):
+        config = json.loads((ROOT / "frontend/vercel.json").read_text(encoding="utf-8"))
+        rules = [r for r in config["headers"] if r["source"] == "/service-worker.js"]
+        self.assertEqual(len(rules), 1)
+        self.assertIn(
+            {"key": "Cache-Control", "value": "no-cache"}, rules[0]["headers"]
+        )
+        # Check ALL matching rules: first-wins, last-wins and combined headers
+        # must all require validation. A later exact rule alone is insufficient.
+        controls = self.vercel_cache_controls("/service-worker.js")
+        self.assertTrue(controls)
+        for value in controls:
+            self.assertIn("no-cache", [part.strip() for part in value.split(",")])
+            self.assertNotRegex(value, r"\b(?:immutable|max-age|s-maxage)\b")
+
+    def test_vercel_other_static_assets_remain_immutable(self):
+        paths = [
+            "/assets/chunk-abc123.js",
+            "/assets/service-worker.js",
+            "/nested/service-worker.js",
+            "/other-service-worker.js",
+            "/service-worker.js.css",
+            *(
+                f"/file.{ext}"
+                for ext in (
+                    "js", "css", "png", "jpg", "jpeg", "gif", "ico", "svg",
+                    "woff", "woff2", "ttf", "eot",
+                )
+            ),
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                controls = self.vercel_cache_controls(path)
+                self.assertTrue(controls)
+                self.assertTrue(all("immutable" in value for value in controls))
 
 
 class NginxSecurityHeaders(unittest.TestCase):
@@ -2462,7 +2397,8 @@ class NginxCaching(unittest.TestCase):
 
     def test_standalone_and_the_chart_cache_as_the_frontend_image_does(self):
         frontend = self.caching("frontend/nginx.conf")
-        self.assertEqual(len(frontend), 5)
+        # Nine with the Omega gateway probe's "no gateway" answer.
+        self.assertEqual(len(frontend), 9)
         self.assertTrue(all(frontend.values()))
         for name in ("deploy/standalone/nginx.conf", CHART_UI_CONFIGMAP):
             with self.subTest(config=name):
@@ -2553,8 +2489,7 @@ class Workflows(unittest.TestCase):
         for path in (
             "frontend/Dockerfile",
             "frontend/security-headers.conf",
-            "frontend/docker-entrypoint.sh",
-            "frontend/frontend-healthcheck.sh",
+            "frontend/vercel.json",
             "deploy/standalone/bin/verify-binaries",
             "scripts/code-executor-base-pin.sh",
             "futureagi/requirements.txt",
@@ -3129,6 +3064,43 @@ class Workflows(unittest.TestCase):
         )
         self.assertIn("IMAGE_VARIANT=slim", backend["with"]["build-args"].split())
         self.assertIn("check futureagi/future-agi -slim", ci)
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_standalone_ci_installs_the_code_executor_built_from_the_checkout(self):
+        # code-executor is a default service of docker-compose.yml: the install
+        # runs the one built here with ./bin/install --from-source's recipe and
+        # tag, never Docker Hub's :latest.
+        job = yaml_jobs(WORKFLOWS / "standalone-ci.yml")["standalone-install"]
+        self.assertEqual(job["env"]["CODE_EXECUTOR_VERSION"], "local")
+        steps = job["steps"]
+        runs = [step.get("run", "") for step in steps]
+        install = runs.index("./bin/install -y")
+        build = next(
+            index
+            for index, run in enumerate(runs)
+            if "build_local_code_executor" in run.splitlines()
+        )
+        self.assertLess(build, install)
+        step = steps[build]
+        self.assertEqual(step["if"], steps[install]["if"])
+        # The docker driver's builder, so the image lands where Compose looks.
+        self.assertEqual(step["env"]["BUILDX_BUILDER"], "default")
+        self.assertIn(". bin/lib/build-local.sh", step["run"].splitlines())
+
+    def test_standalone_ci_upgrade_installs_the_code_executor_built_from_the_checkout(self):
+        # The upgrade job's install at this commit runs this checkout's
+        # executor too (a default service of the Distributed stack).
+        steps = yaml_jobs(WORKFLOWS / "standalone-ci.yml")["upgrade"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        install = names.index("./bin/install at this commit")
+        self.assertEqual(steps[install]["env"]["CODE_EXECUTOR_VERSION"], "local")
+        build = next(
+            index
+            for index, step in enumerate(steps)
+            if "build_local_code_executor" in step.get("run", "").splitlines()
+        )
+        self.assertLess(build, install)
+        self.assertEqual(steps[build]["env"]["BUILDX_BUILDER"], "default")
 
 
 class Docs(unittest.TestCase):

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "anaqua"
+version: "1.0.0"
+name: "Anaqua IP Management"
+description: "Enterprise IP management platform for patents, trademarks, docketing, and annuity renewals."
+vendor:
+  name: "Anaqua"
+  domains:
+    - "anaqua.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ip-management"
+  - "patents"
+  - "legal"
+tags:
+  - "anaqua"
+  - "trademarks"
+  - "docketing"
+  - "annuities"
+docsUrl: "https://www.anaqua.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.anaqua.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

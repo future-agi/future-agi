@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fibery"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fibery/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Fibery API key"
+      help: "API credential from your Fibery developer settings."
+      helpUrl: "https://the.fibery.io/@public/User_Guide"
+  verify:
+    tool: "list_fibery_entities"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://the.fibery.io/@public/User_Guide"
+    format: "openapi-3"
+    sha256: "6d9db2b5f9a7a449b790edcb9c27da67f189f8e37b0805ab2eb29e1120a54b8a"
+    licence: "Vendor API specification at fibery.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://the.fibery.io/@public/User_Guide"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

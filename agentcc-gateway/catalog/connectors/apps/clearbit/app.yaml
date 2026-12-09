@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clearbit"
+version: "1.0.0"
+name: "Clearbit"
+description: "Real-time B2B data enrichment API providing firmographics, tech stacks, and IP reveal."
+vendor:
+  name: "Clearbit"
+  domains:
+    - "clearbit.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enrichment"
+  - "b2b-data"
+  - "sales-intelligence"
+tags:
+  - "enrichment"
+  - "firmographics"
+  - "reveal"
+  - "prospector"
+docsUrl: "https://dashboard.clearbit.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dashboard.clearbit.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

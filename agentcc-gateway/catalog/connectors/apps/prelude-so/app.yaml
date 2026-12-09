@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "prelude-so"
+version: "1.0.0"
+name: "Prelude"
+description: "Multi-carrier SMS and WhatsApp OTP verification API with built-in SMS pumping protection."
+vendor:
+  name: "Prelude"
+  domains:
+    - "prelude.so"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "phone-verification"
+  - "otp"
+  - "messaging"
+tags:
+  - "sms-otp"
+  - "anti-fraud"
+  - "multi-carrier"
+  - "verify"
+docsUrl: "https://docs.prelude.so/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.prelude.so/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

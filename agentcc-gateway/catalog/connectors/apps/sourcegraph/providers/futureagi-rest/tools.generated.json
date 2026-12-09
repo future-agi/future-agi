@@ -1,0 +1,738 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://sourcegraph.com/docs/api",
+    "sha256": "0c467b0858c2351681dee1a9a7a4e7ca7ff66e04f8beeb05632971aaf8da9f1c"
+  },
+  "tools": [
+    {
+      "name": "list_sg_batch_changes",
+      "title": "List Sourcegraph sg batch changes",
+      "description": "Retrieve a paginated list of sg batch changes from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/batch-changes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sg batch changes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sg_batch_change",
+      "title": "Get Sourcegraph sg batch change",
+      "description": "Fetch full details for one Sourcegraph sg batch change by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/batch-changes/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Sourcegraph sg batch change identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sg_batch_change",
+      "title": "Create Sourcegraph sg batch change",
+      "description": "Create a new sg batch change record in Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/.api/batch-changes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Org namespace"
+          },
+          "name": {
+            "type": "string",
+            "description": "Batch Change slug"
+          },
+          "spec": {
+            "type": "string",
+            "description": "Batch spec YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "namespace",
+          "name",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sg_batch_change",
+      "title": "Update Sourcegraph sg batch change",
+      "description": "Update fields on an existing Sourcegraph sg batch change.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/.api/batch-changes/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Sourcegraph sg batch change identifier"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "Org namespace"
+          },
+          "name": {
+            "type": "string",
+            "description": "Batch Change slug"
+          },
+          "spec": {
+            "type": "string",
+            "description": "Batch spec YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sg_batch_change",
+      "title": "Delete Sourcegraph sg batch change",
+      "description": "Permanently delete a sg batch change from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/.api/batch-changes/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Sourcegraph sg batch change identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sg_code_monitors",
+      "title": "List Sourcegraph sg code monitors",
+      "description": "Retrieve a paginated list of sg code monitors from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/code-monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sg code monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sg_code_monitor",
+      "title": "Get Sourcegraph sg code monitor",
+      "description": "Fetch full details for one Sourcegraph sg code monitor by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/code-monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Sourcegraph sg code monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sg_code_monitor",
+      "title": "Create Sourcegraph sg code monitor",
+      "description": "Create a new sg code monitor record in Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/.api/code-monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Monitor title"
+          },
+          "query": {
+            "type": "string",
+            "description": "Sourcegraph search trigger query"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "description",
+          "query",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sg_code_monitor",
+      "title": "Update Sourcegraph sg code monitor",
+      "description": "Update fields on an existing Sourcegraph sg code monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/.api/code-monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Sourcegraph sg code monitor identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Monitor title"
+          },
+          "query": {
+            "type": "string",
+            "description": "Sourcegraph search trigger query"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sg_code_monitor",
+      "title": "Delete Sourcegraph sg code monitor",
+      "description": "Permanently delete a sg code monitor from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/.api/code-monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Sourcegraph sg code monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sg_code_hosts",
+      "title": "List Sourcegraph sg code hosts",
+      "description": "Retrieve a paginated list of sg code hosts from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/external-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sg code hosts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sg_code_host",
+      "title": "Get Sourcegraph sg code host",
+      "description": "Fetch full details for one Sourcegraph sg code host by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/external-services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Sourcegraph sg code host identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sg_code_host",
+      "title": "Create Sourcegraph sg code host",
+      "description": "Create a new sg code host record in Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/.api/external-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "GITHUB, GITLAB, or BITBUCKETSERVER"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Code host label"
+          },
+          "config": {
+            "type": "string",
+            "description": "JSON sync config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "kind",
+          "displayName",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sg_code_host",
+      "title": "Delete Sourcegraph sg code host",
+      "description": "Permanently delete a sg code host from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/.api/external-services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Sourcegraph sg code host identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sg_search_contexts",
+      "title": "List Sourcegraph sg search contexts",
+      "description": "Retrieve a paginated list of sg search contexts from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/search-contexts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sg search contexts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sg_search_context",
+      "title": "Get Sourcegraph sg search context",
+      "description": "Fetch full details for one Sourcegraph sg search context by context_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/.api/search-contexts/{context_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "description": "Sourcegraph sg search context identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "context_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sg_search_context",
+      "title": "Create Sourcegraph sg search context",
+      "description": "Create a new sg search context record in Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/.api/search-contexts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Search context name"
+          },
+          "repositories": {
+            "type": "array",
+            "description": "Repo revision filters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "name",
+          "repositories"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sg_search_context",
+      "title": "Delete Sourcegraph sg search context",
+      "description": "Permanently delete a sg search context from Sourcegraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/.api/search-contexts/{context_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "description": "Sourcegraph sg search context identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "context_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sg_code",
+      "title": "Search code across Sourcegraph repos",
+      "description": "Run a regex, structural, or symbol code search across all indexed repos.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/.api/search/stream"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Sourcegraph search query"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max results",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_sg_batch_change",
+      "title": "Apply Sourcegraph Batch Change",
+      "description": "Publish and open tracked changeset PRs across repositories.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/.api/batch-changes/{batch_id}/apply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Batch Change ID"
+          },
+          "batch_spec_id": {
+            "type": "string",
+            "description": "Compiled spec ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sourcegraph.com",
+        "required": [
+          "batch_id",
+          "batch_spec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

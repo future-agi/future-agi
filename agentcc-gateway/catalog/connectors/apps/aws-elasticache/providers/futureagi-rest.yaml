@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-elasticache"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-elasticache/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "AWS4-HMAC-SHA256 "
+      secret: true
+      label: "Amazon ElastiCache API key"
+      help: "API credential from your Amazon ElastiCache developer settings."
+      helpUrl: "https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/"
+  verify:
+    tool: "list_ec_serverless_caches"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/"
+    format: "openapi-3"
+    sha256: "8a8f7c08db10436c69687a39941a92b97a47943e653868f0f2a17ce364afee90"
+    licence: "Vendor API specification at aws.amazon.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

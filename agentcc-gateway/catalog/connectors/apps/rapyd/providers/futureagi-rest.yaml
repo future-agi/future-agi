@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "rapyd"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rapyd/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "access_key"
+      secret: true
+      label: "Rapyd API key"
+      help: "API credential from your Rapyd developer settings."
+      helpUrl: "https://docs.rapyd.net/en/api-reference.html"
+  verify:
+    tool: "list_rapyd_ewallets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.rapyd.net/en/api-reference.html"
+    format: "openapi-3"
+    sha256: "505f5ae089d185dfcd914c187d0d07db77230f20503700242c6893833e32057e"
+    licence: "Vendor API specification at rapyd.net"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.rapyd.net/en/api-reference.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

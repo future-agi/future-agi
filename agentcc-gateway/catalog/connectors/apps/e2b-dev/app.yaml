@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "e2b-dev"
+version: "1.0.0"
+name: "E2B"
+description: "Isolated Firecracker microVM code interpreter sandboxes for AI agents."
+vendor:
+  name: "E2B"
+  domains:
+    - "e2b.dev"
+eeCategory: "research"
+group: "other"
+categories:
+  - "agent-sandboxes"
+  - "code-interpreter"
+  - "ai-agents"
+tags:
+  - "e2b"
+  - "sandboxes"
+  - "microvm"
+  - "code-interpreter"
+docsUrl: "https://e2b.dev/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://e2b.dev/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

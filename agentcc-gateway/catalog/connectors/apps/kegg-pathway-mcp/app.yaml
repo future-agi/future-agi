@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kegg-pathway-mcp"
+version: "1.0.0"
+name: "KEGG Pathways MCP"
+description: "Explore metabolic pathways, enzyme reactions, and disease gene networks via KEGG MCP."
+vendor:
+  name: "Kanehisa Laboratories"
+  domains:
+    - "kegg.jp"
+eeCategory: "research"
+group: "other"
+categories:
+  - "systems-biology"
+  - "biotech"
+  - "mcp"
+tags:
+  - "kegg"
+  - "pathways"
+  - "metabolism"
+  - "mcp"
+docsUrl: "https://www.kegg.jp/kegg/rest/keggapi.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.kegg.jp/kegg/rest/keggapi.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

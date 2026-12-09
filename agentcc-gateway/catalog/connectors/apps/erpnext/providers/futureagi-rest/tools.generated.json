@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://frappeframework.com/docs/user/en/api/rest",
+    "sha256": "1559e060ce2f853fe0356fab492e824db957fdd20a44c163542634894c857f02"
+  },
+  "tools": [
+    {
+      "name": "list_erpnext_sales_invs",
+      "title": "List ERPNext erpnext sales invs",
+      "description": "Retrieve a paginated list of erpnext sales invs from ERPNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Sales%20Invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid/Overdue"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum erpnext sales invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_erpnext_sales_inv",
+      "title": "Get ERPNext erpnext sales inv",
+      "description": "Fetch full details for one ERPNext erpnext sales inv by erpnext_sales_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Sales%20Invoice/{erpnext_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid/Overdue"
+          },
+          "erpnext_sales_inv_id": {
+            "type": "string",
+            "description": "ERPNext erpnext sales inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_erpnext_sales_inv",
+      "title": "Create ERPNext erpnext sales inv",
+      "description": "Create a new erpnext sales inv record in ERPNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/resource/Sales%20Invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid/Overdue"
+          },
+          "customer": {
+            "type": "string",
+            "description": "Customer docname"
+          },
+          "items": {
+            "type": "array",
+            "description": "Invoice item lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "customer",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_erpnext_sales_inv",
+      "title": "Delete ERPNext erpnext sales inv",
+      "description": "Permanently delete a erpnext sales inv from ERPNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/resource/Sales%20Invoice/{erpnext_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid/Overdue"
+          },
+          "erpnext_sales_inv_id": {
+            "type": "string",
+            "description": "ERPNext erpnext sales inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_erpnext_purch_invs",
+      "title": "List ERPNext erpnext purch invs",
+      "description": "Retrieve a paginated list of erpnext purch invs from ERPNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Purchase%20Invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum erpnext purch invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_erpnext_purch_inv",
+      "title": "Get ERPNext erpnext purch inv",
+      "description": "Fetch full details for one ERPNext erpnext purch inv by erpnext_purch_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Purchase%20Invoice/{erpnext_purch_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid"
+          },
+          "erpnext_purch_inv_id": {
+            "type": "string",
+            "description": "ERPNext erpnext purch inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_purch_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_erpnext_purch_inv",
+      "title": "Create ERPNext erpnext purch inv",
+      "description": "Create a new erpnext purch inv record in ERPNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/resource/Purchase%20Invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid"
+          },
+          "supplier": {
+            "type": "string",
+            "description": "Supplier docname"
+          },
+          "items": {
+            "type": "array",
+            "description": "Purchase item lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "supplier",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_erpnext_purch_inv",
+      "title": "Delete ERPNext erpnext purch inv",
+      "description": "Permanently delete a erpnext purch inv from ERPNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/resource/Purchase%20Invoice/{erpnext_purch_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Unpaid/Paid"
+          },
+          "erpnext_purch_inv_id": {
+            "type": "string",
+            "description": "ERPNext erpnext purch inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_purch_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_erpnext_gl_entries",
+      "title": "List ERPNext erpnext gl entries",
+      "description": "Retrieve a paginated list of erpnext gl entries from ERPNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Journal%20Entry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Filter by company"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum erpnext gl entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_erpnext_gl_entry",
+      "title": "Get ERPNext erpnext gl entry",
+      "description": "Fetch full details for one ERPNext erpnext gl entry by erpnext_gl_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Journal%20Entry/{erpnext_gl_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Filter by company"
+          },
+          "erpnext_gl_entry_id": {
+            "type": "string",
+            "description": "ERPNext erpnext gl entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_gl_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_erpnext_gl_entry",
+      "title": "Create ERPNext erpnext gl entry",
+      "description": "Create a new erpnext gl entry record in ERPNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/resource/Journal%20Entry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Filter by company"
+          },
+          "voucher_type": {
+            "type": "string",
+            "description": "Journal Entry/Bank Entry"
+          },
+          "accounts": {
+            "type": "array",
+            "description": "Debit/credit account rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "voucher_type",
+          "accounts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_erpnext_gl_entry",
+      "title": "Update ERPNext erpnext gl entry",
+      "description": "Update fields on an existing ERPNext erpnext gl entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/resource/Journal%20Entry/{erpnext_gl_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Filter by company"
+          },
+          "erpnext_gl_entry_id": {
+            "type": "string",
+            "description": "ERPNext erpnext gl entry identifier"
+          },
+          "voucher_type": {
+            "type": "string",
+            "description": "Journal Entry/Bank Entry"
+          },
+          "accounts": {
+            "type": "array",
+            "description": "Debit/credit account rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_gl_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_erpnext_stock_entries",
+      "title": "List ERPNext erpnext stock entries",
+      "description": "Retrieve a paginated list of erpnext stock entries from ERPNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Stock%20Entry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "docstatus": {
+            "type": "integer",
+            "description": "0 Draft / 1 Submitted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum erpnext stock entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_erpnext_stock_entry",
+      "title": "Get ERPNext erpnext stock entry",
+      "description": "Fetch full details for one ERPNext erpnext stock entry by erpnext_stock_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/resource/Stock%20Entry/{erpnext_stock_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "docstatus": {
+            "type": "integer",
+            "description": "0 Draft / 1 Submitted"
+          },
+          "erpnext_stock_entry_id": {
+            "type": "string",
+            "description": "ERPNext erpnext stock entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_stock_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_erpnext_stock_entry",
+      "title": "Create ERPNext erpnext stock entry",
+      "description": "Create a new erpnext stock entry record in ERPNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/resource/Stock%20Entry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "docstatus": {
+            "type": "integer",
+            "description": "0 Draft / 1 Submitted"
+          },
+          "stock_entry_type": {
+            "type": "string",
+            "description": "Material Issue/Material Receipt/Transfer"
+          },
+          "items": {
+            "type": "array",
+            "description": "Warehouse stock rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "stock_entry_type",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_erpnext_stock_entry",
+      "title": "Update ERPNext erpnext stock entry",
+      "description": "Update fields on an existing ERPNext erpnext stock entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/resource/Stock%20Entry/{erpnext_stock_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "docstatus": {
+            "type": "integer",
+            "description": "0 Draft / 1 Submitted"
+          },
+          "erpnext_stock_entry_id": {
+            "type": "string",
+            "description": "ERPNext erpnext stock entry identifier"
+          },
+          "stock_entry_type": {
+            "type": "string",
+            "description": "Material Issue/Material Receipt/Transfer"
+          },
+          "items": {
+            "type": "array",
+            "description": "Warehouse stock rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "erpnext_stock_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_erpnext_doc",
+      "title": "Submit ERPNext Accounting Doc",
+      "description": "Submit a validated ERPNext invoice or journal entry to the ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/resource/api/method/frappe.client.submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doctype": {
+            "type": "string",
+            "description": "Frappe DocType name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "doctype",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_erpnext_fin_report",
+      "title": "Run ERPNext Financial Report",
+      "description": "Execute General Ledger, Balance Sheet, or P&L query report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/resource/api/method/frappe.desk.query_report.run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_name": {
+            "type": "string",
+            "description": "ERPNext report title"
+          },
+          "filters": {
+            "type": "object",
+            "description": "Company and date filters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.erpnext.com",
+        "required": [
+          "report_name",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

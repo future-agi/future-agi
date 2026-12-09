@@ -15,6 +15,63 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessPollOutput,
 )
 
+_EXHAUSTED_LAUNCH_FAILURE = {
+    "domain": "infrastructure",
+    "stage": "acquiring_source",
+    "code": "hosted_launch_failed",
+    "message": "The hosted run could not launch after its bounded retries; no call was attempted.",
+}
+
+
+def _fail_before_attempt(job_id, failure: dict) -> HostedHarnessLaunchRecoveryOutput:
+    """Fail a job whose launch never got an attempt going, with ``failure``.
+
+    A job already ended keeps its ending, and one whose launched attempt still owns a
+    sandbox is handed back to be polled instead.
+    """
+    from django.db import transaction
+
+    from simulate.models import HostedHarnessJob
+    from simulate.services.hosted_harness import project_terminal_job_onto_run
+
+    job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+    if job.state in {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }:
+        return HostedHarnessLaunchRecoveryOutput(state=job.state)
+    # If a launch created an attempt, its provider cleanup belongs to the
+    # gateway's attempt protocol.  Do not turn an active call into a false
+    # terminal job just because the Temporal activity response was lost.
+    # An attempt whose sandbox is already verified gone (an earlier attempt of a
+    # re-run job) is not that call.
+    attempt = job.attempts.order_by("-attempt_number").first()
+    if (
+        attempt is not None
+        and attempt.provider_ref
+        and attempt.cleanup_verified_at is None
+    ):
+        return HostedHarnessLaunchRecoveryOutput(
+            state=job.state, attempt_id=str(attempt.id)
+        )
+    job.state = HostedHarnessJob.State.FAILED
+    job.current_stage = "failed"
+    job.failure = dict(failure)
+    job.terminal_at = timezone.now()
+    with transaction.atomic():
+        job.save(
+            update_fields=[
+                "state",
+                "current_stage",
+                "failure",
+                "terminal_at",
+                "updated_at",
+            ]
+        )
+        project_terminal_job_onto_run(job, job.terminal_at)
+    return HostedHarnessLaunchRecoveryOutput(state=job.state)
+
 
 @activity.defn(name="launch_hosted_harness_job")
 async def launch_hosted_harness_job(
@@ -22,15 +79,29 @@ async def launch_hosted_harness_job(
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessJob
     from simulate.services.hosted_harness import HostedHarnessError
-    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.services.hosted_harness_gateway import (
+        PRIVATE_GITHUB_UNAVAILABLE_CODE,
+        HostedHarnessGateway,
+        private_github_environment_failure,
+    )
 
     def _launch() -> str:
         job = HostedHarnessJob.no_workspace_objects.select_related("organization").get(
             id=input.job_id
         )
-        attempt = HostedHarnessGateway().launch(
-            job, endpoint_base_url=input.endpoint_base_url
-        )
+        try:
+            attempt = HostedHarnessGateway().launch(
+                job, endpoint_base_url=input.endpoint_base_url
+            )
+        except HostedHarnessError as exc:
+            if exc.code != PRIVATE_GITHUB_UNAVAILABLE_CODE:
+                raise
+            # The private repository can no longer be read here, so another try reads
+            # it no better: the job fails now, with the reason the user can act on.
+            _fail_before_attempt(job.id, private_github_environment_failure())
+            raise ApplicationError(
+                exc.message, type=exc.code, non_retryable=True
+            ) from exc
         return str(attempt.id)
 
     try:
@@ -67,84 +138,7 @@ async def record_hosted_harness_launch_failure(
     input: HostedHarnessLaunchFailureInput,
 ) -> HostedHarnessLaunchRecoveryOutput:
     """Make exhausted pre-attempt launch failures visible instead of leaving jobs queued."""
-    from django.db import transaction
-    from django.db.models import Q
-
-    from simulate.models import CallExecution, HostedHarnessJob
-    from simulate.services.hosted_harness import project_terminal_job_onto_run
-
-    def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
-        job.state = HostedHarnessJob.State.FAILED
-        job.current_stage = "failed"
-        job.failure = {
-            "domain": input.domain or "infrastructure",
-            "stage": "acquiring_source",
-            "code": input.code or "hosted_launch_failed",
-            "message": (
-                f"The hosted run could not launch: {input.message}"
-                if input.message
-                else "The hosted run could not launch after its bounded retries; "
-                "no call was attempted."
-            ),
-        }
-        if input.code and not input.retryable:
-            # A refusal reads in its own words, not as a stop to run again.
-            job.failure["retryable"] = False
-        job.terminal_at = timezone.now()
-        job.save(
-            update_fields=[
-                "state",
-                "current_stage",
-                "failure",
-                "terminal_at",
-                "updated_at",
-            ]
-        )
-        # Keep the launch diagnostic on a person's open calls, independently
-        # of the retry guidance that the projection writes to ended_reason.
-        metadata = (job.payload or {}).get("metadata") or {}
-        if job.test_execution_id and not metadata.get("coding_agent_key_id"):
-            CallExecution.no_workspace_objects.filter(
-                Q(error_message__isnull=True) | Q(error_message=""),
-                test_execution_id=job.test_execution_id,
-                status__in=(
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.REGISTERED,
-                    CallExecution.CallStatus.ONGOING,
-                ),
-            ).update(error_message=job.failure["message"])
-        project_terminal_job_onto_run(job, job.terminal_at)
-        return HostedHarnessLaunchRecoveryOutput(state=job.state)
-
-    def _recover() -> HostedHarnessLaunchRecoveryOutput:
-        from simulate.services.hosted_harness_gateway import HostedHarnessGateway
-
-        with transaction.atomic():
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=input.job_id
-            )
-            if job.state in {
-                HostedHarnessJob.State.COMPLETED,
-                HostedHarnessJob.State.FAILED,
-                HostedHarnessJob.State.CANCELED,
-            }:
-                return HostedHarnessLaunchRecoveryOutput(state=job.state)
-            # A launch response can be lost with the sandbox still live. Let its
-            # attempt protocol finish cleanup before projecting a terminal state.
-            attempt = job.attempts.order_by("-attempt_number").first()
-            if attempt and attempt.provider_ref and attempt.cleanup_verified_at is None:
-                return HostedHarnessLaunchRecoveryOutput(
-                    state=job.state, attempt_id=str(attempt.id)
-                )
-            if job.cancel_requested_at is None:
-                return _fail(job)
-        # No live sandbox: finish the stop outside the row lock.
-        job = HostedHarnessGateway(require_provider=False).cancel(
-            job, reason=job.cancel_reason or "user_canceled"
-        )
-        return HostedHarnessLaunchRecoveryOutput(state=job.state)
-
-    return await _run_db(_recover)
+    return await _run_db(_fail_before_attempt, input.job_id, _EXHAUSTED_LAUNCH_FAILURE)
 
 
 @activity.defn(name="poll_hosted_harness_attempt")

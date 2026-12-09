@@ -7,8 +7,10 @@ import { fileURLToPath } from "node:url";
 
 import { generate } from "orval";
 import prettier from "prettier";
-import { checkGeneratedOutput } from "./lib/check-generated-output.mjs";
+import ts from "typescript";
 
+import { buildManagementApiSwagger } from "./openapi-client-schema.mjs";
+import { normalizeExperimentEntrySchema } from "./experiment-entry-contract.mjs";
 import {
   deduplicateTypeAliases,
   makeObjectPropertiesNullable,
@@ -32,51 +34,6 @@ const mutatorPath = path.join(
   "contracts",
   "openapi-mutator.js",
 );
-
-const HTTP_METHODS = new Set([
-  "get",
-  "put",
-  "post",
-  "delete",
-  "options",
-  "head",
-  "patch",
-  "trace",
-]);
-
-function collectDefinitionRefs(obj, refs = new Set()) {
-  if (!obj || typeof obj !== "object") return refs;
-  if (Array.isArray(obj)) {
-    obj.forEach((item) => collectDefinitionRefs(item, refs));
-    return refs;
-  }
-  if (typeof obj.$ref === "string" && obj.$ref.startsWith("#/definitions/")) {
-    refs.add(obj.$ref);
-  }
-  Object.values(obj).forEach((value) => collectDefinitionRefs(value, refs));
-  return refs;
-}
-
-function resolveTransitiveDefinitions(allDefinitions, refs) {
-  const allRefs = new Set(refs);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const ref of [...allRefs]) {
-      const name = ref.replace("#/definitions/", "");
-      const definition = allDefinitions[name];
-      if (!definition) continue;
-      const nestedRefs = collectDefinitionRefs(definition);
-      for (const nestedRef of nestedRefs) {
-        if (!allRefs.has(nestedRef)) {
-          allRefs.add(nestedRef);
-          changed = true;
-        }
-      }
-    }
-  }
-  return allRefs;
-}
 
 // Swagger 2 needs vendor extensions for nullability and discriminated unions.
 // Orval understands the equivalent OpenAPI 3 keywords, but drops x-nullable.
@@ -108,6 +65,13 @@ function normalizeHostStatusSchema(schema) {
       ),
     );
   }
+  // Swagger converters need not rewrite refs inside vendor union branches.
+  if (typeof result.$ref === "string") {
+    result.$ref = result.$ref.replace(
+      /^#\/definitions\//,
+      "#/components/schemas/",
+    );
+  }
   const nullable = result["x-nullable"] === true;
   delete result["x-nullable"];
   if (result["x-oneOf"]) {
@@ -115,7 +79,14 @@ function normalizeHostStatusSchema(schema) {
   } else if (result["x-anyOf"]) {
     result = { description: result.description, anyOf: result["x-anyOf"] };
   }
-  return nullable ? { anyOf: [result, { type: "null" }] } : result;
+  if (!nullable) return result;
+  // The default belongs to the nullable union, not its non-null branch.
+  // Otherwise Orval emits zod.string().default(null) inside that branch.
+  const { default: defaultValue, ...value } = result;
+  return {
+    anyOf: [value, { type: "null" }],
+    ...(Object.hasOwn(result, "default") ? { default: defaultValue } : {}),
+  };
 }
 
 export function normalizeSwaggerSchema(schema) {
@@ -498,92 +469,725 @@ function normalizeManagementSpec(spec) {
       schemas: Object.fromEntries(
         Object.entries(spec.components?.schemas || {}).map(([name, schema]) => [
           name,
-          name.startsWith("HostUpdateStatusResponse") ||
-          // Busy pauses have no measured row count; both the pause and its rows can be null.
-          name === "MetricCalculationPaused" ||
-          // A populated evaluation graph bucket may have no resolved verdict.
-          name === "FetchGraphResponse" ||
-          name.startsWith("AgentVersion") ||
-          name.startsWith("StoredAgent") ||
-          // Only an agent whose model is set by a setting has one, so most send null;
-          // a setting found with no line sends null path and line.
-          name === "StoredModelSource" ||
-          // Every non-ready source state sends kind and the ids as explicit null.
-          name === "EvalLogSourceNavigation" ||
-          // A log row sends explicit null for ids its source does not have.
-          name === "EvalApiLogRowResponseResult" ||
-          // A compare call's diff, its parts and the run detail's nullable fields.
-          [
-            "HarnessCompareCall",
-            "HarnessCompareCallDiff",
-            "HarnessCompareChange",
-          ].includes(name)
-            ? normalizeHostStatusSchema(schema)
-            : featureSchemas.has(name)
-              ? normalizeSwaggerSchema(schema)
-              : sharedSchema(name, withNullableFields(name, schema)),
+          // This upgrader also rewrites refs inside vendor unions.
+          name === "PromptConfigEntry" || name.startsWith("BestOf")
+            ? normalizeExperimentEntrySchema(schema)
+            : name.startsWith("HostUpdateStatusResponse") ||
+                // Every non-ready source state sends kind and the ids as explicit null.
+                name === "EvalLogSourceNavigation" ||
+                // A log row sends explicit null for ids its source does not have.
+                name === "EvalApiLogRowResponseResult" ||
+                // These dataset contracts declare nullable defaults and evidence.
+                name.startsWith("Assignment") ||
+                name.startsWith("Classification") ||
+                name.startsWith("Board") ||
+                // A registry entry sends explicit null for an unset review,
+                // probe or upstream time.
+                name === "MCPRegistryEntry" ||
+                name === "MCPRegistryListResponse" ||
+                // A run with no envelope limit sends max_calls as explicit null.
+                name === "MCPRunGuardState" ||
+                // A project with no runs in the window sends error_rate,
+                // latency_ms, cost and last_run_at as explicit null.
+                name.startsWith("TracerRunSummary") ||
+                // Preserve the three disjoint snapshot/row-change modes.
+                name === "DatasetVersionCreate"
+              ? normalizeHostStatusSchema(schema)
+              : schema,
         ]),
       ),
     },
   };
 }
 
-// Orval's Swagger 2 upgrade (@scalar/openapi-upgrader) keeps only a formData
-// field's type, format and description, so an array field loses its items and
-// generates an untyped zod.array(). Put the items back from the source spec.
-function withFormDataArrayItems(spec, swagger) {
-  Object.entries(swagger.paths || {}).forEach(([pathName, pathSpec]) => {
-    Object.entries(pathSpec || {}).forEach(([method, operation]) => {
-      if (!HTTP_METHODS.has(method)) return;
-      const content = spec.paths?.[pathName]?.[method]?.requestBody?.content;
-      (operation.parameters || [])
-        .filter((one) => one.in === "formData" && one.items)
-        .forEach((param) => {
-          Object.values(content || {}).forEach((media) => {
-            const field = media.schema?.properties?.[param.name];
-            if (field?.type === "array" && !field.items) {
-              field.items = param.items;
-            }
-          });
-        });
-    });
-  });
-  return spec;
+// BEGIN structural contract repairs
+// Resolve generated syntax, not Orval's branch suffixes or closing-brace layout.
+// Every expected export, branch, field, requiredness and bound is asserted.
+function contractAssert(condition, label) {
+  if (!condition) {
+    throw new Error(`Contract post-processing failed: ${label}`);
+  }
 }
 
-function buildManagementApiSwagger(swagger) {
-  const paths = {};
-  const refs = new Set();
-
-  Object.entries(swagger.paths || {}).forEach(([pathName, pathSpec]) => {
-    const filteredSpec = {};
-    Object.entries(pathSpec || {}).forEach(([method, operation]) => {
-      if (method === "parameters" || HTTP_METHODS.has(method)) {
-        filteredSpec[method] = operation;
-        collectDefinitionRefs(operation, refs);
+function contractAst(source) {
+  const file = ts.createSourceFile(
+    "generated.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  contractAssert(
+    file.parseDiagnostics.length === 0,
+    "invalid generated syntax",
+  );
+  const values = new Map();
+  const types = new Map();
+  const edits = new Map();
+  for (const statement of file.statements) {
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name)) {
+          values.set(declaration.name.text, declaration.initializer);
+        }
       }
-    });
-    paths[pathName] = filteredSpec;
-  });
-
-  const allRefs = resolveTransitiveDefinitions(swagger.definitions || {}, refs);
-  const definitions = {};
-  for (const ref of allRefs) {
-    const name = ref.replace("#/definitions/", "");
-    if (swagger.definitions?.[name])
-      definitions[name] = swagger.definitions[name];
+    } else if (
+      ts.isTypeAliasDeclaration(statement) ||
+      ts.isInterfaceDeclaration(statement)
+    ) {
+      types.set(statement.name.text, statement);
+    }
   }
-
+  function resolve(node, kind, seen = new Set()) {
+    contractAssert(node, `missing generated ${kind}`);
+    if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isParenthesizedTypeNode(node)
+    ) {
+      return resolve(node.expression || node.type, kind, seen);
+    }
+    const name =
+      kind === "value" && ts.isIdentifier(node)
+        ? node.text
+        : kind === "type" && ts.isTypeReferenceNode(node)
+          ? node.typeName.getText(file)
+          : null;
+    if (name) {
+      contractAssert(!seen.has(name), `cyclic generated ${kind}: ${name}`);
+      seen.add(name);
+      return resolve((kind === "value" ? values : types).get(name), kind, seen);
+    }
+    return ts.isTypeAliasDeclaration(node)
+      ? resolve(node.type, kind, seen)
+      : node;
+  }
+  function edit(start, end, text) {
+    const key = `${start}:${end}`;
+    contractAssert(
+      !edits.has(key) || edits.get(key).text === text,
+      "conflicting edits",
+    );
+    edits.set(key, { start, end, text });
+  }
   return {
-    ...swagger,
-    info: {
-      ...(swagger.info || {}),
-      title: `${swagger.info?.title || "Future AGI API"} - management contracts`,
+    file,
+    values,
+    types,
+    value: (node) => resolve(node, "value"),
+    type: (node) => resolve(node, "type"),
+    replace: (node, text) => edit(node.getStart(file), node.end, text),
+    append: (node, text) => edit(node.end, node.end, text),
+    finish() {
+      let boundary = source.length;
+      for (const { start, end, text } of [...edits.values()].sort(
+        (a, b) => b.start - a.start,
+      )) {
+        contractAssert(end <= boundary, "overlapping generated edits");
+        source = source.slice(0, start) + text + source.slice(end);
+        boundary = start;
+      }
+      return source;
     },
-    paths,
-    definitions,
   };
 }
+
+const snapshotBranchFields = [
+  ["items", "parent_version_id", "description", "metadata", "source_revision"],
+  ["base_version_id", "description", "tag", "operations"],
+  ["base_version_id", "description", "tag", "restore_from"],
+];
+
+function contractFields(members, expected, label) {
+  const fields = new Map(members.map((member) => [member.name?.text, member]));
+  contractAssert(
+    fields.size === members.length &&
+      fields.size === expected.length &&
+      expected.every((name) => fields.has(name)),
+    `${label} fields`,
+  );
+  return fields;
+}
+
+function repairDatasetSnapshotZod(source, operationSchema) {
+  const prefix = "export const DatasetVersionsCreateBody =";
+  contractAssert(source.includes(prefix), "snapshot export declaration");
+  const ast = contractAst(source);
+  function call(node, method) {
+    node = ast.value(node);
+    while (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression)
+    ) {
+      if (node.expression.name.text === method) return node;
+      const receiver = node.expression.expression;
+      if (ts.isIdentifier(receiver) && receiver.text === "zod") break;
+      node = ast.value(receiver);
+    }
+    return undefined;
+  }
+  function presence(node, optional, label) {
+    contractAssert(!call(node, "default"), `${label} unexpected default`);
+    contractAssert(
+      Boolean(call(node, "optional") || call(node, "nullish")) === optional,
+      `${label} requiredness`,
+    );
+  }
+  function nonNullable(node, label) {
+    contractAssert(
+      !call(node, "nullable") && !call(node, "nullish"),
+      `${label} non-null`,
+    );
+  }
+  function nonNull(node) {
+    const nullable = call(node, "nullable") || call(node, "nullish");
+    if (nullable) return nullable.expression.expression;
+    const union = call(node, "union");
+    if (!union) return node;
+    const variants = union.arguments[0];
+    contractAssert(
+      ts.isArrayLiteralExpression(variants),
+      "nullable union variants",
+    );
+    const nonNulls = variants.elements.filter((entry) => !call(entry, "null"));
+    contractAssert(
+      variants.elements.length === 2 && nonNulls.length === 1,
+      "nullable union shape",
+    );
+    return nonNulls[0];
+  }
+  function bound(node, method, expected, label) {
+    const limit = call(node, method)?.arguments[0];
+    const value = limit && ast.value(limit);
+    contractAssert(
+      value && ts.isNumericLiteral(value) && Number(value.text) === expected,
+      `${label} ${method} ${expected}`,
+    );
+  }
+  function string(node, optional, label, { uuid = false, max } = {}) {
+    presence(node, optional, label);
+    const value = nonNull(node);
+    contractAssert(call(value, "string"), `${label} string`);
+    if (uuid) contractAssert(call(value, "uuid"), `${label} UUID`);
+    if (max !== undefined) bound(value, "max", max, label);
+  }
+  function json(node, label) {
+    const value = nonNull(node);
+    const object = call(value, "object")?.arguments[0];
+    contractAssert(
+      call(value, "unknown") ||
+        (object &&
+          ts.isObjectLiteralExpression(object) &&
+          object.properties.length === 0),
+      `${label} JSON placeholder`,
+    );
+  }
+  function jsonProperty(member, optional, excludeNull = false) {
+    const node = member.initializer;
+    presence(node, optional, member.name.text);
+    json(node, member.name.text);
+    const description = call(node, "describe");
+    ast.replace(
+      node,
+      "jsonValueSchema" +
+        (excludeNull ? ".refine((value) => value !== null)" : "") +
+        (optional ? ".optional()" : "") +
+        (description
+          ? `.describe(${description.arguments[0].getText(ast.file)})`
+          : ""),
+    );
+  }
+  function record(node, label) {
+    nonNullable(node, label);
+    const args = call(node, "record")?.arguments;
+    contractAssert(
+      args && args.length >= 1 && args.length <= 2,
+      `${label} record`,
+    );
+    if (args.length === 2) {
+      contractAssert(call(args[0], "string"), `${label} keys`);
+    }
+    json(args[args.length - 1], label);
+    ast.replace(args[args.length - 1], "jsonValueSchema");
+  }
+  function object(node, expected, label, optional = false) {
+    presence(node, optional, label);
+    nonNullable(node, label);
+    const shape = call(node, "object");
+    contractAssert(
+      shape && ts.isObjectLiteralExpression(shape.arguments[0]),
+      `${label} object`,
+    );
+    contractAssert(
+      !call(node, "passthrough") &&
+        !call(node, "catchall") &&
+        !call(node, "strip"),
+      `${label} closed object`,
+    );
+    const fields = contractFields(
+      shape.arguments[0].properties,
+      expected,
+      label,
+    );
+    contractAssert(
+      [...fields.values()].every(ts.isPropertyAssignment),
+      `${label} properties`,
+    );
+    ast.append(shape, ".strict()");
+    return fields;
+  }
+  // Walk the shared operation definition, not an untyped dictionary. Assert
+  // every generated member before repairing only JSON/nullability/strictness.
+  function operation(node, schema, optional = false, label = "operation") {
+    contractAssert(schema && typeof schema === "object", `${label} schema`);
+    const defaultCall = call(node, "default");
+    if (Object.hasOwn(schema, "default")) {
+      const actual = defaultCall && ast.value(defaultCall.arguments[0]);
+      contractAssert(
+        optional &&
+          actual?.kind === ts.SyntaxKind.TrueKeyword &&
+          schema.default === true,
+        `${label} default`,
+      );
+    } else {
+      presence(node, optional, label);
+    }
+    if (schema["x-json-value"]) {
+      json(node, label);
+      const description = call(node, "describe");
+      ast.replace(
+        node,
+        "jsonValueSchema" +
+          (optional ? ".optional()" : "") +
+          (description
+            ? `.describe(${description.arguments[0].getText(ast.file)})`
+            : ""),
+      );
+      return;
+    }
+    const value = nonNull(node);
+    if (!schema["x-nullable"]) nonNullable(node, label);
+    if (schema.enum) {
+      const literals =
+        schema.enum.length === 1
+          ? [call(value, "literal")?.arguments[0]]
+          : call(value, "enum")?.arguments[0];
+      const entries = Array.isArray(literals)
+        ? literals
+        : literals && ast.value(literals).elements;
+      contractAssert(
+        entries &&
+          entries.length === schema.enum.length &&
+          entries.every(
+            (entry, index) =>
+              entry &&
+              (ts.isStringLiteral(entry)
+                ? entry.text === schema.enum[index]
+                : entry.kind === ts.SyntaxKind.TrueKeyword &&
+                  schema.enum[index] === true),
+          ),
+        `${label} enum`,
+      );
+    } else if (schema.type === "string") {
+      contractAssert(call(value, "string"), `${label} string`);
+      if (schema.format === "uuid") {
+        contractAssert(call(value, "uuid"), `${label} UUID`);
+      }
+      if (schema.minLength !== undefined) {
+        bound(value, "min", schema.minLength, label);
+      }
+      if (schema.maxLength !== undefined) {
+        bound(value, "max", schema.maxLength, label);
+      }
+    } else if (schema.type === "array") {
+      const element = call(value, "array")?.arguments[0];
+      contractAssert(element, `${label} array`);
+      operation(element, schema.items, false, `${label} item`);
+    } else if (schema.type === "object" && schema.properties) {
+      contractAssert(
+        schema.additionalProperties === false,
+        `${label} closed schema`,
+      );
+      const fields = object(
+        value,
+        Object.keys(schema.properties),
+        label,
+        optional,
+      );
+      for (const [name, property] of Object.entries(schema.properties)) {
+        operation(
+          fields.get(name).initializer,
+          property,
+          !schema.required?.includes(name),
+          `${label}.${name}`,
+        );
+      }
+    } else if (schema.type === "object" && schema.additionalProperties) {
+      record(value, label);
+    } else {
+      contractAssert(schema.type === "object", `${label} supported type`);
+      json(value, label);
+      // Unshaped selection filters/search still contain JSON object values.
+      const description = call(node, "describe");
+      contractAssert(call(value, "object"), `${label} object placeholder`);
+      ast.replace(
+        node,
+        "zod.record(zod.string(), jsonValueSchema)" +
+          (optional ? ".optional()" : "") +
+          (description
+            ? `.describe(${description.arguments[0].getText(ast.file)})`
+            : ""),
+      );
+    }
+    if (
+      schema["x-nullable"] &&
+      !call(node, "nullable") &&
+      !call(node, "nullish")
+    ) {
+      ast.append(node, ".nullable()");
+    }
+  }
+  const root = ast.values.get("DatasetVersionsCreateBody");
+  presence(root, false, "snapshot union");
+  nonNullable(root, "snapshot union");
+  const variants = call(root, "union")?.arguments[0];
+  contractAssert(
+    variants &&
+      ts.isArrayLiteralExpression(variants) &&
+      variants.elements.length === 3,
+    "snapshot three-way union",
+  );
+  for (const [index, branch] of variants.elements.entries()) {
+    presence(branch, false, `snapshot branch ${index}`);
+    const fields = object(
+      branch,
+      snapshotBranchFields[index],
+      `snapshot branch ${index}`,
+    );
+    const value = (name) => fields.get(name).initializer;
+    string(value("description"), true, "description");
+    if (index === 0) {
+      string(value("source_revision"), true, "source_revision", { max: 255 });
+      string(value("parent_version_id"), true, "parent_version_id", {
+        uuid: true,
+      });
+      ast.append(value("parent_version_id"), ".nullable()");
+      presence(value("metadata"), true, "snapshot metadata");
+      record(value("metadata"), "snapshot metadata");
+      presence(value("items"), false, "snapshot items");
+      nonNullable(value("items"), "snapshot items");
+      bound(value("items"), "max", 10000, "snapshot items");
+      const item = call(value("items"), "array")?.arguments[0];
+      const provenance = [
+        "example_id",
+        "external_id",
+        "source_trace_id",
+        "source_span_id",
+        "legacy_row_id",
+      ];
+      const itemFields = object(
+        item,
+        ["input", "expected", "metadata", ...provenance],
+        "snapshot item",
+      );
+      jsonProperty(itemFields.get("input"), false, true);
+      jsonProperty(itemFields.get("expected"), true);
+      presence(itemFields.get("metadata").initializer, true, "item metadata");
+      record(itemFields.get("metadata").initializer, "item metadata");
+      for (const name of provenance) {
+        const node = itemFields.get(name).initializer;
+        string(node, true, name, {
+          uuid: name === "example_id" || name === "legacy_row_id",
+          max:
+            name === "external_id"
+              ? 500
+              : name.startsWith("source_")
+                ? 255
+                : undefined,
+        });
+        ast.append(node, ".nullable()");
+      }
+    } else {
+      string(value("base_version_id"), false, "base_version_id", {
+        uuid: true,
+      });
+      ast.append(value("base_version_id"), ".nullable()");
+      string(value("tag"), true, "tag");
+      if (index === 1) {
+        presence(value("operations"), false, "operations");
+        nonNullable(value("operations"), "operations");
+        bound(value("operations"), "max", 10000, "operations");
+        const item = call(value("operations"), "array")?.arguments[0];
+        operation(item, operationSchema);
+      } else {
+        jsonProperty(fields.get("restore_from"), false, true);
+      }
+    }
+  }
+  return ast.finish();
+}
+
+function repairDatasetSnapshotTypes(source, operationSchema) {
+  const ast = contractAst(source);
+  const union = ast.type(ast.types.get("DatasetVersionCreateApi"));
+  contractAssert(
+    ts.isUnionTypeNode(union) && union.types.length === 3,
+    "snapshot type union",
+  );
+  function field(fields, name, optional) {
+    const member = fields.get(name);
+    contractAssert(
+      ts.isPropertySignature(member) &&
+        Boolean(member.questionToken) === optional,
+      `${name} type requiredness`,
+    );
+    return member.type;
+  }
+  function isNull(node) {
+    return (
+      ts.isLiteralTypeNode(node) &&
+      node.literal.kind === ts.SyntaxKind.NullKeyword
+    );
+  }
+  function string(node, allowNull = false) {
+    const value = ast.type(node);
+    contractAssert(
+      value.kind === ts.SyntaxKind.StringKeyword ||
+        (allowNull &&
+          ts.isUnionTypeNode(value) &&
+          value.types.length === 2 &&
+          value.types.some(isNull) &&
+          value.types.some(
+            (type) => type.kind === ts.SyntaxKind.StringKeyword,
+          )),
+      "snapshot string type",
+    );
+  }
+  function nullable(node) {
+    string(node, true);
+    ast.replace(node, `(${node.getText(ast.file)}) | null`);
+  }
+  function json(node) {
+    const value = ast.type(node);
+    if (ts.isUnionTypeNode(value)) {
+      contractAssert(
+        value.types.length === 2 && value.types.some(isNull),
+        "JSON type union",
+      );
+      json(value.types.find((type) => !isNull(type)));
+    } else if (ts.isTypeLiteralNode(value)) {
+      const index = value.members[0];
+      contractAssert(
+        value.members.length === 1 &&
+          ts.isIndexSignatureDeclaration(index) &&
+          index.parameters[0].type.kind === ts.SyntaxKind.StringKeyword &&
+          index.type.kind === ts.SyntaxKind.UnknownKeyword,
+        "JSON object placeholder type",
+      );
+    } else {
+      contractAssert(
+        value.kind === ts.SyntaxKind.UnknownKeyword,
+        "JSON placeholder type",
+      );
+    }
+  }
+  function record(node, label) {
+    const map = ast.type(node);
+    contractAssert(ts.isTypeLiteralNode(map), `${label} map`);
+    const indexes = map.members.filter(ts.isIndexSignatureDeclaration);
+    contractAssert(
+      indexes.length === 1 && map.members.length === 1,
+      `${label} index`,
+    );
+    contractAssert(
+      indexes[0].parameters[0].type.kind === ts.SyntaxKind.StringKeyword,
+      `${label} string keys`,
+    );
+    json(indexes[0].type);
+    ast.replace(indexes[0].type, "JsonValueApi");
+  }
+  function enumValues(node) {
+    if (ts.isUnionTypeNode(node)) return node.types.flatMap(enumValues);
+    if (ts.isLiteralTypeNode(node)) {
+      return [
+        ts.isStringLiteral(node.literal)
+          ? node.literal.text
+          : node.literal.kind === ts.SyntaxKind.TrueKeyword
+            ? true
+            : undefined,
+      ];
+    }
+    // Orval also emits a const object with a typeof/keyof indexed-access alias.
+    // Parentheses around typeof are syntax only, e.g. (typeof Kind)[keyof typeof Kind].
+    const objectType = ts.isIndexedAccessTypeNode(node)
+      ? ast.type(node.objectType)
+      : undefined;
+    contractAssert(
+      ts.isIndexedAccessTypeNode(node) &&
+        ts.isTypeQueryNode(objectType) &&
+        ts.isTypeOperatorNode(node.indexType) &&
+        node.indexType.operator === ts.SyntaxKind.KeyOfKeyword &&
+        ts.isTypeQueryNode(node.indexType.type) &&
+        objectType.exprName.getText(ast.file) ===
+          node.indexType.type.exprName.getText(ast.file),
+      "operation enum alias",
+    );
+    const values = ast.value(
+      ast.values.get(objectType.exprName.getText(ast.file)),
+    );
+    contractAssert(
+      ts.isObjectLiteralExpression(values),
+      "operation enum values",
+    );
+    return values.properties.map((property) => {
+      contractAssert(
+        ts.isPropertyAssignment(property) &&
+          ts.isStringLiteral(property.initializer),
+        "operation enum member",
+      );
+      return property.initializer.text;
+    });
+  }
+  function operation(node, schema, label = "operation") {
+    contractAssert(schema && typeof schema === "object", `${label} schema`);
+    if (schema["x-json-value"]) {
+      json(node);
+      ast.replace(node, "JsonValueApi");
+      return;
+    }
+    let value = ast.type(node);
+    const hasNull = ts.isUnionTypeNode(value) && value.types.some(isNull);
+    if (hasNull) {
+      contractAssert(
+        schema["x-nullable"] && value.types.length === 2,
+        `${label} nullable`,
+      );
+      value = ast.type(value.types.find((type) => !isNull(type)));
+    }
+    if (schema.enum) {
+      const entries = enumValues(value);
+      contractAssert(
+        entries.length === schema.enum.length &&
+          entries.every((entry, index) => entry === schema.enum[index]),
+        `${label} enum type`,
+      );
+    } else if (schema.type === "string") {
+      string(value);
+    } else if (schema.type === "array") {
+      contractAssert(ts.isArrayTypeNode(value), `${label} array type`);
+      operation(value.elementType, schema.items, `${label} item`);
+    } else if (schema.type === "object" && schema.properties) {
+      contractAssert(
+        schema.additionalProperties === false &&
+          (ts.isTypeLiteralNode(value) || ts.isInterfaceDeclaration(value)),
+        `${label} closed object type`,
+      );
+      const fields = contractFields(
+        value.members,
+        Object.keys(schema.properties),
+        label,
+      );
+      for (const [name, property] of Object.entries(schema.properties)) {
+        operation(
+          field(fields, name, !schema.required?.includes(name)),
+          property,
+          `${label}.${name}`,
+        );
+      }
+    } else {
+      contractAssert(schema.type === "object", `${label} supported type`);
+      record(value, label);
+    }
+    if (schema["x-nullable"] && !hasNull) ast.append(node, " | null");
+  }
+  for (const [index, branch] of union.types.entries()) {
+    const shape = ast.type(branch);
+    contractAssert(
+      ts.isTypeLiteralNode(shape) || ts.isInterfaceDeclaration(shape),
+      `snapshot type branch ${index}`,
+    );
+    const fields = contractFields(
+      shape.members,
+      snapshotBranchFields[index],
+      `snapshot type branch ${index}`,
+    );
+    string(field(fields, "description", true));
+    if (index === 0) {
+      const items = ast.type(field(fields, "items", false));
+      contractAssert(ts.isArrayTypeNode(items), "snapshot items array type");
+      string(field(fields, "source_revision", true));
+      nullable(field(fields, "parent_version_id", true));
+      record(field(fields, "metadata", true), "snapshot metadata");
+    } else {
+      nullable(field(fields, "base_version_id", false));
+      string(field(fields, "tag", true));
+      if (index === 1) {
+        const array = ast.type(field(fields, "operations", false));
+        contractAssert(ts.isArrayTypeNode(array), "operations array type");
+        operation(array.elementType, operationSchema);
+      } else {
+        const restore = field(fields, "restore_from", false);
+        json(restore);
+        ast.replace(ast.type(restore), "Exclude<JsonValueApi, null>");
+      }
+    }
+  }
+  return ast.finish();
+}
+
+// A TS index signature covers named keys too (unlike additionalProperties).
+// Include those field types and optional undefined, without widening to any or
+// unknown, dropping fields, or changing runtime validation of dynamic values.
+function repairGeneratedIndexSignatures(source) {
+  const ast = contractAst(source);
+  for (const [name, valueType, fields] of [
+    [
+      "ModelHubOptimizeDatasetPromptTemplateExploreCreate200ResultsItem",
+      "number",
+      ["id", "input", "output", "right_answer"],
+    ],
+    [
+      "ModelHubOptimizeDatasetRightAnswersCreate200ResultsItem",
+      "number",
+      ["id", "input", "output", "right_answer"],
+    ],
+    [
+      "UsageLedgerV1EventsCreateBodyEventsItemAttributes",
+      "string",
+      [
+        "credential_type",
+        "request_id",
+        "model",
+        "task_disposition",
+        "occurred_at_source",
+      ],
+    ],
+  ]) {
+    const shape = ast.type(ast.types.get(name));
+    contractAssert(ts.isTypeLiteralNode(shape), `${name} indexed object`);
+    const indexes = shape.members.filter(ts.isIndexSignatureDeclaration);
+    const properties = shape.members.filter(ts.isPropertySignature);
+    contractFields(properties, fields, name);
+    contractAssert(
+      indexes.length === 1 &&
+        indexes[0].type.getText(ast.file) === valueType &&
+        shape.members.length === properties.length + 1 &&
+        properties.every((field) => field.questionToken),
+      `${name} index and optional fields`,
+    );
+    ast.replace(
+      indexes[0].type,
+      [
+        ...new Set([
+          valueType,
+          ...properties.map((field) => field.type.getText(ast.file)),
+          "undefined",
+        ]),
+      ].join(" | "),
+    );
+  }
+  return ast.finish();
+}
+// END structural contract repairs
 
 function snapshotGeneratedFiles() {
   if (!fs.existsSync(outputDir)) return new Map();
@@ -941,6 +1545,27 @@ async function runGeneration(schemaPath, swagger, outputDir, mutatorPath) {
       );
     }
 
+    // BEGIN F44 optional owners types
+    // tfc.settings.openapi always advertises these; runtime remains default-OFF.
+    for (const field of ["created_by", "created_by_name"]) {
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        "export interface DatasetListItemApi {",
+        `${field}?: string;`,
+        `${field}?: string | null;`,
+        `DatasetListItemApi.${field} optional nullable`,
+      );
+    }
+    // The pre-existing nullable folder UUID loses x-nullable in Orval too.
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface DatasetListItemApi {",
+      "folder_id: string;",
+      "folder_id: string | null;",
+      "DatasetListItemApi.folder_id required nullable",
+    );
+    // END F44 optional owners types
+
     for (const [typeName, fields] of Object.entries(
       interruptionNullableFields,
     )) {
@@ -1033,7 +1658,15 @@ export type SpanAttributeTopValueApiValue = JsonValueApi;`,
       "EvalRollupSpanApiValue",
       "EvalRollupEvalApiChoicesMap",
       "EvalRollupEvalApiAggregate",
-      "EvidenceLabelApiValue",
+      "DatasetVersionItemCreateApiExpected",
+      "DatasetVersionItemReadApiExpected",
+      "ExternalRunBindingApiBindingConfig",
+      "ExternalRunBindingApiPromptMessages",
+      "ExternalRunBindingApiConfigSnapshot",
+      "ExternalRunBindingApiChoiceScores",
+      "ExternalRunResultApiOutput",
+      "ExternalRunResultApiError",
+      "ExternalRunResultApiTokenUsage",
       "ModelListEntryApiBestFor",
       "ModelListEntryApiUseCase",
       "ModelListEntryApiCutoff",
@@ -1053,6 +1686,192 @@ export type ${jsonAlias} = { [key: string]: unknown };`,
 export type ${jsonAlias} = JsonValueApi;`,
         `${jsonAlias} → recursive JSON value`,
       );
+    }
+
+    for (const alias of [
+      "DatasetVersionItemCreateApiInput",
+      "DatasetVersionItemReadApiInput",
+    ]) {
+      schemas = assertReplace(
+        schemas,
+        `export type ${alias} = { [key: string]: unknown };`,
+        `export type ${alias} = Exclude<JsonValueApi, null>;`,
+        `${alias} excludes top-level null`,
+      );
+    }
+    for (const alias of [
+      "DatasetVersionItemCreateApiMetadata",
+      "DatasetVersionItemReadApiMetadata",
+      "RunComparisonRequestApiMetadataEquals",
+      "ComparisonSelectionApiMetadataEquals",
+      "HttpExperimentConfigOutputApiVariableMapping",
+    ]) {
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        `export type ${alias} = {`,
+        "[key: string]: { [key: string]: unknown }",
+        "[key: string]: JsonValueApi",
+        `${alias} JSON values`,
+      );
+    }
+    schemas = repairDatasetSnapshotTypes(
+      schemas,
+      swagger.definitions.DatasetVersionOperation,
+    );
+    schemas = repairGeneratedIndexSignatures(schemas);
+
+    // The endpoint Test response is any JSON, but its legacy Swagger field
+    // has no x-json-value description for the jsonAlias rewrite above.
+    schemas = assertReplace(
+      schemas,
+      "export type HttpEndpointTestResultApiResponse = { [key: string]: unknown };",
+      "export type HttpEndpointTestResultApiResponse = JsonValueApi;",
+      "HttpEndpointTestResultApiResponse recursive JSON value",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export type HttpEndpointTestRequestApiMapping = {",
+      "[key: string]: string",
+      "[key: string]: string | null",
+      "HttpEndpointTestRequestApiMapping nullable values",
+    );
+
+    for (const [typeName, fields] of [
+      [
+        "DatasetVersionItemCreateApi",
+        [
+          "example_id",
+          "external_id",
+          "source_trace_id",
+          "source_span_id",
+          "legacy_row_id",
+        ],
+      ],
+    ]) {
+      for (const field of fields) {
+        schemas = assertReplaceInNamedBlock(
+          schemas,
+          `export interface ${typeName} {`,
+          `${field}?: string;`,
+          `${field}?: string | null;`,
+          `${typeName}.${field} nullable`,
+        );
+      }
+    }
+
+    for (const alias of [
+      "ExternalRunCreateRequestApiModelConfig",
+      "ExternalRunCreateRequestApiMetadata",
+      "ExternalRunHeaderApiModelConfig",
+      "ExternalRunHeaderApiMetadata",
+      "OutputDiffSideApiOutputPreview",
+    ]) {
+      if (alias === "OutputDiffSideApiOutputPreview") {
+        schemas = assertReplace(
+          schemas,
+          `export type ${alias} = { [key: string]: unknown };`,
+          `export type ${alias} = JsonValueApi;`,
+          `${alias} recursive JSON value`,
+        );
+        continue;
+      }
+      schemas = assertReplace(
+        schemas,
+        `export type ${alias} = {[key: string]: unknown};`,
+        `export type ${alias} = { [key: string]: JsonValueApi };`,
+        `${alias} recursive JSON object values`,
+      );
+    }
+    for (const [typeName, fields] of [
+      ["HttpExperimentConfigOutputApi", ["id"]],
+      [
+        "HttpEndpointTestRequestApi",
+        ["transform", "dataset_id", "row_id", "trace_context"],
+      ],
+      [
+        "HttpEndpointTestResultApi",
+        ["status", "traceparent", "echoed", "error"],
+      ],
+      ["ExternalRunCreateRequestApi", ["experiment_id"]],
+      [
+        "ExternalRunHeaderApi",
+        [
+          "ordinal",
+          "label",
+          "app_url",
+          "experiment_id",
+          "started_at",
+          "completed_at",
+        ],
+      ],
+      [
+        "ExternalRunBindingApi",
+        [
+          "binding_model",
+          "criteria",
+          "model",
+          "output_type_normalized",
+          "pass_threshold",
+        ],
+      ],
+      [
+        "ExternalRunResultApi",
+        ["trace_id", "root_span_id", "latency_ms", "cost"],
+      ],
+      ["ExternalRunScoreApi", ["value", "explanation", "trace_id", "span_id"]],
+      ["ExternalRunItemReceiptApi", ["trace_id", "root_span_id"]],
+      [
+        "DatasetVersionReadApi",
+        ["parent_version", "created_by", "organization", "workspace"],
+      ],
+      ["DatasetVersionItemReadApi", ["external_id", "legacy_row"]],
+      ["RunComparisonRequestApi", ["passing_score"]],
+      ["ReleaseGateReportApi", ["passing_score"]],
+      ["ReleaseGateBlockerApi", ["example_id", "trial_number"]],
+      [
+        "RunAggregateApi",
+        ["score_average", "score_min", "score_max", "pass_count", "pass_rate"],
+      ],
+      [
+        "TrialAggregateApi",
+        ["score_average", "score_min", "score_max", "score_stddev"],
+      ],
+      ["TrialDeltaAggregateApi", ["delta_average", "delta_stddev"]],
+      [
+        "RunCaseComparisonApi",
+        [
+          "baseline_status",
+          "candidate_status",
+          "baseline_score",
+          "candidate_score",
+          "score_delta",
+          "missing_side",
+        ],
+      ],
+      ["RunTraceReferenceApi", ["trace_id", "root_span_id"]],
+      ["RunCaseTraceReferencesApi", ["baseline", "candidate"]],
+      [
+        "OutputDiffSideApi",
+        [
+          "item_id",
+          "status",
+          "output_digest",
+          "output_bytes",
+          "output_preview",
+        ],
+      ],
+      ["OutputDiffComparisonApi", ["missing_side", "changed_path_count"]],
+      ["ComparisonSelectionApi", ["split_name"]],
+    ]) {
+      for (const field of fields) {
+        schemas = assertReplaceRegexInNamedBlock(
+          schemas,
+          `export interface ${typeName} {`,
+          new RegExp(`(^\\s*(?:readonly )?${field}\\??: [^;]+)(;)$`, "m"),
+          "$1 | null$2",
+          `${typeName}.${field} nullable`,
+        );
+      }
     }
 
     // drf-yasg emits x-nullable for these SQL responses, but Orval drops it.
@@ -1674,6 +2493,15 @@ export type ${jsonAlias} = JsonValueApi;`,
       );
     }
 
+    // shared-edit(F46): a copy preview has no persisted dataset ID yet.
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface DatasetTransferResultApi {",
+      "\n  dataset_id: string;",
+      "\n  dataset_id: string | null;",
+      "DatasetTransferResultApi.dataset_id nullable",
+    );
+
     // The compact conversation record passes provider values on as they were
     // logged, and the times it computes are null when the provider gave none.
     schemas = assertReplaceRegex(
@@ -1701,6 +2529,8 @@ export type ${jsonAlias} = JsonValueApi;`,
       "ConversationVariablesApiConfigured",
       "ConversationVariablesApiCollected",
       "ConversationAnalysisApiFlags",
+      "AgentccProviderCredentialCreateApiExtraConfig",
+      "AgentccProviderCredentialUpdateApiExtraConfig",
       "EvalTaskDetailsEvalApiMapping",
       "EvalTaskDetailsEvalApiConfig",
     ]) {
@@ -1803,29 +2633,27 @@ export type ${jsonAlias} = JsonValueApi;`,
   if (fs.existsSync(zodOutputPath)) {
     let zod = fs.readFileSync(zodOutputPath, "utf8");
 
-    zod = assertReplaceRegexInNamedBlock(
+    // BEGIN F44 optional owners zod
+    for (const [field, parser] of [
+      ["created_by", "zod.string().uuid()"],
+      ["created_by_name", "zod.string()"],
+    ]) {
+      zod = assertReplaceInNamedBlock(
+        zod,
+        "export const ModelHubDevelopsGetDatasetsListResponse = zod.object({",
+        `"${field}": ${parser}.optional(),`,
+        `"${field}": ${parser}.nullable().optional(),`,
+        `DatasetListItemApi.${field} optional nullable`,
+      );
+    }
+    zod = assertReplaceInNamedBlock(
       zod,
-      "export const CallWebsocketCreateBody =",
-      /zod\.record\(zod\.string\(\), zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\)\)/,
-      "zod.union([zod.string(), zod.record(zod.string(), jsonValueSchema)])",
-      "CallWebsocketCreateBody legacy text or object message",
+      "export const ModelHubDevelopsGetDatasetsListResponse = zod.object({",
+      '"folder_id": zod.string().uuid(),',
+      '"folder_id": zod.string().uuid().nullable(),',
+      "DatasetListItemApi.folder_id required nullable",
     );
-    zod = assertReplaceRegexInNamedBlock(
-      zod,
-      "export const CallWebsocketCreateBody =",
-      /("uuid": zod\.string\(\)[^\n]*?)\.optional\(\)/,
-      "$1.nullish()",
-      "CallWebsocketCreateBody.uuid nullable",
-    );
-    zod = assertReplaceRegexInNamedBlock(
-      zod,
-      "export const CallWebsocketCreateBody =",
-      /\}\)/,
-      `}).refine((value) => !value.send_to_uuid || value.uuid != null, {
-  path: ["uuid"], message: "A UUID is required for targeted delivery."
-})`,
-      "CallWebsocketCreateBody conditional target UUID",
-    );
+    // END F44 optional owners zod
 
     for (const field of new Set(
       Object.values(interruptionNullableFields).flat(),
@@ -2195,6 +3023,96 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "DashboardFilterValueOption zod value → recursive JSON value",
     );
 
+    // HTTP readback mappings carry column references and JSON values, not
+    // just objects. Both detail responses inline HttpExperimentConfigOutput;
+    // the create response currently returns a string ID, not http_configs.
+    for (const responseName of [
+      "ModelHubExperimentsV2ReadResponse",
+      "ModelHubExperimentsV2UpdateResponse",
+    ]) {
+      const declaration = `export const ${responseName} = zod.object({`;
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        declaration,
+        /zod\.object\(\{\s*\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        "jsonValueSchema",
+        `${responseName} HTTP mapping values → recursive JSON value`,
+      );
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        declaration,
+        /("http_configs": zod\.array\(zod\.object\(\{\s*"id": zod\.string\(\)\.uuid\(\))\.optional\(\)/,
+        "$1.nullish()",
+        `${responseName}.http_configs.id nullable`,
+      );
+    }
+
+    // Orval also drops x-nullable from the endpoint Test request/diagnostics.
+    const httpTestBody =
+      "export const ModelHubR4EndpointsTestCreateBody = zod.object({";
+    for (const [field, schema] of [
+      ["transform", "zod.object({\n\n}).passthrough()"],
+      ["dataset_id", "zod.string().uuid()"],
+      ["row_id", "zod.string().uuid()"],
+      ["trace_context", "zod.object({\n\n}).passthrough()"],
+    ]) {
+      zod = assertReplaceInNamedBlock(
+        zod,
+        httpTestBody,
+        `"${field}": ${schema}.optional()`,
+        `"${field}": ${schema}.nullish()`,
+        `ModelHubR4EndpointsTestCreateBody.${field} nullable`,
+      );
+    }
+    zod = assertReplaceInNamedBlock(
+      zod,
+      httpTestBody,
+      '"mapping": zod.record(zod.string(), zod.string()).optional()',
+      '"mapping": zod.record(zod.string(), zod.string().nullable()).optional()',
+      "ModelHubR4EndpointsTestCreateBody.mapping nullable values",
+    );
+    const httpTestResponse =
+      "export const ModelHubR4EndpointsTestCreateResponse = zod.object({";
+    // This JSONField has no x-json-value marker. Restrict the rewrite to the
+    // named result.response field; request/header objects stay object-only.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      httpTestResponse,
+      /("response": )zod\.object\(\{\s*\}\)\.passthrough\(\)/,
+      "$1jsonValueSchema",
+      "ModelHubR4EndpointsTestCreateResponse.response recursive JSON value",
+    );
+    for (const [field, schema] of [
+      ["status", "zod.number()"],
+      ["traceparent", "zod.string()"],
+      ["echoed", "zod.string().min(1)"],
+      ["error", "zod.string().min(1)"],
+    ]) {
+      zod = assertReplaceInNamedBlock(
+        zod,
+        httpTestResponse,
+        `"${field}": ${schema}`,
+        `"${field}": ${schema}.nullable()`,
+        `ModelHubR4EndpointsTestCreateResponse.${field} nullable`,
+      );
+    }
+
+    // Provider settings carry scalar values too (weight, api_path_prefix),
+    // not just objects. Preserve JsonValueField's contract in Orval output.
+    for (const bodyName of [
+      "AgentccProviderCredentialsCreateBody",
+      "AgentccProviderCredentialsUpdateBody",
+      "AgentccProviderCredentialsPartialUpdateBody",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        `export const ${bodyName} = zod.object({`,
+        /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        "jsonValueSchema",
+        `${bodyName} settings → recursive JSON value`,
+      );
+    }
+
     // Both detail endpoints expose the same typed rollup. Scope scalar
     // rewrites to that property so provider-level fields keep their own rules.
     for (const responseName of [
@@ -2277,6 +3195,264 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         `${exportName} JSON cells → recursive JSON value`,
       );
     }
+    const externalRunExports = [
+      "ExternalExperimentRunsCreateBody",
+      "ExternalExperimentRunsCreateResponse",
+      "ExternalExperimentRunResultsIngestBody",
+      "ExternalExperimentRunResultsIngestResponse",
+    ];
+    for (const exportName of externalRunExports) {
+      const declaration = `export const ${exportName} = zod.object({`;
+      if (exportName !== "ExternalExperimentRunsCreateBody") {
+        zod = assertReplaceRegexInNamedBlock(
+          zod,
+          declaration,
+          /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+          "jsonValueSchema",
+          `${exportName} arbitrary JSON values`,
+        );
+      }
+      if (exportName !== "ExternalExperimentRunResultsIngestBody") {
+        zod = assertReplaceInNamedBlock(
+          zod,
+          declaration,
+          "zod.record(zod.string(), zod.unknown())",
+          "zod.record(zod.string(), jsonValueSchema)",
+          `${exportName} JSON object values`,
+        );
+      }
+      const nullableFields =
+        exportName === "ExternalExperimentRunsCreateBody"
+          ? ["experiment_id"]
+          : exportName === "ExternalExperimentRunResultsIngestBody"
+            ? [
+                "trace_id",
+                "root_span_id",
+                "span_id",
+                "value",
+                "explanation",
+                "latency_ms",
+                "cost",
+              ]
+            : [
+                "ordinal",
+                "label",
+                "app_url",
+                "experiment_id",
+                "started_at",
+                "completed_at",
+                "binding_model",
+                "criteria",
+                "model",
+                "output_type_normalized",
+                "pass_threshold",
+                ...(exportName.endsWith("IngestResponse")
+                  ? [
+                      "trace_id",
+                      "root_span_id",
+                      "span_id",
+                      "value",
+                      "explanation",
+                    ]
+                  : []),
+              ];
+      for (const field of nullableFields) {
+        zod = assertReplaceRegexInNamedBlock(
+          zod,
+          declaration,
+          // Object-valued fields (e.g. a created_by {id, name} summary) take
+          // .nullable() after their closing brace, not on the opening line.
+          new RegExp(
+            `("${field}": zod\\.(?:object\\(\\{\\n[\\s\\S]*?\\n\\}\\)[^\\n,]*|[^\\n]+?))(,?)$`,
+            "gm",
+          ),
+          "$1.nullable()$2",
+          `${exportName}.${field} nullable`,
+        );
+      }
+    }
+
+    for (const [exportName, anchors] of [
+      [
+        "ExternalExperimentRunsCreateBody",
+        [
+          [/("trial_number": [^\n]+)\n\}\)\)/, "$1\n}).strict())"],
+          [/("metadata": [^\n]+)\n\}\)/, "$1\n}).strict()"],
+        ],
+      ],
+      [
+        "ExternalExperimentRunResultsIngestBody",
+        [
+          [/("span_id": [^\n]+)\n\}\)\)/, "$1\n}).strict())"],
+          [
+            /(\.default\(externalExperimentRunResultsIngestBodyItemsItemScoreRefsDefault\))\n\}\)\)/,
+            "$1\n}).strict())",
+          ],
+          [
+            /(\.max\(externalExperimentRunResultsIngestBodyItemsMax\))\n\}\)/,
+            "$1\n}).strict()",
+          ],
+        ],
+      ],
+    ]) {
+      for (const [pattern, replacement] of anchors) {
+        zod = assertReplaceRegexInNamedBlock(
+          zod,
+          `export const ${exportName} = zod.object({`,
+          pattern,
+          replacement,
+          `${exportName} rejects unknown nested/request fields`,
+        );
+      }
+    }
+
+    for (const [exportName, nullableFields] of [
+      [
+        "ModelHubDatasetsVersionsListResponse",
+        ["parent_version", "created_by", "organization", "workspace"],
+      ],
+      [
+        "ModelHubDatasetsVersionsReadResponse",
+        [
+          "parent_version",
+          "created_by",
+          "organization",
+          "workspace",
+          "external_id",
+          "legacy_row",
+        ],
+      ],
+      ["ExperimentRunsCompareBody", ["passing_score"]],
+      [
+        "ExperimentRunsCompareResponse",
+        [
+          "score_average",
+          "score_min",
+          "score_max",
+          "pass_count",
+          "pass_rate",
+          "baseline_status",
+          "candidate_status",
+          "baseline_score",
+          "candidate_score",
+          "score_delta",
+          "missing_side",
+          "score_stddev",
+          "delta_average",
+          "delta_stddev",
+          "trace_id",
+          "root_span_id",
+          "passing_score",
+          "item_id",
+          "output_digest",
+          "output_bytes",
+          "changed_path_count",
+          "split_name",
+        ],
+      ],
+    ]) {
+      for (const field of nullableFields) {
+        zod = assertReplaceRegexInNamedBlock(
+          zod,
+          `export const ${exportName} = zod.object({`,
+          // Object-valued fields (e.g. a created_by {id, name} summary) take
+          // .nullable() after their closing brace, not on the opening line.
+          new RegExp(
+            `("${field}": zod\\.(?:object\\(\\{\\n[\\s\\S]*?\\n\\}\\)[^\\n,]*|[^\\n]+?))(,?)$`,
+            "gm",
+          ),
+          "$1.nullable()$2",
+          `${exportName}.${field} nullable`,
+        );
+      }
+    }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const ExperimentRunsCompareResponse = zod.object({",
+      /("(?:baseline|candidate)": zod\.object\(\{\n\s*"run_item_id":[\s\S]*?\n\s*\}\))/g,
+      "$1.nullable()",
+      "missing comparison trace references are nullable",
+    );
+    for (const field of ["max_regressions", "trial_number"]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const ExperimentRunsCompareBody = zod.object({",
+        new RegExp(`("${field}": zod\\.number\\(\\))`, "g"),
+        "$1.int()",
+        `release gate ${field} is an integer`,
+      );
+    }
+    for (const [anchor, replacement] of [
+      [/("trial_number": [^\n]+)\n\}\)\)/, "$1\n}).strict())"],
+      [
+        /(\.default\(experimentRunsCompareBodyReleaseGateCriticalCasesDefault\))\n\}\)\.optional\(\)/,
+        "$1\n}).strict().optional()",
+      ],
+      [
+        /("diff_case": zod\.object\(\{\n[\s\S]*?\n\}\))\.optional\(\)/,
+        "$1.strict().optional()",
+      ],
+      [/\n\}\)(\s*)$/, "\n}).strict()$1"],
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const ExperimentRunsCompareBody = zod.object({",
+        anchor,
+        replacement,
+        "release gate rejects unknown request and nested fields",
+      );
+    }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const ExperimentRunsCompareResponse = zod.object({",
+      /("blockers": zod\.array\(zod\.object\(\{\n\s*"example_id": [^\n]+?)(,?)\n(\s*"trial_number": [^\n]+?)(,?)\n/g,
+      "$1.nullable()$2\n$3.nullable()$4\n",
+      "release gate empty-plan blocker preserves null identity",
+    );
+    // metadata_equals values are any JSON value (JsonValueField), at most 20 keys (the serializer's limit).
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const ExperimentRunsCompareBody = zod.object({",
+      /("metadata_equals": zod\.record\(zod\.string\(\), )zod\.object\(\{\n\n\}\)\.passthrough\(\)(\.describe\('Any valid JSON value\.'\)\))\.optional\(\)/,
+      "$1jsonValueSchema$2.refine((value) => Object.keys(value).length <= 20, { message: 'metadata_equals supports at most 20 keys' }).optional()",
+      "comparison metadata selector holds at most 20 JSON values",
+    );
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const ExperimentRunsCompareResponse = zod.object({",
+      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=\.describe\('Any valid JSON value\.'\))/g,
+      "jsonValueSchema",
+      "comparison output previews and selection metadata are JSON values",
+    );
+    // The output diff sides' status is a nullable string; the cases' status enums stay required.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const ExperimentRunsCompareResponse = zod.object({",
+      /("status": zod\.string\(\)\.min\(1\))(,?)$/gm,
+      "$1.nullable()$2",
+      "output diff side status nullable",
+    );
+    const versionRead =
+      "export const ModelHubDatasetsVersionsReadResponse = zod.object({";
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      versionRead,
+      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      "jsonValueSchema",
+      "dataset item expected and metadata JSON values",
+    );
+    zod = assertReplaceInNamedBlock(
+      zod,
+      versionRead,
+      "zod.object({\n\n}).passthrough().optional().describe('Any non-null JSON value; nested nulls are allowed.')",
+      "jsonValueSchema.refine((value) => value !== null).optional().describe('Any non-null JSON value; nested nulls are allowed.')",
+      "dataset read input preserves non-null JSON values",
+    );
+
+    zod = repairDatasetSnapshotZod(
+      zod,
+      swagger.definitions.DatasetVersionOperation,
+    );
     const conversationEvidenceResponse =
       "export const TracerInternalErrorFeedV2AttemptsConversationEvidenceCreateResponse = zod.object({";
     zod = assertReplaceRegexInNamedBlock(
@@ -2786,6 +3962,15 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "AgentccApiKeysBulkListResponse.expires_at nullable",
     );
 
+    // shared-edit(F46): preserve x-nullable without making the ID optional.
+    zod = assertReplaceInNamedBlock(
+      zod,
+      "export const ModelHubDatasetsTransferCreateResponse = zod.object({",
+      '"dataset_id": zod.string().uuid(),',
+      '"dataset_id": zod.string().uuid().nullable(),',
+      "ModelHubDatasetsTransferCreateResponse.dataset_id nullable",
+    );
+
     // x-string-or-array: orval generates zod.object({}).passthrough() for these
     // fields. Use the unique description emitted by StringOrArrayField as anchor.
     zod = assertReplace(
@@ -2982,8 +4167,14 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     }
     fs.writeFileSync(zodOutputPath, zod);
   }
-  await formatGeneratedFiles(outputDir);
-  normalizeGeneratedFileEndings(outputDir);
+  // hook(F49): Preserve the source schema's nullable saved-view continuation.
+  const savedViews = await import("./saved-view-contract.mjs");
+  savedViews.normalizeSavedViewContract(schemaPath, outputDir);
+  // hook(F82): Keep the row read's nullable and JSON cell values.
+  const rowRead = await import("./row-read-contract.mjs");
+  rowRead.normalizeRowReadContract(schemaPath, outputDir);
+  await formatGeneratedFiles();
+  normalizeGeneratedFileEndings();
 }
 
 async function main() {

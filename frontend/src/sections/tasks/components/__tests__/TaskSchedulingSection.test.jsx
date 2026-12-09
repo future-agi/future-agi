@@ -36,7 +36,7 @@ describe("TaskSchedulingSection preset", () => {
       );
       expect(
         screen.getByText(
-          `Continue evaluating late rows from picked ${units}. New groups are not admitted after membership freezes at first execution.`,
+          `Late rows from the picked ${units} are still evaluated. Groups that first appear after the task's first run are not added.`,
         ),
       ).toBeVisible();
       expect(
@@ -92,8 +92,34 @@ describe("TaskSchedulingSection preset", () => {
         }}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "30D" }));
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
     expect(form.getValues().datePreset).toBe("30D");
+  });
+
+  it("words the time window chips in one unit style", () => {
+    render(
+      <Harness
+        defaults={{
+          datePreset: "Custom",
+          startDate: "2026-06-01 00:00:00",
+          endDate: "2026-07-01 00:00:00",
+        }}
+      />,
+    );
+    for (const label of [
+      "30 min",
+      "6 hours",
+      "7 days",
+      "30 days",
+      "3 months",
+      "6 months",
+      "12 months",
+    ]) {
+      expect(screen.getByRole("button", { name: label })).toBeVisible();
+    }
+    for (const short of ["30 mins", "6 hrs", "7D", "30D", "3M", "6M", "12M"]) {
+      expect(screen.queryByRole("button", { name: short })).toBeNull();
+    }
   });
 
   // The stored key is authoritative — a Today window three days old reads as
@@ -116,25 +142,25 @@ describe("TaskSchedulingSection preset", () => {
       <Harness
         defaults={{
           datePreset: "12M",
-          startDate: "2025-08-21 10:03:00",
-          endDate: "2026-08-22 00:00:00",
+          startDate: "2025-08-21T10:03:00Z",
+          endDate: "2026-08-22T00:00:00Z",
         }}
       />,
     );
-    expect(windowText()).toBe("(21 Aug 2025 – 21 Aug 2026)");
+    expect(windowText()).toBe("(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)");
   });
 
-  it("renders a single date for a Today window", () => {
+  it("shows both stored bounds for a Today window", () => {
     render(
       <Harness
         defaults={{
           datePreset: "Today",
-          startDate: "2026-08-21 00:00:00",
-          endDate: "2026-08-22 00:00:00",
+          startDate: "2026-08-21T00:00:00Z",
+          endDate: "2026-08-22T00:00:00Z",
         }}
       />,
     );
-    expect(windowText()).toBe("(21 Aug 2026)");
+    expect(windowText()).toBe("(Aug 21, 2026 00:00 – Aug 22, 2026 00:00 UTC)");
   });
 
   it("renders on the create path too", () => {
@@ -143,11 +169,11 @@ describe("TaskSchedulingSection preset", () => {
         isEdit={false}
         defaults={{
           datePreset: "12M",
-          startDate: "2025-08-21 10:03:00",
-          endDate: "2026-08-22 00:00:00",
+          startDate: "2025-08-21T10:03:00Z",
+          endDate: "2026-08-22T00:00:00Z",
         }}
       />,
     );
-    expect(windowText()).toBe("(21 Aug 2025 – 21 Aug 2026)");
+    expect(windowText()).toBe("(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)");
   });
 });

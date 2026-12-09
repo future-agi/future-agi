@@ -1,0 +1,34 @@
+-- psql: set :old_callback to the actual old callback URL (pass -v old_callback=...).
+-- Default old URL = BASE_URL (trailing slash removed) + /agentcc/mcp/connect/callback/.
+-- P1 and P2 are baseline reads: P1 is required to be zero before 0108.
+-- After 0108, P1 can be nonzero because distinct apps may share (issuer, redirect_uri).
+SELECT count(*) AS p1_duplicate_issuer_redirect_pairs
+FROM (
+    SELECT issuer, redirect_uri
+    FROM agentcc_mcp_upstream_client
+    GROUP BY 1, 2
+    HAVING count(*) > 1
+) d;
+SELECT count(*) AS p2_upstream_clients FROM agentcc_mcp_upstream_client;
+
+-- Before 0108, pass -v before_0108=1 to stop after P2; omit the flag after 0108.
+\if :{?before_0108}
+\else
+SELECT count(*) AS r1_per_app_clients
+FROM agentcc_mcp_upstream_client
+WHERE app_organization_id IS NOT NULL;
+
+SELECT count(*) AS r2_per_app_clients_at_old_callback
+FROM agentcc_mcp_upstream_client
+WHERE app_organization_id IS NOT NULL AND redirect_uri = :'old_callback';
+
+SELECT count(*) AS r3_orphaned_per_app_clients
+FROM agentcc_mcp_upstream_client c
+LEFT JOIN accounts_organization o ON o.id = c.app_organization_id
+WHERE c.app_organization_id IS NOT NULL AND o.id IS NULL;
+
+SELECT conname, condeferrable, condeferred, confdeltype
+FROM pg_constraint
+WHERE conrelid = 'agentcc_mcp_upstream_client'::regclass AND contype = 'f'
+ORDER BY conname;
+\endif

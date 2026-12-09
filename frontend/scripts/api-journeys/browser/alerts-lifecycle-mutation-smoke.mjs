@@ -112,7 +112,7 @@ async function main() {
     await clickDataAttribute(page, "data-alert-project-action", "next");
     await waitForDialogToClose(page, "Choose a project");
 
-    await expectVisibleText(page, "Create Alerts", { exact: true });
+    await expectVisibleText(page, "Create alert", { exact: true });
     evidence.alert_type = await waitForSelectedAlertType(page);
     await clickDataAttribute(page, "data-alert-type-action", "next");
     await expectVisibleText(page, "Manage alert settings", { exact: true });
@@ -471,7 +471,7 @@ async function expectClickProbe(page, name) {
 
 async function expectEditDrawer(page) {
   try {
-    await expectVisibleText(page, "Edit Alerts", { exact: true });
+    await expectVisibleText(page, "Edit alert", { exact: true });
   } catch (error) {
     const diagnostics = await collectEditDrawerDiagnostics(page).catch(
       (diagnosticError) => ({
@@ -537,7 +537,7 @@ async function collectEditDrawerDiagnostics(page) {
         .map((element) => String(element.textContent || "").trim())
         .filter(Boolean),
       click_probes: window.__alertClickProbes || {},
-      body_has_edit_alerts: document.body.innerText.includes("Edit Alerts"),
+      body_has_edit_alerts: document.body.innerText.includes("Edit alert"),
       body_has_alert_rule_details:
         document.body.innerText.includes("Alert Rule Details"),
     };

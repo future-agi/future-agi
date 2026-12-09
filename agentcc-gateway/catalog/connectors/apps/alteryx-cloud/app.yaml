@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "alteryx-cloud"
+version: "1.0.0"
+name: "Alteryx Analytics Cloud"
+description: "Self-service analytics automation, Designer Cloud workflows, and data blending MCP."
+vendor:
+  name: "Alteryx"
+  domains:
+    - "alteryx.com"
+    - "alteryxcloud.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-preparation"
+  - "analytics-automation"
+  - "etl"
+tags:
+  - "alteryx"
+  - "designer"
+  - "workflows"
+  - "prep"
+docsUrl: "https://help.alteryx.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.alteryx.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

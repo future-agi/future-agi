@@ -15,6 +15,10 @@ DEFAULT_EVENT_FLUSH_SECONDS = 60
 BUFFER_FLUSH_BATCH_SIZE = 10
 BUFFER_RETENTION_DAYS = 30
 REGISTRATION_CLAIM_TIMEOUT_SECONDS = 10 * 60
+# After a failed registration attempt (last_registration_error set), no new
+# attempt starts until this long after it: neither the scheduled cycle nor a
+# burst of sign-ups can turn a rejecting receiver into a retry storm.
+REGISTRATION_RETRY_SECONDS = 60 * 60
 
 
 _ON_VALUES = {"1", "true", "yes", "on"}
@@ -38,6 +42,20 @@ def telemetry_is_disabled() -> bool:
         or (bool(analytics) and analytics not in _ON_VALUES)
         or _env("FUTURE_AGI_TELEMETRY_DISABLED") in _ON_VALUES
     )
+
+
+def telemetry_shares_admin_emails() -> bool:
+    """Opt-in: the registration carries the emails and email domains of the
+    install's owner, admin and staff/superuser accounts. Off unless set to
+    1/true/yes/on; off, the registration carries no email or domain."""
+    return os.getenv(
+        "FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "false"
+    ).strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 def get_telemetry_interval_hours() -> int:

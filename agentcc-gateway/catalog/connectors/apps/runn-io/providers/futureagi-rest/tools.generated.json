@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.runn.io",
+    "sha256": "0cb5fde1d299a13fdacacdf9f4eff595da1eb5f3c10e6d2139c1d63cc914c659"
+  },
+  "tools": [
+    {
+      "name": "list_runn_assignments",
+      "title": "List Runn runn assignments",
+      "description": "Retrieve a paginated list of runn assignments from Runn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum runn assignments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_runn_assignment",
+      "title": "Get Runn runn assignment",
+      "description": "Fetch full details for one Runn runn assignment by runn_assignment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/assignments/{runn_assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_assignment_id": {
+            "type": "string",
+            "description": "Runn runn assignment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_runn_assignment",
+      "title": "Create Runn runn assignment",
+      "description": "Create a new runn assignment record in Runn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "role_id": {
+            "type": "integer",
+            "description": "Role ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "person_id",
+          "project_id",
+          "role_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_runn_assignment",
+      "title": "Update Runn runn assignment",
+      "description": "Update fields on an existing Runn runn assignment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v0/assignments/{runn_assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_assignment_id": {
+            "type": "string",
+            "description": "Runn runn assignment identifier"
+          },
+          "person_id": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "role_id": {
+            "type": "integer",
+            "description": "Role ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_runn_assignment",
+      "title": "Delete Runn runn assignment",
+      "description": "Permanently delete a runn assignment from Runn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/v0/assignments/{runn_assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_assignment_id": {
+            "type": "string",
+            "description": "Runn runn assignment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_runn_people",
+      "title": "List Runn runn people",
+      "description": "Retrieve a paginated list of runn people from Runn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum runn people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_runn_person",
+      "title": "Get Runn runn person",
+      "description": "Fetch full details for one Runn runn person by runn_person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/people/{runn_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_person_id": {
+            "type": "string",
+            "description": "Runn runn person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_runn_person",
+      "title": "Create Runn runn person",
+      "description": "Create a new runn person record in Runn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_runn_person",
+      "title": "Update Runn runn person",
+      "description": "Update fields on an existing Runn runn person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v0/people/{runn_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_person_id": {
+            "type": "string",
+            "description": "Runn runn person identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_runn_projects",
+      "title": "List Runn runn projects",
+      "description": "Retrieve a paginated list of runn projects from Runn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum runn projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_runn_project",
+      "title": "Get Runn runn project",
+      "description": "Fetch full details for one Runn runn project by runn_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/projects/{runn_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_project_id": {
+            "type": "string",
+            "description": "Runn runn project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_runn_project",
+      "title": "Create Runn runn project",
+      "description": "Create a new runn project record in Runn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "pricing_model": {
+            "type": "string",
+            "description": "tm or fp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "name",
+          "client_id",
+          "pricing_model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_runn_project",
+      "title": "Update Runn runn project",
+      "description": "Update fields on an existing Runn runn project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v0/projects/{runn_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_project_id": {
+            "type": "string",
+            "description": "Runn runn project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "pricing_model": {
+            "type": "string",
+            "description": "tm or fp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_runn_actuals",
+      "title": "List Runn runn actuals",
+      "description": "Retrieve a paginated list of runn actuals from Runn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/actuals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum runn actuals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_runn_actual",
+      "title": "Get Runn runn actual",
+      "description": "Fetch full details for one Runn runn actual by runn_actual_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/actuals/{runn_actual_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runn_actual_id": {
+            "type": "string",
+            "description": "Runn runn actual identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "runn_actual_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_runn_actual",
+      "title": "Create Runn runn actual",
+      "description": "Create a new runn actual record in Runn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0/actuals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Work date"
+          },
+          "billable_minutes": {
+            "type": "integer",
+            "description": "Billable minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "person_id",
+          "project_id",
+          "date",
+          "billable_minutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_runn_placeholder",
+      "title": "Create Runn hiring placeholder",
+      "description": "Add an unnamed role placeholder to forecast future hiring demand.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0/placeholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Placeholder title"
+          },
+          "role_id": {
+            "type": "integer",
+            "description": "Role ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "name",
+          "role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_runn_revenue_forecast",
+      "title": "Fetch Runn revenue forecast",
+      "description": "Compute projected monthly billable revenue and margin by project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0/reports/financials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runn.io",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

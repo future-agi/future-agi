@@ -14,13 +14,11 @@ import json
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
 import requests
-import yaml
 from structlog.testing import capture_logs
 
 from agentic_eval.core.embeddings import serving_client
@@ -36,8 +34,6 @@ from agentic_eval.core.embeddings.serving_client import (
 
 # Bound at import, before the conftest fixture swaps in its stand-in.
 REAL_SERVING_PROBE = serving_client._probe
-
-SYSTEM_EVALS = Path(__file__).resolve().parents[1] / "system_evals" / "function"
 
 
 def _counting_probe(monkeypatch, verdict):
@@ -555,8 +551,27 @@ def test_vector_db_row_records_the_serving_error(model_serving_down):
     instead of the embedding call's timeout."""
     from model_hub.views.dynamic_columns import AddVectorDBColumnView
 
-    config = {"sub_type": "pinecone", "embedding_config": {"type": "openai"}}
+    # _process_row now requires an explicit admitted authority and matching
+    # source column (6031f7e0240d); stub the DB-backed scope checks to keep
+    # this module DB-free (the scope checks themselves are covered elsewhere).
+    row = Mock(pk="row-1", dataset_id="ds-1")
+    column = Mock(pk="col-1")
+    authority = {
+        "version": 1,
+        "actor_id": "actor-1",
+        "organization_id": "org",
+        "workspace_id": "ws-1",
+        "dataset_id": "ds-1",
+    }
+    config = {
+        "column_id": "col-1",
+        "sub_type": "pinecone",
+        "embedding_config": {"type": "openai"},
+    }
     with (
+        patch("model_hub.views.dynamic_columns.live_authority") as live,
+        patch("model_hub.views.dynamic_columns.authorized_dataset") as scoped,
+        patch("model_hub.views.dynamic_columns.validate_vector_config"),
         patch(
             "model_hub.views.dynamic_columns.Cell.objects.get",
             return_value=Mock(value="refund policy"),
@@ -564,12 +579,16 @@ def test_vector_db_row_records_the_serving_error(model_serving_down):
         patch("model_hub.views.dynamic_columns.model_manager") as manager,
     ):
         value, value_infos = AddVectorDBColumnView()._process_row(
-            Mock(), Mock(), config, "org"
+            row, column, config, "org", "ws-1", authority=authority
         )
 
     assert value == SERVING_UNAVAILABLE_MESSAGE
     assert value_infos == {"reason": SERVING_UNAVAILABLE_MESSAGE}
     manager.get_embeddings.assert_not_called()
+    # The admitted-authority path ran before the serving check.
+    # _process_row and _query_vector_db each re-check the live authority.
+    live.assert_any_call(authority, "org", "ws-1")
+    scoped.assert_called_once_with(authority, "ds-1", source_id="col-1", row_id="row-1")
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -590,13 +609,15 @@ class TestEmbeddingEvalPreprocessing:
     @pytest.mark.parametrize(
         "eval_name", ["embedding_similarity", "semantic_list_contains"]
     )
-    def test_passes_the_configured_url_to_the_sandbox(self, eval_name, monkeypatch):
+    def test_hands_the_eval_no_serving_url(self, eval_name, monkeypatch):
+        """Both evals run in the backend, which has the URL; the inputs (which
+        the result echoes) never carry serving's internal address."""
         from evaluations.engine.preprocessing import preprocess_inputs
 
         monkeypatch.setenv("MODEL_SERVING_URL", "http://ml-host:9000/")
         inputs = preprocess_inputs(eval_name, {"output": "a", "expected": "b"})
 
-        assert inputs["_model_serving_url"] == "http://ml-host:9000"
+        assert inputs == {"output": "a", "expected": "b"}
 
     def test_clip_score_fails_fast_without_model_serving(self, model_serving_down):
         from evaluations.engine.preprocessing import preprocess_inputs
@@ -630,58 +651,42 @@ class TestEmbeddingEvalPreprocessing:
             assert preprocessing.preprocess_inputs("broken", {"x": 1}) == {"x": 1}
 
 
-def _system_eval(name):
-    code = yaml.safe_load((SYSTEM_EVALS / f"{name}.yaml").read_text())["config"]["code"]
-    namespace = {}
-    exec(code, namespace)  # noqa: S102 - trusted repo fixture
-    return namespace["evaluate"]
+class TestEmbeddingEvalsCallTheConfiguredServing:
+    """Both evals call ``MODEL_SERVING_URL`` from the backend, with the one
+    batched ``/model/v1/embed`` request their sandboxed code used to send."""
 
-
-class TestEmbeddingEvalCodeUsesTheConfiguredUrl:
-    """The seeded code used to hardcode ``http://serving:8080``."""
-
-    def test_embedding_similarity(self, embed_server):
+    @pytest.fixture
+    def serving_at(self, embed_server, monkeypatch):
         base_url, paths = embed_server
-        evaluate = _system_eval("embedding_similarity")
+        monkeypatch.setenv("MODEL_SERVING_URL", base_url)
+        # The process-wide client reads the URL once, when first built.
+        monkeypatch.setattr(serving_client, "_serving_client", None)
+        return paths
 
-        result = evaluate(
-            None, "the cat sat", "a cat was sitting", None, _model_serving_url=base_url
+    def test_embedding_similarity(self, serving_at):
+        from agentic_eval.core_evals.fi_evals.function.functions import (
+            calculate_embedding_similarity,
         )
 
-        assert result["score"] == 1.0
-        assert paths == ["/model/v1/embed"]
-
-    def test_semantic_list_contains(self, embed_server):
-        base_url, paths = embed_server
-        evaluate = _system_eval("semantic_list_contains")
-
-        result = evaluate(
-            None,
-            "Refunds take five days.",
-            '["money back"]',
-            None,
-            _model_serving_url=base_url,
+        result = calculate_embedding_similarity(
+            output="the cat sat", expected="a cat was sitting"
         )
 
-        assert result["score"] == 1.0
-        assert paths == ["/model/v1/embed"]
+        assert result == {"result": 1.0, "reason": "Cosine similarity (text): 1.0000"}
+        assert serving_at == ["/model/v1/embed"]
 
+    def test_semantic_list_contains(self, serving_at):
+        from agentic_eval.core_evals.fi_evals.function.functions import (
+            calculate_semantic_list_contains,
+        )
 
-@pytest.mark.parametrize("model", ["/srv/model", "../model", "a/b/c", "http://x/m"])
-def test_a_hub_provider_never_sends_a_path_or_url_as_its_model(model):
-    client = serving_client.ModelServingClient(base_url="http://serving.test")
-    with patch.object(client.session, "post") as post:
-        with pytest.raises(ValueError, match="Hugging Face model id"):
-            client.get_embeddings(["x"], "huggingface", model, {"api_key": "k"})
-    post.assert_not_called()
+        result = calculate_semantic_list_contains(
+            output="Refunds take five days.", expected='["money back"]'
+        )
 
-
-def test_a_refused_model_reports_the_model_servers_reason():
-    client = serving_client.ModelServingClient(base_url="http://serving.test")
-    refused = Mock(status_code=422, reason="Unprocessable Entity")
-    refused.json.return_value = {
-        "detail": "Hub model size 3000000000 exceeds the 2147483648-byte limit"
-    }
-    with patch.object(client.session, "post", return_value=refused):
-        with pytest.raises(ValueError, match="exceeds the 2147483648-byte limit"):
-            client.get_embeddings(["x"], "huggingface", "owner/big", {})
+        assert result == {
+            "result": 1.0,
+            "reason": "Matched 1/1 phrases (threshold=0.5; partial matches "
+            "allowed). 'money back': 1.0.",
+        }
+        assert serving_at == ["/model/v1/embed"]

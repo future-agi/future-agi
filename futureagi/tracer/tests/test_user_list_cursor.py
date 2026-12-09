@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -383,7 +384,14 @@ def test_relation_filter_query_compiles_eval_and_annotation_semantics_together()
     assert "FROM model_hub_score AS s FINAL" in sql
     assert "s.label_id = toUUID" in sql
     assert "AND (" in sql
-    assert "attrs_string" not in sql
+    # attrs_string is read only by the bounded not-assessed (late span) lookup.
+    without_late_lookup = sql.replace(
+        "id, trace_id, is_deleted, attrs_bool, attrs_string", ""
+    )
+    without_late_lookup = re.sub(
+        r"`?late_span`?\.attrs_string", "", without_late_lookup
+    )
+    assert "attrs_string" not in without_late_lookup
     assert "attributes_extra" not in sql
     assert params["candidate_end_user_ids"] == (user_id,)
     assert params["candidate_scan_end_user_ids"] == (user_id, alias_id)

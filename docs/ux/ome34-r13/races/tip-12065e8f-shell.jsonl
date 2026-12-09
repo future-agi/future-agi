@@ -1,0 +1,2 @@
+{"race":"second workspace choice while a switch is pending (390 touch)","build":"after","reproduced":false,"evidence":"INCONCLUSIVE: locator.waitFor: Timeout 24000ms exceeded.   - waiting for getByRole('heading', { name: /request logs/i }) to be visible {\"posts\":[]}"}
+{"race":"second workspace choice while a switch is pending (1440)","build":"after","reproduced":false,"evidence":"INCONCLUSIVE: locator.waitFor: Timeout 24000ms exceeded.   - waiting for getByRole('heading', { name: /request logs/i }) to be visible {\"posts\":[]}"}

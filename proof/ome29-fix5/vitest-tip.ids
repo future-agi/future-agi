@@ -1,0 +1,753 @@
+src/sections/gateway/connectors/__tests__/AccessControl.approval-count.test.jsx::the Tools count next to the tool badges keeps the N of M wording when no tool needs an approval	passed
+src/sections/gateway/connectors/__tests__/AccessControl.approval-count.test.jsx::the Tools count next to the tool badges names blocked tools too, and counts catalog postures the same way	passed
+src/sections/gateway/connectors/__tests__/AccessControl.approval-count.test.jsx::the Tools count next to the tool badges says how many tools are allowed and how many need an approval	passed
+src/sections/gateway/connectors/__tests__/AccessControl.approval.test.jsx::the posture label of a tool that needs an approval says it needs an approval, not that it is blocked or allowed	passed
+src/sections/gateway/connectors/__tests__/AccessControl.empty-tools.test.jsx::R3-H6-003 empty tool declarations distinguishes an empty historical listing from the current declaration	passed
+src/sections/gateway/connectors/__tests__/AccessControl.empty-tools.test.jsx::R3-H6-003 empty tool declarations does not invent restrictions for an empty declaration	passed
+src/sections/gateway/connectors/__tests__/AccessControl.empty-tools.test.jsx::R3-H6-003 empty tool declarations does not invent restrictions for an missing declaration	passed
+src/sections/gateway/connectors/__tests__/AccessControl.empty-tools.test.jsx::R3-H6-003 empty tool declarations keeps a populated historical listing when the declaration is empty	passed
+src/sections/gateway/connectors/__tests__/AccessControl.empty-tools.test.jsx::R3-H6-003 empty tool declarations preserves explicit allowed and blocked declarations	passed
+src/sections/gateway/connectors/__tests__/AccessControl.empty-tools.test.jsx::R3-H6-003 empty tool declarations updates the empty-state guidance when the selected provider changes	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector names its virtual server by its slug when its own virtual server no longer has it as a member	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector names its virtual server by its slug when its own virtual server was deleted	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector names no slug while its own virtual server has it as a member	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says no key can reach its tools while virtual servers are off, with its virtual server	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says no key can reach its tools while virtual servers are off, with none of its own	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says no key can reach the tools of a connector this release does not connect, with its virtual server	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says no key can reach the tools of a connector this release does not connect, with none of its own	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says nothing about keys for a provider not added while virtual servers are off	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says nothing about keys for a provider that is not added yet	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says nothing about keys for such a connector that is not added	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says the same for such a connector while virtual servers are off	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says where a key reaches its tools, for an added server whose provider left the catalog	passed
+src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx::the Access control section of a catalog connector says where a key reaches its tools, for an added server with its virtual server	passed
+src/sections/gateway/connectors/__tests__/AccessControl.posture-heading.test.jsx::the declared-posture heading is left out for a server with no provider that recorded no tools	passed
+src/sections/gateway/connectors/__tests__/AccessControl.posture-heading.test.jsx::the declared-posture heading is left out for a server with no provider that sent no tool list	passed
+src/sections/gateway/connectors/__tests__/AccessControl.posture-heading.test.jsx::the declared-posture heading stays for a provider that declares no tools	passed
+src/sections/gateway/connectors/__tests__/AccessControl.posture-heading.test.jsx::the declared-posture heading stays for a server with no provider that lists tools	passed
+src/sections/gateway/connectors/__tests__/AccessControl.served.test.jsx::reads live tools independently of the tools stored when the app was added	passed
+src/sections/gateway/connectors/__tests__/AccessControl.stored-access.test.jsx::each tool's stored access in the connector drawer labels a write tool stored under an approval Needs approval, with no re-add line	passed
+src/sections/gateway/connectors/__tests__/AccessControl.stored-access.test.jsx::each tool's stored access in the connector drawer lists the tools listed at add when the provider declares none	passed
+src/sections/gateway/connectors/__tests__/AccessControl.stored-access.test.jsx::each tool's stored access in the connector drawer says the provider does not list this app's tools only when the card has none at all	passed
+src/sections/gateway/connectors/__tests__/AccessControl.stored-access.test.jsx::each tool's stored access in the connector drawer shows a tool the virtual server excludes as blocked, with no re-add line	passed
+src/sections/gateway/connectors/__tests__/AccessControl.stored-access.test.jsx::each tool's stored access in the connector drawer shows a write tool an older virtual server denies as blocked, with the re-add line	passed
+src/sections/gateway/connectors/__tests__/AccessControl.stored-access.test.jsx::each tool's stored access in the connector drawer shows the catalog's tools with the later-edit note when the card names none	passed
+src/sections/gateway/connectors/__tests__/AccessControl.w07-restore.test.jsx::the app drawer's Virtual server row is shown during a healthy status	passed
+src/sections/gateway/connectors/__tests__/AccessControl.w07-restore.test.jsx::the app drawer's Virtual server row is shown during a status read error	passed
+src/sections/gateway/connectors/__tests__/AccessControl.w07-restore.test.jsx::the app drawer's Virtual server row is shown during an unreachable gateway	passed
+src/sections/gateway/connectors/__tests__/AccessControl.w07-restore.test.jsx::the app drawer's Virtual server row is shown during loading	passed
+src/sections/gateway/connectors/__tests__/AccessControl.w07-restore.test.jsx::the app drawer's Virtual server row says Not available in this deployment when the switch is off	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos falls back to initials with no bundled logo and a remote icon (dark)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos falls back to initials with no bundled logo and a remote icon (light)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos keeps the light logo in dark mode when there is no dark variant	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos lists only root-relative console assets	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos prefers the bundled logo over a bundled catalog icon	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos prefers the bundled logo over a remote catalog icon (dark)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos prefers the bundled logo over a remote catalog icon (light)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos reads only the map's own entries (id __proto__)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos reads only the map's own entries (id constructor)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos reads only the map's own entries (id toString)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos shows the app's bundled logo, not its initials	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos shows the dark variant in dark mode when there is one	passed
+src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx::bundled app logos uses a bundled catalog icon for an app with no bundled logo	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo gives every one of these apps different initials	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo has no bundled logo for the apps it names	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo keeps the first letters of a name of two words	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo shows { id: 'activecampaign', name: 'ActiveCampaign' } as AC	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo shows { id: 'mailerlite', name: 'MailerLite' } as ML	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo shows { id: 'mailgun', name: 'Mailgun' } as MG	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo shows { id: 'mailjet', name: 'Mailjet' } as MJ	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo shows { id: 'mapbox', name: 'Mapbox' } as MB	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo shows { id: 'shopify', name: 'Shopify' } as SP	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo tints Mailgun and Mailjet differently, and each the same every time (dark)	passed
+src/sections/gateway/connectors/__tests__/AppLogo.initials.test.jsx::initials for an app with no bundled logo tints Mailgun and Mailjet differently, and each the same every time (light)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Access control says no key can reach the tools only where the calls are refused keeps the keys line for an available, connected app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Access control says no key can reach the tools only where the calls are refused keeps the keys line for an unfinished app's server that nothing refuses	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::All and Connected Connected keeps only apps whose catalog_ref server is connected	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::All and Connected an app flagged connected with no catalog_ref server is not Connected	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::All and Connected an empty Connected view says so and goes back to All	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Excel gate-refusal API payload survives the real catalog/grid/drawer pipeline (new)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Excel gate-refusal API payload survives the real catalog/grid/drawer pipeline (per_user)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Excel gate-refusal API payload survives the real catalog/grid/drawer pipeline (shared)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Excel has no connect action or provider picker in its drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release OneDrive gate-refusal API payload survives the real catalog/grid/drawer pipeline (new)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release OneDrive gate-refusal API payload survives the real catalog/grid/drawer pipeline (per_user)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release OneDrive gate-refusal API payload survives the real catalog/grid/drawer pipeline (shared)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release OneDrive has no connect action or provider picker in its drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Outlook gate-refusal API payload survives the real catalog/grid/drawer pipeline (new)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Outlook gate-refusal API payload survives the real catalog/grid/drawer pipeline (per_user)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Outlook gate-refusal API payload survives the real catalog/grid/drawer pipeline (shared)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Outlook has no connect action or provider picker in its drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release SharePoint gate-refusal API payload survives the real catalog/grid/drawer pipeline (new)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release SharePoint gate-refusal API payload survives the real catalog/grid/drawer pipeline (per_user)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release SharePoint gate-refusal API payload survives the real catalog/grid/drawer pipeline (shared)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release SharePoint has no connect action or provider picker in its drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Teams gate-refusal API payload survives the real catalog/grid/drawer pipeline (new)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Teams gate-refusal API payload survives the real catalog/grid/drawer pipeline (per_user)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Teams gate-refusal API payload survives the real catalog/grid/drawer pipeline (shared)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release Teams has no connect action or provider picker in its drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release keeps all five empty Microsoft cards in Browse	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release keeps existing server cleanup when connected=false, without reconnect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release keeps existing server cleanup when connected=true, without reconnect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::Microsoft not available in this release says the hold in the control plane's own sentence	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::badges come only from quality follow quality.tier and nothing else	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::badges come only from quality show each provider's quality tier	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::browse a category keeps its apps, and choosing it again shows every app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::browse a search with no match shows the empty state, which clears the filters	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::browse renders the five categories and a search box	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::browse search narrows the list on name, description, tags and vendor	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::only what works today links Custom MCP to the MCP servers page	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::only what works today never lists a sign-in app or promises one	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::only what works today shows the API's error and retries	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx::only what works today with no app at all, offers Custom MCP from the one empty state	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::connectors off for the organization carries no off line on any row: a member's rows read Not added	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::connectors off for the organization does not repeat the page's banner in a member's drawer: it says to ask an admin	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::connectors off for the organization keeps the admin's Connect and turn on MCP path in the drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::connectors off for the organization names who can turn connectors on in the one page banner	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::connectors off for the organization says so once on the page, and an admin's rows still offer Connect, which turns them on	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::connectors off for the organization shows no such line while connectors are on	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::held apps gives a Microsoft app the Microsoft reason though its card carries no code	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::held apps reads Coming soon with a plain reason on the row, and never a code	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::held apps repeats the reason in the drawer, beside a disabled Connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::search and filter wording a search with no match offers Request this app by email and Add a custom MCP server	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::search and filter wording calls every key an API key and every sign-in Sign in, in the filter, the rows and the drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::the drawer and the address a link with ?app= reopens the drawer, and closing it clears the address	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::the drawer and the address closing a drawer opened from the page returns to the page's own address	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx::the drawer and the address opening an app puts it in the address, and Back closes the drawer on the same page	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a key refused for an app with a region chooser keeps the plain sentence for an app with no region	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a key refused for an app with a region chooser names Region as a possible cause on the key field	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a key refused for an app with a region chooser switches the region from a link inside the error, and hides the key's help while the error shows	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a key the gateway sends as HTTP Basic says nothing of HTTP Basic or a header under the key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a key the gateway sends as HTTP Basic still names the header for a key sent in one	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a region chooser is required, and starts on a muted prompt that names the choices	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a region chooser mutes only the prompt: the choices in the list keep the normal colour	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a region chooser shows an unlabelled host once	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a region chooser shows each region's host beside its label	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a region chooser styles its Where to find it link in the theme's link colour, in dark mode too	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a secret field gives each secret part of a two-part key its own toggle	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a secret field is masked, with a toggle that shows and hides the key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect-form-r3.test.jsx::a secret field masks it again once it is sent	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::a retained app with a retired provider role=1 gets bounded removal guidance	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::a retained app with a retired provider role=8 gets bounded removal guidance	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::a token connect adds the app with its bearer token in the add, with no header name	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::a turned-off app a member is told where it was turned off, and Disconnect is disabled	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::a turned-off app names where it was turned off, links no page that cannot turn it on, and turns it on from here	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::a turned-off app with a retired provider and another one offered, says to connect with that one	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::a turned-off app with a retired provider and none other offered, never promises a connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::access control (read) shows the account mode, the virtual server and why each tool is blocked	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect adds the app with its key in one request, and never echoes it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect clears a refused key's error when the key is sent again	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect never shows a refusal that repeats the typed key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect never shows an add refusal that repeats the typed key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect refuses a pasted key with a line break before sending anything	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect shows the 409 when the app was added meanwhile	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect shows the provider's refusal of the key; nothing is added, and it asks again	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::an API-key connect stores only the key for an app added without one	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::disconnect removes the app after confirmation	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::facts say nothing about a GA vendor surface	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::facts state a vendor status other than GA as plain text, never a badge	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::other connects asks for the URL variables the provider declares, and shows the server's refusal	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::other connects connects an app that needs no key in one step	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::other connects keeps a valid key while a URL variable is missing, and clears it once sent	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::other connects lets the admin pick between an app's providers	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::the app's header names the vendor only when it is not the app's own name	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::who may connect a member sees the app, its access and Connect disabled, but no key field	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx::who may connect shows the server's 403 when the role changed under the page	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::after a disconnect keeps the tools in the catalog's order before and after	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::after a disconnect names the key and region in the confirm, says what was deleted in an info alert, and starts a connect again on the same region	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::after a disconnect reads Not connected from the catalog when the drawer opens again	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the connection summary closes the replace form on Cancel without a request	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the connection summary names the account, the key's last four, who connected it and when	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the connection summary names the region with its host, and wraps the host only at dots and hyphens	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the connection summary reads a two-part key's other part as stored, never shown	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the connection summary replaces the key on the same server through the connect form	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the connection summary shows no hint when the catalog gives none, and never a key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the connection summary starts the replacement on the region it is connected to	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the first connect says connectors are now on as a second line of the drawer's connected alert, not in a toast	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.connection-summary.test.jsx::the first connect says nothing of connectors when they were already on	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a customer part with no fixed values is a text field, and its value is sent as typed	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a host selector that does not say how its host is named is typed, as the gateway takes any host on the vendor's domain	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a host the customer types under the vendor's domain checks the address as it is typed against the declared domain	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a host the customer types under the vendor's domain does not send an address off the declared domain	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a host the customer types under the vendor's domain is a text field showing the record's example, not a choice	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a host the customer types under the vendor's domain sends the typed host and says which host it connected to	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key app whose provider declares a customer part asks for the part, labelled from the record, as a choice of its hosts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key app whose provider declares a customer part keeps Connect off until the key is filled when the part is filled first	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key app whose provider declares a customer part keeps Connect off until the part and the key are filled	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key app whose provider declares a customer part reads a labelled region as Region with its labels, the full URLs as values, and no default	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key app whose provider declares a customer part says which region it connected to, in the drawer and not in a toast	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key app whose provider declares a customer part sends the chosen value as part_values beside the key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key app with no other part keeps Connect off until the key is filled	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key that is two secret parts asks for each in a password field and sends them by header name	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::a key that is two secret parts keeps Connect off until both are filled, in either order	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::the connected drawer names the host the app is connected to	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.credential-parts.test.jsx::the connected drawer names the region the app is connected to	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.disconnected-state.test.jsx::an app's drawer after a disconnect says nothing of a disconnect for an app that was never connected	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.disconnected-state.test.jsx::an app's drawer after a disconnect shows a Not connected chip and says the stored key was deleted	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Auth filter names itself in the field, filters, and clears with the other filters	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row gives a Member no Connect button; a row click still opens the app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row gives an Owner or Admin a Connect button on every app not added yet	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row gives no Connect button where this deployment cannot connect apps	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row gives the row a real Connect button: a small outlined one, the drawer's Connect the contained one	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row lists connected apps first and not-available apps last	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row never offers Connect on a not-available app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row opens the app's drawer once from its Connect button	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row says Not added only on apps not added yet, and sorts them where Connect sat	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row shows Connected and Needs key, with no Connect, on added apps	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row shows an Owner or Admin Connect, not Not added, on an app not added yet	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row tells a Member an app is Not added, with no Connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::Connect on the row tells everyone an app is Not added where this deployment cannot connect apps	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::access control in the drawer is left out for a not-available app with nothing added	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::access control in the drawer stays for a not-available app the organization already added	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::access control in the drawer stays for an app that can be connected	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::columns carries a layout saved before this change over, Tier and Tools allowed included, with no saved sort	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::columns keeps Tools allowed while a search narrows a catalog where no app reports tools	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::columns keeps Tools allowed while a search narrows to apps that report none	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::columns keeps every column, Tools allowed included, when no app reports tools	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::columns keeps the Tier column, Not reviewed included, with no badge by the name	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::columns leaves the Tools allowed cell empty, with no dash, for an app that lists no tools	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::columns shows Tools allowed when an app reports tools	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::logos keeps initials for an app with no bundled logo	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::logos shows an app's bundled logo in its row and its drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx::no match offers clearing filters, requesting the app, or adding a custom MCP server	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::FutureAGI's own connector waits for the organization's own app registration names the gmail vendor whose app is required and connects once it is stored	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::FutureAGI's own connector waits for the organization's own app registration names the microsoft-outlook vendor whose app is required and connects once it is stored	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::the served catalogue registration contract adds then POSTs the served start route before following the authorization server	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::the served catalogue registration contract refuses an empty registration and shows the exact redirect URI	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::the served catalogue registration contract shows the registration hold without setup controls at role 1	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::the served catalogue registration contract shows the registration hold without setup controls at role 3	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::with FutureAGI's own connectors OFF, Google and Microsoft cards are omitted while static apps stay visible	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::your accounts on FutureAGI's own connector explains a start the platform refused for a missing registration	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx::your accounts on FutureAGI's own connector says an Owner or Admin must register the organization's app, and offers no Connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-off.test.jsx::the Integrations page with MCP off for the deployment lists the apps when the gateway serves MCP	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-off.test.jsx::the Integrations page with MCP off for the deployment shows no empty state and no off state while the status is still unknown	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-off.test.jsx::the Integrations page with MCP off for the deployment shows the off state when MCP is off at runtime with the catalog switch on	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-off.test.jsx::the Integrations page with MCP off for the deployment shows the off state, with no app to connect and no Custom MCP action	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-off.test.jsx::the Integrations page with MCP off for the deployment status failure still lists the catalog apps and keeps Custom MCP	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::an OAuth sign-in add with MCP off, says the add turns MCP on and names that on the button	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::an OAuth sign-in add with MCP on, keeps Connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app counts the 1 saved servers the turn-on activates	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app counts the 2 saved servers the turn-on activates	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app counts the 3 saved servers the turn-on activates	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app for a Member, while the MCP setting cannot be read, keeps the Owner or Admin line and says nothing about MCP	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app for a Member, with the MCP setting read off, says connectors are off and offers no Connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app for a Member, with the MCP setting read on, says nothing about MCP, as before	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app for a Viewer, while the MCP setting cannot be read, keeps the Owner or Admin line and says nothing about MCP	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app for an Admin, while the MCP setting cannot be read, keeps Connect, says a connect turns MCP on if it is off, and connects	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app for an Owner, while the MCP setting cannot be read, keeps Connect, says a connect turns MCP on if it is off, and connects	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app keeps Connect waiting while the MCP setting loads, and posts nothing	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app re-reads the MCP setting and status after the add	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app shows the refusal for someone who may not turn MCP on	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app with MCP never set, says the add turns MCP on and names that on the button	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app with MCP on, keeps Connect and says nothing about MCP	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::connecting a key app with MCP set off, says the add turns MCP on and names that on the button	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::disconnecting settles without waiting for the MCP setting to be read again	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app counts the 1 saved servers the turn-on activates	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app counts the 4 saved servers the turn-on activates	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app for an Admin, while the MCP setting cannot be read, keeps Save OAuth app, says a save turns MCP on if it is off, and saves	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app for an Owner, while the MCP setting cannot be read, keeps Save OAuth app, says a save turns MCP on if it is off, and saves	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app keeps the save waiting while the MCP setting loads	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app re-reads the MCP setting and status after the save	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app shows the refusal sentence, not the generic failure, for someone who may not turn MCP on	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app with MCP never set, says the save turns MCP on and names that on the button	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app with MCP on, keeps Save OAuth app and says nothing about MCP	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::saving an OAuth app with MCP set off, says the save turns MCP on and names that on the button	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx::storing a key while the MCP setting cannot be read, keeps Save key with no MCP line to point at	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a gateway connect link is spent once refused, so the next Connect starts the reader's own account	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a gateway connect link marks its server's row, drops its binding from the address and starts nothing	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a gateway connect link says so when it names a server with nothing for the reader to connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts disconnects the reader's own account after they confirm	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts is not drawn when the reader has no account and followed no link	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts is not drawn, nor read, while MCP is off	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts keeps an account connected without the organization's app manageable, and claims no app is missing	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts lists them for a Member and starts a sign-in only when Connect is chosen	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts names a refused start's reason and follows no page	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts never follows a sign-in page the console cannot vouch for	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::a member's own accounts offers no Connect where a sign-in cannot start, and keeps the reader's Disconnect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures does not describe every client refusal as a missing app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures drops the old cleanup warning after a replacement account is fetched	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures keeps Connect hidden until the gateway drops the old account	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures keeps a connect landing visible through loading, failure and retry	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures never hides Connect while only the vendor's revocation of the old account is unconfirmed	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures never reports a disconnect the vendor did not confirm as a clean one	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures says when the vendor never confirmed a revocation and Future AGI stopped trying	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::account readiness failures shows persistent cleanup and retries instead of promising immediate eviction	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::authorizeTarget refuses a relative page, credentials in the URL, and any other scheme	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::authorizeTarget takes an absolute https page on any deployment	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::authorizeTarget takes plain http only where the API itself is plain http	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::callback inventory refresh add app refreshes the separately rendered accounts panel before completing	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::callback inventory refresh store shared key refreshes the separately rendered accounts panel before completing	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::catalog removal and account freshness dismisses an old confirmation and keeps stale actions unavailable after a failed refresh	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::catalog removal and account freshness removing an app refreshes its active account before reporting success	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::catalog removal and account freshness removing an app refreshes its needs_reauth account before reporting success	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx::hides Your accounts and never reads connect routes with upstream OAuth OFF, even on a deep link	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::an app with a key provider and an MCP OAuth provider picking the OAuth provider opens its OAuth app configuration, not an add	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::an app with a key provider and an MCP OAuth provider picking the key provider again brings its key form back	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::masks the manual secret and clears it without retaining it in query caches	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::never echoes a failed save's request or response containing the secret	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::opens the connection details expanded under Advanced, with the manual client the default	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::role 1 reads configuration without write controls	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::role 1 reads saved per_user configuration with sign-in=false	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::role 1 reads saved shared configuration with sign-in=false	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::role 3 reads configuration without write controls	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::role 3 reads saved per_user configuration with sign-in=true	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::role 3 reads saved shared configuration with sign-in=false	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::shows saved registration without pretending an account is connected	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx::tests discovery without saving and registers DCR in shared mode	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-help.test.jsx::shows it beside the accounts' Disconnect when the Configure OAuth panel is shown too	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-help.test.jsx::shows no help line when the provider has none	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-help.test.jsx::shows the provider's help on the Configure OAuth panel	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-help.test.jsx::shows the provider's help with the accounts on the sign-in card	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::static credentials never expose an OAuth registration control when upstream OAuth is OFF	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::using the organization's own OAuth app holds Connect until the org's own app is stored, where only it can serve the sign-in	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::using the organization's own OAuth app never shows a refusal that repeats the secret, and clears the field	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::using the organization's own OAuth app removes the stored client after a confirmation	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::using the organization's own OAuth app shows the redirect URI to register, stores the client with its secret, and never shows the secret again	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::where the organization's own OAuth app is not offered draws nothing of it for a member, who may not read the org's clients	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::where the organization's own OAuth app is not offered draws nothing of it for a sign-in the catalog does not offer it for	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::where the organization's own OAuth app is not offered draws nothing of it where the console has no route for it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx::where the organization's own OAuth app is not offered lists no sign-in that only the org's own app can serve where the console cannot store one	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-accounts.test.jsx::Your accounts names the app shows the app's name on the row and in its buttons, never the slug	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-accounts.test.jsx::a finished account whose vendor has not confirmed a confirmed, finished account leaves no row at all	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-accounts.test.jsx::a finished account whose vendor has not confirmed when the vendor never confirmed, says where to remove access, in words	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-accounts.test.jsx::a finished account whose vendor has not confirmed while the vendor has not answered yet, leaves no row: nothing is needed	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-accounts.test.jsx::after the app is disconnected ends Your accounts at once: no finished row, no slug, no amber line	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-accounts.test.jsx::after the app is disconnected says it only once the confirm has closed, where a screen reader hears it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-accounts.test.jsx::the Connected view with nothing connected says what to do next	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::a key app's drawer carries the get-your-key link from the record on the form	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::a key app's drawer keeps the technical facts under Advanced, with plain labels	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::a key app's drawer reveals the virtual server only under Advanced, by the name the MCP page uses	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::a key app's drawer says what an app can do when its tools are not listed, and names no virtual server	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::a key app's drawer shows no builder term, and the tier reads in plain words	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::the sign-in setup keeps the technical name inside Advanced	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::the sign-in setup offers dynamic registration as 'Register Future AGI with <vendor> automatically'	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.r5-words.test.jsx::the sign-in setup says in one plain sentence what the two choices mean	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.readable-1024.test.jsx::the apps grid stays readable at 1024 gives the Auth column a tooltip with the cell's full auth type	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.readable-1024.test.jsx::the apps grid stays readable at 1024 gives the Category column a tooltip with the cell's full category	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.readable-1024.test.jsx::the apps grid stays readable at 1024 titles the app name and its vendor or description with their full text	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.refused-key-parts.test.jsx::a refused key for an app that also asks for a customer part shows the refusal on the key field, keeps the drawer and the chosen part, and sends nothing else	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.refused-key-parts.test.jsx::a refused key sent with Enter from its own field keeps Connect on, with the key back in the field	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.refused-key-parts.test.jsx::a refused key that is two secret parts clears the parts' refusal when they are sent again and accepted	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.refused-key-parts.test.jsx::a refused key that is two secret parts marks both parts, says so on them, keeps them masked to correct, and sends nothing else	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::a configured app signed in with dynamic registration says nothing of registration when the client is the organization's own	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::a configured app signed in with dynamic registration tells the person who connects that connecting registers Future AGI with the vendor	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::a member opening an app whose sign-in is not set up is asked to get an admin, with no admin form	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that can register dynamically asks before registering, naming the vendor and the registration host, and sends nothing until Confirm	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that can register dynamically opens on the organization's own client, not on dynamic registration	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that can register dynamically says that testing discovery only reads and registers nothing	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that can register dynamically says the registration address changed and asks for a fresh check when the vendor moved it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that can register dynamically sends nothing when the confirmation is cancelled	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that can register dynamically sends one registration however many times Confirm is clicked	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that can register dynamically sends the save with an explicit confirmation field only after Confirm	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that signs in only with the organization's own OAuth app opens on the manual client with the redirect URI to copy, and offers no dynamic registration	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx::an app that signs in only with the organization's own OAuth app saves the client without any confirmation	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::a link to one app opens nothing for an app the page does not list	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::a link to one app opens the app the link names, and closing it leaves the page's own address	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::access control of a sign-in app does not infer tool restrictions from an empty catalog declaration	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::access control of a sign-in app says each person signs in with their own account	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::access control of a sign-in app says the organization shares one account	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::access control of a sign-in app shows each tool the app listed when it was added, with the gateway's rule for it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::an added sign-in app this deployment cannot connect reports no connected account and offers only to remove it, never a key or a sign-in	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::an added sign-in app this deployment cannot connect tells a member the same fact, with Disconnect disabled	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connected accounts an Owner or Admin disconnects the organization's shared account	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connected accounts asks to disconnect an account without promising that agents stop at once	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connected accounts draws no disconnect for a URL that is not on the API's own sign-in path	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connected accounts lists this user's account and other members', and disconnects only this user's own	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connected accounts says when an account needs a new sign-in, and offers it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connected accounts shows the organization's shared account to everyone, and lets only an Owner or Admin disconnect it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app a member cannot add it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app an Owner or Admin signs in to the organization's shared account	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app an add whose answer names no sign-in on the API's own path sends the browser nowhere, and the app's own sign-in follows	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app an admin adds it with no key and is sent to the API's sign-in for it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app draws no sign-in for a URL that is not on the API's own sign-in path	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app each person, a member too, signs in to their own account of an added app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app offers the account mode when the catalog offers both, and adds in the one chosen	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx::connecting a sign-in app the organization's one shared account is signed in by an Owner or Admin only	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::Disconnect in the drawer gives one result when the gateway has not confirmed it: a warning, never a success beside it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::Disconnect in the drawer removes the setup after one confirmation, with one result	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::Disconnect in the drawer says the success once, in the drawer, when everything is confirmed	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::Disconnect in the drawer stays for a connected app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::Disconnect in the drawer waits for something to be connected: a sign-in app not signed in offers Remove setup, not Disconnect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::coming back from a sign-in opens the app, reads the state again and says it is signed in	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::coming back from a sign-in reports a sign-in the gateway could not use as not connected	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::coming back from a sign-in says a sign-in that did not finish is not connected, whatever the reason	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::coming back from a sign-in says nothing when the address names no sign-in result	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx::coming back from a sign-in says plainly that a decline connected nothing	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.stored-access.test.jsx::an added app whose provider declares no tools shows Needs approval for its write tool after a reload	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.stored-access.test.jsx::an added app whose provider declares no tools shows Needs approval for its write tool right after the add	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-connectors.test.jsx::connectors off, for a member names who can turn them on, with no button and no link	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-connectors.test.jsx::connectors off, for an Owner or Admin keeps the line and says so when the turn-on is refused	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-connectors.test.jsx::connectors off, for an Owner or Admin says the servers already saved come on with it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-connectors.test.jsx::connectors off, for an Owner or Admin turns connectors on from the page's line, and the list keeps its Connect	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-connectors.test.jsx::the page's words never names the MCP page (org level 3)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-connectors.test.jsx::the page's words never names the MCP page (org level 8)	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-refresh.test.jsx::a connect that turns MCP on keeps the line when the add is refused and MCP stays off	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-refresh.test.jsx::a connect that turns MCP on keeps the line while MCP is genuinely off	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-refresh.test.jsx::a connect that turns MCP on shows no connectors-off line next to the connected drawer while the setting is read again	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-refresh.test.jsx::an OAuth app save that turns MCP on ends the connectors-off line once the save answers, while the setting is read again	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::a connected app's drawer leaves no orphaned line about how the key is sent once connected	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::a connected app's drawer lets an admin try a tool without leaving the drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::a connected app's drawer names the tools on the connection, not as not live	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::an app held as not available in this release offers the same next step in its drawer, with no way to connect it	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::an app held as not available in this release reads Coming soon and a plain reason, not N/A, and has no empty cells	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::an app that is not connected calls the tier a badge and says what it means on hover	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::an app that is not connected links the provider's page for getting the key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::an app that is not connected offers no tool to try	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::the rows on a narrow screen keep the description line under the name on a wide screen	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx::the rows on a narrow screen say how each app connects under its name, with no Auth column	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::a Member, on the console's Owner or Admin rule sees Connect disabled with Owner or Admin only, and no key field	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::a Member, on the console's Owner or Admin rule sees Disconnect disabled with Owner or Admin only on an added app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::an app's drawer is the gateway detail drawer: a close button, the vendor under the name, and the app's facts in rows	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::an app's drawer puts Disconnect in the drawer's header for an added app	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::the Connectors page frame is a gateway page: its title, the browser tab's title and the room above the floating button	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::the Connectors page frame lists the apps in the gateway grid	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::the Connectors page frame offers Custom MCP at the native button size, on the MCP page's Servers tab	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::the Connectors page frame searches from the gateway filter bar	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx::what the catalog shows on this build drops an app's sign-in provider and offers only its key	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-restore.test.jsx::Integrations stays while MCP status loads, fails or a switch is off catalog switch off: says Not available in this deployment	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-restore.test.jsx::Integrations stays while MCP status loads, fails or a switch is off gateway unreachable: reads the switches from features	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-restore.test.jsx::Integrations stays while MCP status loads, fails or a switch is off healthy: reads the catalog with connect enabled	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-restore.test.jsx::Integrations stays while MCP status loads, fails or a switch is off loading: shows the grid's loading state, never the off sentence	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-restore.test.jsx::Integrations stays while MCP status loads, fails or a switch is off status read error: still reads the catalog and keeps the drawer	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches cached ON keeps the drawer after status failure, connect held	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=false vault=false virtual=false keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=false vault=false virtual=true keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=false vault=true virtual=false keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=false vault=true virtual=true keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=true vault=false virtual=false keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=true vault=false virtual=true keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=true vault=true virtual=false keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx::the catalogue UI under the catalog, vault and virtual server switches catalog=true vault=true virtual=true keeps Custom MCP and independently enabled accounts	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::Save with DCR and no discovery does not save when discovery fails	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::Save with DCR and no discovery moves focus to the discovery-failed alert when discovery fails	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::Save with DCR and no discovery runs discovery first and steers to a manual client when there is no dynamic registration	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::Save with DCR and no discovery runs discovery first, then saves DCR once the admin confirms the registration	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::Save with DCR and no discovery starts the discovery-failed notice with Not saved	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::a failed Save still clears the secret and moves focus to the notice that says to re-enter it	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::a failed Test discovery moves focus to the discovery-failed alert, which does not say Not saved	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::a save the gateway has not picked up yet moves focus to its warning	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::a sign-in refused with oauth_client_refused asks an admin to set up the vendor's sign-in again	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::a sign-in refused with registration_host_changed asks an admin to set up the vendor's sign-in again	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::a sign-in that could not start moves focus to its alert	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::after a discovery with dcr_supported false, shows why to use a manual client: true	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::after a discovery with dcr_supported true, shows why to use a manual client: false	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::after a discovery without dynamic registration, says what to do once, under the registration choice	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::describes the Client ID field with the reason line while dynamic registration is unavailable	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::keeps DCR selected and enabled when discovery finds dynamic registration	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::names the app in the create-app link when the catalog lists no vendor	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::points the Client ID field at the vendor OAuth app and the Redirect URI	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::starts on a manual client, then keeps it and disables DCR when discovery finds no dynamic registration	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an empty app registration URL at role 8, configured false, shows the create-app link: false	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an http app registration URL at role 8, configured false, shows the create-app link: false	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an http docs URL, shows the vendor docs link: http://docs.example.test/setup	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an https app registration URL at role 1, configured false, shows the create-app link: false	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an https app registration URL at role 3, configured false, shows the create-app link: false	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an https app registration URL at role 8, configured false, shows the create-app link: true	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an https app registration URL at role 8, configured true, shows the create-app link: false	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with an https docs URL, shows the vendor docs link: https://docs.example.test/setup	passed
+src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx::with no docs URL, shows the vendor docs link: undefined	passed
+src/sections/gateway/connectors/__tests__/catalog-model.auth-summary.test.js::authSummary keeps the current label for every other card	passed
+src/sections/gateway/connectors/__tests__/catalog-model.auth-summary.test.js::authSummary names an account's own host, and a shop's by its label	passed
+src/sections/gateway/connectors/__tests__/catalog-model.auth-summary.test.js::authSummary names the region a key app asks for	passed
+src/sections/gateway/connectors/__tests__/catalog-model.auth-summary.test.js::authSummary names the second secret of a two-part key by the part's own label	passed
+src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js::not-available catalog cards does not assign No key auth to an app that cannot be connected	passed
+src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js::not-available catalog cards drops stale addable providers without mutating the API payload	passed
+src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js::not-available catalog cards keeps existing servers with connected=false for cleanup	passed
+src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js::not-available catalog cards keeps existing servers with connected=true for cleanup	passed
+src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js::not-available catalog cards retains a held empty app but still omits ordinary unavailable apps	passed
+src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js::not-available catalog cards retains gate-refused provider/reason with already-added=false	passed
+src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js::not-available catalog cards retains gate-refused provider/reason with already-added=true	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::Connected ignores a connected flag on a server with no catalog_ref	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::Connected is an app with a server that names it by catalog_ref and is connected	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::Connected the Connected view keeps only connected apps	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::badges come only from quality ignore every other field, such as the vendor's own status	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::badges come only from quality label the provider's quality tier	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::badges come only from quality show nothing for a tier the quality enum does not have	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::categories are the manifest's five eeCategory values, in the page's order	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::categories filter on eeCategory or an open category facet, as the API does	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::only apps an org can connect today drops a sign-in provider and an app that has nothing else	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::only apps an org can connect today keeps API key, token and no-key providers	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::only apps an org can connect today keeps an app the org already added, so it can be disconnected	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::providers and auth names each auth type from the credential the catalog declares	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::providers and auth offers only auth filters some app has, and filters on them	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::providers and auth says where each key goes	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::providers and auth uses the added provider, else the default, else the first	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::search matches name, description, tags and vendor, ignoring case	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::search trims the query and finds nothing for an unknown word	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::status reports a server turned off as off, not as needing a key	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::status tells connected, added without its key, and not added apart	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::tools counts the tools the gateway lets through	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::tools explains each reason the gateway blocks a tool	passed
+src/sections/gateway/connectors/__tests__/catalog-model.test.js::vendor status is a plain fact for every label but GA	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::an app's count on the catalog list counts as the drawer does, in one short format	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::an app's count on the catalog list counts the tools the added app's server listed when it has them	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::an app's count on the catalog list is empty for an app that lists no tools	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::an app's count on the catalog list says N of M, with no second part, when no tool waits for an approval	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::toolCountText does not count a tool that needs approval as allowed	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::toolCountText keeps N of M when no tool waits for an approval	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::toolCountText says need for more than one, and names blocked tools beside them	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::toolPosture reads a catalog tool by its posture and reason	passed
+src/sections/gateway/connectors/__tests__/catalog-model.tool-count.test.js::toolPosture reads a server card's tool by its stored access	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::addRequestBody with customer parts carries the declared parts as part_values and drops other names	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::addRequestBody with customer parts sends no part_values for a provider with no customer parts	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::connectedText is the plain sentence with no host to name	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::connectedText names a labelled host by its label and the part	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::connectedText names a typed host by the host	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partChoices offers https://<host> for each host of a host selector	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partChoices offers none for a host the customer types under the vendor's domain	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partChoices offers none for a part typed freely or one that also takes a port	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partChoices reads a labelled host as its label alone, still choosing none	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partChoices reads an unlabelled host as the host alone	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems accepts a listed choice and refuses another value for a host selector	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems for a host the customer types accepts the customer's own host under the declared domain	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems for a host the customer types holds the value to the server's host rule	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems for a host the customer types refuses the bare domain and a host that only ends like it	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems for a host the customer types takes a REST host in lower case with no path	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems for a host the customer types takes a plain path for a selector that is not a REST provider's	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems holds a typed part to the printable, no-space rule	passed
+src/sections/gateway/connectors/__tests__/connect-request.parts.test.js::partValueProblems requires every declared part	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::addRequestBody carries the typed key as credential.value for a provider that takes one	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::addRequestBody drops a value for a variable the provider does not declare	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::addRequestBody names the provider and sends only the URL variables the user typed	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::addRequestBody sends no credential for a provider that needs none	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::addRequestBody sends no credential when no key was typed	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::addRequestBody sends the key exactly as typed, never trimmed or changed	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::credentialRequestBody never sends a constant part: the gateway adds it from the catalog	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::credentialRequestBody sends a URL-variable key by where it goes and its name	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::credentialRequestBody sends a bearer token with no header name (the vault puts it in Authorization)	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::credentialRequestBody sends a query-parameter key by where it goes and its name	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::credentialRequestBody sends an API key header by its header name	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::needsKey and keyProblem knows which providers take a key	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::needsKey and keyProblem refuses a control character inside the key, as the vault does	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::needsKey and keyProblem refuses an empty key or one with spaces around it, never altering it	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::urlVariableProblems asks for a variable with no default	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::urlVariableProblems checks a value against the catalog's pattern	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::urlVariableProblems lets a variable with a default stay empty	passed
+src/sections/gateway/connectors/__tests__/connect-request.test.js::urlVariableProblems refuses a value with a space, which the server refuses	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette finds the catalog for MCP	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette finds the catalog for apps	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette finds the catalog for connector	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette finds the catalog for connectors	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette finds the catalog for integration	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette finds the catalog for integrations	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette finds the catalog for tools	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::Connectors in the palette names the catalog Connectors in the rail and nowhere Integrations	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::app names in the palette opens the catalog on the app named	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::app names in the palette reads the catalog the page already loaded, and asks for nothing	passed
+src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx::the catalog's name in the interface never labels the catalog Integrations	passed
+src/sections/gateway/connectors/__tests__/drawer-toast.test.js::a toast raised from the app drawer closes the earlier toasts first, so at most one shows	passed
+src/sections/gateway/connectors/__tests__/drawer-toast.test.js::a toast raised from the app drawer shows at the top, in the middle, never over the drawer's controls	passed
+src/sections/gateway/connectors/__tests__/mcp-disconnect-contract.test.js::generated MCP disconnect contract keeps user mode as the default and can explicitly select shared	passed
+src/sections/gateway/connectors/__tests__/mcp-disconnect-contract.test.js::generated MCP disconnect contract sends the selector through the generated client with request options intact	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers a disconnected account	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers a row the reader can connect and never connected	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers a row with no organization app: readiness unknown	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers an account connected without the organization's app	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers an active account on a server that changed	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers an organization app that cannot be read	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers the list, start and disconnect envelopes	passed
+src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js::the Your accounts fixtures match the view's own answers the reader's active account	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport allows an explicit same-origin loopback callback for 127.0.0.1	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport allows an explicit same-origin loopback callback for [::1]	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport allows an explicit same-origin loopback callback for localhost	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport refuses callback origin http://127.0.0.2:8000 on API http://127.0.0.2:8000	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport refuses callback origin http://api.example.test on API http://api.example.test	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport refuses callback origin http://api.example.test on API http://localhost:8000	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport refuses callback origin http://localhost:8000 on API https://api.example.test	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport refuses callback origin http://localhost:9000 on API http://localhost:8000	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport refuses callback origin https://user:password@api.example.test on API http://localhost:8000	passed
+src/sections/gateway/connectors/__tests__/own-app-redirect.test.js::registration redirect URI transport shows a secure callback unchanged	passed
+src/sections/gateway/connectors/__tests__/registration-copy.test.js::the registration a sign-in needs keeps the generic text for any other group	passed
+src/sections/gateway/connectors/__tests__/registration-copy.test.js::the registration a sign-in needs names Google, Microsoft and Arcade, and nothing else	passed
+src/sections/gateway/connectors/__tests__/registration-copy.test.js::the registration a sign-in needs says the organization's own Google or Microsoft app is required, never ours	passed
+src/sections/gateway/connectors/__tests__/registration-copy.test.js::the registration a sign-in needs states Arcade's project limits rather than promising every end user	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::a listed sign-in app can be filtered on as a sign-in	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::a listed sign-in app is available until added, then not connected until this user's account is in	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::a listed sign-in app names its account as the catalog does, else as a sign-in, and says whose account it is	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::a sign-in provider is listed only when the API says its sign-in is served keeps a sign-in provider whose card says its sign-in is served	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::a sign-in provider is listed only when the API says its sign-in is served leaves out a sign-in provider whose card does not say so, whatever else it carries	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::a sign-in provider is listed only when the API says its sign-in is served never lists a provider whose credential is neither a key, nothing, nor a served sign-in	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::the page follows only the API's own sign-in URLs resolves the API's own sign-in URLs against the API	passed
+src/sections/gateway/connectors/__tests__/sign-in-model.test.js::the page follows only the API's own sign-in URLs treats every other URL as absent	passed
+src/sections/gateway/connectors/__tests__/signin-stale-client.test.js::a sign-in that could not start asks for an admin to set the sign-in up again when the registration host changed	passed
+src/sections/gateway/connectors/__tests__/signin-stale-client.test.js::a sign-in that could not start keeps the API's own words for any other refusal, else a plain line	passed
+src/sections/gateway/connectors/__tests__/signin-stale-client.test.js::a sign-in that could not start says the vendor is not accepting sign-in, without the vendor's words	passed
+src/sections/gateway/connectors/__tests__/signin-stale-client.test.js::a sign-in that could not start tells a member the organization's own OAuth app is not recognised	passed
+src/sections/gateway/connectors/__tests__/signin-stale-client.test.js::a sign-in the vendor refused for its client does not fall back to the generic did-not-finish line	passed
+src/sections/gateway/connectors/__tests__/signin-stale-client.test.js::a sign-in the vendor refused for its client lands on the callback's reason in plain words, as a warning	passed
+src/sections/gateway/connectors/__tests__/subfeature-flags.test.js::deployment sub-feature visibility both on preserve sign-in apps and static credentials	passed
+src/sections/gateway/connectors/__tests__/subfeature-flags.test.js::deployment sub-feature visibility defaults off, including previously connected OAuth apps	passed
+src/sections/gateway/connectors/__tests__/subfeature-flags.test.js::deployment sub-feature visibility the Google, Microsoft and Arcade apps do not enable upstream OAuth	passed
+src/sections/gateway/connectors/__tests__/subfeature-flags.test.js::deployment sub-feature visibility upstream OAuth does not enable the Google, Microsoft and Arcade apps	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::argumentsHint names a nested object's arguments by path, marking the required ones	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::buildArguments names the problem on each field	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::buildArguments sends a boolean only when it is required or differs from its default	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::buildArguments sends typed values and leaves out empty optional ones	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::columnLabel reads a result key as a heading	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::formFields has no form for a property of another shape, or no properties	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::formFields makes one field per property, in schema order, with its kind	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::moving between the form and JSON reads JSON back into the form when the form can show it	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::moving between the form and JSON refuses JSON the form cannot show	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::moving between the form and JSON writes the form's arguments as JSON	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::resultText joins text parts and lays JSON text out	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::resultText shows any other part as JSON, and nothing for no content	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::runFailure does not leave the reason blank	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::runFailure says which tool did not run and why, in a sentence	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::schema defaults, enum labels and help text drops markdown code ticks, bold marks and link targets from help text	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::schema defaults, enum labels and help text labels enum values from x-enum names, else from the description, else the raw value	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::schema defaults, enum labels and help text shows a usable default as words, and none for a null or 'null' default	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::schema defaults, enum labels and help text starts every optional field empty and never sends a default that was not typed	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::toolDisplayName keeps a name that is only the prefix, or another server's	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::toolDisplayName prefers the title	passed
+src/sections/gateway/connectors/__tests__/tool-form.test.js::toolDisplayName strips the server prefix from the name	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh add app refetches both inventories and stays pending until accounts finish	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh disconnect account refetches both inventories and stays pending until accounts finish	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh does not resurrect a removed account from a read started before removal	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh refreshes on a refused removal without discarding the still-connected account	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh remove app refetches both inventories and stays pending until accounts finish	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh replaces the uncached initial accounts read after removal (fresh first)	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh replaces the uncached initial accounts read after removal (old first)	passed
+src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx::R3-H6-002 inventory refresh store shared key refetches both inventories and stays pending until accounts finish	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos accepts root-relative bundled catalog artwork	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos does not mount a remote catalog image in dark mode	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos does not mount a remote catalog image in light mode	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos falls back locally for unsupported catalog source //icons.example.test/logo.svg	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos falls back locally for unsupported catalog source /\icons.example.test/logo.svg	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos falls back locally for unsupported catalog source /assets/\icons.example.test/logo.svg	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos falls back locally for unsupported catalog source data:image/svg+xml,fixture	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos keeps the bundled GitHub logo	passed
+src/sections/gateway/connectors/components/AppLogo.test.jsx::offline app logos uses initials for a recognized MCP app without a bundled logo	passed
+src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx::replacing a Mailgun key asks the user to retry the replacement and keeps the region hint	passed
+src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx::replacing a Mailgun key clears the field refusal when the key is edited, before resubmission	passed
+src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx::Microsoft connection gate gmail shows a kept account the shared chip and how to remove it, and Disconnect removes it	passed
+src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx::Microsoft connection gate microsoft-excel says it is not available in this release, on the shared chip, without a Connect button	passed
+src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx::Microsoft connection gate microsoft-outlook says it is not available in this release, on the shared chip, without a Connect button	passed
+src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx::Microsoft connection gate microsoft-outlook shows a kept account the shared chip and how to remove it, and Disconnect removes it	passed
+src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx::Microsoft connection gate microsoft-teams says it is not available in this release, on the shared chip, without a Connect button	passed
+src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx::Microsoft connection gate says a held account stopped working after an update, and Disconnect removes it	passed
+src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx::Microsoft connection gate says in a sentence that a refused start is not available in this release	passed
+src/sections/gateway/connectors/components/TryTool.chosen-tool.test.jsx::a tool that needs an approval says so before Run and relabels Run, and a freely running tool does not	passed
+src/sections/gateway/connectors/components/TryTool.chosen-tool.test.jsx::optional fields and schema defaults leaves optional fields empty, shows the default beside them and sends only what is typed	passed
+src/sections/gateway/connectors/components/TryTool.chosen-tool.test.jsx::optional fields and schema defaults offers an enum as a dropdown with readable labels and sends the raw value	passed
+src/sections/gateway/connectors/components/TryTool.chosen-tool.test.jsx::optional fields and schema defaults shows help text without markdown backticks	passed
+src/sections/gateway/connectors/components/TryTool.chosen-tool.test.jsx::the chosen tool above the form hints the tool's own JSON arguments, not a generic example	passed
+src/sections/gateway/connectors/components/TryTool.chosen-tool.test.jsx::the chosen tool above the form names the tool with a Read badge in a header above the form	passed
+src/sections/gateway/connectors/components/TryTool.list-result.narrow.test.jsx::a list result on a phone keeps the table on a wide screen, with the same hostname breaks	passed
+src/sections/gateway/connectors/components/TryTool.list-result.narrow.test.jsx::a list result on a phone lets a hostname break only after its dots and hyphens	passed
+src/sections/gateway/connectors/components/TryTool.list-result.narrow.test.jsx::a list result on a phone stacks each item as a card of its fields instead of a table	passed
+src/sections/gateway/connectors/components/TryTool.list-result.test.jsx::a list tool's result in Try a tool heads the result with the tool, the item count and the run time, and tables the items	passed
+src/sections/gateway/connectors/components/TryTool.list-result.test.jsx::a list tool's result in Try a tool keeps a result that is not a list as formatted text under the tool's name	passed
+src/sections/gateway/connectors/components/TryTool.list-result.test.jsx::a list tool's result in Try a tool reads a bare array as the list and says when it has no items	passed
+src/sections/gateway/connectors/components/TryTool.list-result.test.jsx::a list tool's result in Try a tool shows the first ten items of a long list and says how many there are	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::IDs and hosts in a result breaks IDs, hosts and addresses only after a separator, never mid-word	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::IDs and hosts in a result does the same in the stacked cards on a phone, with worded labels	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::IDs and hosts in a result heads the columns in words and keeps the key as the title	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::IDs and hosts in a result never breaks a number at its decimal point or sign	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::the Result card runs without scrolling where the browser has no scrollIntoView	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::the Result card scrolls a new result into view, and not again when coming back to it	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::the Result card shows the run in its own outlined card under Run, headed Result with the tool, count, outcome and time	passed
+src/sections/gateway/connectors/components/TryTool.r4-layout.test.jsx::the Tool picker scrolls with the form instead of staying pinned over its fields	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer edits the arguments as JSON and back	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer has a Run button that is enabled and runs with the typed arguments	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer links to the MCP tools page's runner and back to the drawer	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer loads nothing until it is opened	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer offers Run to an Owner or Admin only	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer puts a missing required value on its field and does not run	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer says in plain words when the tool did not run	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer says the gateway has not listed the app's tools yet, and refreshes	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer shows the formatted result, with the raw answer behind a toggle	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer shows the tool by its short name with a form from its schema	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer starts in JSON when the schema has no form	passed
+src/sections/gateway/connectors/components/TryTool.test.jsx::Try a tool in an app's drawer starts on a tool that runs without approval, not the first one listed	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::an open available drawer removes its actions when a dependency turns OFF	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::an open connected drawer removes its actions when a dependency turns OFF	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::an open needs_key drawer removes its actions when a dependency turns OFF	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=false, available has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=false, connected has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=false, needs_key has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=false, registration has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=true, available has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=true, connected has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=true, needs_key has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=false canManage=true, registration has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=false, available has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=false, connected has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=false, needs_key has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=false, registration has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=true, available has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=true, connected has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=true, needs_key has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=false virtual=true canManage=true, registration has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=false, available has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=false, connected has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=false, needs_key has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=false, registration has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=true, available has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=true, connected has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=true, needs_key has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::catalogue ON, vault=true virtual=false canManage=true, registration has only the capability notice, not role-gated actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior an admin can still confirm Disconnect while ON	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=false keeps truthful registration guidance while ON	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=false, available retains Connect role behavior	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=false, connected retains Disconnect role behavior	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=false, needs_key retains Save key role behavior	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=true keeps truthful registration guidance while ON	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=true, available retains Connect role behavior	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=true, connected retains Disconnect role behavior	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::connect ON preserves role behavior canManage=true, needs_key retains Save key role behavior	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::forgets an open Disconnect confirmation when the app drawer is dismissed	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with named virtual servers OFF canManage=false, per_user status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with named virtual servers OFF canManage=false, retired status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with named virtual servers OFF canManage=false, shared status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with named virtual servers OFF canManage=true, per_user status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with named virtual servers OFF canManage=true, retired status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with named virtual servers OFF canManage=true, shared status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with named virtual servers OFF dismisses an open Disconnect confirmation and does not restore it on re-enable	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault OFF canManage=false, per_user status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault OFF canManage=false, retired status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault OFF canManage=false, shared status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault OFF canManage=true, per_user status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault OFF canManage=true, retired status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault OFF canManage=true, shared status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault OFF dismisses an open Disconnect confirmation and does not restore it on re-enable	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault and named virtual servers OFF canManage=false, per_user status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault and named virtual servers OFF canManage=false, retired status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault and named virtual servers OFF canManage=false, shared status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault and named virtual servers OFF canManage=true, per_user status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault and named virtual servers OFF canManage=true, retired status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault and named virtual servers OFF canManage=true, shared status does not direct readers to hidden actions	passed
+src/sections/gateway/connectors/components/__tests__/AppDetailDrawer.w07-connect-off.test.jsx::retained drawer state with vault and named virtual servers OFF dismisses an open Disconnect confirmation and does not restore it on re-enable	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsFilterBar.layout.test.jsx::Integrations filter bar (layout) keeps the view switch's track padding out of the row's height	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the Auth column at 1440 keeps the table with every column	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the Auth column at 1440 lists what each app asks for, from its card	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the list at 390 offers a member no Connect while connectors are off	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the list at 390 opens an app from its name, its card or its Connect, once each	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the list at 390 reads as stacked cards, not a table	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the list at 390 says what each app asks for and how many tools it allows	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the list at 390 shows each status in full, and the app added first	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.auth-cards.test.jsx::the list at 390 still offers Connect while connectors are off, saying a connect turns them on	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.narrow.test.jsx::the catalog grid at 390 px keeps only the app and its status, the status wide enough to read in full	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.tool-count.test.jsx::the Tools allowed column counts a tool that needs approval apart from the allowed ones	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.tool-count.test.jsx::the Tools allowed column says N of M on every row, the approvals on a line of their own	passed
+src/sections/gateway/connectors/components/__tests__/IntegrationsGrid.tool-count.test.jsx::the Tools allowed column says the same on a phone's card	passed
+src/sections/gateway/connectors/components/__tests__/connection-cleanup.test.js::a vendor revocation that was not confirmed after a disconnect the gateway synced, with cleanup pending false, warns with the same notice	passed
+src/sections/gateway/connectors/components/__tests__/connection-cleanup.test.js::a vendor revocation that was not confirmed after a disconnect the gateway synced, with cleanup pending true, warns with the same notice	passed
+src/sections/gateway/connectors/components/__tests__/connection-cleanup.test.js::a vendor revocation that was not confirmed claims nothing about who holds the tokens while gateway cleanup is pending	passed
+src/sections/gateway/connectors/components/__tests__/connection-cleanup.test.js::a vendor revocation that was not confirmed names the app, not its slug, when the account is disconnected cleanly	passed
+src/sections/gateway/connectors/components/__tests__/connection-cleanup.test.js::a vendor revocation that was not confirmed names the vendor when it has no app name	passed
+src/sections/gateway/connectors/components/__tests__/connection-cleanup.test.js::a vendor revocation that was not confirmed says plainly that nothing else is needed while the vendor has not answered yet	passed
+src/sections/gateway/connectors/components/__tests__/connection-cleanup.test.js::a vendor revocation that was not confirmed says what happened and where to remove access once gateway cleanup is done	passed
+src/sections/gateway/connectors/connection-summary.test.js::connectedOnText adds the year when it is not this year, and is empty when unreadable	passed
+src/sections/gateway/connectors/connection-summary.test.js::connectedOnText names the day as well as the time, even today	passed
+src/sections/gateway/connectors/connection-summary.test.js::connectionPlaces is empty without part values	passed
+src/sections/gateway/connectors/connection-summary.test.js::connectionPlaces names a labelled region with its host, a shop by its host	passed
+src/sections/gateway/connectors/connection-summary.test.js::disconnectKeyText names the host when the key has no hint, and neither when both are unknown	passed
+src/sections/gateway/connectors/connection-summary.test.js::disconnectKeyText names the key's ending and its region	passed
+src/sections/gateway/connectors/connection-summary.test.js::hostSegments cuts a URL after its slashes too, once after each run	passed
+src/sections/gateway/connectors/connection-summary.test.js::hostSegments cuts after each dot only, never at a hyphen inside a label	passed
+src/sections/gateway/connectors/connection-summary.test.js::idSegments cuts an ID or address after its separators only	passed
+src/sections/gateway/connectors/connection-summary.test.js::inCatalogOrder is the same whichever order the tools come in	passed
+src/sections/gateway/connectors/connection-summary.test.js::inCatalogOrder puts the catalog's order first, then the rest by name	passed
+src/sections/gateway/connectors/connection-summary.test.js::maskedKey is the mask and the four characters the API gives, or null	passed
+src/sections/gateway/connectors/connection-summary.test.js::placeWords reads a labelled region as its label and the part's label	passed
+src/sections/gateway/connectors/connection-summary.test.js::placeWords reads a typed host as the host, and nothing when there is no host	passed

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "neon-mcp"
+version: "1.0.0"
+name: "Neon Postgres MCP"
+description: "Official Neon remote MCP server for serverless Postgres branches, SQL queries, and migrations."
+vendor:
+  name: "Neon"
+  domains:
+    - "neon.tech"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "serverless-db"
+  - "mcp"
+tags:
+  - "neon"
+  - "postgres"
+  - "branching"
+  - "mcp"
+docsUrl: "https://neon.tech/docs/ai/neon-mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://neon.tech/docs/ai/neon-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

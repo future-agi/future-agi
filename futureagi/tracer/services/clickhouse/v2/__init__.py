@@ -112,4 +112,25 @@ def get_reader():
     )
 
 
-__all__ = ["get_v2_config", "get_reader"]
+def reader_with_server_cap(server_execution_cap_ms: int, factory=None):
+    """A span reader whose every statement the server stops at the cap.
+
+    ``factory`` (``get_reader`` when left out) is called once, inside
+    ``application_read_context(execution_cap_ms=...)``: an application
+    reader's client takes its settings when it is built, so each statement it
+    sends carries ``max_execution_time`` = ``server_execution_cap_ms``. A
+    statement the server stops raises ClickHouse's TIMEOUT_EXCEEDED, which
+    ``is_read_budget_error`` already classifies. A server profile locked at
+    ``readonly=1`` accepts no query settings, so on that lane only the
+    profile's own limits apply.
+    """
+    from tracer.services.clickhouse.application_read_policy import (
+        application_read_context,
+    )
+
+    build = get_reader if factory is None else factory
+    with application_read_context(execution_cap_ms=int(server_execution_cap_ms)):
+        return build()
+
+
+__all__ = ["get_v2_config", "get_reader", "reader_with_server_cap"]

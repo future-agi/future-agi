@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cherry-servers"
+version: "1.0.0"
+name: "Cherry Servers"
+description: "Provision Cherry Servers bare metal nodes, cloud VPS, floating IP blocks, and BGP peerings."
+vendor:
+  name: "Cherry Servers"
+  domains:
+    - "cherryservers.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bare-metal"
+  - "cloud-compute"
+  - "infrastructure"
+tags:
+  - "cherry-servers"
+  - "dedicated"
+  - "bgp"
+  - "vps"
+docsUrl: "https://api.cherryservers.com/doc/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.cherryservers.com/doc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

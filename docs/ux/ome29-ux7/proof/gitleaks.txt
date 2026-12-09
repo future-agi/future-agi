@@ -1,0 +1,6 @@
+6:29AM WRN Invalid .gitleaksignore entry fingerprint=api_contracts/service_envelope/v1/vectors.json
+6:29AM WRN Invalid .gitleaksignore entry fingerprint=api_contracts/service_envelope/v1/vectors.json
+6:29AM INF Unknown SCM platform. Use --platform to include links in findings. host=10.20.0.19
+6:29AM INF 6 commits scanned.
+6:29AM INF scanned ~119380 bytes (119.38 KB) in 327ms
+6:29AM INF no leaks found

@@ -211,6 +211,39 @@ def _create_workspace_viewer_user(organization, workspace, *, email_prefix):
     return viewer
 
 
+def _grant_workspace_member_access(user, organization, workspace):
+    """Give an existing user real org and workspace memberships at Member level.
+
+    A user with only an organization field has no workspace access, so a request
+    from them is refused before the queue-role checks these tests exercise.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.MEMBER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return user
+
+
 def _create_workspace_admin_user(organization, workspace, *, email_prefix):
     """Create a workspace admin who is NOT an org admin (org role = Member).
 
@@ -552,13 +585,17 @@ class TestSubmitAnnotations:
         assert resp.status_code == status.HTTP_200_OK
         assert _result(resp)["submitted"] == 1
 
-    def test_workspace_viewer_queue_annotator_can_submit_and_complete_assigned_item(
+    def test_workspace_viewer_queue_annotator_cannot_submit_or_complete_assigned_item(
         self,
         queue_with_items,
         organization,
         workspace,
     ):
-        """Queue role permissions own annotation writes for workspace viewers."""
+        """A queue annotator role never lifts the workspace-viewer ceiling.
+
+        Scoring needs workspace Member level on top of the queue-role checks
+        (dataset_permissions.enforce_dataset_operation, the "score" floor).
+        """
         queue_id, item_ids, label = queue_with_items
         viewer = _create_workspace_viewer_user(
             organization,
@@ -582,24 +619,36 @@ class TestSubmitAnnotations:
             {"annotations": [{"label_id": str(label.id), "value": "positive"}]},
             format="json",
         )
-        assert submit_resp.status_code == status.HTTP_200_OK
-        assert _result(submit_resp)["submitted"] == 1
+        assert submit_resp.status_code == status.HTTP_403_FORBIDDEN
+        assert submit_resp.data["missing_permission"] == "score"
+        assert _result(submit_resp) == (
+            "Viewers can't score review items. Ask a workspace member."
+        )
 
         complete_resp = viewer_client.post(
             complete_url(queue_id, item_ids[0]),
             {},
             format="json",
         )
-        assert complete_resp.status_code == status.HTTP_200_OK
-        assert _result(complete_resp)["completed_item_id"] == str(item_ids[0])
+        assert complete_resp.status_code == status.HTTP_403_FORBIDDEN
+        assert complete_resp.data["missing_permission"] == "score"
 
-    def test_workspace_viewer_queue_manager_can_assign_items_but_not_create_queues(
+        assert not Score.objects.filter(queue_item_id=item_ids[0]).exists()
+        assert QueueItem.objects.get(pk=item_ids[0]).status != (
+            QueueItemStatus.COMPLETED.value
+        )
+
+    def test_workspace_viewer_queue_manager_cannot_assign_items_or_create_queues(
         self,
         queue_with_items,
         organization,
         workspace,
     ):
-        """Queue-manager writes reach the view; broad workspace writes still fail."""
+        """A queue manager role never lifts the workspace-viewer ceiling.
+
+        Assigning items is an edit on the queue's dataset, which a workspace
+        viewer never holds; creating queues is refused as a workspace write.
+        """
         queue_id, item_ids, _ = queue_with_items
         viewer = _create_workspace_viewer_user(
             organization,
@@ -623,8 +672,9 @@ class TestSubmitAnnotations:
             },
             format="json",
         )
-        assert assign_resp.status_code == status.HTTP_200_OK
-        assert QueueItemAssignment.objects.filter(
+        assert assign_resp.status_code == status.HTTP_403_FORBIDDEN
+        assert assign_resp.data["missing_permission"] == "edit"
+        assert not QueueItemAssignment.objects.filter(
             queue_item_id=item_ids[0],
             user=viewer,
             deleted=False,
@@ -663,12 +713,14 @@ class TestSubmitAnnotations:
         self,
         queue_with_items,
         second_user,
+        organization,
         workspace,
     ):
         """Workspace access is not enough to annotate a custom queue."""
         from conftest import WorkspaceAwareAPIClient
 
         queue_id, item_ids, label = queue_with_items
+        _grant_workspace_member_access(second_user, organization, workspace)
         second_client = WorkspaceAwareAPIClient()
         second_client.force_authenticate(user=second_user)
         second_client.set_workspace(workspace)
@@ -710,6 +762,7 @@ class TestSubmitAnnotations:
             roles=[AnnotatorRole.ANNOTATOR.value],
         )
 
+        _grant_workspace_member_access(annotator_user, organization, workspace)
         annotator_client = WorkspaceAwareAPIClient()
         annotator_client.force_authenticate(user=annotator_user)
         annotator_client.set_workspace(workspace)
@@ -931,6 +984,7 @@ class TestSubmitAnnotations:
             organization=organization,
         )
 
+        _grant_workspace_member_access(second_user, organization, workspace)
         api_client.force_authenticate(user=second_user)
         api_client.set_workspace(workspace)
         resp = api_client.post(
@@ -1069,13 +1123,20 @@ class TestSubmitAnnotations:
         queue_id, item_ids, label = queue_with_items
         url = submit_annotations_url(queue_id, item_ids[0])
 
-        for value in ("positive", "negative", "positive"):
+        timestamps = []
+        for value in ("positive", "negative", "positive", "positive"):
             resp = auth_client.post(
                 url,
                 {"annotations": [{"label_id": str(label.id), "value": value}]},
                 format="json",
             )
             assert resp.status_code == status.HTTP_200_OK, resp.data
+            saved = Score.objects.get(
+                queue_item_id=item_ids[0], label=label, deleted=False
+            )
+            timestamps.append(saved.value_updated_at)
+        assert timestamps[0] < timestamps[1] < timestamps[2]
+        assert timestamps[2] == timestamps[3]
 
         ann = Score.objects.get(queue_item_id=item_ids[0], label=label, deleted=False)
         assert ann.value == "positive"
@@ -1600,7 +1661,7 @@ class TestCompleteItem:
             },
             format="json",
         )
-        assert submit_resp.status_code == status.HTTP_200_OK, submit_resp.data
+        assert submit_resp.status_code == status.HTTP_200_OK
 
         complete_resp = auth_client.post(
             complete_url(queue_id, item_ids[0]), format="json"
@@ -2495,6 +2556,7 @@ class TestReviewItem:
         from conftest import WorkspaceAwareAPIClient
 
         queue_id, item_ids, label = queue_with_items
+        _grant_workspace_member_access(second_user, organization, workspace)
         second_client = WorkspaceAwareAPIClient()
         second_client.force_authenticate(user=second_user)
         second_client.set_workspace(workspace)
@@ -4018,11 +4080,86 @@ class TestSkipItem:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "Completed items cannot be skipped" in _result(resp)
 
-    def test_skip_rejects_non_member_even_if_workspace_admin(
+    @pytest.mark.parametrize("admin_kind", ["organization", "workspace"])
+    def test_skip_allows_implicit_admin_who_can_annotate(
+        self, api_client, queue_with_items, organization, workspace, admin_kind
+    ):
+        """W10-ANNOTATIONS-L05: annotation and skip share implicit admin access."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        queue_id, item_ids, label = queue_with_items
+        if admin_kind == "workspace":
+            admin = _create_workspace_admin_user(
+                organization, workspace, email_prefix="skip-workspace-admin"
+            )
+        else:
+            admin = User.objects.create_user(
+                email=f"skip-org-admin-{uuid.uuid4().hex[:8]}@futureagi.com",
+                password="testpassword123",
+                name="Skip Organization Admin",
+                organization=organization,
+                organization_role=OrganizationRoles.ADMIN,
+            )
+            OrganizationMembership.no_workspace_objects.update_or_create(
+                user=admin,
+                organization=organization,
+                defaults={
+                    "role": OrganizationRoles.ADMIN,
+                    "level": Level.ADMIN,
+                    "is_active": True,
+                },
+            )
+
+        # Keep the two authorization branches distinct and bypass neither with
+        # an explicit queue role or the default-queue exception.
+        assert admin.has_global_workspace_access(organization) == (
+            admin_kind == "organization"
+        )
+        assert AnnotationQueue.objects.get(pk=queue_id).is_default is False
+        assert not AnnotationQueueAnnotator.objects.filter(
+            queue_id=queue_id, user=admin, deleted=False
+        ).exists()
+        api_client.force_authenticate(user=admin)
+        api_client.set_workspace(workspace)
+
+        submitted = api_client.post(
+            submit_annotations_url(queue_id, item_ids[0]),
+            {"annotations": [{"label_id": str(label.id), "value": "positive"}]},
+            format="json",
+        )
+        assert submitted.status_code == status.HTTP_200_OK, submitted.data
+        assert _result(submitted)["submitted"] == 1
+
+        reserved_at = timezone.now()
+        QueueItem.objects.filter(pk=item_ids[1]).update(
+            reserved_by=admin,
+            reserved_at=reserved_at,
+            reservation_expires_at=reserved_at + timedelta(minutes=30),
+        )
+        response = api_client.post(skip_url(queue_id, item_ids[1]), format="json")
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert _result(response)["skipped_item_id"] == str(item_ids[1])
+        item = QueueItem.objects.get(pk=item_ids[1])
+        assert item.status == QueueItemStatus.SKIPPED.value
+        assert item.reserved_by_id is None
+        assert item.reserved_at is None
+        assert item.reservation_expires_at is None
+        assert not AnnotationQueueAnnotator.objects.filter(
+            queue_id=queue_id, user=admin, deleted=False
+        ).exists()
+
+    def test_skip_rejects_non_admin_non_member(
         self, auth_client, dataset_rows, organization, workspace
     ):
-        """Custom queues require explicit membership before skipping items."""
+        """Ordinary workspace members still need a role on a custom queue."""
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
         dataset, rows = dataset_rows
@@ -4057,6 +4194,40 @@ class TestSkipItem:
             organization=organization,
             workspace=workspace,
         )
+
+        outsider = User.objects.create_user(
+            email=f"skip-outsider-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Skip Queue Outsider",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        org_membership, _ = (
+            OrganizationMembership.no_workspace_objects.update_or_create(
+                user=outsider,
+                organization=organization,
+                defaults={
+                    "role": OrganizationRoles.MEMBER,
+                    "level": Level.MEMBER,
+                    "is_active": True,
+                },
+            )
+        )
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=outsider,
+            workspace=workspace,
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "level": Level.WORKSPACE_MEMBER,
+                "organization_membership": org_membership,
+                "is_active": True,
+            },
+        )
+        assert not outsider.has_global_workspace_access(organization)
+        assert not AnnotationQueueAnnotator.objects.filter(
+            queue=queue, user=outsider, deleted=False
+        ).exists()
+        auth_client.force_authenticate(user=outsider)
 
         resp = auth_client.post(skip_url(queue.id, item.id), format="json")
 
@@ -5276,6 +5447,7 @@ class TestReleaseReservation:
         auth_client,
         queue_with_items,
         second_user,
+        organization,
         workspace,
     ):
         queue_id, item_ids, _ = queue_with_items
@@ -5283,6 +5455,7 @@ class TestReleaseReservation:
 
         from conftest import WorkspaceAwareAPIClient
 
+        _grant_workspace_member_access(second_user, organization, workspace)
         second_client = WorkspaceAwareAPIClient()
         second_client.force_authenticate(user=second_user)
         second_client.set_workspace(workspace)
@@ -5592,7 +5765,7 @@ class TestAssignItems:
             item = QueueItem.objects.get(pk=iid)
             assert item.assigned_to_id == user.id
 
-    def test_assign_rejects_legacy_single_user_alias(
+    def test_assign_accepts_legacy_single_user_alias(
         self, auth_client, queue_with_items, user
     ):
         queue_id, item_ids, _ = queue_with_items
@@ -5603,8 +5776,35 @@ class TestAssignItems:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert "user_id" in str(resp.data)
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert _result(resp)["assigned"] == 1
+        assert QueueItemAssignment.objects.filter(
+            queue_item_id=item_ids[0], user=user, deleted=False,
+        ).exists()
+
+        unknown_key = auth_client.post(
+            assign_url(queue_id),
+            {"item_ids": [str(item_ids[0])], "user_id": None, "unexpected": True},
+            format="json",
+        )
+        assert unknown_key.status_code == status.HTTP_400_BAD_REQUEST
+        assert "unexpected" in str(unknown_key.data)
+        assert "Unknown field." in str(unknown_key.data)
+        assert QueueItemAssignment.objects.filter(
+            queue_item_id=item_ids[0], user=user, deleted=False,
+        ).exists()
+
+        clear = auth_client.post(
+            assign_url(queue_id),
+            {"item_ids": [str(item_ids[0])], "user_id": None},
+            format="json",
+        )
+        assert clear.status_code == status.HTTP_200_OK, clear.data
+        assert _result(clear)["assigned"] == 0
+        assert not QueueItemAssignment.objects.filter(
+            queue_item_id=item_ids[0], deleted=False,
+        ).exists()
+        assert QueueItem.objects.get(pk=item_ids[0]).assigned_to_id is None
 
     def test_unassign_items(self, auth_client, queue_with_items, user):
         """Unassign items by setting an empty assignment list."""
@@ -5866,6 +6066,8 @@ class TestAssignItems:
             workspace=workspace,
         )
 
+        _grant_workspace_member_access(manager, organization, workspace)
+        _grant_workspace_member_access(outsider, organization, workspace)
         outsider_client = WorkspaceAwareAPIClient()
         outsider_client.force_authenticate(user=outsider)
         outsider_client.set_workspace(workspace)

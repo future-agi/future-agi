@@ -428,6 +428,8 @@ class TestExecuteCompositeChildrenSync:
         from model_hub.views.utils.evals import run_eval_func
         from tfc.constants.api_calls import APICallStatusChoices
 
+        from uuid import uuid4
+
         child = CompositeEvalChild.objects.filter(parent=composite_parent).first().child
         child.model = "turing_large"
         child.save(update_fields=["model"])
@@ -456,18 +458,21 @@ class TestExecuteCompositeChildrenSync:
                     ]
                 )
 
-        log_row = SimpleNamespace(
-            log_id="log-1",
-            config=json.dumps({}),
-            status=APICallStatusChoices.PROCESSING.value,
-            input_token_count=0,
-            save=MagicMock(),
-        )
+        def new_log_row(**_kwargs):
+            # Each call gets its own PROCESSING log row, as in production;
+            # a shared row would be SUCCESS after the first call.
+            return SimpleNamespace(
+                log_id=f"log-{uuid4()}",
+                config=json.dumps({}),
+                status=APICallStatusChoices.PROCESSING.value,
+                input_token_count=0,
+                save=MagicMock(),
+            )
 
         monkeypatch.setattr(
             evals_module,
             "log_and_deduct_cost_for_api_request",
-            lambda **_kwargs: log_row,
+            new_log_row,
         )
         monkeypatch.setattr(
             "ee.usage.services.metering.check_usage",
@@ -508,6 +513,83 @@ class TestExecuteCompositeChildrenSync:
         assert event.properties["reported_llm_cost_usd"] == "0"
         assert event.properties["llm_cost_source"] == "token_pricing"
         assert event.properties["pricing_source"] == "available_models"
+
+        # A task owns the charges of both children, but not the unbilled
+        # composite parent. Retrying either child keeps its billable identity.
+        from decimal import Decimal
+        from uuid import uuid4
+        from django.utils import timezone
+        from tracer.models.eval_task import EvalTaskCost
+        from tracer.services.eval_tasks.entries import writing_onto_entry
+        from tracer.services.eval_tasks.gates import recorded_spend, week_start
+
+        task_id, entry_id = uuid4(), uuid4()
+        with writing_onto_entry(entry_id, task_id=task_id, config_hash="config"):
+            for child_id in ("child-a", "child-b", "child-a", "child-b"):
+                run_eval_func(
+                    {"config": {}, "params": {}},
+                    {"input": "hello"}, child, organization,
+                    model=None, workspace=workspace, source="tracer_composite",
+                    usage_step={
+                        "evaluated": ("span", "span-1"),
+                        "run": str(entry_id),
+                        "evaluator": ("parent", "config", child_id),
+                    },
+                )
+        assert EvalTaskCost.objects.filter(task_id=task_id).count() == 2
+        # Two token-priced children plus the server's 0.0005 per-run fee each.
+        assert recorded_spend(task_id, week_start(timezone.now())) == Decimal("0.024002")
+        from tracer.services.eval_tasks.gates import spend_gate
+
+        task = SimpleNamespace(id=task_id, weekly_spend_limit_usd=Decimal("0.02"))
+        assert spend_gate(task) == "weekly spend limit reached"
+
+        # No reported amount and no token price is an unknown paid child,
+        # not a zero-cost parent. It must stop the next task execution.
+        FakeEvalInstance.cost = {}
+        FakeEvalInstance.token_usage = {}
+        unknown_task_id = uuid4()
+        with writing_onto_entry(uuid4(), task_id=unknown_task_id, config_hash="config"):
+            run_eval_func(
+                {"config": {}, "params": {}}, {"input": "hello"},
+                child, organization, model=None, workspace=workspace,
+                source="tracer_composite",
+            )
+        assert recorded_spend(unknown_task_id, week_start(timezone.now())) is None
+        assert spend_gate(SimpleNamespace(id=unknown_task_id, weekly_spend_limit_usd=10)) == "spend unknown"
+
+        # A child that raises after paid work still holds its initial zero
+        # counters. That is not a known free run: it records unknown once,
+        # retries keep its identity, and the next capped entry is skipped.
+        class RaisingEvalInstance:
+            cost = {"total_cost": 0, "prompt_tokens": 0, "completion_tokens": 0}
+            token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+            def run(self, **_kwargs):
+                raise RuntimeError("empty response after retries")
+
+        monkeypatch.setattr(
+            "model_hub.views.utils.evals.EvaluationRunner._create_eval_instance",
+            lambda *_args, **_kwargs: RaisingEvalInstance(),
+        )
+        failed_task_id, failed_entry_id = uuid4(), uuid4()
+        with writing_onto_entry(failed_entry_id, task_id=failed_task_id, config_hash="config"):
+            for _attempt in range(2):
+                with pytest.raises(RuntimeError):
+                    run_eval_func(
+                        {"config": {}, "params": {}}, {"input": "hello"},
+                        child, organization, model=None, workspace=workspace,
+                        source="tracer_composite",
+                        usage_step={
+                            "evaluated": ("span", "span-1"),
+                            "run": str(failed_entry_id),
+                            "evaluator": ("parent", "config", "child-failed"),
+                        },
+                    )
+        failed_rows = list(EvalTaskCost.objects.filter(task_id=failed_task_id))
+        assert len(failed_rows) == 1 and failed_rows[0].cost is None
+        assert recorded_spend(failed_task_id, week_start(timezone.now())) is None
+        assert spend_gate(SimpleNamespace(id=failed_task_id, weekly_spend_limit_usd=10)) == "spend unknown"
         assert event.amount == pytest.approx(
             BillingConfig.get().calculate_ai_credits(0.012001)
         )
@@ -999,20 +1081,18 @@ class TestCompositeChildModelResolution:
         kwargs = self._run(organization, workspace)
         assert kwargs["model"] is None
 
-    def test_child_run_config_does_not_enable_the_error_localizer(
+    def test_child_run_config_enables_the_error_localizer(
         self, db, organization, workspace
     ):
-        # Composites do not support error localization yet, and the child runs
-        # under its own single template so the worker-side guard never catches
-        # it — a child's own flag must not create (and bill) a task the user
-        # never enabled on the composite.
+        # A child's own flag on its link localizes that child, keyed to the
+        # child's usage step like any other localization.
         kwargs = self._run(
             organization,
             workspace,
             link_config={"run_config": {"error_localizer_enabled": True}},
             error_localizer=False,
         )
-        assert kwargs["error_localizer"] is False
+        assert kwargs["error_localizer"] is True
 
     def test_composite_error_localizer_still_applies_to_every_child(
         self, db, organization, workspace

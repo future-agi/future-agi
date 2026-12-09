@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bitrise-mcp"
+version: "1.0.0"
+name: "Bitrise Mobile CI MCP"
+description: "Remote MCP server for Bitrise mobile CI build triggers, Xcode logs, and IPA/AAB artifacts."
+vendor:
+  name: "Bitrise"
+  domains:
+    - "bitrise.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-ci"
+  - "ci-cd"
+  - "mcp"
+tags:
+  - "bitrise"
+  - "ios"
+  - "android"
+  - "mcp"
+docsUrl: "https://devcenter.bitrise.io/en/api.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://devcenter.bitrise.io/en/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

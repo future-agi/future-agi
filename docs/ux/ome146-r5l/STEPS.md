@@ -1,0 +1,14 @@
+24a-1440x900-base.png
+24a-1440x900-tip.png
+24a-390x844-tip.png
+24a-768x1024-tip.png
+24c-1440x900-tip.png
+24c-360x780-tip.png
+24c-390x844-base.png
+24c-390x844-tip.png
+24c-768x1024-tip.png
+35k-390x600-base.png
+35k-390x600-tip.png
+35k-390x844-base.png
+35k-390x844-tip.png
+38a-390x844-tip.png

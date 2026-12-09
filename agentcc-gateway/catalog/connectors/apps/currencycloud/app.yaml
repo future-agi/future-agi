@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "currencycloud"
+version: "1.0.0"
+name: "Visa Currencycloud"
+description: "Cross-border B2B FX conversion, multi-currency virtual IBAN collection, and global wire API."
+vendor:
+  name: "Visa"
+  domains:
+    - "currencycloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "fx"
+  - "cross-border"
+  - "treasury"
+tags:
+  - "currencycloud"
+  - "visa"
+  - "multi-currency"
+  - "swift"
+docsUrl: "https://developer.currencycloud.com/api-reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.currencycloud.com/api-reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vultr"
+version: "1.0.0"
+name: "Vultr"
+description: "Automate Vultr cloud instances, bare metal servers, block storage, and VPC 2.0 networks."
+vendor:
+  name: "Constant Company"
+  domains:
+    - "vultr.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "bare-metal"
+  - "infrastructure"
+tags:
+  - "vultr"
+  - "vps"
+  - "bare-metal"
+  - "vke"
+docsUrl: "https://www.vultr.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.vultr.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

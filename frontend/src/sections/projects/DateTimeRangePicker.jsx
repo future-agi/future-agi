@@ -15,6 +15,7 @@ const DateTimeRangePicker = ({
   dateFilter: initialDateFilter,
   isEdit,
   includeOneHour = false,
+  optionLabel,
 }) => {
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const dateDisplayRef = useRef(null);
@@ -179,7 +180,7 @@ const DateTimeRangePicker = ({
               sx={getButtonStyles(selected, false, isLast)}
               disableRipple
             >
-              {option.title}
+              {optionLabel ? optionLabel(option.title) : option.title}
             </Button>
           );
         })}
@@ -210,6 +211,8 @@ DateTimeRangePicker.propTypes = {
   dateFilter: PropTypes.array,
   isEdit: PropTypes.bool,
   includeOneHour: PropTypes.bool,
+  // What a preset chip shows; its value stays the preset's title.
+  optionLabel: PropTypes.func,
 };
 
 DateTimeRangePicker.defaultProps = {

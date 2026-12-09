@@ -1,0 +1,181 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.google.com/people/api/rest",
+    "sha256": "4d9eed0eb70f74f9ead533f9e166c7d55a46b4a36a40bc6e44d80dcb7b7a5439"
+  },
+  "tools": [
+    {
+      "name": "list_connections",
+      "title": "List Google Contacts",
+      "description": "List contacts from the authenticated user's Google Contacts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/contacts"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/people/me/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "personFields": {
+            "type": "string",
+            "description": "Fields mask (e.g. names,emailAddresses,phoneNumbers)"
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "personFields"
+        ],
+        "x-origin": "https://people.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_contacts",
+      "title": "Search Google Contacts",
+      "description": "Search Google Contacts by name, email, or phone number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/contacts"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/people:searchContacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "readMask": {
+            "type": "string",
+            "description": "Fields mask (e.g. names,emailAddresses)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "query",
+          "readMask"
+        ],
+        "x-origin": "https://people.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contact",
+      "title": "Create Google Contact",
+      "description": "Add a new contact to Google Contacts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/contacts"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1/people:createContact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "description": "Name objects",
+            "items": {
+              "type": "object"
+            }
+          },
+          "emailAddresses": {
+            "type": "array",
+            "description": "Email objects",
+            "items": {
+              "type": "object"
+            }
+          },
+          "phoneNumbers": {
+            "type": "array",
+            "description": "Phone objects",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "names"
+        ],
+        "x-origin": "https://people.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_contact",
+      "title": "Delete Google Contact",
+      "description": "Delete a contact from Google Contacts by resource name.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "scopes": [
+        "https://www.googleapis.com/auth/contacts"
+      ],
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{resourceName}:deleteContact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resourceName": {
+            "type": "string",
+            "description": "Resource name (e.g. people/c12345)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "resourceName"
+        ],
+        "x-origin": "https://people.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

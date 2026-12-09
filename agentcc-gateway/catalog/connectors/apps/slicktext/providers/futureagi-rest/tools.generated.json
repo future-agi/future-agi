@@ -1,0 +1,816 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.slicktext.com/docs/v2/",
+    "sha256": "4b94ce2d54c47900dad79419a5cd869484be8f8fd7b99b92d031d941b8d51185"
+  },
+  "tools": [
+    {
+      "name": "list_skt_contacts",
+      "title": "List SlickText skt contacts",
+      "description": "Retrieve a paginated list of skt contacts from SlickText.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skt contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skt_contact",
+      "title": "Get SlickText skt contact",
+      "description": "Fetch full details for one SlickText skt contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "SlickText skt contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skt_contact",
+      "title": "Create SlickText skt contact",
+      "description": "Create a new skt contact record in SlickText.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/brands/{brand_id}/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "mobile_number": {
+            "type": "string",
+            "description": "Mobile phone E.164"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "opt_in_status": {
+            "type": "string",
+            "description": "subscribed or unsubscribed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "mobile_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skt_contact",
+      "title": "Update SlickText skt contact",
+      "description": "Update fields on an existing SlickText skt contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/brands/{brand_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "SlickText skt contact identifier"
+          },
+          "mobile_number": {
+            "type": "string",
+            "description": "Mobile phone E.164"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "opt_in_status": {
+            "type": "string",
+            "description": "subscribed or unsubscribed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skt_contact",
+      "title": "Delete SlickText skt contact",
+      "description": "Permanently delete a skt contact from SlickText.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/brands/{brand_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "SlickText skt contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skt_messages",
+      "title": "List SlickText skt messages",
+      "description": "Retrieve a paginated list of skt messages from SlickText.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skt messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skt_message",
+      "title": "Get SlickText skt message",
+      "description": "Fetch full details for one SlickText skt message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "SlickText skt message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skt_message",
+      "title": "Create SlickText skt message",
+      "description": "Create a new skt message record in SlickText.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/brands/{brand_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Recipient contact ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS/MMS body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "contact_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skt_message",
+      "title": "Delete SlickText skt message",
+      "description": "Permanently delete a skt message from SlickText.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/brands/{brand_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "SlickText skt message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skt_lists",
+      "title": "List SlickText skt lists",
+      "description": "Retrieve a paginated list of skt lists from SlickText.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skt lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skt_list",
+      "title": "Get SlickText skt list",
+      "description": "Fetch full details for one SlickText skt list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "SlickText skt list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skt_list",
+      "title": "Create SlickText skt list",
+      "description": "Create a new skt list record in SlickText.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/brands/{brand_id}/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Text alert list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skt_list",
+      "title": "Update SlickText skt list",
+      "description": "Update fields on an existing SlickText skt list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/brands/{brand_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "SlickText skt list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Text alert list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skt_list",
+      "title": "Delete SlickText skt list",
+      "description": "Permanently delete a skt list from SlickText.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/brands/{brand_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "SlickText skt list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skt_workflows",
+      "title": "List SlickText skt workflows",
+      "description": "Retrieve a paginated list of skt workflows from SlickText.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skt workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skt_workflow",
+      "title": "Get SlickText skt workflow",
+      "description": "Fetch full details for one SlickText skt workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "SlickText skt workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_skt_workflows",
+      "title": "Search SlickText skt workflows",
+      "description": "Search and filter SlickText skt workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brands/{brand_id}/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for skt workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skt_workflow",
+      "title": "Update SlickText skt workflow",
+      "description": "Update fields on an existing SlickText skt workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/brands/{brand_id}/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "SlickText skt workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SMS automation workflow name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_slicktext_workflow",
+      "title": "Enroll contact in SlickText workflow",
+      "description": "Enroll a mobile contact into a multi-step SlickText SMS response workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/brands/{brand_id}/workflows/{workflow_id}/enroll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "workflow_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_slicktext_inbox_reply",
+      "title": "Send SlickText 1-to-1 inbox reply",
+      "description": "Reply directly inside a two-way customer SMS inbox thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/brands/{brand_id}/inbox/threads/{thread_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "SlickText brand id parameter"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.slicktext.com",
+        "required": [
+          "brand_id",
+          "thread_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

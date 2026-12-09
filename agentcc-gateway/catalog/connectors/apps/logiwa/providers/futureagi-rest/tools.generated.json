@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.logiwa.com/",
+    "sha256": "9669959703f5cf9f6f2687faa57e7af8eb395a59bd5602958ac31c44bdadc087"
+  },
+  "tools": [
+    {
+      "name": "list_logiwa_orders",
+      "title": "List Logiwa logiwa orders",
+      "description": "Retrieve a paginated list of logiwa orders from Logiwa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/ShipmentOrder/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum logiwa orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_logiwa_order",
+      "title": "Get Logiwa logiwa order",
+      "description": "Fetch full details for one Logiwa logiwa order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/ShipmentOrder/list/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Logiwa logiwa order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_logiwa_orders",
+      "title": "Search Logiwa logiwa orders",
+      "description": "Search and filter Logiwa logiwa orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/ShipmentOrder/list/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for logiwa orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_logiwa_order",
+      "title": "Create Logiwa logiwa order",
+      "description": "Create a new logiwa order record in Logiwa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/ShipmentOrder/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Shipment order code"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Logiwa warehouse UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "code",
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_logiwa_order",
+      "title": "Update Logiwa logiwa order",
+      "description": "Update fields on an existing Logiwa logiwa order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/ShipmentOrder/list/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Logiwa logiwa order identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Shipment order code"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Logiwa warehouse UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_logiwa_skus",
+      "title": "List Logiwa logiwa skus",
+      "description": "Retrieve a paginated list of logiwa skus from Logiwa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Product/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum logiwa skus per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_logiwa_sku",
+      "title": "Get Logiwa logiwa sku",
+      "description": "Fetch full details for one Logiwa logiwa sku by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Product/list/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Logiwa logiwa sku identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_logiwa_skus",
+      "title": "Search Logiwa logiwa skus",
+      "description": "Search and filter Logiwa logiwa skus by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Product/list/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for logiwa skus"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_logiwa_sku",
+      "title": "Create Logiwa logiwa sku",
+      "description": "Create a new logiwa sku record in Logiwa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/Product/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Warehouse item description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "sku",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_logiwa_sku",
+      "title": "Update Logiwa logiwa sku",
+      "description": "Update fields on an existing Logiwa logiwa sku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/Product/list/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Logiwa logiwa sku identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Product SKU code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Warehouse item description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pick_jobs",
+      "title": "List Logiwa pick jobs",
+      "description": "Retrieve a paginated list of pick jobs from Logiwa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Job/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pick jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pick_job",
+      "title": "Get Logiwa pick job",
+      "description": "Fetch full details for one Logiwa pick job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Job/list/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Logiwa pick job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pick_job",
+      "title": "Create Logiwa pick job",
+      "description": "Create a new pick job record in Logiwa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/Job/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "description": "ClusterPick or WavePick"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "job_type",
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pick_job",
+      "title": "Update Logiwa pick job",
+      "description": "Update fields on an existing Logiwa pick job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/Job/list/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Logiwa pick job identifier"
+          },
+          "job_type": {
+            "type": "string",
+            "description": "ClusterPick or WavePick"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_receipt_orders",
+      "title": "List Logiwa receipt orders",
+      "description": "Retrieve a paginated list of receipt orders from Logiwa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/ReceiptOrder/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum receipt orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_receipt_order",
+      "title": "Get Logiwa receipt order",
+      "description": "Fetch full details for one Logiwa receipt order by receipt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/ReceiptOrder/list/{receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receipt_id": {
+            "type": "string",
+            "description": "Logiwa receipt order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_receipt_order",
+      "title": "Create Logiwa receipt order",
+      "description": "Create a new receipt order record in Logiwa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/ReceiptOrder/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Inbound receipt number"
+          },
+          "supplier_code": {
+            "type": "string",
+            "description": "Vendor code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "code",
+          "supplier_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_receipt_order",
+      "title": "Delete Logiwa receipt order",
+      "description": "Permanently delete a receipt order from Logiwa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.1/ReceiptOrder/list/{receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receipt_id": {
+            "type": "string",
+            "description": "Logiwa receipt order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_logiwa_stock",
+      "title": "Query Logiwa available-to-promise",
+      "description": "Retrieve real-time on-hand, allocated, and damaged stock by warehouse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/Report/InventorySummary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse UUID"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Optional SKU filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_logiwa_order",
+      "title": "Cancel Logiwa shipment order",
+      "description": "Cancel an unpicked fulfillment order and release allocated inventory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/ShipmentOrder/{order_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Shipment order UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://myapi.logiwa.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

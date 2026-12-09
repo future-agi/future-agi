@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.onesignal.com/reference/rest-api-overview",
+    "sha256": "d5df52f5a7d41a48b8d1d3ca5621662abad0a9c9e875639dee3d545349c20c19"
+  },
+  "tools": [
+    {
+      "name": "list_os_notifications",
+      "title": "List OneSignal os notifications",
+      "description": "Retrieve a paginated list of os notifications from OneSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/notifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os notifications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_notification",
+      "title": "Get OneSignal os notification",
+      "description": "Fetch full details for one OneSignal os notification by notification_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/notifications/{notification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notification_id": {
+            "type": "string",
+            "description": "OneSignal os notification identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "notification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_notification",
+      "title": "Create OneSignal os notification",
+      "description": "Create a new os notification record in OneSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/notifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal App UUID"
+          },
+          "contents": {
+            "type": "object",
+            "description": "Localized notification text"
+          },
+          "included_segments": {
+            "type": "array",
+            "description": "Target audience segments",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "contents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_notification",
+      "title": "Delete OneSignal os notification",
+      "description": "Permanently delete a os notification from OneSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/notifications/{notification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notification_id": {
+            "type": "string",
+            "description": "OneSignal os notification identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "notification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_users",
+      "title": "List OneSignal os users",
+      "description": "Retrieve a paginated list of os users from OneSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_user",
+      "title": "Get OneSignal os user",
+      "description": "Fetch full details for one OneSignal os user by external_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/users/{external_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "OneSignal os user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_user",
+      "title": "Create OneSignal os user",
+      "description": "Create a new os user record in OneSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "identity": {
+            "type": "object",
+            "description": "external_id map"
+          },
+          "subscriptions": {
+            "type": "array",
+            "description": "Push/email/SMS subscriptions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "identity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_os_user",
+      "title": "Update OneSignal os user",
+      "description": "Update fields on an existing OneSignal os user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apps/{app_id}/users/{external_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "OneSignal os user identifier"
+          },
+          "identity": {
+            "type": "object",
+            "description": "external_id map"
+          },
+          "subscriptions": {
+            "type": "array",
+            "description": "Push/email/SMS subscriptions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_user",
+      "title": "Delete OneSignal os user",
+      "description": "Permanently delete a os user from OneSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}/users/{external_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "OneSignal os user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_segments",
+      "title": "List OneSignal os segments",
+      "description": "Retrieve a paginated list of os segments from OneSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_segment",
+      "title": "Get OneSignal os segment",
+      "description": "Fetch full details for one OneSignal os segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "OneSignal os segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_segment",
+      "title": "Create OneSignal os segment",
+      "description": "Create a new os segment record in OneSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Notification audience segment"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Tag and session rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "name",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_segment",
+      "title": "Delete OneSignal os segment",
+      "description": "Permanently delete a os segment from OneSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "OneSignal app id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "OneSignal os segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_templates",
+      "title": "List OneSignal os templates",
+      "description": "Retrieve a paginated list of os templates from OneSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_template",
+      "title": "Get OneSignal os template",
+      "description": "Fetch full details for one OneSignal os template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "OneSignal os template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_template",
+      "title": "Create OneSignal os template",
+      "description": "Create a new os template record in OneSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Notification template name"
+          },
+          "contents": {
+            "type": "object",
+            "description": "Template copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "name",
+          "contents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_os_template",
+      "title": "Update OneSignal os template",
+      "description": "Update fields on an existing OneSignal os template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "OneSignal os template identifier"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Notification template name"
+          },
+          "contents": {
+            "type": "object",
+            "description": "Template copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_onesignal_live_activity",
+      "title": "Update iOS Live Activity via OneSignal",
+      "description": "Push real-time score, ride, or delivery updates to active iOS Live Activities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/live_activities/{activity_id}/notifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "activity_id": {
+            "type": "string",
+            "description": "Live Activity ID"
+          },
+          "event": {
+            "type": "string",
+            "description": "update or end"
+          },
+          "event_updates": {
+            "type": "object",
+            "description": "Dynamic state fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "activity_id",
+          "event",
+          "event_updates"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onesignal_outcomes",
+      "title": "Get OneSignal delivery outcomes",
+      "description": "Fetch direct and influenced click outcomes across push notification campaigns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/outcomes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "outcome_names": {
+            "type": "string",
+            "description": "Comma-separated outcome keys"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onesignal.com",
+        "required": [
+          "app_id",
+          "outcome_names"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "enchant"
+version: "1.0.0"
+name: "Enchant"
+description: "Multi-brand customer support suite with shared inboxes, messenger widgets, and knowledge bases."
+vendor:
+  name: "Enchant"
+  domains:
+    - "enchant.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "multi-brand"
+  - "customer-support"
+tags:
+  - "helpdesk"
+  - "inboxes"
+  - "labels"
+  - "knowledge-base"
+docsUrl: "https://dev.enchant.com/api/v1"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.enchant.com/api/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

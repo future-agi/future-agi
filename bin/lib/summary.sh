@@ -26,8 +26,8 @@ detect_public_ip() {
 }
 
 print_summary() { # frontend port, backend port
-  local frontend_port="$1" backend_port="$2" lan_ip public_ip collector_http_port collector_url api_url gateway_port
-  local ui_url upgrade_cmd setup_line host_api profiles
+  local frontend_port="$1" backend_port="$2" lan_ip public_ip collector_http_port collector_url gateway_port
+  local ui_url upgrade_cmd setup_line host_api backend_bind profiles
   lan_ip=$(detect_lan_ip)
 
   collector_http_port=$(env_value FI_COLLECTOR_OTLP_HTTP_PORT 4318)
@@ -76,11 +76,17 @@ print_summary() { # frontend port, backend port
     say "     ${ui_url}   ${DIM}(a short setup check, then sign-up)${RESET}"
   fi
   # The UI calls the API at VITE_HOST_API, http://localhost:8000 when unset:
-  # other devices reach a working UI only once it names this machine.
+  # other devices reach a working UI only once it names this machine, and
+  # the API's port listens on 127.0.0.1 unless BACKEND_BIND widens it.
   host_api=$(env_value VITE_HOST_API "")
+  backend_bind=$(compose_env_value BACKEND_BIND 127.0.0.1)
   if [[ -z "$host_api" || "$host_api" == *://localhost* || "$host_api" == *://127.0.0.1* ]]; then
     [[ -n "$lan_ip" && "$lan_ip" != "127.0.0.1" ]] && \
-      say "     ${DIM}Other devices: set VITE_HOST_API=http://${lan_ip}:${backend_port} in .env, then $DC up -d${RESET}"
+      say "     ${DIM}Other devices: set VITE_HOST_API=http://${lan_ip}:${backend_port} and BACKEND_BIND=0.0.0.0 in .env, then $DC up -d (behind a reverse proxy: VITE_HOST_API=<its URL>, no BACKEND_BIND)${RESET}"
+  elif [[ "$backend_bind" == 127.0.0.1 && "$host_api" =~ ^https?://[^/]+:${backend_port}(/|$) ]]; then
+    # An install that followed the hint before OME-609 names this port
+    # directly, but the API now listens on loopback only.
+    say "     ${YELLOW}VITE_HOST_API (${host_api}) calls port ${backend_port} directly, but the API listens on 127.0.0.1 only: other devices' calls are refused. Set BACKEND_BIND=0.0.0.0 in .env (or point VITE_HOST_API at a reverse proxy), then $DC up -d${RESET}"
   else
     [[ -n "$lan_ip" && "$lan_ip" != "127.0.0.1" ]] && \
       say "     ${DIM}Other devices on your network: http://${lan_ip}:${frontend_port}${RESET}"
@@ -99,8 +105,9 @@ print_summary() { # frontend port, backend port
   say "  ${BOLD}3. Send your first trace${RESET} ${DIM}(on this machine; paste with your keys from step 2)${RESET}"
   say ""
   # Flush left, so the heredoc and the Python indentation survive a copy-paste.
-  say "pip install -U \"fi-instrumentation-otel>=1.5.0\""
-  say "export FI_API_KEY=\"<your API key>\" FI_SECRET_KEY=\"<your secret key>\" FI_BASE_URL=\"${api_url}\" FI_TRACES_URL=\"${collector_url}\""
+  say "pip install fi-instrumentation-otel"
+  say "# FI_BASE_URL is the API address; FI_TRACES_URL is the trace collector. Older traceAI reads only FI_BASE_URL: set it to the FI_TRACES_URL address there."
+  say "export FI_API_KEY=\"<your API key>\" FI_SECRET_KEY=\"<your secret key>\" FI_BASE_URL=\"http://localhost:${backend_port}\" FI_TRACES_URL=\"${collector_url}\""
   say "python3 - <<'PY'"
   say "from fi_instrumentation import register"
   say "from fi_instrumentation.fi_types import ProjectType"
@@ -124,8 +131,13 @@ print_summary() { # frontend port, backend port
   say "     LLM gateway  http://localhost:${gateway_port}"
   if (( DISTRIBUTED == 1 )); then
     profiles=",$(env_value COMPOSE_PROFILES ""),"
-    [[ "$profiles" == *,all,* || "$profiles" == *,full,* || "$profiles" == *,peerdb,* ]] && \
-      say "     PeerDB UI    http://localhost:$(env_value PEERDB_UI_PORT 3001)  ${DIM}(peerdb / peerdb)${RESET}"
+    if [[ "$profiles" == *,all,* || "$profiles" == *,full,* || "$profiles" == *,peerdb,* ]]; then
+      if [[ -n "$(env_value PEERDB_UI_PASSWORD "")" ]]; then
+        say "     PeerDB UI    http://localhost:$(env_value PEERDB_UI_PORT 3001)  ${DIM}(password: PEERDB_UI_PASSWORD in .env)${RESET}"
+      else
+        say "     PeerDB UI    http://localhost:$(env_value PEERDB_UI_PORT 3001)"
+      fi
+    fi
   fi
 
   say ""
@@ -137,6 +149,9 @@ print_summary() { # frontend port, backend port
   say "     Uninstall    ./bin/uninstall  ${DIM}(keeps your data; --wipe-data deletes it)${RESET}"
   say "     Settings     .env  ${DIM}(every variable: https://docs.futureagi.com/docs/self-hosting/configuration/reference)${RESET}"
   say "     Install log  $LOG_FILE"
+  say ""
+  say "  ${DIM}The integration encryption key is kept in .env; back it up with the database,"
+  say "  because a database backup cannot be read without its key.${RESET}"
   if (( DISTRIBUTED == 1 )); then
     say ""
     say "  ${DIM}Existing-data catalog backfill: restarts do not scan historical data."

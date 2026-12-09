@@ -1,0 +1,2359 @@
+{
+  "legacy": {
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "document": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 40,
+        "top": 0,
+        "right": 1440,
+        "bottom": 40,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/legacy-1440x900-base.png",
+      "pickerOpen": {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "document": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 1440,
+          "height": 40,
+          "top": 0,
+          "right": 1440,
+          "bottom": 40,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": true,
+          "text": "Production comparison isn't available for classic experiments (they have no production traces).",
+          "visible": true,
+          "rect": {
+            "x": 1050,
+            "y": 136,
+            "width": 360,
+            "height": 41,
+            "top": 136,
+            "right": 1410,
+            "bottom": 177,
+            "left": 1050
+          },
+          "textRects": [
+            {
+              "x": 1054,
+              "y": 142,
+              "width": 325,
+              "height": 14,
+              "top": 142,
+              "right": 1379,
+              "bottom": 156,
+              "left": 1054
+            },
+            {
+              "x": 1054,
+              "y": 158,
+              "width": 176,
+              "height": 14,
+              "top": 158,
+              "right": 1230,
+              "bottom": 172,
+              "left": 1054
+            }
+          ],
+          "fullyInsideViewport": true,
+          "clippedByHiddenOverflow": false,
+          "textFullyInsideViewport": true,
+          "textClippedByHiddenOverflow": false,
+          "hiddenOverflowAncestors": [
+            {
+              "element": "div.MuiPaper-root.MuiPaper-elevation.MuiPaper-rounded.MuiPaper-elevation8.MuiPopover-paper.css-50zs1h-MuiPaper-root-MuiPopover-paper",
+              "rect": {
+                "x": 1036,
+                "y": 34,
+                "width": 388,
+                "height": 196,
+                "top": 34,
+                "right": 1424,
+                "bottom": 230,
+                "left": 1036
+              },
+              "clipX": true,
+              "clipY": false,
+              "scrollWidth": 388,
+              "clientWidth": 388,
+              "clipsNote": false,
+              "clipsText": false
+            },
+            {
+              "element": "body",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 900,
+                "top": 0,
+                "right": 1440,
+                "bottom": 900,
+                "left": 0
+              },
+              "clipX": true,
+              "clipY": true,
+              "scrollWidth": 1440,
+              "clientWidth": 1440,
+              "clipsNote": false,
+              "clipsText": false
+            }
+          ],
+          "scrollWidth": 360,
+          "clientWidth": 360
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": null
+        },
+        "picker": {
+          "rect": {
+            "x": 1040,
+            "y": 38,
+            "width": 380,
+            "height": 188,
+            "top": 38,
+            "right": 1420,
+            "bottom": 226,
+            "left": 1040
+          },
+          "laneCheckboxes": [
+            "Lane Legacy 1: Completed experiment 1",
+            "Lane Legacy 2: Completed experiment 2"
+          ],
+          "productionCheckbox": false
+        },
+        "boundary": false
+      },
+      "pickerScreenshot": "/tmp/r5q/shots-base/legacy-picker-1440x900-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "document": {
+        "scrollWidth": 390,
+        "clientWidth": 390
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 69,
+        "top": 0,
+        "right": 390,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/legacy-390x844-base.png",
+      "pickerOpen": {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "document": {
+          "scrollWidth": 390,
+          "clientWidth": 390
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 69,
+          "top": 0,
+          "right": 390,
+          "bottom": 69,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": true,
+          "text": "Production comparison isn't available for classic experiments (they have no production traces).",
+          "visible": true,
+          "rect": {
+            "x": 30,
+            "y": 166,
+            "width": 360,
+            "height": 41,
+            "top": 166,
+            "right": 390,
+            "bottom": 207,
+            "left": 30
+          },
+          "textRects": [
+            {
+              "x": 34,
+              "y": 172,
+              "width": 325,
+              "height": 14,
+              "top": 172,
+              "right": 359,
+              "bottom": 186,
+              "left": 34
+            },
+            {
+              "x": 34,
+              "y": 188,
+              "width": 176,
+              "height": 14,
+              "top": 188,
+              "right": 210,
+              "bottom": 202,
+              "left": 34
+            }
+          ],
+          "fullyInsideViewport": true,
+          "clippedByHiddenOverflow": true,
+          "textFullyInsideViewport": true,
+          "textClippedByHiddenOverflow": false,
+          "hiddenOverflowAncestors": [
+            {
+              "element": "div.MuiPaper-root.MuiPaper-elevation.MuiPaper-rounded.MuiPaper-elevation8.MuiPopover-paper.css-50zs1h-MuiPaper-root-MuiPopover-paper",
+              "rect": {
+                "x": 16,
+                "y": 64,
+                "width": 358,
+                "height": 196,
+                "top": 64,
+                "right": 374,
+                "bottom": 260,
+                "left": 16
+              },
+              "clipX": true,
+              "clipY": false,
+              "scrollWidth": 388,
+              "clientWidth": 358,
+              "clipsNote": true,
+              "clipsText": false
+            },
+            {
+              "element": "body",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 390,
+                "height": 844,
+                "top": 0,
+                "right": 390,
+                "bottom": 844,
+                "left": 0
+              },
+              "clipX": true,
+              "clipY": true,
+              "scrollWidth": 390,
+              "clientWidth": 390,
+              "clipsNote": false,
+              "clipsText": false
+            }
+          ],
+          "scrollWidth": 360,
+          "clientWidth": 360
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": null
+        },
+        "picker": {
+          "rect": {
+            "x": 20,
+            "y": 68,
+            "width": 380,
+            "height": 188,
+            "top": 68,
+            "right": 400,
+            "bottom": 256,
+            "left": 20
+          },
+          "laneCheckboxes": [
+            "Lane Legacy 1: Completed experiment 1",
+            "Lane Legacy 2: Completed experiment 2"
+          ],
+          "productionCheckbox": false
+        },
+        "boundary": false
+      },
+      "pickerScreenshot": "/tmp/r5q/shots-base/legacy-picker-390x844-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "360x780": {
+      "viewport": {
+        "width": 360,
+        "height": 780
+      },
+      "document": {
+        "scrollWidth": 360,
+        "clientWidth": 360
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 360,
+        "height": 69,
+        "top": 0,
+        "right": 360,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/legacy-360x780-base.png",
+      "pickerOpen": {
+        "viewport": {
+          "width": 360,
+          "height": 780
+        },
+        "document": {
+          "scrollWidth": 360,
+          "clientWidth": 360
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 69,
+          "top": 0,
+          "right": 360,
+          "bottom": 69,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": true,
+          "text": "Production comparison isn't available for classic experiments (they have no production traces).",
+          "visible": true,
+          "rect": {
+            "x": 30,
+            "y": 166,
+            "width": 360,
+            "height": 41,
+            "top": 166,
+            "right": 390,
+            "bottom": 207,
+            "left": 30
+          },
+          "textRects": [
+            {
+              "x": 34,
+              "y": 172,
+              "width": 325,
+              "height": 14,
+              "top": 172,
+              "right": 359,
+              "bottom": 186,
+              "left": 34
+            },
+            {
+              "x": 34,
+              "y": 188,
+              "width": 176,
+              "height": 14,
+              "top": 188,
+              "right": 210,
+              "bottom": 202,
+              "left": 34
+            }
+          ],
+          "fullyInsideViewport": false,
+          "clippedByHiddenOverflow": true,
+          "textFullyInsideViewport": true,
+          "textClippedByHiddenOverflow": true,
+          "hiddenOverflowAncestors": [
+            {
+              "element": "div.MuiPaper-root.MuiPaper-elevation.MuiPaper-rounded.MuiPaper-elevation8.MuiPopover-paper.css-50zs1h-MuiPaper-root-MuiPopover-paper",
+              "rect": {
+                "x": 16,
+                "y": 64,
+                "width": 328,
+                "height": 196,
+                "top": 64,
+                "right": 344,
+                "bottom": 260,
+                "left": 16
+              },
+              "clipX": true,
+              "clipY": false,
+              "scrollWidth": 388,
+              "clientWidth": 328,
+              "clipsNote": true,
+              "clipsText": true
+            },
+            {
+              "element": "body",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 360,
+                "height": 780,
+                "top": 0,
+                "right": 360,
+                "bottom": 780,
+                "left": 0
+              },
+              "clipX": true,
+              "clipY": true,
+              "scrollWidth": 360,
+              "clientWidth": 360,
+              "clipsNote": true,
+              "clipsText": false
+            }
+          ],
+          "scrollWidth": 360,
+          "clientWidth": 360
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": null
+        },
+        "picker": {
+          "rect": {
+            "x": 20,
+            "y": 68,
+            "width": 380,
+            "height": 188,
+            "top": 68,
+            "right": 400,
+            "bottom": 256,
+            "left": 20
+          },
+          "laneCheckboxes": [
+            "Lane Legacy 1: Completed experiment 1",
+            "Lane Legacy 2: Completed experiment 2"
+          ],
+          "productionCheckbox": false
+        },
+        "boundary": false
+      },
+      "pickerScreenshot": "/tmp/r5q/shots-base/legacy-picker-360x780-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    }
+  },
+  "legacy-missing": {
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "document": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 40,
+        "top": 0,
+        "right": 1440,
+        "bottom": 40,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/legacy-missing-1440x900-base.png",
+      "expectedOpen": {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "document": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 1440,
+          "height": 40,
+          "top": 0,
+          "right": 1440,
+          "bottom": 40,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": false,
+          "rect": null
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": {
+            "rect": {
+              "x": 168,
+              "y": 36,
+              "width": 363,
+              "height": 62,
+              "top": 36,
+              "right": 531,
+              "bottom": 98,
+              "left": 168
+            },
+            "viewport": {
+              "width": 1440,
+              "height": 900
+            },
+            "withinViewport": true,
+            "scrollWidth": 361,
+            "clientWidth": 361,
+            "scrollHeight": 60,
+            "clientHeight": 60,
+            "document": {
+              "scrollWidth": 1440,
+              "clientWidth": 1440
+            },
+            "text": "ExpectedThis row has no example, so there is nothing expected to show."
+          }
+        },
+        "picker": null,
+        "boundary": false
+      },
+      "expectedScreenshot": "/tmp/r5q/shots-base/legacy-missing-expected-1440x900-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 404,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 404,
+          "matched": true
+        }
+      ],
+      "queryErrors": [
+        {
+          "statusCode": 404,
+          "message": "Row not found",
+          "queryKey": [
+            "r3",
+            "task-compare",
+            "241c0000-0000-4000-8000-000000000001",
+            {
+              "row": "241c0000-0000-4000-8000-000000000002",
+              "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+            }
+          ],
+          "errorHandled": true
+        }
+      ],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "document": {
+        "scrollWidth": 390,
+        "clientWidth": 390
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 69,
+        "top": 0,
+        "right": 390,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/legacy-missing-390x844-base.png",
+      "expectedOpen": {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "document": {
+          "scrollWidth": 390,
+          "clientWidth": 390
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 69,
+          "top": 0,
+          "right": 390,
+          "bottom": 69,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": false,
+          "rect": null
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": {
+            "rect": {
+              "x": 19,
+              "y": 34,
+              "width": 363,
+              "height": 62,
+              "top": 34,
+              "right": 382,
+              "bottom": 96,
+              "left": 19
+            },
+            "viewport": {
+              "width": 390,
+              "height": 844
+            },
+            "withinViewport": true,
+            "scrollWidth": 361,
+            "clientWidth": 361,
+            "scrollHeight": 60,
+            "clientHeight": 60,
+            "document": {
+              "scrollWidth": 390,
+              "clientWidth": 390
+            },
+            "text": "ExpectedThis row has no example, so there is nothing expected to show."
+          }
+        },
+        "picker": null,
+        "boundary": false
+      },
+      "expectedScreenshot": "/tmp/r5q/shots-base/legacy-missing-expected-390x844-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 404,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 404,
+          "matched": true
+        }
+      ],
+      "queryErrors": [
+        {
+          "statusCode": 404,
+          "message": "Row not found",
+          "queryKey": [
+            "r3",
+            "task-compare",
+            "241c0000-0000-4000-8000-000000000001",
+            {
+              "row": "241c0000-0000-4000-8000-000000000002",
+              "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+            }
+          ],
+          "errorHandled": true
+        }
+      ],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "360x780": {
+      "viewport": {
+        "width": 360,
+        "height": 780
+      },
+      "document": {
+        "scrollWidth": 360,
+        "clientWidth": 360
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 360,
+        "height": 69,
+        "top": 0,
+        "right": 360,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/legacy-missing-360x780-base.png",
+      "expectedOpen": {
+        "viewport": {
+          "width": 360,
+          "height": 780
+        },
+        "document": {
+          "scrollWidth": 368,
+          "clientWidth": 360
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 69,
+          "top": 0,
+          "right": 360,
+          "bottom": 69,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": false,
+          "rect": null
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": {
+            "rect": {
+              "x": 8,
+              "y": 34,
+              "width": 360,
+              "height": 78,
+              "top": 34,
+              "right": 368,
+              "bottom": 112,
+              "left": 8
+            },
+            "viewport": {
+              "width": 360,
+              "height": 780
+            },
+            "withinViewport": false,
+            "scrollWidth": 358,
+            "clientWidth": 358,
+            "scrollHeight": 76,
+            "clientHeight": 76,
+            "document": {
+              "scrollWidth": 368,
+              "clientWidth": 360
+            },
+            "text": "ExpectedThis row has no example, so there is nothing expected to show."
+          }
+        },
+        "picker": null,
+        "boundary": false
+      },
+      "expectedScreenshot": "/tmp/r5q/shots-base/legacy-missing-expected-360x780-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 404,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 404,
+          "matched": true
+        }
+      ],
+      "queryErrors": [
+        {
+          "statusCode": 404,
+          "message": "Row not found",
+          "queryKey": [
+            "r3",
+            "task-compare",
+            "241c0000-0000-4000-8000-000000000001",
+            {
+              "row": "241c0000-0000-4000-8000-000000000002",
+              "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+            }
+          ],
+          "errorHandled": true
+        }
+      ],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    }
+  },
+  "exec": {
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "document": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 40,
+        "top": 0,
+        "right": 1440,
+        "bottom": 40,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [
+        {
+          "kind": "notistack",
+          "text": "Immutable run evidence is incomplete or incompatible with analysis.",
+          "rect": {
+            "x": 1004,
+            "y": 745.96875,
+            "width": 420,
+            "height": 98.03125,
+            "top": 745.96875,
+            "right": 1424,
+            "bottom": 844,
+            "left": 1004
+          },
+          "overlapsHeader": false
+        }
+      ],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/exec-1440x900-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "shape": "matrix",
+            "page": 0,
+            "page_size": 500,
+            "baseline": "241c0000-0000-4000-8000-000000000003"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 409,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 409,
+          "matched": true
+        }
+      ],
+      "queryErrors": [
+        {
+          "statusCode": 409,
+          "message": "Immutable run evidence is incomplete or incompatible with analysis.",
+          "queryKey": [
+            "develop",
+            "analysis",
+            "241c0000-0000-4000-8000-000000000001",
+            "root_causes",
+            {
+              "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+              "baseline": "241c0000-0000-4000-8000-000000000003",
+              "include": "root_causes"
+            }
+          ],
+          "errorHandled": false
+        }
+      ],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "document": {
+        "scrollWidth": 390,
+        "clientWidth": 390
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 69,
+        "top": 0,
+        "right": 390,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [
+        {
+          "kind": "notistack",
+          "text": "Immutable run evidence is incomplete or incompatible with analysis.",
+          "rect": {
+            "x": 16,
+            "y": 12,
+            "width": 358,
+            "height": 61.03125,
+            "top": 12,
+            "right": 374,
+            "bottom": 73.03125,
+            "left": 16
+          },
+          "overlapsHeader": true
+        }
+      ],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/exec-390x844-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "shape": "matrix",
+            "page": 0,
+            "page_size": 500,
+            "baseline": "241c0000-0000-4000-8000-000000000003"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 409,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 409,
+          "matched": true
+        }
+      ],
+      "queryErrors": [
+        {
+          "statusCode": 409,
+          "message": "Immutable run evidence is incomplete or incompatible with analysis.",
+          "queryKey": [
+            "develop",
+            "analysis",
+            "241c0000-0000-4000-8000-000000000001",
+            "root_causes",
+            {
+              "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+              "baseline": "241c0000-0000-4000-8000-000000000003",
+              "include": "root_causes"
+            }
+          ],
+          "errorHandled": false
+        }
+      ],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "360x780": {
+      "viewport": {
+        "width": 360,
+        "height": 780
+      },
+      "document": {
+        "scrollWidth": 360,
+        "clientWidth": 360
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 360,
+        "height": 69,
+        "top": 0,
+        "right": 360,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [
+        {
+          "kind": "notistack",
+          "text": "Immutable run evidence is incomplete or incompatible with analysis.",
+          "rect": {
+            "x": 16,
+            "y": 12,
+            "width": 328,
+            "height": 83.046875,
+            "top": 12,
+            "right": 344,
+            "bottom": 95.046875,
+            "left": 16
+          },
+          "overlapsHeader": true
+        }
+      ],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/exec-360x780-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "shape": "matrix",
+            "page": 0,
+            "page_size": 500,
+            "baseline": "241c0000-0000-4000-8000-000000000003"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 409,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 409,
+          "matched": true
+        }
+      ],
+      "queryErrors": [
+        {
+          "statusCode": 409,
+          "message": "Immutable run evidence is incomplete or incompatible with analysis.",
+          "queryKey": [
+            "develop",
+            "analysis",
+            "241c0000-0000-4000-8000-000000000001",
+            "root_causes",
+            {
+              "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+              "baseline": "241c0000-0000-4000-8000-000000000003",
+              "include": "root_causes"
+            }
+          ],
+          "errorHandled": false
+        }
+      ],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    }
+  },
+  "sdk": {
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "document": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 40,
+        "top": 0,
+        "right": 1440,
+        "bottom": 40,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/sdk-1440x900-base.png",
+      "pickerOpen": {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "document": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 1440,
+          "height": 40,
+          "top": 0,
+          "right": 1440,
+          "bottom": 40,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": false,
+          "rect": null
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": null
+        },
+        "picker": {
+          "rect": {
+            "x": 1040,
+            "y": 38,
+            "width": 380,
+            "height": 192,
+            "top": 38,
+            "right": 1420,
+            "bottom": 230,
+            "left": 1040
+          },
+          "laneCheckboxes": [
+            "Lane #1A",
+            "Lane #2A"
+          ],
+          "productionCheckbox": true
+        },
+        "boundary": false
+      },
+      "pickerScreenshot": "/tmp/r5q/shots-base/sdk-picker-1440x900-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "shape": "matrix",
+            "page": 0,
+            "page_size": 500,
+            "baseline": "241c0000-0000-4000-8000-000000000003"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "document": {
+        "scrollWidth": 390,
+        "clientWidth": 390
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 69,
+        "top": 0,
+        "right": 390,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/sdk-390x844-base.png",
+      "pickerOpen": {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "document": {
+          "scrollWidth": 390,
+          "clientWidth": 390
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 69,
+          "top": 0,
+          "right": 390,
+          "bottom": 69,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": false,
+          "rect": null
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": null
+        },
+        "picker": {
+          "rect": {
+            "x": 20,
+            "y": 68,
+            "width": 380,
+            "height": 192,
+            "top": 68,
+            "right": 400,
+            "bottom": 260,
+            "left": 20
+          },
+          "laneCheckboxes": [
+            "Lane #1A",
+            "Lane #2A"
+          ],
+          "productionCheckbox": true
+        },
+        "boundary": false
+      },
+      "pickerScreenshot": "/tmp/r5q/shots-base/sdk-picker-390x844-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "shape": "matrix",
+            "page": 0,
+            "page_size": 500,
+            "baseline": "241c0000-0000-4000-8000-000000000003"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "360x780": {
+      "viewport": {
+        "width": 360,
+        "height": 780
+      },
+      "document": {
+        "scrollWidth": 360,
+        "clientWidth": 360
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 360,
+        "height": 69,
+        "top": 0,
+        "right": 360,
+        "bottom": 69,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": true,
+        "visible": true
+      },
+      "classicLanesNote": {
+        "present": false,
+        "rect": null
+      },
+      "classicProductionNote": {
+        "present": false,
+        "rect": null
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-base/sdk-360x780-base.png",
+      "pickerOpen": {
+        "viewport": {
+          "width": 360,
+          "height": 780
+        },
+        "document": {
+          "scrollWidth": 360,
+          "clientWidth": 360
+        },
+        "headerRect": {
+          "x": 0,
+          "y": 0,
+          "width": 360,
+          "height": 69,
+          "top": 0,
+          "right": 360,
+          "bottom": 69,
+          "left": 0
+        },
+        "pickerButton": {
+          "present": true,
+          "visible": true
+        },
+        "classicLanesNote": {
+          "present": false,
+          "rect": null
+        },
+        "classicProductionNote": {
+          "present": false,
+          "rect": null
+        },
+        "analysisNote": {
+          "present": false,
+          "rect": null
+        },
+        "toasts": [],
+        "expected": {
+          "triggerPresent": true,
+          "paper": null
+        },
+        "picker": {
+          "rect": {
+            "x": 20,
+            "y": 68,
+            "width": 380,
+            "height": 192,
+            "top": 68,
+            "right": 400,
+            "bottom": 260,
+            "left": 20
+          },
+          "laneCheckboxes": [
+            "Lane #1A",
+            "Lane #2A"
+          ],
+          "productionCheckbox": true
+        },
+        "boundary": false
+      },
+      "pickerScreenshot": "/tmp/r5q/shots-base/sdk-picker-360x780-base.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "shape": "matrix",
+            "page": 0,
+            "page_size": 500,
+            "baseline": "241c0000-0000-4000-8000-000000000003"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/",
+          "params": {
+            "runs": "241c0000-0000-4000-8000-000000000003,241c0000-0000-4000-8000-000000000004",
+            "baseline": "241c0000-0000-4000-8000-000000000003",
+            "include": "root_causes"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    }
+  }
+}

@@ -399,6 +399,31 @@ class TestProcessRetellLogs:
         assert result["cost_breakdown"] is None
         assert result["cost_cents"] is None
 
+    def test_cost_breakdown_is_in_dollars_like_vapi(self):
+        """Retell's call_cost amounts are cents. The call grid
+        prints cost_cents / 100 in the cell and the breakdown as dollars in
+        its tooltip, so the breakdown must be dollars too (5.7 cents is
+        $0.057), not the cents value shown 100x too high."""
+        mod = _import_provider_module()
+        result = mod.ObservabilityService._process_retell_logs(_retell_basic_call())
+        breakdown = result["cost_breakdown"]
+        assert breakdown["total"] == pytest.approx(0.057)
+        assert breakdown["total"] == pytest.approx(result["cost_cents"] / 100)
+        assert breakdown["stt"] == pytest.approx(0.015)
+        assert breakdown["llm"] == pytest.approx(0.03)
+        assert breakdown["tts"] == pytest.approx(0.012)
+
+    def test_cost_breakdown_leaves_absent_parts_absent(self):
+        mod = _import_provider_module()
+        result = mod.ObservabilityService._process_retell_logs(
+            _retell_basic_call(call_cost={"combined_cost": 12.5})
+        )
+        assert result["cost_cents"] == pytest.approx(12.5)
+        assert result["cost_breakdown"]["total"] == pytest.approx(0.125)
+        assert result["cost_breakdown"]["stt"] is None
+        assert result["cost_breakdown"]["llm"] is None
+        assert result["cost_breakdown"]["tts"] is None
+
     def test_missing_timestamps_returns_no_duration(self):
         """Real-world shape: a Retell call without start_timestamp is one
         that never connected (cancelled / queue-timeout). Such calls also

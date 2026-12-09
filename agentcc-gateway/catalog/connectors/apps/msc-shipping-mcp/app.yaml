@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "msc-shipping-mcp"
+version: "1.0.0"
+name: "MSC Shipping MCP"
+description: "Retrieve MSC DCSA container events, vessel ETAs, and electronic bills of lading via MCP."
+vendor:
+  name: "Mediterranean Shipping Co"
+  domains:
+    - "msc.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "ocean-shipping"
+  - "containers"
+  - "mcp"
+tags:
+  - "msc"
+  - "e-bl"
+  - "dcsa"
+  - "mcp"
+docsUrl: "https://developerportal.msc.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developerportal.msc.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,5 +1,6 @@
 import time
 
+from agentic_eval.core.utils.paid_dispatch import track_paid_dispatch
 from agentic_eval.core_evals.fi_metrics.metric_type import MetricType
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult, EvalResultMetric
 from agentic_eval.core_evals.fi_utils.logging import logger
@@ -9,6 +10,7 @@ from .functions import operations
 
 
 class FunctionEvaluator(BaseEvaluator):
+    paid_call_started = False
     _display_name: str
     _function_name: str
     _function_arguments: dict
@@ -83,6 +85,13 @@ class FunctionEvaluator(BaseEvaluator):
         else:
             return self._function_arguments
 
+    def _call_function(self, operator, inputs: dict):
+        """Call the function with the run's inputs and this evaluator's own
+        arguments. The inputs come as one dict, so no input name can clash
+        with a parameter of this method."""
+        with track_paid_dispatch(self):
+            return operator(**inputs, **self._function_arguments)
+
     def _evaluate(self, **kwargs) -> EvalResult:
         """
         Run the Function evaluator.
@@ -97,7 +106,7 @@ class FunctionEvaluator(BaseEvaluator):
             operator = operations.get(self._function_name)
             if (operator is None) or (not callable(operator)):
                 raise ValueError(f"Unsupported function: {self._function_name}")
-            eval_response = operator(**kwargs, **self._function_arguments)
+            eval_response = self._call_function(operator, kwargs)
             result_value = eval_response["result"]
             if result_value is None:
                 reason = eval_response.get("reason", "Unknown error")
@@ -108,6 +117,7 @@ class FunctionEvaluator(BaseEvaluator):
                 EvalResultMetric(id=MetricType.PASSED.value, value=float(result_value))
             )
             explanation = eval_response["reason"]
+            metadata = eval_response.get("metadata")
             failure = self.is_failure(eval_response)
         except ValueError:
             raise
@@ -126,7 +136,7 @@ class FunctionEvaluator(BaseEvaluator):
             "reason": explanation,
             "runtime": eval_runtime_ms,
             "model": None,
-            "metadata": None,
+            "metadata": metadata,
             "metrics": metrics,
             "failure": failure,
             "datapoint_field_annotations": None,

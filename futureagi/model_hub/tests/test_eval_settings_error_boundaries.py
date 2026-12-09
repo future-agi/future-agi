@@ -19,7 +19,8 @@ _TARGET_METHODS = (
     ("GetEvalTemplateNameView", "post"),
     ("GetEvalTemplates", "post"),
     ("EvalTemplateBulkDeleteView", "post"),
-    ("EvalTemplateCreateV2View", "post"),
+    # post delegates to create_from_validated, which import shares.
+    ("EvalTemplateCreateV2View", "create_from_validated"),
     ("EvalTemplateDetailView", "get"),
     ("EvalTemplateUpdateView", "put"),
     ("EvalTemplateVersionListView", "get"),

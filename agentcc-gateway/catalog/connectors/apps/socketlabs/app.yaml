@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "socketlabs"
+version: "1.0.0"
+name: "SocketLabs"
+description: "High-deliverability transactional email injection API with bounce tracking and dedicated IPs."
+vendor:
+  name: "SocketLabs"
+  domains:
+    - "socketlabs.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "transactional-email"
+  - "email-delivery"
+  - "communications"
+tags:
+  - "email-injection"
+  - "smtp"
+  - "deliverability"
+  - "reporting"
+docsUrl: "https://docs.socketlabs.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.socketlabs.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

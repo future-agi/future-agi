@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.kastle.com/technology/",
+    "sha256": "f55a7cdad7adb7bcae78ef10f34332b83f76df01572cc74a5ee88106c59172aa"
+  },
+  "tools": [
+    {
+      "name": "list_kastle_cardholders",
+      "title": "List Kastle Systems kastle cardholders",
+      "description": "Retrieve a paginated list of kastle cardholders from Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cardholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kastle cardholders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kastle_cardholder",
+      "title": "Get Kastle Systems kastle cardholder",
+      "description": "Fetch full details for one Kastle Systems kastle cardholder by cardholder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cardholders/{cardholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cardholder_id": {
+            "type": "string",
+            "description": "Kastle Systems kastle cardholder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "cardholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kastle_cardholders",
+      "title": "Search Kastle Systems kastle cardholders",
+      "description": "Search and filter Kastle Systems kastle cardholders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cardholders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for kastle cardholders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kastle_cardholder",
+      "title": "Create Kastle Systems kastle cardholder",
+      "description": "Create a new kastle cardholder record in Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cardholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Tenant employee first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Tenant employee surname"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kastle_cardholder",
+      "title": "Update Kastle Systems kastle cardholder",
+      "description": "Update fields on an existing Kastle Systems kastle cardholder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cardholders/{cardholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cardholder_id": {
+            "type": "string",
+            "description": "Kastle Systems kastle cardholder identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Tenant employee first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Tenant employee surname"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "cardholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kastle_cardholder",
+      "title": "Delete Kastle Systems kastle cardholder",
+      "description": "Permanently delete a kastle cardholder from Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cardholders/{cardholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cardholder_id": {
+            "type": "string",
+            "description": "Kastle Systems kastle cardholder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "cardholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kastle_clearances",
+      "title": "List Kastle Systems kastle clearances",
+      "description": "Retrieve a paginated list of kastle clearances from Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clearances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kastle clearances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kastle_clearance",
+      "title": "Get Kastle Systems kastle clearance",
+      "description": "Fetch full details for one Kastle Systems kastle clearance by clearance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clearances/{clearance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clearance_id": {
+            "type": "string",
+            "description": "Kastle Systems kastle clearance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "clearance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kastle_clearance",
+      "title": "Create Kastle Systems kastle clearance",
+      "description": "Create a new kastle clearance record in Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clearances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tower floor clearance group"
+          },
+          "building_id": {
+            "type": "string",
+            "description": "Managed tower ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "name",
+          "building_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kastle_clearance",
+      "title": "Update Kastle Systems kastle clearance",
+      "description": "Update fields on an existing Kastle Systems kastle clearance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clearances/{clearance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clearance_id": {
+            "type": "string",
+            "description": "Kastle Systems kastle clearance identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tower floor clearance group"
+          },
+          "building_id": {
+            "type": "string",
+            "description": "Managed tower ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "clearance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kastle_visitors",
+      "title": "List Kastle Systems kastle visitors",
+      "description": "Retrieve a paginated list of kastle visitors from Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kastle visitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kastle_visitor",
+      "title": "Get Kastle Systems kastle visitor",
+      "description": "Fetch full details for one Kastle Systems kastle visitor by visitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visitors/{visitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "description": "Kastle Systems kastle visitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "visitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kastle_visitor",
+      "title": "Create Kastle Systems kastle visitor",
+      "description": "Create a new kastle visitor record in Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/visitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guest_name": {
+            "type": "string",
+            "description": "Lobby guest full name"
+          },
+          "host_email": {
+            "type": "string",
+            "description": "Sponsoring tenant email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "guest_name",
+          "host_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kastle_visitor",
+      "title": "Delete Kastle Systems kastle visitor",
+      "description": "Permanently delete a kastle visitor from Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/visitors/{visitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "description": "Kastle Systems kastle visitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "visitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_turnstile_events",
+      "title": "List Kastle Systems turnstile events",
+      "description": "Retrieve a paginated list of turnstile events from Kastle Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/access"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum turnstile events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_turnstile_event",
+      "title": "Get Kastle Systems turnstile event",
+      "description": "Fetch full details for one Kastle Systems turnstile event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/access/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Kastle Systems turnstile event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_turnstile_events",
+      "title": "Search Kastle Systems turnstile events",
+      "description": "Search and filter Kastle Systems turnstile events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/access/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for turnstile events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_kastle_mobile_key",
+      "title": "Issue KastlePresence mobile pass",
+      "description": "Provision a Bluetooth hands-free elevator and turnstile pass to a tenant phone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cardholders/{cardholder_id}/mobile-key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cardholder_id": {
+            "type": "string",
+            "description": "Kastle cardholder UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "cardholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_kastle_badge",
+      "title": "Suspend lost Kastle access badge",
+      "description": "Immediately deactivate a lost physical keycard across all building readers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cardholders/{cardholder_id}/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cardholder_id": {
+            "type": "string",
+            "description": "Kastle cardholder UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Lost or terminated reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kastle.com",
+        "required": [
+          "cardholder_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

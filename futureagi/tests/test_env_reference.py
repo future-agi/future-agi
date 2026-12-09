@@ -201,6 +201,60 @@ def test_the_compose_files_are_listed_and_interpolate_something() -> None:
     assert not {"topic", "error_feed", "server_pid", "attempt"} & set(variables)
 
 
+@pytest.mark.parametrize(
+    "filename", ["docker-compose.yml", "docker-compose.distributed.yml"]
+)
+def test_api_secret_verifiers_share_current_and_retired_peppers(filename) -> None:
+    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    expected = (
+        {"app"}
+        if filename == "docker-compose.yml"
+        else {
+            "backend",
+            "worker",
+            "worker-default",
+            "worker-tasks-s",
+            "worker-tasks-l",
+            "worker-tasks-xl",
+            "worker-exact-aggregation",
+            "worker-trace-ingestion",
+            "worker-agent-compass",
+            "worker-simulation-runner",
+            "serving",
+            "fi-collector",
+            "postgres-schema-bootstrap",
+            "clickhouse-native-bootstrap",
+            "clickhouse-cdc-bootstrap",
+            "peerdb-temporal-init",
+            "peerdb-init",
+        }
+    )
+    assert expected <= services.keys()
+    # safe_load resolves backend-env / queue-worker anchors too. Include every
+    # Django service and any new reader of the current pepper, not just this list.
+    readers = expected | {
+        name
+        for name, service in services.items()
+        if "FI_API_SECRET_PEPPER" in service.get("environment", {})
+        or service.get("environment", {}).get("DJANGO_SETTINGS_MODULE")
+    }
+    for name in sorted(readers):
+        environment = services[name]["environment"]
+        assert environment.get("FI_API_SECRET_PEPPER") == (
+            "${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}"
+        ), name
+        assert environment.get("FI_API_SECRET_PEPPERS_RETIRED") == (
+            "${FI_API_SECRET_PEPPERS_RETIRED:-}"
+        ), name
+    if filename == "docker-compose.yml":
+        # The standalone API, embedded worker and collector inherit app's env;
+        # supervisor overrides only process-specific variables, not either pepper.
+        supervisor = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        assert "after-bootstrap fi-collector" in supervisor
+        assert "FI_EMBEDDED_TEMPORAL_WORKER" in supervisor
+        assert "FI_API_SECRET_PEPPER" not in supervisor
+
+
 def test_every_compose_variable_is_documented() -> None:
     missing = {
         name: files
@@ -212,6 +266,29 @@ def test_every_compose_variable_is_documented() -> None:
         f"{DATA.relative_to(ROOT)} (a row's keys): {missing}. "
         "`python3 scripts/env_reference.py --missing` lists them with their defaults."
     )
+
+
+# Both setups publish the API, and Distributed the Temporal and PeerDB UIs, on
+# a bind address, and the installer fills the PeerDB UI's two secrets
+# (bin/lib/secrets.sh). Each key needs a row, and the secrets need theirs in
+# the "generated" part.
+@pytest.mark.parametrize(
+    ("key", "role"),
+    [
+        ("BACKEND_BIND", None),
+        ("TEMPORAL_BIND", None),
+        ("PEERDB_BIND", None),
+        ("PEERDB_UI_PASSWORD", "generated"),
+        ("PEERDB_UI_NEXTAUTH_SECRET", "generated"),
+    ],
+)
+def test_ui_bind_addresses_and_peerdb_ui_secrets_have_rows(key, role) -> None:
+    assert key in compose_variables()
+    if role == "generated":
+        assert key in installer_generated_keys()
+    keys = documented_keys() if role is None else role_keys(role)
+    where = "" if role is None else f" in the part with role = {role!r}"
+    assert key in keys, f"{key} has no row{where} in {DATA.relative_to(ROOT)}"
 
 
 def test_every_env_example_key_is_documented() -> None:
@@ -256,8 +333,9 @@ def test_env_example_assigns_each_key_once() -> None:
 
 
 def test_env_example_values_carry_no_inline_comments() -> None:
-    # bin/install reads a value as everything after '=', so a trailing
-    # "# comment" would become part of it (and a secret would look set).
+    # Compose and bin/install end an unquoted value only at " #" (a space,
+    # then #); any other "#comment" becomes part of it (and a secret would
+    # look set).
     assigned, _ = env_example()
     offenders = sorted(key for key, value in assigned if "#" in value)
     assert not offenders, f"move these comments to their own line: {offenders}"
@@ -310,6 +388,24 @@ def test_env_example_never_turns_on_a_risky_opt_in(key: str, why: str) -> None:
     )
 
 
+def _reference_rows():
+    for part in reference().get("part", []):
+        for section in part.get("section", []):
+            yield from section.get("row", [])
+
+
+def test_hosted_connect_preview_is_documented_and_on_by_default() -> None:
+    rows = [
+        row
+        for row in _reference_rows()
+        if "AGENTCC_HOSTED_CONNECT_PREVIEW" in row.get("keys", [])
+    ]
+    assert len(rows) == 1, (
+        "AGENTCC_HOSTED_CONNECT_PREVIEW needs exactly one reference row"
+    )
+    assert rows[0].get("default") == "true"
+
+
 def test_backend_ci_runs_when_a_file_read_here_changes() -> None:
     """A PR that edits only deploy/env-reference.toml, .env.example, the two
     scripts, a file the reference links to, or bin/dev (which
@@ -357,6 +453,83 @@ def test_backend_ci_runs_when_a_file_read_here_changes() -> None:
     spec.loader.exec_module(planner)
     exempt = sorted(name for name in names if name.encode() in planner.METADATA)
     assert not exempt, f"backend CI must run when these change: {exempt}"
+
+
+# --------------------------------------------------------------------------
+# Every request limit the code reads has a row
+# --------------------------------------------------------------------------
+
+# The contract above covers compose files and .env.example. A request limit is
+# read by the code alone, with its default in the code, so the compose and
+# example checks never see it. Every *_THROTTLE_RATE name some code reads must
+# have a row. A name whose environment mapping is not yet confirmed waits here
+# with its owner and the condition that ends its wait; any other name fails.
+THROTTLE_RATE_SUFFIX = "_THROTTLE_RATE"
+THROTTLE_RATE_EXEMPT = {
+    "MCP_OAUTH_TOKEN_IP_THROTTLE_RATE": (
+        "mcp_server owner: read as a Django setting; leaves this list once "
+        "fidep confirms whether the settings map it from the environment "
+        "(then a row, or out of this gate's scope)"
+    ),
+    "MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE": (
+        "mcp_server owner: read as a Django setting; leaves this list once "
+        "fidep confirms whether the settings map it from the environment "
+        "(then a row, or out of this gate's scope)"
+    ),
+    "DATASET_TRANSLATE_ORG_THROTTLE_RATE": (
+        "dsx: read as a Django setting; leaves this list once fidep confirms "
+        "whether the settings map it from the environment (then a row, or "
+        "out of this gate's scope)"
+    ),
+    "DATASET_TRANSLATE_USER_THROTTLE_RATE": (
+        "dsx: read as a Django setting; leaves this list once fidep confirms "
+        "whether the settings map it from the environment (then a row, or "
+        "out of this gate's scope)"
+    ),
+}
+
+
+def undocumented_throttle_rates(read, documented, exempt) -> list[str]:
+    return sorted(
+        name
+        for name in read
+        if name.endswith(THROTTLE_RATE_SUFFIX)
+        and name not in documented
+        and name not in exempt
+    )
+
+
+def test_every_throttle_rate_the_code_reads_is_documented() -> None:
+    missing = undocumented_throttle_rates(
+        read_keys(), documented_keys(), THROTTLE_RATE_EXEMPT
+    )
+    assert not missing, (
+        "request limits the code reads with no row in deploy/env-reference.toml "
+        "(add one, with the default the code uses): " + ", ".join(missing)
+    )
+
+
+def test_throttle_rate_exemptions_are_still_needed() -> None:
+    # An exemption ends when its name gets a row or nothing reads it any more.
+    stale = sorted(
+        name
+        for name in THROTTLE_RATE_EXEMPT
+        if name in documented_keys() or name not in read_keys()
+    )
+    assert not stale, "drop these from THROTTLE_RATE_EXEMPT: " + ", ".join(stale)
+
+
+def test_the_throttle_rate_gate_fails_on_a_new_unlisted_read() -> None:
+    documented = {"SMART_FILTER_ORG_THROTTLE_RATE"}
+    read = {
+        "PLANTED_FEATURE_THROTTLE_RATE",
+        "SMART_FILTER_ORG_THROTTLE_RATE",
+        "DATASET_TRANSLATE_ORG_THROTTLE_RATE",
+        "PLANTED_FEATURE_TIMEOUT",
+    }
+    assert undocumented_throttle_rates(read, documented, THROTTLE_RATE_EXEMPT) == [
+        "PLANTED_FEATURE_THROTTLE_RATE"
+    ]
 
 
 # --------------------------------------------------------------------------

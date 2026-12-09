@@ -48,6 +48,10 @@ class ApiKeySerializer(serializers.ModelSerializer):
         write_only=True,
     )
     masked_actual_key = serializers.SerializerMethodField()
+    # The refusal's sentence when the stored key or configuration holds a
+    # reference (such as os.environ/... or oidc/...) instead of a literal
+    # value; null otherwise.
+    configuration_error = serializers.SerializerMethodField()
     config_json = serializers.JSONField(
         required=False,
         allow_null=True,
@@ -57,6 +61,9 @@ class ApiKeySerializer(serializers.ModelSerializer):
     def get_masked_actual_key(self, obj):
         return obj.masked_actual_key
 
+    def get_configuration_error(self, obj):
+        return obj.configuration_error
+
     class Meta:
         model = ApiKey
         fields = [
@@ -65,6 +72,7 @@ class ApiKeySerializer(serializers.ModelSerializer):
             "key",
             "organization",
             "masked_actual_key",
+            "configuration_error",
             "config_json",
         ]
         read_only_fields = ["organization"]
@@ -162,6 +170,21 @@ class LitellmSerializer(serializers.Serializer):
                     "Each message must have a 'content' key with a string value."
                 )
         return value
+
+
+LEGACY_FLAT_GENERATION_KEYS = (
+    "temperature",
+    "top_p",
+    "max_tokens",
+    "presence_penalty",
+    "frequency_penalty",
+)
+
+
+def legacy_flat_generation_settings(config):
+    if not config or "run_prompt_config" in config:
+        return {}
+    return {k: config[k] for k in LEGACY_FLAT_GENERATION_KEYS if k in config}
 
 
 class PromptConfigSerializer(serializers.Serializer):
@@ -393,3 +416,7 @@ class EditRunPromptColumnSerializer(serializers.Serializer):
     column_id = serializers.UUIDField(required=True)
     name = serializers.CharField(required=False, allow_null=True)
     config = PromptConfigSerializer(required=False, allow_null=True)
+
+    scope = serializers.ChoiceField(
+        choices=["all", "changed", "failed"], required=False, default="all"
+    )

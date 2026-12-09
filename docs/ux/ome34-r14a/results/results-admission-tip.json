@@ -1,0 +1,815 @@
+[
+  {
+    "item": 7,
+    "scenario": "admission-reload-500",
+    "build": "tip",
+    "width": 1440,
+    "observed": {
+      "shots": {
+        "draft": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-draft-tip-1440.png",
+        "pending": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-pending-tip-1440.png",
+        "error": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-tip-1440.png",
+        "retry": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-retry-tip-1440.png",
+        "revision": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-revision-tip-1440.png"
+      },
+      "initialFixture": {
+        "capsActive": true,
+        "ledger": "ready",
+        "revision": 1,
+        "savedPerRunCeiling": "0.20"
+      },
+      "initial": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": false,
+        "draftHeading": null,
+        "perRunCeiling": null,
+        "activate": null,
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "enteredDraft": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "pending": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reloading admission policy…",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "error": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": null,
+        "retry": {
+          "label": "Retry",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "errorText": "A server error prevented reloading the admission policy. Your draft is still here. Retry",
+        "errorInViewport": true,
+        "reportsPolicyReadFailure": true,
+        "explicitlyMentionsServerError": true,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": 0,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": "contained-action",
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "retryReadCount": 1,
+      "errorAtRetry": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": null,
+        "retry": {
+          "label": "Retry",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "errorText": "A server error prevented reloading the admission policy. Your draft is still here. Retry",
+        "errorInViewport": true,
+        "reportsPolicyReadFailure": true,
+        "explicitlyMentionsServerError": true,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": 0,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": "contained-action",
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "retryPending": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reloading admission policy…",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "recovered": {
+        "savedStatus": "Daily caps active in saved policy · Revision 2",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": "The saved policy changed. Review your edits, then discard this draft and start from the current policy.",
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "draftPreservedThroughPendingAnd500": true,
+      "activationBlockedOn500": true,
+      "retryClearedPolicyReadError": true,
+      "revisionGuardHeld": true,
+      "policyReads": [
+        {
+          "trigger": "background-or-initial",
+          "status": 200,
+          "revision": 1
+        },
+        {
+          "trigger": "background-or-initial",
+          "status": 200,
+          "revision": 1
+        },
+        {
+          "trigger": "reload",
+          "status": 500,
+          "revision": null
+        },
+        {
+          "trigger": "retry",
+          "status": 200,
+          "revision": 2
+        }
+      ],
+      "writes": [],
+      "patchCount": 0,
+      "postCount": 0
+    },
+    "verdict_hint": "read failure explained; retry re-read; draft and revision guard preserved"
+  },
+  {
+    "item": 7,
+    "scenario": "admission-reload-500",
+    "build": "tip",
+    "width": 390,
+    "observed": {
+      "shots": {
+        "draft": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-draft-tip-390.png",
+        "pending": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-pending-tip-390.png",
+        "error": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-tip-390.png",
+        "retry": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-retry-tip-390.png",
+        "revision": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-revision-tip-390.png"
+      },
+      "initialFixture": {
+        "capsActive": true,
+        "ledger": "ready",
+        "revision": 1,
+        "savedPerRunCeiling": "0.20"
+      },
+      "initial": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": false,
+        "draftHeading": null,
+        "perRunCeiling": null,
+        "activate": null,
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "enteredDraft": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "pending": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reloading admission policy…",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "error": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": null,
+        "retry": {
+          "label": "Retry",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "errorText": "A server error prevented reloading the admission policy. Your draft is still here. Retry",
+        "errorInViewport": true,
+        "reportsPolicyReadFailure": true,
+        "explicitlyMentionsServerError": true,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": 0,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": "contained-action",
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "retryReadCount": 1,
+      "errorAtRetry": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": null,
+        "retry": {
+          "label": "Retry",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "errorText": "A server error prevented reloading the admission policy. Your draft is still here. Retry",
+        "errorInViewport": true,
+        "reportsPolicyReadFailure": true,
+        "explicitlyMentionsServerError": true,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": 0,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": "contained-action",
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "retryPending": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reloading admission policy…",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "recovered": {
+        "savedStatus": "Daily caps active in saved policy · Revision 2",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": "The saved policy changed. Review your edits, then discard this draft and start from the current policy.",
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "draftPreservedThroughPendingAnd500": true,
+      "activationBlockedOn500": true,
+      "retryClearedPolicyReadError": true,
+      "revisionGuardHeld": true,
+      "policyReads": [
+        {
+          "trigger": "background-or-initial",
+          "status": 200,
+          "revision": 1
+        },
+        {
+          "trigger": "background-or-initial",
+          "status": 200,
+          "revision": 1
+        },
+        {
+          "trigger": "reload",
+          "status": 500,
+          "revision": null
+        },
+        {
+          "trigger": "retry",
+          "status": 200,
+          "revision": 2
+        }
+      ],
+      "writes": [],
+      "patchCount": 0,
+      "postCount": 0
+    },
+    "verdict_hint": "read failure explained; retry re-read; draft and revision guard preserved"
+  },
+  {
+    "item": 7,
+    "scenario": "admission-reload-500",
+    "build": "tip",
+    "width": 360,
+    "observed": {
+      "shots": {
+        "draft": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-draft-tip-360.png",
+        "pending": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-pending-tip-360.png",
+        "error": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-tip-360.png",
+        "retry": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-retry-tip-360.png",
+        "revision": "/srv/fleet/work/r14a/shots/i7-admission-reload-500-revision-tip-360.png"
+      },
+      "initialFixture": {
+        "capsActive": true,
+        "ledger": "ready",
+        "revision": 1,
+        "savedPerRunCeiling": "0.20"
+      },
+      "initial": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": false,
+        "draftHeading": null,
+        "perRunCeiling": null,
+        "activate": null,
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "enteredDraft": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": false,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "pending": {
+        "savedStatus": "Daily caps active in saved policy · Revision 1",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reloading admission policy…",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "error": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": null,
+        "retry": {
+          "label": "Retry",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "errorText": "A server error prevented reloading the admission policy. Your draft is still here. Retry",
+        "errorInViewport": true,
+        "reportsPolicyReadFailure": true,
+        "explicitlyMentionsServerError": true,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": 0,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": "contained-action",
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "retryReadCount": 1,
+      "errorAtRetry": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": null,
+        "retry": {
+          "label": "Retry",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "errorText": "A server error prevented reloading the admission policy. Your draft is still here. Retry",
+        "errorInViewport": true,
+        "reportsPolicyReadFailure": true,
+        "explicitlyMentionsServerError": true,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": 0,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": "contained-action",
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "retryPending": {
+        "savedStatus": null,
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reloading admission policy…",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": null,
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "recovered": {
+        "savedStatus": "Daily caps active in saved policy · Revision 2",
+        "draftVisible": true,
+        "draftHeading": "Local draft · based on revision 1",
+        "perRunCeiling": "0.41",
+        "activate": {
+          "label": "Activate draft",
+          "enabled": false,
+          "inViewport": true,
+          "fullyInViewport": true
+        },
+        "reload": {
+          "label": "Reload admission policy",
+          "enabled": true,
+          "inViewport": true,
+          "fullyInViewport": false
+        },
+        "retry": null,
+        "errorText": null,
+        "errorInViewport": false,
+        "reportsPolicyReadFailure": false,
+        "explicitlyMentionsServerError": false,
+        "releaseUnavailableText": null,
+        "releaseUnavailableInViewport": false,
+        "revisionGuardText": "The saved policy changed. Review your edits, then discard this draft and start from the current policy.",
+        "feedbackOverlapPx2": {
+          "readErrorWithActivate": null,
+          "readErrorWithReload": null,
+          "readErrorWithRetry": null,
+          "releaseNoticeWithActivate": null
+        }
+      },
+      "draftPreservedThroughPendingAnd500": true,
+      "activationBlockedOn500": true,
+      "retryClearedPolicyReadError": true,
+      "revisionGuardHeld": true,
+      "policyReads": [
+        {
+          "trigger": "background-or-initial",
+          "status": 200,
+          "revision": 1
+        },
+        {
+          "trigger": "background-or-initial",
+          "status": 200,
+          "revision": 1
+        },
+        {
+          "trigger": "reload",
+          "status": 500,
+          "revision": null
+        },
+        {
+          "trigger": "retry",
+          "status": 200,
+          "revision": 2
+        }
+      ],
+      "writes": [],
+      "patchCount": 0,
+      "postCount": 0
+    },
+    "verdict_hint": "read failure explained; retry re-read; draft and revision guard preserved"
+  }
+]

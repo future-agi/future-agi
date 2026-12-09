@@ -1,0 +1,57 @@
+# Pytest per suite (total/passed/failed/skipped)
+
+futureagi, test files named by the OME-29 range plus every agentcc test\_(mcp_approval|connector_catalog|mcp_tool_call|mcp_credential|schema_mcp|hosted_migrations)\* file and tfc/tests/test_migration_bridge_offline.py.
+
+| suite                                                        | base        | tip         |
+| ------------------------------------------------------------ | ----------- | ----------- |
+| `agentcc/tests/test_connector_catalog.py`                    | 115/115/0/0 | 115/115/0/0 |
+| `agentcc/tests/test_connector_catalog_card_fields.py`        | 24/24/0/0   | 24/24/0/0   |
+| `agentcc/tests/test_connector_catalog_connection_summary.py` | ABSENT      | 15/15/0/0   |
+| `agentcc/tests/test_connector_catalog_discovered_oauth2.py`  | 11/11/0/0   | 11/11/0/0   |
+| `agentcc/tests/test_connector_catalog_host_labels.py`        | ABSENT      | 5/5/0/0     |
+| `agentcc/tests/test_connector_catalog_host_match.py`         | ABSENT      | 7/7/0/0     |
+| `agentcc/tests/test_connector_catalog_host_selector.py`      | 76/76/0/0   | 76/76/0/0   |
+| `agentcc/tests/test_connector_catalog_local_runtime.py`      | 9/9/0/0     | 9/9/0/0     |
+| `agentcc/tests/test_connector_catalog_part_values.py`        | 111/111/0/0 | 111/111/0/0 |
+| `agentcc/tests/test_connector_catalog_release_words.py`      | 7/7/0/0     | 7/7/0/0     |
+| `agentcc/tests/test_connector_catalog_rest_host_basic.py`    | ABSENT      | 83/83/0/0   |
+| `agentcc/tests/test_connector_catalog_rest_kind.py`          | 12/12/0/0   | 12/12/0/0   |
+| `agentcc/tests/test_connector_catalog_rest_verify.py`        | ABSENT      | 6/6/0/0     |
+| `agentcc/tests/test_connector_catalog_stored_access.py`      | 21/21/0/0   | 21/21/0/0   |
+| `agentcc/tests/test_connector_catalog_test_only.py`          | 16/16/0/0   | 16/16/0/0   |
+| `agentcc/tests/test_hosted_migrations.py`                    | 18/18/0/0   | 18/18/0/0   |
+| `agentcc/tests/test_mcp_approvals_activation.py`             | 6/6/0/0     | 6/6/0/0     |
+| `agentcc/tests/test_mcp_approvals_bridge.py`                 | 16/16/0/0   | 16/16/0/0   |
+| `agentcc/tests/test_mcp_approvals_combining_marks.py`        | ABSENT      | 18/18/0/0   |
+| `agentcc/tests/test_mcp_approvals_contract.py`               | 46/46/0/0   | 46/46/0/0   |
+| `agentcc/tests/test_mcp_approvals_fields_view.py`            | ABSENT      | 22/22/0/0   |
+| `agentcc/tests/test_mcp_approvals_full_principal.py`         | ABSENT      | 10/10/0/0   |
+| `agentcc/tests/test_mcp_approvals_gateway_review.py`         | ABSENT      | 6/6/0/0     |
+| `agentcc/tests/test_mcp_approvals_graphql.py`                | ABSENT      | 8/8/0/0     |
+| `agentcc/tests/test_mcp_approvals_isolation.py`              | 6/6/0/0     | 6/6/0/0     |
+| `agentcc/tests/test_mcp_approvals_key_escapes.py`            | ABSENT      | 22/22/0/0   |
+| `agentcc/tests/test_mcp_approvals_number_spelling.py`        | ABSENT      | 21/21/0/0   |
+| `agentcc/tests/test_mcp_approvals_option_b.py`               | ABSENT      | 38/38/0/0   |
+| `agentcc/tests/test_mcp_approvals_pagination_transport.py`   | 16/16/0/0   | 16/16/0/0   |
+| `agentcc/tests/test_mcp_approvals_reconcile_mcp_off.py`      | 9/9/0/0     | 9/9/0/0     |
+| `agentcc/tests/test_mcp_approvals_redacted_record.py`        | ABSENT      | 3/3/0/0     |
+| `agentcc/tests/test_mcp_approvals_redis_copy.py`             | 33/33/0/0   | 33/33/0/0   |
+| `agentcc/tests/test_mcp_approvals_session.py`                | 3/3/0/0     | 3/3/0/0     |
+| `agentcc/tests/test_mcp_approvals_stored_wrapper.py`         | ABSENT      | 6/6/0/0     |
+| `agentcc/tests/test_mcp_approvals_summary.py`                | ABSENT      | 11/11/0/0   |
+| `agentcc/tests/test_mcp_approvals_summary_addresses.py`      | ABSENT      | 30/30/0/0   |
+| `agentcc/tests/test_mcp_approvals_summary_complete.py`       | ABSENT      | 13/13/0/0   |
+| `agentcc/tests/test_mcp_approvals_summary_display_names.py`  | ABSENT      | 34/34/0/0   |
+| `agentcc/tests/test_mcp_approvals_summary_email_value.py`    | ABSENT      | 12/12/0/0   |
+| `agentcc/tests/test_mcp_approvals_summary_round3.py`         | ABSENT      | 28/28/0/0   |
+| `agentcc/tests/test_mcp_credential_basic_auth.py`            | 25/25/0/0   | 25/25/0/0   |
+| `agentcc/tests/test_mcp_credential_lifecycle.py`             | 9/9/0/0     | 9/9/0/0     |
+| `agentcc/tests/test_mcp_credential_placement.py`             | 55/55/0/0   | 55/55/0/0   |
+| `agentcc/tests/test_mcp_credential_placement_vectors.py`     | 197/196/1/0 | 197/196/1/0 |
+| `agentcc/tests/test_mcp_credentials.py`                      | 85/85/0/0   | 85/85/0/0   |
+| `agentcc/tests/test_mcp_tool_call_flags.py`                  | 47/47/0/0   | 47/47/0/0   |
+| `agentcc/tests/test_mcp_tool_call_ingestion.py`              | 18/18/0/0   | 18/18/0/0   |
+| `agentcc/tests/test_mcp_tool_calls_api.py`                   | 7/7/0/0     | 7/7/0/0     |
+| `agentcc/tests/test_mcp_tool_calls_explorer.py`              | 6/6/0/0     | 16/16/0/0   |
+| `agentcc/tests/test_schema_mcp.py`                           | 174/173/1/0 | 174/173/1/0 |
+| `tfc/tests/test_migration_bridge_offline.py`                 | 29/27/2/0   | 29/27/2/0   |

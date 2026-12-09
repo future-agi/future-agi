@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "totango"
+version: "1.0.0"
+name: "Totango"
+description: "Composable customer success platform powering SuccessBLOCs, touchpoints, and renewal health."
+vendor:
+  name: "Totango"
+  domains:
+    - "totango.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "retention"
+  - "touchpoints"
+tags:
+  - "cs"
+  - "successblocs"
+  - "touchpoints"
+  - "health"
+docsUrl: "https://support.totango.com/hc/en-us/sections/200315235-API-Documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.totango.com/hc/en-us/sections/200315235-API-Documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,5 +1,3 @@
-from typing import Optional
-
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
@@ -16,7 +14,7 @@ from ai_tools.registry import register_tool
 
 class SearchInput(PydanticBaseModel):
     query: str = Field(description="Search query (case-insensitive)")
-    entity_types: Optional[list[str]] = Field(
+    entity_types: list[str] | None = Field(
         default=None,
         description=(
             "Entity types to search. Options: evaluations, datasets, traces, "
@@ -25,6 +23,20 @@ class SearchInput(PydanticBaseModel):
     )
     limit: int = Field(
         default=10, ge=1, le=50, description="Max results per entity type"
+    )
+
+
+def _in_caller_scope(
+    queryset, context, organization_field="organization", workspace_field="workspace"
+):
+    """Rows in the caller's live, accessible workspace; missing scope denies."""
+    from tfc.utils.tenant_scope import scope_to_caller
+
+    return scope_to_caller(
+        queryset,
+        context,
+        organization_field=organization_field,
+        workspace_field=workspace_field,
     )
 
 
@@ -106,14 +118,14 @@ class SearchTool(BaseTool):
             data={"query": params.query, "total": total_found, "results": data_results},
         )
 
-    def _search_evaluations(
-        self, query: str, limit: int, context: ToolContext
-    ) -> list[dict]:
+    def _search_evaluations(self, query: str, limit: int, context) -> list[dict]:
         from model_hub.models.evaluation import Evaluation
 
         qs = (
-            Evaluation.objects.select_related("eval_template")
-            .filter(_owner_scope(context), eval_template__name__icontains=query)
+            _in_caller_scope(
+                Evaluation.objects.select_related("eval_template"), context
+            )
+            .filter(eval_template__name__icontains=query)
             .order_by("-created_at")[:limit]
         )
         return [
@@ -131,14 +143,14 @@ class SearchTool(BaseTool):
             for ev in qs
         ]
 
-    def _search_datasets(
-        self, query: str, limit: int, context: ToolContext
-    ) -> list[dict]:
+    def _search_datasets(self, query: str, limit: int, context) -> list[dict]:
         from model_hub.models.develop_dataset import Dataset
 
-        qs = Dataset.objects.filter(
-            _owner_scope(context), name__icontains=query
-        ).order_by("-created_at")[:limit]
+        qs = (
+            _in_caller_scope(Dataset.objects.all(), context)
+            .filter(name__icontains=query)
+            .order_by("-created_at")[:limit]
+        )
         return [
             {
                 "id": str(ds.id),
@@ -152,19 +164,18 @@ class SearchTool(BaseTool):
             for ds in qs
         ]
 
-    def _search_traces(
-        self, query: str, limit: int, context: ToolContext
-    ) -> list[dict]:
+    def _search_traces(self, query: str, limit: int, context) -> list[dict]:
         from tracer.models.trace import Trace
 
         # Trace has no owner columns of its own; ownership comes from the project.
         qs = (
-            Trace.objects.select_related("project")
-            .filter(
-                _owner_scope(context, prefix="project__"),
-                project__deleted=False,
-                name__icontains=query,
+            _in_caller_scope(
+                Trace.objects.select_related("project"),
+                context,
+                organization_field="project__organization",
+                workspace_field="project__workspace",
             )
+            .filter(name__icontains=query)
             .order_by("-created_at")[:limit]
         )
         return [
@@ -182,14 +193,14 @@ class SearchTool(BaseTool):
             for t in qs
         ]
 
-    def _search_agents(
-        self, query: str, limit: int, context: ToolContext
-    ) -> list[dict]:
+    def _search_agents(self, query: str, limit: int, context) -> list[dict]:
         from simulate.models.agent_definition import AgentDefinition
 
-        qs = AgentDefinition.objects.filter(
-            _owner_scope(context), agent_name__icontains=query
-        ).order_by("-created_at")[:limit]
+        qs = (
+            _in_caller_scope(AgentDefinition.objects.all(), context)
+            .filter(agent_name__icontains=query)
+            .order_by("-created_at")[:limit]
+        )
         return [
             {
                 "id": str(a.id),
@@ -203,18 +214,21 @@ class SearchTool(BaseTool):
             for a in qs
         ]
 
-    def _search_experiments(
-        self, query: str, limit: int, context: ToolContext
-    ) -> list[dict]:
+    def _search_experiments(self, query: str, limit: int, context) -> list[dict]:
         from model_hub.models.experiments import ExperimentsTable
+        from model_hub.services.dataset_quick_tests import without_quick_tests
 
-        # Experiments have no owner columns of their own; ownership comes from
-        # the dataset they run on.
-        qs = ExperimentsTable.objects.filter(
-            _owner_scope(context, prefix="dataset__"),
-            dataset__deleted=False,
-            name__icontains=query,
-        ).order_by("-created_at")[:limit]
+        qs = (
+            _in_caller_scope(
+                # A quick test's host is hidden from every list, search included.
+                without_quick_tests(ExperimentsTable.objects.all()),
+                context,
+                organization_field="dataset__organization",
+                workspace_field="dataset__workspace",
+            )
+            .filter(name__icontains=query)
+            .order_by("-created_at")[:limit]
+        )
         return [
             {
                 "id": str(e.id),
@@ -228,14 +242,14 @@ class SearchTool(BaseTool):
             for e in qs
         ]
 
-    def _search_projects(
-        self, query: str, limit: int, context: ToolContext
-    ) -> list[dict]:
+    def _search_projects(self, query: str, limit: int, context) -> list[dict]:
         from tracer.models.project import Project
 
-        qs = Project.objects.filter(
-            _owner_scope(context), name__icontains=query
-        ).order_by("-created_at")[:limit]
+        qs = (
+            _in_caller_scope(Project.objects.all(), context)
+            .filter(name__icontains=query)
+            .order_by("-created_at")[:limit]
+        )
         return [
             {
                 "id": str(p.id),
@@ -249,14 +263,14 @@ class SearchTool(BaseTool):
             for p in qs
         ]
 
-    def _search_prompt_templates(
-        self, query: str, limit: int, context: ToolContext
-    ) -> list[dict]:
+    def _search_prompt_templates(self, query: str, limit: int, context) -> list[dict]:
         from model_hub.models.run_prompt import PromptTemplate
 
-        qs = PromptTemplate.objects.filter(
-            _owner_scope(context), name__icontains=query, deleted=False
-        ).order_by("-created_at")[:limit]
+        qs = (
+            _in_caller_scope(PromptTemplate.objects.all(), context)
+            .filter(name__icontains=query, deleted=False)
+            .order_by("-created_at")[:limit]
+        )
         return [
             {
                 "id": str(pt.id),

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sterling-check"
+version: "1.0.0"
+name: "Sterling Background"
+description: "Order FCRA employee background checks, drug screens, and verifications via Sterling."
+vendor:
+  name: "First Advantage Sterling"
+  domains:
+    - "sterlingcheck.com"
+    - "sterlingcheck.app"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "background-screening"
+  - "hr-compliance"
+  - "trust"
+tags:
+  - "sterling"
+  - "fcra"
+  - "criminal-check"
+  - "drug-screen"
+docsUrl: "https://developer.sterlingcheck.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sterlingcheck.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -11,14 +11,17 @@ import SvgColor from "src/components/svg-color";
 import ColumnBarChart from "./ChartsContainer/ColumnBarChart";
 import { getUniqueColorPalette } from "src/utils/utils";
 import PromptCardLoading from "./Loaders/PromptCardLoading";
+import { scopeParams, validateSummaryResponse } from "./summaryApi";
+import SummaryReadError from "./SummaryReadError";
 
 const headerData = [
   {
     id: "1",
     icon: "/assets/icons/summary/database.svg",
-    title: "Avg, token size",
+    title: "Avg. token size",
     value: 0,
-    valueKey: "avgTokens",
+    valueKey: "avg_tokens",
+    legacyValueKey: "avgTokens",
     unit: "",
     backgroundColor: "status.warning.bg",
     color: "status.warning.fg",
@@ -26,10 +29,10 @@ const headerData = [
   {
     id: "2",
     icon: "/assets/icons/summary/timmer.svg",
-    title: "Avg. Response time",
+    title: "Avg. response time",
     value: 0,
-    valueKey: "avgTime",
-    unit: "ms",
+    valueKey: "avg_time",
+    unit: "s",
     backgroundColor: "status.info.bg",
     color: "status.info.fg",
   },
@@ -38,7 +41,8 @@ const headerData = [
     icon: "/assets/icons/summary/dollar.svg",
     title: "Average cost",
     value: 0,
-    valueKey: "avgCost",
+    valueKey: "avg_cost",
+    legacyValueKey: "avgCost",
     unit: "$",
     backgroundColor: "status.success.bg",
     color: "status.success.fg",
@@ -50,6 +54,8 @@ const PromptCard = ({
   datasetId = null,
   selectedColumns = [],
   datasetIndex,
+  splitIds,
+  version,
 }) => {
   const { dataset } = useParams();
   const setOpenRunPrompt = useRunPromptStoreShallow((s) => s.setOpenRunPrompt);
@@ -57,16 +63,28 @@ const PromptCard = ({
 
   const activeDatasetId = datasetId || dataset;
 
-  const { data, isPending, isLoading } = useQuery({
-    queryKey: ["prompt-summary", activeDatasetId, selectedColumns],
+  const { data, isPending, isLoading, isError, error, refetch } = useQuery({
+    queryKey: [
+      "prompt-summary",
+      activeDatasetId,
+      selectedColumns,
+      splitIds ?? [],
+      version ?? null,
+    ],
     queryFn: () =>
-      axios.get(endpoints.dataset.promptSummary(activeDatasetId), {
-        ...(selectedColumns?.length > 0 && {
-          params: { prompt_ids: selectedColumns.join(",") },
-        }),
-      }),
-    select: (e) => e?.data?.result,
+      axios
+        .get(endpoints.dataset.promptSummary(activeDatasetId), {
+          params: {
+            ...(selectedColumns?.length
+              ? { prompt_ids: selectedColumns.join(",") }
+              : {}),
+            ...scopeParams({ splitIds, version }),
+          },
+        })
+        .then((res) => validateSummaryResponse(res, "prompts")),
+    select: (res) => validateSummaryResponse(res, "prompts").data.result,
     enabled: Boolean(activeDatasetId),
+    retry: false,
   });
 
   const graphData = useMemo(() => {
@@ -80,6 +98,10 @@ const PromptCard = ({
     }));
   }, [data]);
 
+  if (isError) {
+    return <SummaryReadError label="Prompts" error={error} onRetry={refetch} />;
+  }
+
   if (isPending || isLoading) {
     return <PromptCardLoading />;
   }
@@ -91,6 +113,13 @@ const PromptCard = ({
           sx={{ display: "flex", gap: "16px", justifyContent: "space-between" }}
         >
           {headerData.map((item) => {
+            const value =
+              data?.[item.valueKey] ??
+              (item.valueKey === "avg_time"
+                ? data?.avgTime == null
+                  ? null
+                  : data.avgTime / 1000
+                : data?.[item.legacyValueKey]);
             return (
               <Box
                 key={item.id}
@@ -133,8 +162,11 @@ const PromptCard = ({
                     typography={"l1"}
                     fontWeight={"fontWeightSemiBold"}
                   >
-                    {data?.[item?.valueKey]}
-                    {item.unit}
+                    {value == null
+                      ? "—"
+                      : item.unit === "$"
+                        ? `$${value}`
+                        : `${value}${item.unit}`}
                   </Typography>
                 </Box>
               </Box>
@@ -195,4 +227,6 @@ PromptCard.propTypes = {
   datasetId: PropTypes.string,
   selectedColumns: PropTypes.array,
   datasetIndex: PropTypes.number,
+  splitIds: PropTypes.array,
+  version: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
 };

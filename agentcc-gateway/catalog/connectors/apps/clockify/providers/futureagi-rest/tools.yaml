@@ -1,0 +1,246 @@
+# Curated overlay for the Clockify tools (connector-gen/rest-overlay/v1).
+# Reads are auto; writes ask; no deletes or account-management operations.
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/clockify-openapi.json.gz
+server: https://api.clockify.me/api
+serverSource: https://docs.clockify.me/
+tools:
+  - name: get_current_user
+    title: Get the current user
+    description: >-
+      Get the user the API key belongs to, with the user id, email, default workspace and active workspace. The user id is needed by list_user_time_entries.
+    operation: { operationId: getLoggedUser }
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_workspaces
+    title: List workspaces
+    description: >-
+      List the workspaces the user belongs to, with their ids and names. Call it first: most other tools need a workspaceId.
+    operation: { operationId: getWorkspacesOfUser }
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_workspace
+    title: Get a workspace
+    description: >-
+      Get one workspace by id, with its settings and plan.
+    operation: { operationId: getWorkspaceOfUser }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_users
+    title: List workspace users
+    description: >-
+      List the users of a workspace, with ids, names, emails and status.
+    operation: { operationId: getUsersOfWorkspace }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_projects
+    title: List projects
+    description: >-
+      List the projects of a workspace. Filter by name, archived state or billable, and page with page and page-size.
+    operation: { operationId: getProjects }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        name: "Return projects whose name contains this text."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_project
+    title: Get a project
+    description: >-
+      Get one project by id, with its client, billing, estimate and memberships.
+    operation: { operationId: getProject }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        projectId: "The project id, from list_projects."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_clients
+    title: List clients
+    description: >-
+      List the clients of a workspace, optionally filtered by name and archived state.
+    operation: { operationId: getClients }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        name: "Return clients whose name contains this text."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_client
+    title: Get a client
+    description: >-
+      Get one client by id.
+    operation: { operationId: getClient }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        id: "The client id, from list_clients."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_tags
+    title: List tags
+    description: >-
+      List the tags of a workspace, optionally filtered by name and archived state.
+    operation: { operationId: getTags }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        name: "Return tags whose name contains this text."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_tasks
+    title: List tasks of a project
+    description: >-
+      List the tasks on one project, optionally only active ones or by name.
+    operation: { operationId: getTasks }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        projectId: "The project id, from list_projects."
+        name: "Return tasks whose name contains this text."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_task
+    title: Get a task
+    description: >-
+      Get one task of a project by id.
+    operation: { operationId: getTask }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        projectId: "The project id, from list_projects."
+        taskId: "The task id, from list_tasks."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_user_time_entries
+    title: List a user's time entries
+    description: >-
+      List the time entries of one user in a workspace. Narrow with start and end (ISO 8601, for example 2026-11-01T00:00:00Z), project, task or tags, and page with page and page-size.
+    operation: { operationId: getTimeEntries }
+    params:
+      exclude: [timeViewMode, get-week-before]
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        userId: "The user id, from get_current_user or list_users."
+        start: "Only entries starting at or after this ISO 8601 time."
+        end: "Only entries ending at or before this ISO 8601 time."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_in_progress_time_entries
+    title: List running timers
+    description: >-
+      List the time entries currently running in a workspace, across users.
+    operation: { operationId: getInProgressTimeEntries }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        page: "Page number, starting at 1."
+        page-size: "Entries per page."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_time_entry
+    title: Get a time entry
+    description: >-
+      Get one time entry by id.
+    operation: { operationId: getTimeEntry }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        id: "The time entry id, from list_user_time_entries."
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: create_time_entry
+    title: Create a time entry
+    description: >-
+      Add a time entry for the API key's user. Give start as ISO 8601 UTC, for example 2026-11-20T09:00:00Z. Without end the entry is a running timer.
+    operation: { operationId: createTimeEntry }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+    body:
+      fields: [start, end, description, projectId, taskId, tagIds, billable]
+      required: [start]
+      description: The time entry to add.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+    posture: ask
+
+  - name: create_project
+    title: Create a project
+    description: >-
+      Add a project to a workspace.
+    operation: { operationId: createNewProject }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+    body:
+      fields: [name, clientId, note, color, billable, isPublic]
+      required: [name]
+      description: The project to add.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+    posture: ask
+
+  - name: create_client
+    title: Create a client
+    description: >-
+      Add a client to a workspace.
+    operation: { operationId: createClient }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+    body:
+      fields: [name, email, address, note]
+      required: [name]
+      description: The client to add.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+    posture: ask
+
+  - name: create_tag
+    title: Create a tag
+    description: >-
+      Add a tag to a workspace.
+    operation: { operationId: createNewTag }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+    body:
+      fields: [name]
+      required: [name]
+      description: The tag to add.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+    posture: ask
+
+  - name: create_task
+    title: Create a task
+    description: >-
+      Add a task to a project.
+    operation: { operationId: createTask }
+    params:
+      describe:
+        workspaceId: "The workspace id, from list_workspaces."
+        projectId: "The project id, from list_projects."
+    body:
+      fields: [name, assigneeId, status]
+      required: [name]
+      description: The task to add.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+    posture: ask

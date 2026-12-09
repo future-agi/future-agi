@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://business.paytm.com/docs/api/",
+    "sha256": "3f2df457fb964e65cedcbe9134a7e42793d74d45100e96b038cdc038ada60672"
+  },
+  "tools": [
+    {
+      "name": "list_paytm_orders",
+      "title": "List Paytm for Business paytm orders",
+      "description": "Retrieve a paginated list of paytm orders from Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/initiateTransaction"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mid": {
+            "type": "string",
+            "description": "Paytm merchant ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paytm orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paytm_order",
+      "title": "Get Paytm for Business paytm order",
+      "description": "Fetch full details for one Paytm for Business paytm order by paytm_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/initiateTransaction/{paytm_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mid": {
+            "type": "string",
+            "description": "Paytm merchant ID"
+          },
+          "paytm_order_id": {
+            "type": "string",
+            "description": "Paytm for Business paytm order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "paytm_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paytm_order",
+      "title": "Create Paytm for Business paytm order",
+      "description": "Create a new paytm order record in Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/theia/api/v1/initiateTransaction"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mid": {
+            "type": "string",
+            "description": "Paytm merchant ID"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "txn_amount": {
+            "type": "string",
+            "description": "INR amount"
+          },
+          "cust_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "order_id",
+          "txn_amount",
+          "cust_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paytm_order",
+      "title": "Update Paytm for Business paytm order",
+      "description": "Update fields on an existing Paytm for Business paytm order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/theia/api/v1/initiateTransaction/{paytm_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mid": {
+            "type": "string",
+            "description": "Paytm merchant ID"
+          },
+          "paytm_order_id": {
+            "type": "string",
+            "description": "Paytm for Business paytm order identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "txn_amount": {
+            "type": "string",
+            "description": "INR amount"
+          },
+          "cust_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "paytm_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paytm_upi_mandates",
+      "title": "List Paytm for Business paytm upi mandates",
+      "description": "Retrieve a paginated list of paytm upi mandates from Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paytm upi mandates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paytm_upi_mandate",
+      "title": "Get Paytm for Business paytm upi mandate",
+      "description": "Fetch full details for one Paytm for Business paytm upi mandate by paytm_upi_mandate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/subscription/{paytm_upi_mandate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CANCELLED"
+          },
+          "paytm_upi_mandate_id": {
+            "type": "string",
+            "description": "Paytm for Business paytm upi mandate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "paytm_upi_mandate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paytm_upi_mandate",
+      "title": "Create Paytm for Business paytm upi mandate",
+      "description": "Create a new paytm upi mandate record in Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/theia/api/v1/subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CANCELLED"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Mandate reference ID"
+          },
+          "max_amount": {
+            "type": "string",
+            "description": "UPI AutoPay cap INR"
+          },
+          "frequency": {
+            "type": "string",
+            "description": "MONTHLY/WEEKLY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "order_id",
+          "max_amount",
+          "frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_paytm_upi_mandate",
+      "title": "Delete Paytm for Business paytm upi mandate",
+      "description": "Permanently delete a paytm upi mandate from Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/theia/api/v1/subscription/{paytm_upi_mandate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CANCELLED"
+          },
+          "paytm_upi_mandate_id": {
+            "type": "string",
+            "description": "Paytm for Business paytm upi mandate identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "paytm_upi_mandate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paytm_refunds",
+      "title": "List Paytm for Business paytm refunds",
+      "description": "Retrieve a paginated list of paytm refunds from Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/refund/apply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "TXN_SUCCESS/PENDING"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paytm refunds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paytm_refund",
+      "title": "Get Paytm for Business paytm refund",
+      "description": "Fetch full details for one Paytm for Business paytm refund by paytm_refund_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/refund/apply/{paytm_refund_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "TXN_SUCCESS/PENDING"
+          },
+          "paytm_refund_id": {
+            "type": "string",
+            "description": "Paytm for Business paytm refund identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "paytm_refund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paytm_refund",
+      "title": "Create Paytm for Business paytm refund",
+      "description": "Create a new paytm refund record in Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/theia/api/v1/refund/apply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "TXN_SUCCESS/PENDING"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Original order ID"
+          },
+          "ref_id": {
+            "type": "string",
+            "description": "Unique refund reference"
+          },
+          "refund_amount": {
+            "type": "string",
+            "description": "INR refund total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "order_id",
+          "ref_id",
+          "refund_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paytm_refund",
+      "title": "Update Paytm for Business paytm refund",
+      "description": "Update fields on an existing Paytm for Business paytm refund.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/theia/api/v1/refund/apply/{paytm_refund_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "TXN_SUCCESS/PENDING"
+          },
+          "paytm_refund_id": {
+            "type": "string",
+            "description": "Paytm for Business paytm refund identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Original order ID"
+          },
+          "ref_id": {
+            "type": "string",
+            "description": "Unique refund reference"
+          },
+          "refund_amount": {
+            "type": "string",
+            "description": "INR refund total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "paytm_refund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paytm_settlements",
+      "title": "List Paytm for Business paytm settlements",
+      "description": "Retrieve a paginated list of paytm settlements from Paytm for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/settlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Settlement start date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paytm settlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paytm_settlement",
+      "title": "Get Paytm for Business paytm settlement",
+      "description": "Fetch full details for one Paytm for Business paytm settlement by paytm_settlement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/settlements/{paytm_settlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Settlement start date"
+          },
+          "paytm_settlement_id": {
+            "type": "string",
+            "description": "Paytm for Business paytm settlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "paytm_settlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_paytm_settlements",
+      "title": "Search Paytm for Business paytm settlements",
+      "description": "Search and filter Paytm for Business paytm settlements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/theia/api/v1/settlements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Settlement start date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for paytm settlements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_paytm_vpa",
+      "title": "Validate Paytm UPI VPA",
+      "description": "Confirm validity and registered name of an Indian UPI ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/theia/api/v1/vpa/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpa": {
+            "type": "string",
+            "description": "Customer UPI handle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "vpa"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_paytm_txn_status",
+      "title": "Check Paytm Order Status",
+      "description": "Poll final bank clearing status for a Paytm order ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/theia/api/v1/v3/order/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://securegw.paytm.in",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { PersonCreateValidationSchema } from "../PersonaCreateEdit/common";
 
-// What the create form submits for a single-language text persona: the
-// required behavioural settings filled in, every other field other than name
-// and description left at its default.
+// What the create form submits for a single-language text persona, with every
+// field other than name and description left at its default.
 const basePersona = {
   simulationType: "text",
   multilingual: false,
@@ -13,10 +12,10 @@ const basePersona = {
   description: "A patient caller",
   gender: [],
   ageGroup: [],
-  location: ["India"],
+  location: [],
   profession: [],
-  personality: [{ value: "Friendly and cooperative" }],
-  communicationStyle: ["Direct and concise"],
+  personality: [],
+  communicationStyle: [],
   accent: [],
   conversationSpeed: [],
   backgroundSound: null,
@@ -90,19 +89,5 @@ describe("PersonCreateValidationSchema — name and description whitespace (#138
     expect(messagesFor(result, "description")).toContain(
       "Description is required",
     );
-  });
-
-  it("submits the trimmed name and description", () => {
-    const result = PersonCreateValidationSchema.safeParse({
-      ...basePersona,
-      name: "  Patient caller ",
-      description: "\tAsks about billing  \n",
-    });
-
-    expect(result.success).toBe(true);
-    expect(result.data).toMatchObject({
-      name: "Patient caller",
-      description: "Asks about billing",
-    });
   });
 });

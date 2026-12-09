@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.junipersquare.com/",
+    "sha256": "8bf8f5021bfcca8c265117bd27af0fad00dbd5444ebd609af3168a47eeac0e96"
+  },
+  "tools": [
+    {
+      "name": "list_jsq_entities",
+      "title": "List Juniper Square jsq entities",
+      "description": "Retrieve a paginated list of jsq entities from Juniper Square.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LIQUIDATED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jsq entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jsq_entity",
+      "title": "Get Juniper Square jsq entity",
+      "description": "Fetch full details for one Juniper Square jsq entity by jsq_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/{jsq_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LIQUIDATED"
+          },
+          "jsq_entity_id": {
+            "type": "string",
+            "description": "Juniper Square jsq entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "jsq_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jsq_entity",
+      "title": "Create Juniper Square jsq entity",
+      "description": "Create a new jsq entity record in Juniper Square.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LIQUIDATED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fund or SPV entity name"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "Fund/Asset/JointVenture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "name",
+          "entity_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jsq_entity",
+      "title": "Update Juniper Square jsq entity",
+      "description": "Update fields on an existing Juniper Square jsq entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/entities/{jsq_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LIQUIDATED"
+          },
+          "jsq_entity_id": {
+            "type": "string",
+            "description": "Juniper Square jsq entity identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fund or SPV entity name"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "Fund/Asset/JointVenture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "jsq_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jsq_positions",
+      "title": "List Juniper Square jsq positions",
+      "description": "Retrieve a paginated list of jsq positions from Juniper Square.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/positions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jsq positions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jsq_position",
+      "title": "Get Juniper Square jsq position",
+      "description": "Fetch full details for one Juniper Square jsq position by jsq_position_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/positions/{jsq_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jsq_position_id": {
+            "type": "string",
+            "description": "Juniper Square jsq position identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "jsq_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jsq_position",
+      "title": "Create Juniper Square jsq position",
+      "description": "Create a new jsq position record in Juniper Square.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/positions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "investor_id": {
+            "type": "string",
+            "description": "LP account UUID"
+          },
+          "commitment": {
+            "type": "number",
+            "description": "Committed capital"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "entity_id",
+          "investor_id",
+          "commitment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jsq_position",
+      "title": "Update Juniper Square jsq position",
+      "description": "Update fields on an existing Juniper Square jsq position.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/positions/{jsq_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jsq_position_id": {
+            "type": "string",
+            "description": "Juniper Square jsq position identifier"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "investor_id": {
+            "type": "string",
+            "description": "LP account UUID"
+          },
+          "commitment": {
+            "type": "number",
+            "description": "Committed capital"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "jsq_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jsq_distributions",
+      "title": "List Juniper Square jsq distributions",
+      "description": "Retrieve a paginated list of jsq distributions from Juniper Square.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/distributions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/APPROVED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jsq distributions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jsq_distribution",
+      "title": "Get Juniper Square jsq distribution",
+      "description": "Fetch full details for one Juniper Square jsq distribution by jsq_distribution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/distributions/{jsq_distribution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/APPROVED/PAID"
+          },
+          "jsq_distribution_id": {
+            "type": "string",
+            "description": "Juniper Square jsq distribution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "jsq_distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jsq_distribution",
+      "title": "Create Juniper Square jsq distribution",
+      "description": "Create a new jsq distribution record in Juniper Square.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/distributions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/APPROVED/PAID"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "distribution_date": {
+            "type": "string",
+            "description": "Payout date"
+          },
+          "total_amount": {
+            "type": "number",
+            "description": "Waterfall total USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "entity_id",
+          "distribution_date",
+          "total_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jsq_distribution",
+      "title": "Delete Juniper Square jsq distribution",
+      "description": "Permanently delete a jsq distribution from Juniper Square.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/distributions/{jsq_distribution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/APPROVED/PAID"
+          },
+          "jsq_distribution_id": {
+            "type": "string",
+            "description": "Juniper Square jsq distribution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "jsq_distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jsq_capital_acct_txns",
+      "title": "List Juniper Square jsq capital acct txns",
+      "description": "Retrieve a paginated list of jsq capital acct txns from Juniper Square.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/capital-transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_type": {
+            "type": "string",
+            "description": "Contribution/Distribution/Fee"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jsq capital acct txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jsq_capital_acct_txn",
+      "title": "Get Juniper Square jsq capital acct txn",
+      "description": "Fetch full details for one Juniper Square jsq capital acct txn by jsq_capital_acct_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/capital-transactions/{jsq_capital_acct_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_type": {
+            "type": "string",
+            "description": "Contribution/Distribution/Fee"
+          },
+          "jsq_capital_acct_txn_id": {
+            "type": "string",
+            "description": "Juniper Square jsq capital acct txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "jsq_capital_acct_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jsq_capital_acct_txns",
+      "title": "Search Juniper Square jsq capital acct txns",
+      "description": "Search and filter Juniper Square jsq capital acct txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/capital-transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_type": {
+            "type": "string",
+            "description": "Contribution/Distribution/Fee"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for jsq capital acct txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_jsq_waterfall",
+      "title": "Preview Juniper Square Waterfall",
+      "description": "Calculate preferred return, catch-up, and promote splits for a distribution.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities/{entity_id}/waterfall/preview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Fund entity UUID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Distributable cash USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "entity_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_jsq_lp_notice",
+      "title": "Publish LP Capital Statement",
+      "description": "Post quarterly partner capital account statements to LP portal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities/{entity_id}/statements/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Fund entity UUID"
+          },
+          "quarter": {
+            "type": "string",
+            "description": "Reporting quarter e.g. 2026Q1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.junipersquare.com",
+        "required": [
+          "entity_id",
+          "quarter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

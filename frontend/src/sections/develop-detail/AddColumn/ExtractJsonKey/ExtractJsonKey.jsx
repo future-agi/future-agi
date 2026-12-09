@@ -1,13 +1,23 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
-import React, { useEffect, useMemo } from "react";
+import {
+  Box,
+  Drawer,
+  IconButton,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+import React, { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
+import RerunScopeField from "../RerunScopeField";
+import { withRerunScope } from "../rerunScope";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useParams } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { SNACKBAR_AUTO_HIDE_MS } from "src/components/snackbar/styles";
+import { isPhoneToastWidth } from "src/components/snackbar/toastPlacement";
 import { ExtractJsonKeyValidationSchema } from "./validation";
 import PreviewAddColumn from "../PreviewAddColumn";
 import { LoadingButton } from "@mui/lab";
@@ -22,7 +32,21 @@ import {
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
 import { isJsonColumn } from "./columnFilterUtils";
+import { rerunResultToast } from "../rerunResult";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import {
+  RIGHT_DRAWER_CONTENT_FITS_PHONE,
+  rightDrawerLayer,
+} from "src/utils/drawerLayer";
+
+// Phones (below sm): the drawer paper scrolls the form and, under it, the
+// Test output, so the title row is pinned to the paper's top.
+const PHONE_MEDIA = "@media (max-width:599.95px)";
+// Room the pinned title row (20px padding + the close button) leaves at the
+// top when the Test output is scrolled into view under it.
+const PINNED_HEADER_PX = 56;
+
+const PREVIEW_DONE = "Preview generated successfully";
 
 const getDefaultValue = () => {
   return {
@@ -40,6 +64,15 @@ export const ExtractJsonKeyChild = ({
   editId,
 }) => {
   const { refreshGrid } = useDevelopDetailContext();
+  const phone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
+  // On a phone the Test confirmation shows here, under the title, instead
+  // of as a toast: phone toasts sit at the top, over the title and close.
+  const [previewNotice, setPreviewNotice] = useState("");
+  useEffect(() => {
+    if (!previewNotice) return undefined;
+    const timer = setTimeout(() => setPreviewNotice(""), SNACKBAR_AUTO_HIDE_MS);
+    return () => clearTimeout(timer);
+  }, [previewNotice]);
 
   const { control, handleSubmit, reset } = useForm({
     defaultValues: getDefaultValue(),
@@ -101,8 +134,13 @@ export const ExtractJsonKeyChild = ({
         endpoints.develop.addColumns.preview(dataset, "extract_json"),
         data,
       ),
+    onMutate: () => setPreviewNotice(""),
     onSuccess: () => {
-      enqueueSnackbar("Preview generated successfully", {
+      if (isPhoneToastWidth(window.innerWidth)) {
+        setPreviewNotice(PREVIEW_DONE);
+        return;
+      }
+      enqueueSnackbar(PREVIEW_DONE, {
         variant: "success",
       });
     },
@@ -114,21 +152,26 @@ export const ExtractJsonKeyChild = ({
         endpoints.develop.addColumns.updateDynamicColumn(editId),
         data,
       ),
-    onSuccess: () => {
-      enqueueSnackbar("API Call column updated successfully", {
-        variant: "success",
-      });
+    onSuccess: (res) => {
+      const toast = rerunResultToast("Extract a JSON Key", res);
+      enqueueSnackbar(toast.text, { variant: toast.variant });
       refreshGrid();
       onClose();
     },
   });
 
+  const [rerunScope, setRerunScope] = useState("all");
   const onSubmit = (formValues) => {
     if (editId) {
-      updateColumn({
-        config: formValues,
-        operation_type: "extract_json",
-      });
+      updateColumn(
+        withRerunScope(
+          {
+            config: formValues,
+            operation_type: "extract_json",
+          },
+          rerunScope,
+        ),
+      );
       return;
     }
     if (onFormSubmit) {
@@ -138,17 +181,30 @@ export const ExtractJsonKeyChild = ({
     }
   };
 
-  const handlePreview = handleSubmit((formValues) => {
+  const handlePreview = handleSubmit(({ column_id, json_key }) => {
+    // The preview takes only the column and the key; it answers 400 to any
+    // other field (concurrency, the new column's name).
     if (!onFormSubmit) {
-      preview(formValues);
+      preview({ column_id, json_key });
     }
   });
 
+  const testOutput = !onFormSubmit && (
+    <PreviewAddColumn open={isSuccess} previewData={previewData} />
+  );
+
   return (
-    <Box sx={{ display: "flex", height: "100vh" }}>
-      {!onFormSubmit && (
-        <PreviewAddColumn open={isSuccess} previewData={previewData} />
-      )}
+    <Box
+      sx={{
+        display: "flex",
+        height: "100vh",
+        // The paper is a flex column. Don't let it shrink this panel to
+        // one screen tall: the sticky header's range must span all the
+        // Test output, not end where the preview starts overflowing.
+        [PHONE_MEDIA]: { height: "auto", minHeight: "100vh", flexShrink: 0 },
+      }}
+    >
+      {!phone && testOutput}
       <Box
         sx={{
           padding: "20px",
@@ -156,31 +212,62 @@ export const ExtractJsonKeyChild = ({
           flexDirection: "column",
           gap: 2,
           height: "100%",
-          width: "550px",
+          // 550px; on a phone no wider than the screen, so the
+          // right-anchored drawer keeps its title in view.
+          width: "min(550px, 100vw)",
+          // On a phone the Test output is inside the form, after its
+          // buttons, so the title row stays pinned over all of it.
+          [PHONE_MEDIA]: { height: "auto" },
         }}
         component="form"
         onSubmit={handleSubmit(onSubmit)}
       >
         <Box
           sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
             mb: 2,
+            // On a phone the title stays in reach, with the form's padding
+            // inside its opaque background. Desktop keeps its scroll behavior.
+            [PHONE_MEDIA]: {
+              position: "sticky",
+              top: 0,
+              zIndex: 3,
+              backgroundColor: "background.paper",
+              mt: "-20px",
+              mx: "-20px",
+              pt: "20px",
+              px: "20px",
+            },
           }}
         >
-          <Typography fontWeight={600} color="text.secondary">
-            {editId ? "Edit Extract JSON Key" : "Extract JSON Key"}
-          </Typography>
-          <IconButton
-            onClick={() => {
-              reset();
-              onClose();
+          <Box
+            sx={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
             }}
-            size="small"
           >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
+            <Typography fontWeight={600} color="text.secondary">
+              {editId ? "Edit Extract JSON Key" : "Extract JSON Key"}
+            </Typography>
+            <IconButton
+              aria-label="Close"
+              onClick={() => {
+                reset();
+                onClose();
+              }}
+              size="small"
+            >
+              <Iconify icon="solar:close-linear" />
+            </IconButton>
+          </Box>
+          <Typography
+            role="status"
+            typography="s2"
+            color="success.dark"
+            sx={{ "&:not(:empty)": { pt: 1 } }}
+          >
+            {previewNotice}
+          </Typography>
         </Box>
         <Box
           sx={{
@@ -227,6 +314,9 @@ export const ExtractJsonKeyChild = ({
             fieldType="number"
           />
         </Box>
+        {editId && (
+          <RerunScopeField value={rerunScope} onChange={setRerunScope} />
+        )}
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           {!onFormSubmit && (
             <LoadingButton
@@ -254,6 +344,9 @@ export const ExtractJsonKeyChild = ({
                 : "Create New Column"}
           </LoadingButton>
         </Box>
+        {/* A block box: the pane's own phone rule wraps a row its parent
+            lays out, which the form's column must not do. */}
+        {phone && testOutput && <Box>{testOutput}</Box>}
       </Box>
     </Box>
   );
@@ -290,16 +383,21 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
     <Drawer
       anchor="right"
       open={openExtractJsonKey}
-      sx={coveredDrawerSx(covered)}
+      // On a phone no wider than the screen and starting at its left edge.
+      sx={{ ...RIGHT_DRAWER_CONTENT_FITS_PHONE, ...coveredDrawerSx(covered) }}
       onClose={onClose}
       variant="persistent"
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
-          zIndex: 2,
+          // Below md above the app's top bar, so the title and Close show.
+          zIndex: (theme) => rightDrawerLayer(theme, 2),
           borderRadius: "8px",
           backgroundColor: "background.paper",
+          // The Test output, brought into view on a phone, stops under the
+          // pinned title row.
+          [PHONE_MEDIA]: { scrollPaddingTop: `${PINNED_HEADER_PX}px` },
         },
       }}
       ModalProps={{
@@ -319,7 +417,7 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
       {openExtractJsonKey && (
         <>
           {isLoadingColumnConfig && (
-            <Box sx={{ minWidth: "510px", height: "100%" }}>
+            <Box sx={{ minWidth: "min(510px, 100vw)", height: "100%" }}>
               <DynamicColumnSkeleton />
             </Box>
           )}

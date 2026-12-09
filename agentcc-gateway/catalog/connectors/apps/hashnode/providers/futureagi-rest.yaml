@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "hashnode"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hashnode/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Hashnode API key"
+      help: "API credential from your Hashnode developer settings."
+      helpUrl: "https://apidocs.hashnode.com/"
+  verify:
+    tool: "list_hn_posts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.hashnode.com/"
+    format: "openapi-3"
+    sha256: "456e618df4d34e95e912caf8f864a463ae35cc6a5f3bd0a6532031057eeae8d6"
+    licence: "Vendor API specification at hashnode.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.hashnode.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

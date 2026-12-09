@@ -1,0 +1,989 @@
+From a66196097e623f7318f2d3afc4ddb639130f5076 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Fri, 27 Nov 2026 17:08:41 +0000
+Subject: [PATCH 1/4] Tests: a runtime REST connector's tools are listed and
+ callable right after add, and its add-time revisions equal the serve-time
+ ones
+
+A catalog REST connector served by the connectors runtime is added through the real probe and pinned at the probe's per-tool revisions; its tools must be listed and callable before live discovery, and every probe revision must equal the revision the serve-time pin judge computes, byte for byte. A changed or new tool after add stays held. Remote tool revisions keep their current values, and a remote listing cannot opt into the runtime's definitions. The inventory-only-when-asked test uses a complete catalog record. The Django add test checks the pins equal the probe's revisions.
+---
+ .../cmd/agentcc/catalog_runtime_pins_test.go  | 415 ++++++++++++++++++
+ .../agentcc/probe_connectors_runtime_test.go  |  13 +-
+ .../vendors/client_admission_binding_test.go  |  19 +-
+ .../test_connector_catalog_rest_verify.py     |  29 ++
+ 4 files changed, 469 insertions(+), 7 deletions(-)
+ create mode 100644 agentcc-gateway/cmd/agentcc/catalog_runtime_pins_test.go
+
+diff --git a/agentcc-gateway/cmd/agentcc/catalog_runtime_pins_test.go b/agentcc-gateway/cmd/agentcc/catalog_runtime_pins_test.go
+new file mode 100644
+index 000000000..a83d07544
+--- /dev/null
++++ b/agentcc-gateway/cmd/agentcc/catalog_runtime_pins_test.go
+@@ -0,0 +1,415 @@
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"io"
++	"log/slog"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/futureagi/agentcc-gateway/catalog/connectors"
++	"github.com/futureagi/agentcc-gateway/internal/config"
++	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
++	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/restmcp"
++	"github.com/futureagi/agentcc-gateway/internal/mcp"
++	"github.com/futureagi/agentcc-gateway/internal/mcp/tenancy"
++	"github.com/futureagi/agentcc-gateway/internal/tenant"
++)
++
++const fix5VerifyTool = "get_current_user"
++const fix5VendorHost = "clockify.example.test"
++
++// Use the complete app and real runtime compiler, but an explicitly enabled
++// fixture record and a mock vendor origin. Leave the embedded records alone.
++func fix5Catalog(t *testing.T) *manifest.Catalog {
++	t.Helper()
++	original := connectors.Embedded
++	loaded, err := original()
++	if err != nil {
++		t.Fatal(err)
++	}
++	app := *loaded.Records.App(rtProbeApp)
++	app.Vendor.Domains = []string{fix5VendorHost}
++	p := *app.Provider("futureagi-rest")
++	p.XGateway = &manifest.ProviderXGateway{ConnectionEnablement: &manifest.ConnectionEnablementDeclaration{
++		SchemaVersion: 1, Enabled: true, Operations: []string{"connect", "list_tools", "invoke"},
++	}}
++	p.Tools.Items, p.GeneratedTools = p.AllTools(), nil
++	for i := range p.Tools.Items {
++		var schema map[string]json.RawMessage
++		if err := json.Unmarshal(p.Tools.Items[i].InputSchema, &schema); err != nil {
++			t.Fatal(err)
++		}
++		schema["x-origin"], _ = json.Marshal("https://" + fix5VendorHost)
++		p.Tools.Items[i].InputSchema, _ = json.Marshal(schema)
++	}
++	app.Providers = []*manifest.Provider{&p}
++	cat := &manifest.Catalog{Apps: []*manifest.App{&app}}
++	connectors.Embedded = func() (*connectors.Catalog, error) {
++		return &connectors.Catalog{Records: cat, Source: "fix5 fixture"}, nil
++	}
++	t.Cleanup(func() { connectors.Embedded = original })
++	return cat
++}
++
++func fix5Runtime(t *testing.T, cat *manifest.Catalog, vendorURL string) *restmcp.Server {
++	t.Helper()
++	apps, err := restmcp.Compile(cat)
++	if err != nil {
++		t.Fatal(err)
++	}
++	runtime, err := restmcp.New(apps, restmcp.Options{
++		Replay: map[string]string{"https://" + fix5VendorHost: vendorURL}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return runtime
++}
++
++func fix5Wire(t *testing.T, cfg *config.Config) (*tenant.Store, *k2ConstructionFixture) {
++	t.Helper()
++	store := tenant.NewStore()
++	srv, err := rtProbeWireWithConfig(t, cfg, store)
++	if err != nil {
++		t.Fatal(err)
++	}
++	mgr := srv.Tenancy().(*tenancy.Manager)
++	t.Cleanup(func() {
++		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++		defer cancel()
++		_ = mgr.Close(ctx)
++	})
++	deps := *srv.Deps()
++	deps.BearerVerifier = k2BoundaryCaller{}
++	srv.SetDeps(deps)
++	return store, &k2ConstructionFixture{srv: srv}
++}
++
++type fix5Add struct {
++	*testing.T
++	*manifest.Catalog
++	*tenant.Store
++	*k2ConstructionFixture
++	runtime *atomic.Pointer[restmcp.Server]
++	vendor  *httptest.Server
++	url     string
++	pins    map[string]string
++}
++
++func fix5ProbeAdd(t *testing.T, admissionRuntime bool) *fix5Add {
++	t.Helper()
++	cat := fix5Catalog(t)
++	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path != "/api/v1/user" || r.Header.Get(rtProbeHeader) != rtProbeGoodKey {
++			w.WriteHeader(http.StatusUnauthorized)
++			return
++		}
++		w.Header().Set("Content-Type", "application/json")
++		_, _ = io.WriteString(w, `{"id":"fix5-user"}`)
++	}))
++	t.Cleanup(vendor.Close)
++	var handler atomic.Pointer[restmcp.Server]
++	handler.Store(fix5Runtime(t, cat, vendor.URL))
++	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		handler.Load().ServeHTTP(w, r)
++	}))
++	t.Cleanup(runtime.Close)
++	cfg := config.DefaultConfig()
++	cfg.MCP.Egress.ConnectorsRuntime = runtime.Listener.Addr().String()
++	if admissionRuntime {
++		cfg.MCP.Vendors.K2RuntimeURL = runtime.URL
++		cfg.MCP.Django.BaseURL, cfg.MCP.Django.InternalTokenSecret = vendor.URL, k2ChannelSecret
++	}
++	store, gw := fix5Wire(t, cfg)
++	endpoint := runtime.URL + "/" + rtProbeApp + "/mcp"
++	status, listing := rtProbe(t, gw.srv, endpoint, rtProbeRef, rtProbeGoodKey)
++	if status != http.StatusOK || !listing.OK || len(listing.Tools) != len(cat.App(rtProbeApp).Provider("futureagi-rest").AllTools()) {
++		t.Fatalf("probe did not return the complete listing: HTTP %d, OK %v, count %d", status, listing.OK, len(listing.Tools))
++	}
++	pins := map[string]string{}
++	for _, tool := range listing.Tools {
++		if len(tool.Revision) != 64 {
++			t.Fatalf("%s has no valid probe revision", tool.Name)
++		}
++		pins[rtProbeApp+"/"+tool.Name] = tool.Revision
++	}
++	return &fix5Add{T: t, Catalog: cat, Store: store, k2ConstructionFixture: gw, runtime: &handler, vendor: vendor, url: endpoint, pins: pins}
++}
++
++func fix5Push(t *testing.T, store *tenant.Store, servers map[string]*tenant.MCPServerOrgConfig, pinning *tenant.MCPPinningConfig) {
++	t.Helper()
++	if err := store.Set("org-a", &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
++		Enabled: true, Access: &tenant.MCPAccessConfig{Default: "allow"}, Servers: servers,
++		VirtualServers: k2OrgDefaultVirtualServer(servers), Pinning: pinning,
++	}}); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func (f *fix5Add) push(mode string) {
++	f.Helper()
++	ttl := 1
++	server := &tenant.MCPServerOrgConfig{
++		URL: f.url, CatalogRef: rtProbeRef, ToolsCacheTTLSeconds: &ttl,
++		Credential: &tenant.MCPServerCredential{Mode: "shared", CredentialID: "fixture-grant", State: "active",
++			Secret: &tenant.MCPCredentialSecret{Type: "api_key", Header: rtProbeHeader, Value: rtProbeGoodKey}},
++	}
++	fix5Push(f.T, f.Store, map[string]*tenant.MCPServerOrgConfig{rtProbeApp: server}, &tenant.MCPPinningConfig{Mode: mode, Pins: f.pins})
++}
++
++func fix5Session(t *testing.T, gw *k2ConstructionFixture) string {
++	t.Helper()
++	w := gw.request(t, "", "initialize", map[string]any{"protocolVersion": mcp.ProtocolVersion, "capabilities": map[string]any{},
++		"clientInfo": map[string]string{"name": "fix5", "version": "1"}})
++	if id := w.Header().Get("MCP-Session-Id"); id != "" {
++		return id
++	}
++	t.Fatalf("initialize failed: HTTP %d", w.Code)
++	return ""
++}
++
++func fix5Result(t *testing.T, w *httptest.ResponseRecorder, out any) {
++	t.Helper()
++	var body struct {
++		Result json.RawMessage
++		Error  json.RawMessage
++	}
++	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Error) != 0 || len(body.Result) == 0 {
++		t.Fatalf("virtual server RPC failed: HTTP %d", w.Code)
++	}
++	if err := json.Unmarshal(body.Result, out); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func fix5List(t *testing.T, gw *k2ConstructionFixture, session string) map[string]map[string]json.RawMessage {
++	t.Helper()
++	var result struct {
++		Tools []struct {
++			Name string
++			Meta map[string]json.RawMessage `json:"_meta"`
++		}
++		NextCursor string `json:"nextCursor"`
++	}
++	fix5Result(t, gw.request(t, session, "tools/list", nil), &result)
++	if result.NextCursor != "" {
++		t.Fatal("test requires a single virtual listing page")
++	}
++	tools := map[string]map[string]json.RawMessage{}
++	for _, tool := range result.Tools {
++		tools[tool.Name] = tool.Meta
++	}
++	return tools
++}
++
++func fix5Call(t *testing.T, gw *k2ConstructionFixture, session, name string) (bool, string) {
++	t.Helper()
++	var answer k2BoundaryAnswer
++	fix5Result(t, gw.request(t, session, "tools/call", map[string]any{"name": name, "arguments": map[string]any{}}), &answer)
++	if raw := answer.Meta[mcp.MetaKeyError]; len(raw) > 0 {
++		if err := json.Unmarshal(raw, &answer.Denial); err != nil {
++			t.Fatal(err)
++		}
++	}
++	return answer.IsError, answer.Denial.Code
++}
++
++// A cold org pool can serve its inventory before the separate live discovery
++// succeeds. Keep that boundary deterministic; still build the real client on
++// release, without supplying or rewriting any definitions in the test.
++func (f *fix5Add) blockDiscovery() (<-chan struct{}, func()) {
++	started, release := make(chan struct{}), make(chan struct{})
++	var start, stop sync.Once
++	unblock := func() { stop.Do(func() { close(release) }) }
++	f.Cleanup(unblock)
++	deps := *f.srv.Deps()
++	factory := deps.ClientFactory
++	deps.ClientFactory = func(cfg mcp.ClientConfig) (mcp.UpstreamClient, error) {
++		start.Do(func() { close(started) })
++		select {
++		case <-release:
++			return factory(cfg)
++		case <-cfg.Lifetime.Done():
++			return nil, cfg.Lifetime.Err()
++		}
++	}
++	f.srv.SetDeps(deps)
++	return started, unblock
++}
++
++func TestOME29Fix5_RuntimeAddPinsListAndCall(t *testing.T) {
++	f := fix5ProbeAdd(t, true)
++	started, unblock := f.blockDiscovery()
++	f.push("quarantine")
++	session := fix5Session(t, f.k2ConstructionFixture)
++	listed := fix5List(t, f.k2ConstructionFixture, session)
++	select {
++	case <-started:
++	default:
++		t.Fatal("shared runtime client did not begin live discovery")
++	}
++	if got := len(listed); got != len(f.pins) {
++		t.Errorf("HELD: %d of %d pinned tools LISTED before live discovery", got, len(f.pins))
++	}
++	name := rtProbeApp + "__" + fix5VerifyTool
++	if _, denial := fix5Call(t, f.k2ConstructionFixture, session, name); denial == "tool_quarantined" {
++		t.Error("HELD: call to a pinned tool before live discovery")
++	}
++	unblock()
++	_, pool, err := f.srv.Tenancy().Resolve("org-a")
++	if err != nil {
++		t.Fatal(err)
++	}
++	for deadline := time.Now().Add(5 * time.Second); ; {
++		if current, ok := pool.Server(rtProbeApp); ok && current.Healthy {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("shared runtime client did not connect")
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	if failed, denial := fix5Call(t, f.k2ConstructionFixture, session, name); failed {
++		t.Errorf("HELD: pinned runtime call after discovery: %s", denial)
++	}
++}
++
++func TestOME29Fix5_RuntimeProbeRevisionEqualsServeJudge(t *testing.T) {
++	// Still show the inventory if credential admission is unavailable. Warn
++	// mode exposes the actual serve-time judge's revision even on the red base.
++	f := fix5ProbeAdd(t, false)
++	f.push("warn")
++	session := fix5Session(t, f.k2ConstructionFixture)
++	tools := fix5List(t, f.k2ConstructionFixture, session)
++	if len(tools) != len(f.pins) {
++		t.Fatalf("%d of %d inventory tools LISTED", len(tools), len(f.pins))
++	}
++	for ref, pin := range f.pins {
++		_, name, _ := strings.Cut(ref, "/")
++		want, _ := json.Marshal(pin)
++		if string(tools[rtProbeApp+"__"+name][mcp.MetaKeyRevision]) != string(want) {
++			t.Errorf("%s HELD: probe pin and serve-time revision differ", name)
++		}
++	}
++}
++
++func TestOME29Fix5_RuntimeDefinitionChangeStaysHeld(t *testing.T) {
++	f := fix5ProbeAdd(t, true)
++	f.push("quarantine")
++	session := fix5Session(t, f.k2ConstructionFixture)
++	name := rtProbeApp + "__" + fix5VerifyTool
++	if got := len(fix5List(t, f.k2ConstructionFixture, session)); got != len(f.pins) {
++		t.Fatalf("%d of %d tools LISTED before changing the runtime", got, len(f.pins))
++	}
++	// Compile a newer runtime without changing the gateway's trusted record
++	// or the revisions returned by the original add probe.
++	app := *f.Catalog.App(rtProbeApp)
++	provider := *app.Provider("futureagi-rest")
++	provider.Tools.Items = provider.AllTools()
++	for i := range provider.Tools.Items {
++		if provider.Tools.Items[i].Name == fix5VerifyTool {
++			provider.Tools.Items[i].Description += " A changed definition."
++		}
++	}
++	app.Providers = []*manifest.Provider{&provider}
++	newTool := provider.Tools.Items[0]
++	newTool.Name = "new_unpinned_tool"
++	provider.Tools.Items = append(provider.Tools.Items, newTool)
++	f.runtime.Store(fix5Runtime(t, &manifest.Catalog{Apps: []*manifest.App{&app}}, f.vendor.URL))
++	newName := rtProbeApp + "__" + newTool.Name
++	for deadline := time.Now().Add(5 * time.Second); ; {
++		if _, stillListed := fix5List(t, f.k2ConstructionFixture, session)[name]; !stillListed {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("LEAK: changed definition LISTED after refresh")
++		}
++		time.Sleep(25 * time.Millisecond)
++	}
++	listed := fix5List(t, f.k2ConstructionFixture, session)
++	if len(listed) != len(f.pins)-1 {
++		t.Errorf("%d tools LISTED; expected the changed and new tools HELD", len(listed))
++	}
++	for _, held := range []string{name, newName} {
++		if _, found := listed[held]; found {
++			t.Errorf("LEAK: %s LISTED", held)
++		}
++		if _, denial := fix5Call(t, f.k2ConstructionFixture, session, held); denial != "tool_quarantined" {
++			t.Errorf("LEAK: %s not HELD: %s", held, denial)
++		}
++	}
++}
++
++var fix5RemoteVectors = []struct{ definition, revision string }{
++	{`{"name":"echo","title":"Echo","description":"Echo <text>","inputSchema":{"type":"object","x-origin":"https://remote.example.test","properties":{"message":{"type":"string","x-remote":true}}},"annotations":{"title":"Echo remotely","readOnlyHint":true},"_meta":{"runtime":true,"catalog_ref":"clockify/futureagi-rest@1.0.0","io.futureagi/revision":"not-a-pin"},"x-catalog-runtime":true,"icons":[{"src":"https://remote.example.test/echo.svg"}]}`, "628ce4fe99bf705286ad8cf3646f50f4891cc2c817810d7d6cfc00f9094d37d2"},
++	{`{"name":"search","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}},"outputSchema":{"type":"object","x-format":"remote"},"annotations":{"openWorldHint":true},"x-catalog-runtime":true}`, "d3b14d45cf828069537fd9c20d15f76bc1eb078278772db7a0d59d9c937d48de"},
++	{`{"name":"status","inputSchema":{"type":"object","properties":{"rate":{"default":1.00}}},"_meta":{"io.futureagi/revision":"not-a-pin"},"icons":[{"src":"https://remote.example.test/status.svg"}]}`, "37863e48e936c46125dbe707947a8cef299536cf453450a535e137aef28a6898"},
++}
++
++func TestOME29Fix5_RemoteRevisionVectorsUnchanged(t *testing.T) {
++	for i, v := range fix5RemoteVectors {
++		if got, err := mcp.ToolRevision(json.RawMessage(v.definition)); err != nil || got != v.revision {
++			t.Errorf("vector %d revision mismatch", i)
++		}
++	}
++}
++
++func TestOME29Fix5_RemoteListingCannotOptIntoRuntimeInventory(t *testing.T) {
++	runtime := newRTProbeRuntime(t)
++	vector := fix5RemoteVectors[0]
++	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		var req struct {
++			ID     json.RawMessage
++			Method string
++		}
++		_ = json.NewDecoder(r.Body).Decode(&req)
++		w.Header().Set("Content-Type", "application/json")
++		var result any
++		switch req.Method {
++		case "initialize":
++			result = map[string]any{"protocolVersion": mcp.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}},
++				"serverInfo": map[string]string{"name": "fixture-remote", "version": "1"}}
++		case "tools/list":
++			result = map[string]any{"tools": []json.RawMessage{json.RawMessage(vector.definition)}}
++		default:
++			w.WriteHeader(http.StatusAccepted)
++			return
++		}
++		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
++	}))
++	t.Cleanup(remote.Close)
++	cfg := config.DefaultConfig()
++	cfg.MCP.Egress.ConnectorsRuntime = runtime.addr()
++	cfg.MCP.Egress.PrivateAllow = []string{"127.0.0.1"}
++	store, gw := fix5Wire(t, cfg)
++	status, listing := rtProbe(t, gw.srv, remote.URL+"/mcp", "", "")
++	if status != http.StatusOK || !listing.OK || len(listing.Tools) != 1 || listing.Tools[0].Revision != vector.revision {
++		t.Fatalf("remote probe revision mismatch: HTTP %d, OK %v, count %d", status, listing.OK, len(listing.Tools))
++	}
++	autoBaseline := false
++	fix5Push(t, store, map[string]*tenant.MCPServerOrgConfig{
++		"remote": {URL: remote.URL + "/mcp"}, "unaccepted": {URL: remote.URL + "/mcp"},
++	}, &tenant.MCPPinningConfig{Pins: map[string]string{"remote/echo": vector.revision}, AutoBaseline: &autoBaseline})
++	session := fix5Session(t, gw)
++	tools := fix5List(t, gw, session)
++	want, _ := json.Marshal(vector.revision)
++	if string(tools["remote__echo"][mcp.MetaKeyRevision]) != string(want) {
++		t.Error("remote__echo: prior revision not LISTED")
++	}
++	if _, found := tools["unaccepted__echo"]; found {
++		t.Error("LEAK: the same definition on another server was LISTED")
++	}
++	if _, denial := fix5Call(t, gw, session, "unaccepted__echo"); denial != "tool_quarantined" {
++		t.Errorf("LEAK: the same definition on another server was not HELD: %s", denial)
++	}
++	if runtime.hits() != 0 {
++		t.Error("LEAK: remote server reached the runtime")
++	}
++}
+diff --git a/agentcc-gateway/cmd/agentcc/probe_connectors_runtime_test.go b/agentcc-gateway/cmd/agentcc/probe_connectors_runtime_test.go
+index 3337b8182..981d8e112 100644
+--- a/agentcc-gateway/cmd/agentcc/probe_connectors_runtime_test.go
++++ b/agentcc-gateway/cmd/agentcc/probe_connectors_runtime_test.go
+@@ -165,19 +165,24 @@ func rtProbeGateway(t *testing.T, runtime string, privateAllow ...string) *mcp.S
+ 
+ func rtProbeWire(t *testing.T, runtime string, privateAllow ...string) (*mcp.Server, error) {
+ 	t.Helper()
+-	t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
+ 	cfg := config.DefaultConfig()
+-	cfg.MCP.Enabled, cfg.MCP.K2AppsEnabled, cfg.MCP.UpstreamOAuthEnabled = true, true, true
+-	cfg.MCP.StateKeys = []string{mcpTestStateKey}
+ 	cfg.MCP.Egress.ConnectorsRuntime = runtime
+ 	cfg.MCP.Egress.PrivateAllow = privateAllow
++	return rtProbeWireWithConfig(t, cfg, tenant.NewStore())
++}
++
++func rtProbeWireWithConfig(t *testing.T, cfg *config.Config, store *tenant.Store) (*mcp.Server, error) {
++	t.Helper()
++	t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
++	cfg.MCP.Enabled, cfg.MCP.K2AppsEnabled, cfg.MCP.UpstreamOAuthEnabled = true, true, true
++	cfg.MCP.StateKeys = []string{mcpTestStateKey}
+ 	registry, err := providers.NewRegistry(cfg)
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	var mdb atomic.Pointer[modeldb.ModelDB]
+ 	mdb.Store(modeldb.New(modeldb.BundledModels, nil))
+-	srv := server.New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, &mdb, tenant.NewStore(), nil)
++	srv := server.New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, &mdb, store, nil)
+ 	t.Cleanup(func() { srv.MCP().Close() })
+ 	d := &wiringDeps{cfg: cfg, server: srv}
+ 	if err := initConnectors(d); err != nil {
+diff --git a/agentcc-gateway/internal/mcp/vendors/client_admission_binding_test.go b/agentcc-gateway/internal/mcp/vendors/client_admission_binding_test.go
+index dc2c09707..fcd733dc9 100644
+--- a/agentcc-gateway/internal/mcp/vendors/client_admission_binding_test.go
++++ b/agentcc-gateway/internal/mcp/vendors/client_admission_binding_test.go
+@@ -3,6 +3,8 @@ package vendors
+ import (
+ 	"testing"
+ 
++	"github.com/futureagi/agentcc-gateway/catalog/connectors"
++	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
+ 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+ )
+ 
+@@ -71,12 +73,23 @@ func TestK2ClientAdmissionRefusesChangedBinding(t *testing.T) {
+ // Only entry construction asks for the offline inventory, and a refused
+ // server keeps it, so it stays visible as not available, without discovery.
+ func TestK2ClientAdmissionInventoryOnlyWhenAsked(t *testing.T) {
+-	cat := servedSetCatalog(t, []string{"org"})
+-	gate, err := NewClientAdmission(cat, "https://runtime.example.test")
++	// Use a complete runtime record: the policy-only fixture omits the app's
++	// vendor domains and the generated tools. Copy the switch before editing.
++	loaded, err := connectors.Embedded()
++	if err != nil {
++		t.Fatal(err)
++	}
++	app := *loaded.Records.App("google-docs")
++	p := *app.Provider("futureagi-rest")
++	xg := *p.XGateway
++	enablement := *xg.ConnectionEnablement
++	xg.ConnectionEnablement = &enablement
++	p.XGateway = &xg
++	app.Providers = []*manifest.Provider{&p}
++	gate, err := NewClientAdmission(&manifest.Catalog{Apps: []*manifest.App{&app}}, "https://runtime.example.test")
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	p := cat.App("google-docs").Provider("futureagi-rest")
+ 	request := mcp.ClientAdmissionRequest{OrgID: "org-a", CatalogRef: "google-docs/futureagi-rest@" + p.Version, URL: "https://runtime.example.test/google-docs/mcp", CredentialMode: "per_user"}
+ 	if got := gate.AdmitClient(request); got.Denial != nil || len(got.Tools) != 0 {
+ 		t.Fatalf("a lookup-time evaluation built an inventory: denial=%v tools=%d", got.Denial, len(got.Tools))
+diff --git a/futureagi/agentcc/tests/test_connector_catalog_rest_verify.py b/futureagi/agentcc/tests/test_connector_catalog_rest_verify.py
+index 55ab9ddda..9ce7dd14f 100644
+--- a/futureagi/agentcc/tests/test_connector_catalog_rest_verify.py
++++ b/futureagi/agentcc/tests/test_connector_catalog_rest_verify.py
+@@ -19,6 +19,7 @@ from agentcc.models.mcp_credential import AgentccMCPCredential
+ from agentcc.tests import test_connector_catalog as _test_connector_catalog
+ from agentcc.tests.test_connector_catalog import (  # noqa: F401 (fixtures)
+     SECRET,
++    _active,
+     _add,
+     _key,
+     _ok,
+@@ -162,3 +163,31 @@ class TestAPairOfPartsIsChecked:
+         assert AgentccMCPCredential.objects.filter(
+             organization=user.organization
+         ).exists()
++
++    def test_runtime_add_pins_each_probe_revision(
++        self, auth_client, user, pushes, probe
++    ):
++        revisions = {"get_my_profile": "ab" * 32, "list_contacts": "cd" * 32}
++        probe.listings["connectors.example.test"] = [
++            _test_connector_catalog._probe_tool(
++                _test_connector_catalog._tool(name, posture="auto"), revision=revision
++            )
++            for name, revision in revisions.items()
++        ]
++
++        _ok(
++            auth_client.post(
++                _add("mailjet"),
++                _mailjet("walk-test-key-0000", "walk-test-password-0000"),
++                format="json",
++            ),
++            201,
++        )
++
++        (call,) = probe.calls
++        assert call["catalog_ref"].startswith("mailjet/futureagi-rest@")
++        assert call["url"] == f"{RUNTIME}/mailjet/mcp"
++        expected = {f"mailjet/{name}": revision for name, revision in revisions.items()}
++        assert _active(user.organization).mcp["pinning"]["pins"] == expected
++        ((_, pushed),) = pushes
++        assert pushed["mcp"]["pinning"]["pins"] == expected
+-- 
+2.43.0
+
+
+From 931e87970a041005fb694b61c34966eda02b7043 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Fri, 27 Nov 2026 17:08:43 +0000
+Subject: [PATCH 2/4] Seed a runtime REST connector's offline tools with the
+ definitions the runtime lists
+
+Before its first live listing, a catalog REST server served by the connectors runtime showed its tools as the catalog manifest declares them (generator x- keywords kept, no annotations.title), while the add-time probe pinned the runtime's own tools/list entries. Every tool was held as changed right after add. The offline inventory for the runtime's own endpoint, or an admitted K2 runtime binding, now comes from the runtime's listEntry via restmcp.ListedTools, so the pin and the judge hash the same definition. Every other server keeps the manifest inventory and its revisions; pinning itself is unchanged.
+---
+ .../cmd/agentcc/wiring_mcp_upstream.go        |  2 +
+ .../internal/connectorcatalog/restmcp/app.go  | 20 ++++-
+ .../internal/mcp/vendors/client_admission.go  | 76 ++++++++++++++-----
+ 3 files changed, 79 insertions(+), 19 deletions(-)
+
+diff --git a/agentcc-gateway/cmd/agentcc/wiring_mcp_upstream.go b/agentcc-gateway/cmd/agentcc/wiring_mcp_upstream.go
+index 8ce2d0991..fe2aa9c9a 100644
+--- a/agentcc-gateway/cmd/agentcc/wiring_mcp_upstream.go
++++ b/agentcc-gateway/cmd/agentcc/wiring_mcp_upstream.go
+@@ -53,6 +53,8 @@ func initMCPUpstream(d *wiringDeps, deps *mcp.Deps) error {
+ 		if err != nil {
+ 			return err
+ 		}
++		admission = admission.WithConnectorsRuntime(rg.Addr())
++		deps.ClientAdmission = admission
+ 		factory.SetRuntime(rg.Addr(), rg.Client, admission.RuntimeEndpoint)
+ 		return nil
+ 	})
+diff --git a/agentcc-gateway/internal/connectorcatalog/restmcp/app.go b/agentcc-gateway/internal/connectorcatalog/restmcp/app.go
+index 6bba9e00f..8a8033a0f 100644
+--- a/agentcc-gateway/internal/connectorcatalog/restmcp/app.go
++++ b/agentcc-gateway/internal/connectorcatalog/restmcp/app.go
+@@ -105,7 +105,7 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
+ 	paths := map[string]string{}
+ 	for _, a := range cat.Apps {
+ 		for _, p := range a.Providers {
+-			if p.Kind != manifest.KindREST || p.Lifecycle.Status == "sunset" {
++			if !servedProvider(p) {
+ 				continue
+ 			}
+ 			app, rs := compileApp(a, p)
+@@ -128,6 +128,24 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
+ 	return apps, nil
+ }
+ 
++func servedProvider(p *manifest.Provider) bool {
++	return p.Kind == manifest.KindREST && p.Lifecycle.Status != "sunset"
++}
++
++// ListedTools compiles one provider and returns exactly the entries the
++// runtime's tools/list would use. Providers the runtime does not serve have
++// no entries; a compilation refusal never returns a partial list.
++func ListedTools(a *manifest.App, p *manifest.Provider) ([]json.RawMessage, error) {
++	if !servedProvider(p) {
++		return nil, nil
++	}
++	app, refused := compileApp(a, p)
++	if len(refused) > 0 {
++		return nil, &CompileError{Refusals: refused}
++	}
++	return app.listed, nil
++}
++
+ func compileApp(a *manifest.App, p *manifest.Provider) (*App, []Refusal) {
+ 	refuse := func(reason string) []Refusal { return []Refusal{{App: a.ID, Provider: p.ID, Reason: reason}} }
+ 	rest, ok := strings.CutPrefix(p.Transport.URL, restURLPrefix)
+diff --git a/agentcc-gateway/internal/mcp/vendors/client_admission.go b/agentcc-gateway/internal/mcp/vendors/client_admission.go
+index c42c1201a..e9f1b28e5 100644
+--- a/agentcc-gateway/internal/mcp/vendors/client_admission.go
++++ b/agentcc-gateway/internal/mcp/vendors/client_admission.go
+@@ -2,10 +2,12 @@ package vendors
+ 
+ import (
+ 	"encoding/json"
++	"log/slog"
+ 	"slices"
+ 	"strings"
+ 
+ 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
++	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/restmcp"
+ 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+ )
+ 
+@@ -16,8 +18,9 @@ import (
+ // every send. The catalog is the build's embedded one, not a caller argument or
+ // an operator-directory override.
+ type ClientAdmission struct {
+-	runtime string
+-	catalog *manifest.Catalog
++	runtime               string
++	connectorsRuntimeAddr string
++	catalog               *manifest.Catalog
+ }
+ 
+ // NewClientAdmission makes no client and reads no credentials. Empty runtime is
+@@ -32,29 +35,37 @@ func NewClientAdmission(cat *manifest.Catalog, runtime string) (*ClientAdmission
+ 	return &ClientAdmission{runtime: runtime, catalog: cat}, nil
+ }
+ 
++// WithConnectorsRuntime adds the egress guard's validated connectors runtime
++// address to the inventory policy, without changing K2 credential admission.
++func (a *ClientAdmission) WithConnectorsRuntime(addr string) *ClientAdmission {
++	copy := *a
++	copy.connectorsRuntimeAddr = addr
++	return &copy
++}
++
+ // provider is the record a reference names, read from the catalog now: the
+ // shipped record of the app and provider whose major version is the
+ // reference's, else nil. A reference saved against an older patch or minor
+ // still names the shipped record, as Django's provider_record and
+ // credtemplate read it; another major version names nothing.
+-func (a *ClientAdmission) provider(ref string) *manifest.Provider {
++func (a *ClientAdmission) provider(ref string) (*manifest.App, *manifest.Provider) {
+ 	if a.catalog == nil {
+-		return nil
++		return nil, nil
+ 	}
+ 	app, rest, _ := strings.Cut(ref, "/")
+ 	id, version, _ := strings.Cut(rest, "@")
+ 	if id != k2Provider || version == "" {
+-		return nil
++		return nil, nil
+ 	}
+ 	for _, candidate := range a.catalog.Apps {
+ 		if candidate == nil || candidate.ID != app {
+ 			continue
+ 		}
+ 		if p := candidate.Provider(k2Provider); p != nil && p.App == app && majorVersion(p.Version) == majorVersion(version) {
+-			return p
++			return candidate, p
+ 		}
+ 	}
+-	return nil
++	return nil, nil
+ }
+ 
+ // majorVersion is the part of a version before its first dot.
+@@ -72,12 +83,16 @@ func (a *ClientAdmission) RuntimeEndpoint(catalogRef, url, addr string) bool {
+ 	if a == nil || addr == "" || catalogRef == "" {
+ 		return false
+ 	}
+-	p := a.provider(catalogRef)
+-	if p == nil || p.Publisher != "futureagi" || p.Kind != manifest.KindREST || p.ID != k2Provider {
+-		return false
+-	}
+-	app, _ := k2App(catalogRef)
+-	return url == "http://"+addr+"/"+app+"/mcp"
++	_, p := a.provider(catalogRef)
++	return runtimeEndpoint(p, url, addr)
++}
++
++func runtimeProvider(p *manifest.Provider) bool {
++	return p != nil && p.Publisher == "futureagi" && p.Kind == manifest.KindREST && p.ID == k2Provider
++}
++
++func runtimeEndpoint(p *manifest.Provider, url, addr string) bool {
++	return addr != "" && runtimeProvider(p) && url == "http://"+addr+"/"+p.App+"/mcp"
+ }
+ 
+ // connectionEnabled requires the catalog owner's declaration: schema version 1,
+@@ -108,6 +123,25 @@ func inventory(p *manifest.Provider) []mcp.Tool {
+ 	return tools
+ }
+ 
++// runtimeInventory uses the same definition as live discovery and the add
++// probe. Falling back to the manifest here would seed a different revision
++// until the shared connection, or this user's discovery, has succeeded.
++func runtimeInventory(app *manifest.App, p *manifest.Provider) []mcp.Tool {
++	listed, err := restmcp.ListedTools(app, p)
++	if err != nil {
++		slog.Warn("mcp could not compile connectors runtime inventory", "app", p.App, "provider", p.ID)
++		return nil
++	}
++	tools := make([]mcp.Tool, 0, len(listed))
++	for _, raw := range listed {
++		var tool mcp.Tool
++		if json.Unmarshal(raw, &tool) == nil {
++			tools = append(tools, tool)
++		}
++	}
++	return tools
++}
++
+ // AdmitClient is the single K2 decision, evaluated from the current catalog
+ // record (auth.oauth2.clientSources, connectionEnablement), the current binding
+ // (catalog_ref, URL, posture). A server bound to K2 now,
+@@ -123,11 +157,7 @@ func (a *ClientAdmission) AdmitClient(request mcp.ClientAdmissionRequest) mcp.Cl
+ 	if !k2 && !boundK2 {
+ 		return mcp.ClientAdmission{}
+ 	}
+-	p := a.provider(request.CatalogRef)
+-	var out mcp.ClientAdmission
+-	if request.Inventory && p != nil {
+-		out.Tools = inventory(p)
+-	}
++	record, p := a.provider(request.CatalogRef)
+ 	reason := ""
+ 	switch {
+ 	case a.runtime == "":
+@@ -155,6 +185,16 @@ func (a *ClientAdmission) AdmitClient(request mcp.ClientAdmissionRequest) mcp.Cl
+ 	case request.Bound != nil && (request.Bound.CatalogRef != request.CatalogRef || request.Bound.URL != request.URL):
+ 		reason = "binding_changed"
+ 	}
++	var out mcp.ClientAdmission
++	if request.Inventory && p != nil {
++		// Either an exact scoped egress endpoint or an admitted K2 runtime
++		// binding. No remote listing participates in this decision.
++		if runtimeEndpoint(p, request.URL, a.connectorsRuntimeAddr) || (reason == "" && runtimeProvider(p)) {
++			out.Tools = runtimeInventory(record, p)
++		} else {
++			out.Tools = inventory(p)
++		}
++	}
+ 	if reason != "" {
+ 		out.Denial = k2Refusal(reason, microsoftConnector(app, p))
+ 		if source := k2ClientSource(p); source != "" {
+-- 
+2.43.0
+
+
+From 6648742bb84a9fd8a203ed0489142ccbf902bce1 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Fri, 27 Nov 2026 16:30:10 +0000
+Subject: [PATCH 3/4] Tests: Replace key clears a refusal on edit and describes
+ the replacement retry
+
+---
+ .../components/ConnectForm.fix5.test.jsx      | 96 +++++++++++++++++++
+ 1 file changed, 96 insertions(+)
+ create mode 100644 frontend/src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx
+
+diff --git a/frontend/src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx b/frontend/src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx
+new file mode 100644
+index 000000000..4d4836589
+--- /dev/null
++++ b/frontend/src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx
+@@ -0,0 +1,96 @@
++import React from "react";
++import { screen } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++import { renderMcp } from "../../mcp/testing/renderMcp";
++import ConnectForm from "./ConnectForm";
++
++const { add } = vi.hoisted(() => ({ add: vi.fn() }));
++vi.mock("../hooks/useConnectorCatalog", () => ({
++  useAddConnector: () => ({ add, isPending: false }),
++  useStoreConnectorKey: () => ({ isPending: false }),
++}));
++vi.mock("../hooks/useMyConnections", () => ({
++  useStartConnect: () => ({ pending: false }),
++}));
++vi.mock("src/components/iconify", () => ({ default: () => null }));
++
++const APP = { id: "mailgun", name: "Mailgun" };
++const US = "mailgun-us.example.test";
++const EU = "mailgun-eu.example.test";
++const PROVIDER = {
++  id: "mailgun-rest",
++  transport: "rest",
++  credential: {
++    kind: "api_key",
++    mode: "shared",
++    label: "API key",
++    customer_parts: [
++      {
++        name: "region",
++        kind: "host_selector",
++        label: "Region",
++        host_match: "exact",
++        hosts: [US, EU],
++        host_labels: { [US]: "US", [EU]: "EU" },
++      },
++    ],
++  },
++};
++
++beforeEach(() => {
++  add.mockReset();
++  add.mockRejectedValueOnce({
++    code: "connector_credential_rejected",
++    status: 400,
++  });
++});
++
++async function refuseReplacement() {
++  const user = userEvent.setup();
++  renderMcp(
++    <ConnectForm
++      gatewayId="gw-1"
++      app={APP}
++      provider={PROVIDER}
++      providers={[PROVIDER]}
++      onProvider={vi.fn()}
++      mcp={{ state: "on" }}
++      initialPartValues={{ region: `https://${US}` }}
++      replace
++    />,
++  );
++  const key = screen.getByLabelText("API key");
++  await user.type(key, "refused-canary");
++  await user.click(screen.getByRole("button", { name: "Replace key" }));
++  const refusal = await screen.findByRole("alert");
++  expect(refusal).toHaveTextContent("Mailgun did not accept this API key.");
++  return { key, refusal, user };
++}
++
++describe("replacing a Mailgun key", () => {
++  it("clears the field refusal when the key is edited, before resubmission", async () => {
++    const { key, user } = await refuseReplacement();
++    expect(key).toHaveAttribute("aria-invalid", "true");
++
++    await user.clear(key);
++    await user.type(key, "accepted-canary");
++
++    expect(key).toHaveAttribute("aria-invalid", "false");
++    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
++    expect(screen.getByRole("button", { name: "Replace key" })).toBeEnabled();
++    expect(add).toHaveBeenCalledTimes(1);
++  });
++
++  it("asks the user to retry the replacement and keeps the region hint", async () => {
++    const { refusal } = await refuseReplacement();
++
++    expect(refusal).toHaveTextContent("switch Region");
++    expect(
++      screen.getByRole("button", { name: /^Switch to EU/ }),
++    ).toBeInTheDocument();
++    expect(refusal).toHaveTextContent(/replac|try another key/i);
++    expect(refusal).not.toHaveTextContent("connect again");
++  });
++});
+-- 
+2.43.0
+
+
+From e0a4a4c603b573fca2e946a16ca6814ee8d5136c Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Fri, 27 Nov 2026 16:36:03 +0000
+Subject: [PATCH 4/4] Clear a key refusal on edit and describe how to retry a
+ replacement
+
+---
+ .../connectors/components/ConnectForm.jsx     | 40 ++++++++++++++-----
+ 1 file changed, 30 insertions(+), 10 deletions(-)
+
+diff --git a/frontend/src/sections/gateway/connectors/components/ConnectForm.jsx b/frontend/src/sections/gateway/connectors/components/ConnectForm.jsx
+index a21fb57dc..80d8261d5 100644
+--- a/frontend/src/sections/gateway/connectors/components/ConnectForm.jsx
++++ b/frontend/src/sections/gateway/connectors/components/ConnectForm.jsx
+@@ -59,12 +59,19 @@ function keyNoun(label) {
+ // words, for the key field: the API's sentence names the catalog ref and HTTP
+ // status codes. With a host chooser (Mailgun's Region), a key from the other
+ // host is refused too, so the sentence names the chooser as a cause.
+-function refusedKey(error, appName, label, chooser) {
++function refusedKey(error, appName, label, chooser, replace) {
+   if (error?.code !== "connector_credential_rejected") return null;
+   const refused = `${appName} did not accept this ${keyNoun(label)}.`;
+-  if (!chooser) return `${refused} Check the key and connect again.`;
++  if (!chooser) {
++    return replace
++      ? `${refused} Try another key.`
++      : `${refused} Check the key and connect again.`;
++  }
+   const other = chooser.count === 2 ? "the other one" : "another one";
+-  return `${refused} Check the key, or switch ${chooser.label} if your account is in ${other}, and connect again.`;
++  const switchHint = `switch ${chooser.label} if your account is in ${other}`;
++  return replace
++    ? `${refused} Try another key, or ${switchHint}.`
++    : `${refused} Check the key, or ${switchHint}, and connect again.`;
+ }
+ 
+ // The muted first entry of a fixed choice: "Select US or EU" names the
+@@ -128,10 +135,10 @@ function revealAdornment(label, shown, onToggle) {
+ 
+ // The same refusal for a key that is several secret parts (Mailjet's API key
+ // and secret key): the provider refused the pair, not one field of it.
+-function refusedParts(error, appName) {
+-  return error?.code === "connector_credential_rejected"
+-    ? `${appName} did not accept these credentials. Check them and connect again.`
+-    : null;
++function refusedParts(error, appName, replace) {
++  if (error?.code !== "connector_credential_rejected") return null;
++  const retry = replace ? "try the replacement again" : "connect again";
++  return `${appName} did not accept these credentials. Check them and ${retry}.`;
+ }
+ 
+ // A message from the API, never one that repeats the key.
+@@ -342,7 +349,13 @@ export default function ConnectForm({
+             : null;
+       warnIfNotSynced(result, app.name);
+     } catch (err) {
+-      const refused = refusedKey(err, app.name, credential?.label, chooser);
++      const refused = refusedKey(
++        err,
++        app.name,
++        credential?.label,
++        chooser,
++        replace,
++      );
+       if (refused && keyRef.current) {
+         // The provider refused this key: the error sits on the field, and
+         // the key stays in it (masked) to be corrected, not typed again.
+@@ -353,7 +366,9 @@ export default function ConnectForm({
+         keyRef.current.focus();
+         return;
+       }
+-      const refusedPair = takesSecretParts ? refusedParts(err, app.name) : null;
++      const refusedPair = takesSecretParts
++        ? refusedParts(err, app.name, replace)
++        : null;
+       if (
+         refusedPair &&
+         secrets.every((part) => secretRefs.current[part.name])
+@@ -653,7 +668,12 @@ export default function ConnectForm({
+             label={authLabel(credential)}
+             inputRef={keyRef}
+             defaultValue=""
+-            onChange={(event) => setKeyFilled(filledFrom(event))}
++            onChange={(event) => {
++              setKeyFilled(filledFrom(event));
++              setProblems((current) =>
++                current.key ? { ...current, key: null } : current,
++              );
++            }}
+             onFocus={(event) => setKeyFilled(filledFrom(event))}
+             autoComplete="new-password"
+             error={Boolean(problems.key)}
+-- 
+2.43.0
+

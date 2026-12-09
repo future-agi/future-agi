@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cirium-flightstats"
+version: "1.0.0"
+name: "Cirium FlightStats"
+description: "Monitor live airline gate status, FIDS boards, weather METARs, and trip alerts via Cirium."
+vendor:
+  name: "Cirium"
+  domains:
+    - "cirium.com"
+    - "flightstats.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "aviation"
+  - "travel"
+  - "flight-status"
+tags:
+  - "cirium"
+  - "flightstats"
+  - "fids"
+  - "weather-metar"
+docsUrl: "https://developer.cirium.com/apis/flightstats-apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.cirium.com/apis/flightstats-apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

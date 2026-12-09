@@ -1,0 +1,587 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.what3words.com/public-api/docs",
+    "sha256": "5af7905d26515fb9313cc5544986e8f099d85a40d89ab6f7c270ad16c6537a92"
+  },
+  "tools": [
+    {
+      "name": "list_word_addresses",
+      "title": "List what3words word addresses",
+      "description": "Retrieve a paginated list of word addresses from what3words.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/convert-to-coordinates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum word addresses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_word_address",
+      "title": "Get what3words word address",
+      "description": "Fetch full details for one what3words word address by words.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/convert-to-coordinates/{words}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "words": {
+            "type": "string",
+            "description": "what3words word address identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "words"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_word_addresses",
+      "title": "Search what3words word addresses",
+      "description": "Search and filter what3words word addresses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/convert-to-coordinates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for word addresses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grid_sections",
+      "title": "List what3words grid sections",
+      "description": "Retrieve a paginated list of grid sections from what3words.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grid-section"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grid sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grid_section",
+      "title": "Get what3words grid section",
+      "description": "Fetch full details for one what3words grid section by bbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grid-section/{bbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bbox_id": {
+            "type": "string",
+            "description": "what3words grid section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "bbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_grid_sections",
+      "title": "Search what3words grid sections",
+      "description": "Search and filter what3words grid sections by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grid-section/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for grid sections"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_w3w_languages",
+      "title": "List what3words w3w languages",
+      "description": "Retrieve a paginated list of w3w languages from what3words.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/available-languages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum w3w languages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_w3w_language",
+      "title": "Get what3words w3w language",
+      "description": "Fetch full details for one what3words w3w language by lang_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/available-languages/{lang_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lang_code": {
+            "type": "string",
+            "description": "what3words w3w language identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "lang_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_w3w_languages",
+      "title": "Search what3words w3w languages",
+      "description": "Search and filter what3words w3w languages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/available-languages/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for w3w languages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_saved_squares",
+      "title": "List what3words saved squares",
+      "description": "Retrieve a paginated list of saved squares from what3words.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/squares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved squares per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_square",
+      "title": "Get what3words saved square",
+      "description": "Fetch full details for one what3words saved square by square_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/squares/{square_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "square_id": {
+            "type": "string",
+            "description": "what3words saved square identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "square_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_square",
+      "title": "Create what3words saved square",
+      "description": "Create a new saved square record in what3words.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/squares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "words": {
+            "type": "string",
+            "description": "Canonical 3-word square"
+          },
+          "label": {
+            "type": "string",
+            "description": "Emergency or delivery gate note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "words",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_saved_square",
+      "title": "Update what3words saved square",
+      "description": "Update fields on an existing what3words saved square.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/squares/{square_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "square_id": {
+            "type": "string",
+            "description": "what3words saved square identifier"
+          },
+          "words": {
+            "type": "string",
+            "description": "Canonical 3-word square"
+          },
+          "label": {
+            "type": "string",
+            "description": "Emergency or delivery gate note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "square_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_square",
+      "title": "Delete what3words saved square",
+      "description": "Permanently delete a saved square from what3words.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/squares/{square_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "square_id": {
+            "type": "string",
+            "description": "what3words saved square identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "square_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "coords_to_3words",
+      "title": "Convert GPS coords to what3words",
+      "description": "Encode exact latitude and longitude into a localized 3-meter word address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/convert-to-3wa"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coordinates": {
+            "type": "string",
+            "description": "lat,lng coordinate pair"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code e.g. en"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "coordinates"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "autosuggest_3words",
+      "title": "Autosuggest what3words address",
+      "description": "Correct typos and rank likely 3-word squares clipped to a country or focus point.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/autosuggest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Partial or spoken 3-word phrase"
+          },
+          "clip_to_country": {
+            "type": "string",
+            "description": "Optional 2-letter ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_valid_3wa",
+      "title": "Validate 3-word address syntax",
+      "description": "Verify whether a user-entered string is a valid formatted what3words square.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/is-valid-3wa"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Candidate 3-word string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.what3words.com",
+        "required": [
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

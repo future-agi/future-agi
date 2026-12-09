@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "streak"
+version: "1.0.0"
+name: "Streak"
+description: "CRM built inside Gmail organizing deals as boxes across shared sales pipelines."
+vendor:
+  name: "Streak"
+  domains:
+    - "streak.com"
+    - "readme.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "gmail"
+  - "pipelines"
+tags:
+  - "crm"
+  - "boxes"
+  - "mail-merge"
+  - "gmail"
+docsUrl: "https://streak.readme.io/reference/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://streak.readme.io/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "roadie"
+version: "1.0.0"
+name: "Roadie"
+description: "Deliver oversized, big-and-bulky, and same-day retail shipments via UPS Roadie crowdsourced drivers."
+vendor:
+  name: "UPS Roadie"
+  domains:
+    - "roadie.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "last-mile"
+  - "crowdsourced-delivery"
+  - "big-bulky"
+tags:
+  - "roadie"
+  - "same-day"
+  - "big-bulky"
+  - "gigs"
+docsUrl: "https://docs.roadie.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.roadie.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

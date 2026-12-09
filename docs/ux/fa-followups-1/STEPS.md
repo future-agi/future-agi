@@ -1,0 +1,33 @@
+# FA follow-ups 1 screenshots
+
+- ome953-embedded-50-1440x900-base.png
+- ome953-embedded-50-1440x900-tip.png
+- ome953-embedded-78-1440x900-base.png
+- ome953-embedded-78-1440x900-tip.png
+- ome953-sessions-right-360x780-base.png
+- ome953-sessions-right-360x780-tip.png
+- ome953-tall-end-1440x900-base.png
+- ome953-tall-end-1440x900-tip.png
+- ome953-tall-end-390x844-base.png
+- ome953-tall-end-390x844-tip.png
+- ome953-tall-mid-1440x900-base.png
+- ome953-tall-mid-1440x900-tip.png
+- ome953-tall-mid-390x844-base.png
+- ome953-tall-mid-390x844-tip.png
+- ome953-touch-after-390x844-base.png
+- ome953-touch-after-390x844-tip.png
+- ome953-traces-last-row-768x1024-base.png
+- ome953-traces-last-row-768x1024-tip.png
+- ome953-traces-last-row-after-reflow-768x1024-base.png
+- ome953-traces-last-row-after-reflow-768x1024-tip.png
+- ome965-a-1440x900-base.png
+- ome965-a-1440x900-tip.png
+- ome965-a-360x780-tip.png
+- ome965-a-390x844-base.png
+- ome965-a-390x844-tip.png
+- ome965-a-768x1024-tip.png
+- ome965-a-early-1440x900-base.png
+- ome965-b-1440x900-base.png
+- ome965-b-1440x900-tip.png
+- ome965-b-390x844-base.png
+- ome965-b-390x844-tip.png

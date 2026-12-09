@@ -2,13 +2,22 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.validators import FileExtensionValidator
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import DataTypeChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
+from model_hub.tests.network_isolation import (  # noqa: F401
+    no_external_lookups,
+    stub_eval_recommender,
+    stub_url_resolution,
+)
 from model_hub.views.datasets.create import file_upload
+
+# Dataset creation and import stay on local services and local model stubs.
+pytestmark = pytest.mark.usefixtures("no_external_lookups")
 
 
 class _SuccessfulResourceCallLog:
@@ -257,6 +266,54 @@ def test_create_dataset_from_local_file_sets_workspace_and_progress_scope(
 
 
 @pytest.mark.django_db
+def test_local_file_django_validation_error_returns_bad_request(
+    auth_client, workspace, monkeypatch
+):
+    validate_extension = FileExtensionValidator(["csv"], message="Upload a CSV file.")
+    monkeypatch.setattr(
+        "model_hub.validators.dataset_validators.validate_file_size", validate_extension
+    )
+    usage_calls = _patch_usage(monkeypatch, file_upload.__name__)
+
+    response = auth_client.post(
+        "/model-hub/develops/create-dataset-from-local-file/",
+        {"file": _csv_file(name="rows.txt"), "model_type": "GenerativeLLM"},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == "Upload a CSV file."
+    assert usage_calls == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("fields", "error_field"),
+    [
+        ({"model_type": "unsupported"}, "model_type"),
+        ({}, "model_type"),
+        ({"model_type": "GenerativeLLM", "source": "unsupported"}, "source"),
+        ({"model_type": "GenerativeLLM", "new_dataset_name": "x" * 2001}, "name"),
+    ],
+    ids=["model-choice", "missing-model", "source-choice", "name-length"],
+)
+def test_local_file_invalid_dataset_fields_do_not_charge(
+    auth_client, workspace, monkeypatch, fields, error_field
+):
+    usage_calls = _patch_usage(monkeypatch, file_upload.__name__)
+
+    response = auth_client.post(
+        "/model-hub/develops/create-dataset-from-local-file/",
+        {"file": _csv_file(), **fields},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["details"][error_field]
+    assert usage_calls == []
+
+
+@pytest.mark.django_db
 def test_create_dataset_from_local_file_duplicate_name_does_not_charge(
     auth_client, organization, workspace, user, monkeypatch
 ):
@@ -404,6 +461,11 @@ def test_add_rows_from_file_rejects_ssrf_url_for_image_column(
             or "https://s3.bucket/should-not-be-reached.png"
         ),
     )
+    # The URL host is an address literal; answer it the way the system
+    # resolver does, so the SSRF classification runs on the real result.
+    resolved_hosts = stub_url_resolution(
+        monkeypatch, {"169.254.169.254": ["169.254.169.254"]}, "tfc.utils.ssrf_guard"
+    )
 
     response = auth_client.post(
         "/model-hub/develops/add_rows_from_file/",
@@ -419,14 +481,20 @@ def test_add_rows_from_file_rejects_ssrf_url_for_image_column(
         format="multipart",
     )
 
-    assert response.status_code == status.HTTP_200_OK
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    body = response.json()
+    assert body["status"] is False
+    assert "Row 1, image_col" in body["details"]
+    assert "success" not in str(body.get("result", "")).lower()
     assert len(usage_calls) == 1
     # upload_image_to_s3 must never be reached -- validate_file_url should
     # have rejected the SSRF target before any fetch/upload was attempted.
     assert upload_calls == []
+    # Upload validation resolves the host before rejecting the SSRF target.
+    assert resolved_hosts and set(resolved_hosts) == {"169.254.169.254"}
     column = Column.no_workspace_objects.get(dataset=dataset, name="image_col")
-    cell = Cell.no_workspace_objects.get(dataset=dataset, column=column)
-    assert not cell.value
+    assert not Cell.no_workspace_objects.filter(dataset=dataset, column=column).exists()
+    assert not Row.no_workspace_objects.filter(dataset=dataset).exists()
 
 
 def _create_experiment_dataset_fixture(
@@ -731,6 +799,9 @@ def _hf_first_rows_payload(column_name="text"):
 
 
 def _patch_hf_preview(monkeypatch, module_path, column_name="text"):
+    monkeypatch.setattr(
+        f"{module_path}.huggingface_import_available", lambda: True, raising=False
+    )
     preview_calls = []
 
     def preview_dataset(*args, **kwargs):
@@ -774,6 +845,7 @@ def test_create_huggingface_dataset_sets_workspace_after_validation(
     )
     activity_calls = []
     _patch_hf_start_activity(monkeypatch, activity_calls)
+    recommender = stub_eval_recommender(monkeypatch)
 
     response = auth_client.post(
         "/model-hub/develops/create-dataset-from-huggingface/",
@@ -800,6 +872,10 @@ def test_create_huggingface_dataset_sets_workspace_after_validation(
     assert len(preview_calls) == 1
     assert activity_calls
     assert set(activity_calls[0][1][7].keys()) == {0, 1}
+    # Composition fix 746f / T-059: accepted F33 keeps HF imports independent.
+    assert recommender.clients == []
+    assert recommender.prompts == []
+    assert "eval_recommendations" not in dataset.dataset_config
 
 
 @pytest.mark.django_db

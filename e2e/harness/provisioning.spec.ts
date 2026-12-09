@@ -3,9 +3,12 @@ import { test, expect } from '../lib/fixtures';
 import { E2E } from '../lib/env';
 import { provisionActor, type UserInfo } from '../lib/provisioning';
 
+// `demoSeed: false`: on Standalone provisioning otherwise seeds the demo workspace
+// (lib/demo-seed.ts; harness/demo-seed-live.spec.ts proves that side).
 test('provisionActor creates an isolated, API-usable tenant without demo seeding', async ({ probe }) => {
   const req = await request.newContext({ baseURL: E2E.apiUrl });
-  const actor = await provisionActor(req, 'selftest');
+  const actor = await provisionActor(req, 'selftest', { demoSeed: false });
+  expect(actor.demoSeed).toBe('skipped');
   expect(actor.organizationId).toMatch(/^[0-9a-f-]{36}$/);
   expect(actor.workspaceId).toBeTruthy();
   expect(actor.apiKey).toBeTruthy();
@@ -22,7 +25,7 @@ test('provisionActor creates an isolated, API-usable tenant without demo seeding
     [actor.organizationId]);
   expect(rows).toEqual([{ projects: '0', datasets: '0', intents: '0' }]);
   // Two actors never share a tenant.
-  const actor2 = await provisionActor(req, 'selftest2');
+  const actor2 = await provisionActor(req, 'selftest2', { demoSeed: false });
   expect(actor2.organizationId).not.toBe(actor.organizationId);
   await req.dispose();
 });

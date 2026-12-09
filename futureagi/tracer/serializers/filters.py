@@ -36,10 +36,12 @@ from tracer.utils.filter_operators import (
     split_comma_joined_uuid_members,
     validate_json_map_filter_value,
 )
+from tracer.utils.input_output_search import validate_input_output_search
 from tracer.utils.property_registry import (
     validate_property_filter_binding,
     validate_property_graph_binding,
 )
+from tracer.utils.trace_ids import stored_trace_id
 
 # Serializer context key set only by validate_persisted_filter_list.
 PERSISTED_METRIC_FILTER_CONTEXT_KEY = "metric_filter_persistence"
@@ -260,6 +262,40 @@ EVAL_TASK_FILTERS_SCHEMA = {
         },
         "filters": FILTER_LIST_SCHEMA,
         "span_attributes_filters": FILTER_LIST_SCHEMA,
+        "source_type": {
+            "type": "string",
+            "enum": ["trace", "dataset"],
+            "description": "Evaluation source: live trace traffic or a dataset.",
+        },
+        "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID when source_type is dataset.",
+        },
+        "dataset_name": {
+            "type": "string",
+            "x-nullable": True,
+            "description": "Optional display name for a dataset-sourced eval task.",
+        },
+        "dataset_version_id": {
+            "type": "string",
+            "x-nullable": True,
+            "description": "Optional dataset version UUID for dataset-sourced tasks.",
+        },
+        "row_ids": {
+            "type": "array",
+            "items": {"type": "string"},
+            "x-nullable": True,
+            "description": "Optional subset of dataset row IDs to evaluate.",
+        },
+        "column_mapping": {
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "description": "Optional evaluator variable to dataset column mapping.",
+        },
+        "dataset_progress": {
+            "type": "object",
+            "description": "Server-managed progress ledger for dataset-sourced tasks.",
+        },
     },
     "additionalProperties": False,
 }
@@ -708,6 +744,13 @@ class FilterItemField(serializers.JSONField):
             )
 
         filter_value = config.get("filter_value")
+        if column_id == "input_output" and config.get("col_type") == "SYSTEM_METRIC":
+            try:
+                validate_input_output_search(
+                    config.get("filter_type"), config.get("filter_op"), filter_value
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
         attribute_value_types = config.get("attribute_value_types")
         is_span_attribute = config.get("col_type") == "SPAN_ATTRIBUTE"
         filter_type = (
@@ -1287,6 +1330,20 @@ class ObserveGraphDataPointSerializer(serializers.Serializer):
     timestamp = serializers.CharField()
     value = serializers.FloatField(allow_null=True)
     primary_traffic = serializers.FloatField(required=False, allow_null=True)
+    count = serializers.IntegerField(required=False, min_value=0)
+    scored_count = serializers.IntegerField(required=False, min_value=0)
+    unscored_count = serializers.IntegerField(required=False, min_value=0)
+    completed_count = serializers.IntegerField(required=False, min_value=0)
+    error_count = serializers.IntegerField(required=False, min_value=0)
+    pending_count = serializers.IntegerField(required=False, min_value=0)
+    running_count = serializers.IntegerField(required=False, min_value=0)
+    skipped_count = serializers.IntegerField(required=False, min_value=0)
+    failed_count = serializers.IntegerField(required=False, min_value=0)
+    error_rate = serializers.FloatField(
+        required=False,
+        allow_null=True,
+        help_text="Execution errors / (errors + completed attempts), percent; excludes skipped and in-flight rows. Independent of quality failures.",
+    )
     cost_coverage = CostCoverageSerializer(required=False)
 
 
@@ -1339,7 +1396,12 @@ class ObserveGraphDataResultSerializer(serializers.Serializer):
         choices=("complete", "sampled", "degraded", "pending"), required=False
     )
     query_error_code = serializers.ChoiceField(
-        choices=("sample_limit", "read_budget_exceeded", "query_failed"),
+        choices=(
+            "sample_limit",
+            "read_budget_exceeded",
+            "query_failed",
+            "eval_lifecycle_unavailable",
+        ),
         required=False,
     )
     query_window_start = serializers.CharField(required=False)
@@ -1541,6 +1603,10 @@ class EvalTaskFiltersField(serializers.JSONField):
                 raise serializers.ValidationError(
                     f"{key} must be a list of non-empty strings."
                 )
+        if value.get("trace_id") is not None:
+            # A trace id copied from OpenTelemetry (32 hex digits) is kept in
+            # the span store's dashed form, the one trace reads match.
+            value["trace_id"] = [stored_trace_id(item) for item in value["trace_id"]]
 
         for filter_list_key in ("filters", "span_attributes_filters"):
             if filter_list_key in value:
@@ -1554,6 +1620,27 @@ class EvalTaskFiltersField(serializers.JSONField):
                     "metric_filter_context": task_context,
                 }
                 value[filter_list_key] = field.run_validation(value[filter_list_key])
+
+        if value.get("source_type") is not None:
+            from tracer.services.eval_tasks.dataset_source import (
+                SOURCE_TYPE_DATASET,
+                VALID_SOURCE_TYPES,
+                DatasetSourceError,
+                attach_dataset_source_to_filters,
+                validate_dataset_source_config,
+            )
+
+            source_type = value.get("source_type")
+            if source_type not in VALID_SOURCE_TYPES:
+                raise serializers.ValidationError(
+                    f"source_type must be one of: {', '.join(sorted(VALID_SOURCE_TYPES))}."
+                )
+            if source_type == SOURCE_TYPE_DATASET:
+                try:
+                    config = validate_dataset_source_config(value)
+                except DatasetSourceError as exc:
+                    raise serializers.ValidationError(str(exc)) from exc
+                value = attach_dataset_source_to_filters(value, config)
 
         return value
 

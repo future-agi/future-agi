@@ -24,6 +24,7 @@ from uuid import UUID
 from django.conf import settings
 
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
+from tracer.services.eval_quality import ch_eval_not_assessed_expr
 from tracer.constants.dashboard import (
     DASHBOARD_NUMERIC_ONLY_AGGREGATIONS,
     annotation_breakdown_error,
@@ -60,6 +61,11 @@ from tracer.services.clickhouse.query_builders.filters import (
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
+)
+from tracer.services.clickhouse.query_builders.ttft import (
+    TTFT_ATTRIBUTE,
+    TTFT_FILTER_EXPRESSION,
+    TTFT_VALUE,
 )
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
@@ -133,6 +139,9 @@ _AGENT_TALK_PERCENTAGE_ROOT_EXPR = (
     ]
 )
 
+# Dashboard snapshot keys carry this; bump it whenever the TTFT read changes.
+TTFT_UNIT_VERSION = 4
+
 SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "project": ("spans", "project_id"),
     "latency": ("spans", "latency_ms"),
@@ -150,10 +159,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
         f"if(isFinite({_AGENT_TALK_PERCENTAGE_ROOT_EXPR}), "
         f"{_AGENT_TALK_PERCENTAGE_ROOT_EXPR}, null)",
     ),
-    "time_to_first_token": (
-        "spans",
-        "span_attr_num['gen_ai.server.time_to_first_token']",
-    ),
+    # Read in one place (ttft.py), with the trace and span list filters.
+    "time_to_first_token": ("spans", TTFT_VALUE),
     "cost": ("spans", "cost"),
     "session_count": (
         "spans",
@@ -176,6 +183,10 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "model": ("spans", "model"),
     "status": ("spans", "status"),
     "service_name": ("spans", "service_name"),
+    # Hot columns (schema 028), derived at write time from
+    # langfuse.* / deployment.environment* / service.version.
+    "environment": ("spans", "environment"),
+    "release": ("spans", "release"),
     "span_kind": ("spans", "observation_type"),
     "provider": ("spans", "provider"),
     "session": ("spans", "trace_session_id"),
@@ -230,6 +241,8 @@ METRIC_UNITS: dict[str, str] = {
     "model": "",
     "status": "",
     "service_name": "",
+    "environment": "",
+    "release": "",
     "span_kind": "",
     "provider": "",
     "session": "",
@@ -260,6 +273,8 @@ _COUNT_DISTINCT_METRICS = frozenset(
         "model",
         "status",
         "service_name",
+        "environment",
+        "release",
         "span_kind",
         "provider",
         "prompt_name",
@@ -370,6 +385,21 @@ AGGREGATIONS: dict[str, str] = {
     "count_distinct": "uniqExact({col})",
     "sum": "sum({col})",
 }
+
+
+def _span_aggregate(aggregation, column, sampling_ratio):
+    # A row count estimates the number of spans, not the number of non-NULL
+    # operands. Other aggregates keep their ordinary operand semantics.
+    if aggregation == "count":
+        return f"sum(1.0 / {sampling_ratio})"
+    return AGGREGATIONS.get(aggregation, "avg({col})").format(col=column)
+
+
+def _sampled_inputs(sampling_ratio, nullable_operand=None):
+    condition = f"{sampling_ratio} < 1"
+    if nullable_operand is not None:
+        condition += f" AND {nullable_operand} IS NOT NULL"
+    return f"max({condition})"
 
 
 # Aggregations that require a numeric operand. ClickHouse raises "Illegal type
@@ -694,6 +724,18 @@ class DashboardQueryBuilder:
     # physical-window provenance explicitly.
     _latest_state_spans_required: bool = False
 
+    # Nullable operands that survive WHERE need a contribution check in the
+    # sampling flag. The CH25 schema makes several legacy fields non-nullable.
+    _common_nullable_metrics = frozenset({
+        "session", "session_count", "user", "user_count",
+        "prompt_name", "prompt_version", "prompt_label",
+    })
+    _nullable_metrics = _common_nullable_metrics | {
+        "latency", "cost", "tokens", "input_tokens", "output_tokens",
+        "prompt_tokens", "completion_tokens", "total_tokens",
+        "model", "status", "provider", "user_id_type",
+    }
+
     _DIRECT_USER_METRIC_EXPRESSIONS = {
         # Preserve the dictionary path's missing-label fallback: a live span
         # with an unresolved curated row still counts by its stable user UUID.
@@ -711,6 +753,10 @@ class DashboardQueryBuilder:
         "user_id_type": "user_id_type",
     }
 
+    # Live trace reads request both resolutions in one statement. Keep the
+    # bucket-only contract for legacy callers and other dashboard sources.
+    include_period_aggregate: bool = False
+
     def __init__(self, query_config: dict) -> None:
         self.config = query_config
         self.project_ids = query_config.get("project_ids", [])
@@ -720,6 +766,7 @@ class DashboardQueryBuilder:
         self.metrics = query_config.get("metrics", [])
         self.global_filters = query_config.get("filters", [])
         self.breakdowns = query_config.get("breakdowns", [])
+        self.group_by = query_config.get("group_by")
         self._legacy_annotation_aggregations = {}
         raw_annotation_labels = query_config.get("annotation_label_ids_by_project")
         self.annotation_label_ids_by_project = (
@@ -850,6 +897,21 @@ class DashboardQueryBuilder:
     # ------------------------------------------------------------------
     # Single-metric query
     # ------------------------------------------------------------------
+
+    def _time_bucket_select(self, bucket_fn: str, column: str) -> str:
+        expression = f"{bucket_fn}({column}) AS time_bucket"
+        if self.include_period_aggregate:
+            expression += ", GROUPING(time_bucket) AS is_period_aggregate"
+        return expression
+
+    def _group_by(self, columns: list[str]) -> str:
+        bucket_group = ", ".join(columns)
+        if not self.include_period_aggregate:
+            return f"GROUP BY {bucket_group}"
+        period_group = ", ".join(c for c in columns if c != "time_bucket")
+        # Both grouping sets aggregate the same filtered/latest rows. In
+        # particular, uniqExact/quantileExact never aggregate bucket values.
+        return f"GROUP BY GROUPING SETS (({bucket_group}), ({period_group}))"
 
     def build_metric_query(self, metric: dict) -> tuple[str, dict]:
         """Build ClickHouse SQL for a single metric.
@@ -1077,8 +1139,17 @@ class DashboardQueryBuilder:
         except BooleanMetaFilterShapeError as exc:
             raise InvalidMetricCombinationError(str(exc)) from exc
 
-    def _eval_presence_relation(self) -> str:
-        """Return exact project+trace identities with a latest-live eval row."""
+    def _eval_presence_relation(self, params: dict[str, Any] | None = None) -> str:
+        """Return exact project+trace identities with a latest-live eval row.
+
+        An eval whose span is late (or that was persisted as a late-input
+        skip) is not assessed and does not count as presence. The eval scan
+        and the late-span lookup window read the same eval rows: those on a
+        trace in the dashboard's ``project_ids`` (``scoped_traces`` on the
+        direct path, the trace dictionary on the legacy one). The spans lookup
+        is scoped to the same ``project_ids``. Its bound parameters are merged
+        into *params* (required when the relation is compiled into a query).
+        """
 
         table, _ = eval_logger_source()
         version_column = eval_logger_version_column(table)
@@ -1089,21 +1160,59 @@ class DashboardQueryBuilder:
             table=table,
         )
         projection = ", ".join(f"eval_scan.{column}" for column in live_columns)
+        # The v2 eval table has no status/skipped_reason: project them empty so
+        # only the late-span branch applies there (never a false late skip).
+        if table.endswith("_v2"):
+            lifecycle = "'' AS skipped_reason, '' AS status"
+        else:
+            lifecycle = (
+                "eval_scan.skipped_reason AS skipped_reason, "
+                "eval_scan.status AS status"
+            )
+        if self._direct_trace_project_scope_available:
+            scoped_traces = latest_live_project_traces_sql()
+            # Inlined (not the CTE name) so the nested window subquery needs
+            # no outer-CTE visibility.
+            project_bound = (
+                "eval_scan.trace_id IN ("
+                "SELECT dashboard_scope_trace.trace_id "
+                f"FROM ({scoped_traces}) AS dashboard_scope_trace)"
+            )
+        else:
+            scoped_traces = None
+            project_bound = (
+                "dictGet('trace_dict', 'project_id', eval_scan.trace_id) "
+                "IN %(project_ids)s"
+            )
+        scan_where = f"""WHERE eval_scan.trace_id IS NOT NULL
+              AND eval_scan.trace_id !=
+                  toUUID('00000000-0000-0000-0000-000000000000')
+              AND {project_bound}"""
         latest_evals = f"""
             SELECT
                 eval_scan.id,
                 eval_scan.trace_id,
+                eval_scan.observation_span_id,
+                eval_scan.target_type AS target_type,
+                {lifecycle},
                 {projection}
             FROM {table} AS eval_scan
-            WHERE eval_scan.trace_id IS NOT NULL
-              AND eval_scan.trace_id !=
-                  toUUID('00000000-0000-0000-0000-000000000000')
+            {scan_where}
             ORDER BY eval_scan.{version_column} DESC
             LIMIT 1 BY eval_scan.id
         """
+        not_assessed, late_params = ch_eval_not_assessed_expr(
+            "latest_eval",
+            "SELECT toString(eval_scan.trace_id), "
+            "ifNull(eval_scan.observation_span_id, '') "
+            f"FROM {table} AS eval_scan {scan_where}",
+            project_ids_param="project_ids",
+        )
+        if params is not None:
+            params.update(late_params)
+        live_predicate = f"{live_predicate} AND NOT {not_assessed}"
 
-        if self._direct_trace_project_scope_available:
-            scoped_traces = latest_live_project_traces_sql()
+        if scoped_traces is not None:
             return f"""
                 WITH dashboard_presence_traces AS ({scoped_traces})
                 SELECT DISTINCT tuple(
@@ -1286,7 +1395,7 @@ class DashboardQueryBuilder:
                 continue
             required = self._presence_filter_value(payload, metric_name)
             relation = (
-                self._eval_presence_relation()
+                self._eval_presence_relation(params)
                 if metric_name == "has_eval"
                 else self._annotation_presence_relation(params)
             )
@@ -1692,6 +1801,8 @@ class DashboardQueryBuilder:
             "prompt_tokens",
             "service_name",
             "span_attributes_raw",
+            "environment",
+            "release",
             "span_attr_bool",
             "span_attr_num",
             "span_attr_str",
@@ -1752,6 +1863,85 @@ class DashboardQueryBuilder:
             return self._DIRECT_USER_BREAKDOWN_EXPRESSIONS[filter_name]
         return self._STRING_FILTER_COL.get(filter_name)
 
+    def _group_by_row_bound(self):
+        start, end = self.parse_time_range()
+        if end <= start or end - start > timedelta(days=366):
+            raise InvalidMetricCombinationError("Group by requires a time window of at most 366 days.")
+        seconds = {"minute": 60, "hour": 3600, "day": 86400, "week": 604800, "month": 2419200}
+        # A conservative upper bound includes both partial endpoint buckets.
+        buckets = math.ceil((end - start).total_seconds() / seconds[self.granularity]) + 2
+        # t34 also requests one full-period aggregate per returned series.
+        row_bound = (buckets + int(self.include_period_aggregate)) * (self.group_by["limit"] + 1)
+        if row_bound > min(10000, settings.DASHBOARD_TRACE_READ_MAX_RESULT_ROWS):
+            raise InvalidMetricCombinationError("Choose a shorter time window or a coarser interval for Group by.")
+        return row_bound
+
+    @staticmethod
+    def _sampling_ratio_expression() -> str:
+        # Map reads default to zero. The bounds also reject NaN and infinities.
+        # Put the guard in the denominator so invalid/missing values never
+        # divide by zero, even with eager evaluation of conditional branches.
+        ratio = "span_attr_num['fi.sampling.ratio']"
+        # Historical Python writers coerced wire strings to numbers. Only
+        # trust probabilities attested by a writer before that coercion.
+        validated = "span_attr_str['fi.sampling.ratio.validated'] = 'true'"
+        return f"if({validated} AND {ratio} > 0 AND {ratio} <= 1, {ratio}, 1.0)"
+
+    _WEIGHTED_SUM_METRICS = frozenset({
+        "cost", "tokens", "input_tokens", "output_tokens",
+        "prompt_tokens", "completion_tokens", "total_tokens",
+    })
+
+    @classmethod
+    def _system_metric_weights_sampling(cls, metric_name, aggregation):
+        # Only extrapolated aggregates are weighted. Unweighted statistics
+        # (latency, error rate, averages) keep their narrow column reads and
+        # report estimated = 0; distinct counts read the ratio for the flag only.
+        return (
+            aggregation == "count"
+            or metric_name in {"trace_count", "span_count"}
+            or (aggregation == "sum" and metric_name in cls._WEIGHTED_SUM_METRICS)
+        )
+
+    @classmethod
+    def _system_metric_aggregate(cls, metric_name, aggregation, column, sampling_ratio):
+        if metric_name in {"trace_count", "span_count"}:
+            # One probability per identity: a trace counts once even when a
+            # stamped root and unstamped downstream/legacy spans disagree. The
+            # sampled identity's smallest probability is its sampling decision.
+            # uniqExact keeps the exact base count (and its hashed state);
+            # only sampled identities enter a 128-bit hashed probability map,
+            # so a project that never samples pays nothing beyond the base.
+            # Do not restrict to roots: child-only traces count.
+            return (
+                f"uniqExact({column}) + arraySum(r -> 1.0 / r - 1.0, "
+                f"tupleElement(minMapIf([sipHash128(assumeNotNull({column}))], "
+                f"[{sampling_ratio}], {sampling_ratio} < 1 AND isNotNull({column})), 2))"
+            )
+        if aggregation == "sum" and metric_name in cls._WEIGHTED_SUM_METRICS:
+            return f"sum({column} / {sampling_ratio})"
+        aggregate = _span_aggregate(aggregation, column, sampling_ratio)
+        if metric_name in _RATE_INDICATOR_METRICS:
+            aggregate = rescale_rate_to_percent(aggregate, aggregation)
+        return aggregate
+
+    def _build_group_by_query(self, *, source, bucket_fn, dimension, metric_value, aggregate, predicates, params, sampling_ratio, skips_nulls=False):
+        from tracer.services.dashboard_group_by import grouped_span_sql
+
+        if not self.organization_id or not self.workspace_id:
+            raise InvalidMetricCombinationError("Group by requires an authorized workspace scope.")
+        return grouped_span_sql(
+            source=source, bucket=f"{bucket_fn}(start_time)", dimension=dimension,
+            metric_value=metric_value, aggregate=aggregate, predicates=predicates,
+            params=params, limit=self.group_by["limit"], max_rows=self._group_by_row_bound(),
+            include_period_aggregate=self.include_period_aggregate,
+            sampling_ratio=sampling_ratio,
+            estimated=(
+                _sampled_inputs("group_sampling_ratio", "group_metric_value" if skips_nulls else None)
+                if sampling_ratio else "0"
+            ),
+        )
+
     # ------------------------------------------------------------------
     # System metric
     # ------------------------------------------------------------------
@@ -1789,17 +1979,28 @@ class DashboardQueryBuilder:
         # Identifier metrics should count unique identities, not raw span rows.
         if metric_name in _COUNT_DISTINCT_METRICS and aggregation != "count_distinct":
             aggregation = "count_distinct"
-        agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
+        weighted = self._system_metric_weights_sampling(metric_name, aggregation)
+        sampling_ratio = self._sampling_ratio_expression() if weighted else None
+        agg_expr = self._system_metric_aggregate(
+            metric_name, aggregation, col_expr, sampling_ratio
+        )
+        # A distinct count is not extrapolated, but sampling can drop whole
+        # identities, so it still reports estimated when a sampled row
+        # contributes (flag only; the value stays uniqExact).
+        flag_ratio = sampling_ratio or (
+            self._sampling_ratio_expression() if aggregation == "count_distinct" else None
+        )
+        skips_nulls = aggregation != "count" and metric_name in self._nullable_metrics
+        estimated_expr = (
+            _sampled_inputs(flag_ratio, col_expr if skips_nulls else None)
+            if flag_ratio else "0"
+        )
 
-        # 0/1 indicator metrics → rescale averaging aggs to percent.
-        if metric_name in _RATE_INDICATOR_METRICS:
-            agg_expr = rescale_rate_to_percent(agg_expr, aggregation)
-
-        select_parts = [f"{bucket_fn}(start_time) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "start_time")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
 
-        select_parts.append(f"{agg_expr} AS value")
+        select_parts.extend([f"{agg_expr} AS value", f"{estimated_expr} AS estimated"])
 
         where_clauses, params = self._build_where_clauses(
             "spans", "start_time", per_metric_filters, params
@@ -1810,6 +2011,11 @@ class DashboardQueryBuilder:
             # count() ignores its operand: restrict this metric's population
             # to finite canonical conversation-root values, including zero.
             where_clauses.append(f"isNotNull({col_expr})")
+        elif metric_name == "time_to_first_token":
+            # A Map read of an absent key is 0, not NULL. Spans that never
+            # reported TTFT (roots, tools, non-streamed calls) are not
+            # observations; a measured 0 still counts.
+            where_clauses.append(f"mapContains(span_attr_num, '{TTFT_ATTRIBUTE}')")
 
         spans_flat = self._spans_source(
             metric_name, per_metric_filters, "spans", params=params
@@ -1849,6 +2055,25 @@ class DashboardQueryBuilder:
         params.update(subquery_params)
         all_where = [*where_clauses, *subquery_clauses]
 
+        if self.group_by:
+            if len(bd_infos) != 1 or has_annotation_bd:
+                raise InvalidMetricCombinationError("Group by requires one scalar attribute or tag.")
+            grouped_aggregate = self._system_metric_aggregate(
+                metric_name, aggregation, "group_metric_value",
+                "group_sampling_ratio" if weighted else None,
+            )
+            dimension = bd_infos[0]["expr"]
+            if self.group_by["type"] == "tag":
+                dimension = "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
+            return self._build_group_by_query(
+                source=spans_flat, bucket_fn=bucket_fn, dimension=dimension,
+                metric_value=col_expr, aggregate=grouped_aggregate,
+                predicates=[*all_where, *flat_presence_predicates], params=params,
+                # flag_ratio: weighted metrics, or distinct counts for the flag
+                # only (their grouped aggregate above stays unweighted).
+                sampling_ratio=flag_ratio, skips_nulls=skips_nulls,
+            )
+
         if bd_infos:
             bd_exprs = []
             join_clauses = []
@@ -1865,6 +2090,7 @@ class DashboardQueryBuilder:
 
             if has_annotation_bd:
                 agg_with_alias = self._qualify_span_expression(agg_expr, "s")
+                estimated_with_alias = self._qualify_span_expression(estimated_expr, "s")
                 joined_presence_predicates = self._build_presence_filter_predicates(
                     presence_filter_inputs,
                     outer_project_expr="s.project_id",
@@ -1884,27 +2110,29 @@ class DashboardQueryBuilder:
                 )
                 join_str = "\n".join(join_clauses)
                 query = (
-                    f"SELECT {bucket_fn}(s.start_time) AS time_bucket,\n"
+                    f"SELECT {self._time_bucket_select(bucket_fn, 's.start_time')},\n"
                     f"       {bd_select},\n"
-                    f"       {agg_with_alias} AS value\n"
+                    f"       {agg_with_alias} AS value,\n"
+                    f"       {estimated_with_alias} AS estimated\n"
                     f"FROM {spans_joined}\n"
                     f"{join_str}\n"
                     f"WHERE {where_str}\n"
-                    f"GROUP BY time_bucket, breakdown_value\n"
+                    f"{self._group_by(['time_bucket', 'breakdown_value'])}\n"
                     f"ORDER BY time_bucket, breakdown_value"
                 )
             else:
                 flat_where = [*all_where, *flat_presence_predicates]
                 select_parts_with_bd = [
-                    f"{bucket_fn}(start_time) AS time_bucket",
+                    self._time_bucket_select(bucket_fn, "start_time"),
                     bd_select,
                     f"{agg_expr} AS value",
+                    f"{estimated_expr} AS estimated",
                 ]
                 query = (
                     f"SELECT {', '.join(select_parts_with_bd)}\n"
                     f"FROM {spans_flat}\n"
                     f"WHERE {' AND '.join(flat_where)}\n"
-                    f"GROUP BY time_bucket, breakdown_value\n"
+                    f"{self._group_by(['time_bucket', 'breakdown_value'])}\n"
                     f"ORDER BY time_bucket, breakdown_value"
                 )
         else:
@@ -1913,7 +2141,7 @@ class DashboardQueryBuilder:
                 f"SELECT {', '.join(select_parts)}\n"
                 f"FROM {spans_flat}\n"
                 f"WHERE {' AND '.join(flat_where)}\n"
-                f"GROUP BY {', '.join(group_parts)}\n"
+                f"{self._group_by(group_parts)}\n"
                 f"ORDER BY {', '.join(order_parts)}"
             )
         return query, params
@@ -1990,7 +2218,7 @@ class DashboardQueryBuilder:
                 )
             agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [f"{bucket_fn}(e.created_at) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "e.created_at")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
         select_parts.append(f"{agg_expr} AS value")
@@ -2082,8 +2310,15 @@ class DashboardQueryBuilder:
                 need_spans_join = True
                 key_param = f"_ev_bd_attr_key_{bd_idx}"
                 params[key_param] = _validate_attribute_key(raw_bd_name)
-                attr_expr = f"s.span_attr_str[%({key_param})s]"
-                bd_expr = f"if({attr_expr} != '', {attr_expr}, '(not set)')"
+                if bd.get("attribute_type") == "number":
+                    attr_expr = f"s.span_attr_num[%({key_param})s]"
+                    bd_expr = (
+                        f"if(mapContains(s.span_attr_num, %({key_param})s), "
+                        f"toString({attr_expr}), '(not set)')"
+                    )
+                else:
+                    attr_expr = f"s.span_attr_str[%({key_param})s]"
+                    bd_expr = f"if({attr_expr} != '', {attr_expr}, '(not set)')"
 
             elif bd_name in EVAL_SOURCE_DIMENSIONS:
                 bd_expr = "if(e.source = '', '(not set)', e.source)"
@@ -2113,6 +2348,8 @@ class DashboardQueryBuilder:
                 "model",
                 "status",
                 "service_name",
+                "environment",
+                "release",
                 "span_kind",
                 "provider",
                 "session",
@@ -2128,6 +2365,8 @@ class DashboardQueryBuilder:
                     "model": "model",
                     "status": "status",
                     "service_name": "service_name",
+                    "environment": "environment",
+                    "release": "release",
                     "span_kind": "observation_type",
                     "provider": "provider",
                     "session": "trace_session_id",
@@ -2446,7 +2685,7 @@ class DashboardQueryBuilder:
             f"FROM {eval_source}\n"
             f"{join_str}\n"
             f"WHERE {' AND '.join(where_parts)}\n"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -2532,7 +2771,7 @@ class DashboardQueryBuilder:
             col_expr = annotation_numeric_value_expr(alias="a", nullable=True)
             agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [f"{bucket_fn}(a.created_at) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "a.created_at")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
         select_parts.append(f"{agg_expr} AS value")
@@ -2911,7 +3150,7 @@ class DashboardQueryBuilder:
             f"FROM model_hub_score AS a FINAL\n"
             f"{' '.join(join for join in joins if join)}\n"
             f"WHERE {' AND '.join(where_parts)}\n"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -2959,9 +3198,18 @@ class DashboardQueryBuilder:
                 "used as dashboard metric values."
             )
 
-        agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
+        # Only a row count extrapolates a custom attribute; other aggregates
+        # keep their narrow reads (no string-Map attestation read).
+        weighted = aggregation == "count"
+        sampling_ratio = self._sampling_ratio_expression() if weighted else None
+        # A distinct count stays exact but is labelled estimated when sampled
+        # rows contribute (flag only).
+        flag_ratio = sampling_ratio or (
+            self._sampling_ratio_expression() if aggregation == "count_distinct" else None
+        )
+        agg_expr = _span_aggregate(aggregation, col_expr, sampling_ratio)
 
-        select_parts = [f"{bucket_fn}(start_time) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "start_time")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
 
@@ -2984,7 +3232,10 @@ class DashboardQueryBuilder:
             group_parts.append("breakdown_value")
             order_parts.append("breakdown_value")
 
-        select_parts.append(f"{agg_expr} AS value")
+        select_parts.extend([
+            f"{agg_expr} AS value",
+            f"max({flag_ratio} < 1) AS estimated" if flag_ratio else "0 AS estimated",
+        ])
 
         where_clauses, params = self._build_where_clauses(
             "spans", "start_time", per_metric_filters, params
@@ -3024,11 +3275,28 @@ class DashboardQueryBuilder:
             params=params,
         )
 
+        if self.group_by:
+            if len(breakdown_infos) != 1:
+                raise InvalidMetricCombinationError("Group by requires one scalar attribute or tag.")
+            dimension = breakdown_expr
+            if self.group_by["type"] == "tag":
+                dimension = "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
+            return self._build_group_by_query(
+                source=spans_flat, bucket_fn=bucket_fn, dimension=dimension,
+                metric_value=col_expr,
+                aggregate=_span_aggregate(
+                    aggregation, "group_metric_value",
+                    "group_sampling_ratio" if weighted else None,
+                ),
+                predicates=all_where, params=params,
+                sampling_ratio=flag_ratio,
+            )
+
         query = (
             f"SELECT {', '.join(select_parts)}\n"
             f"FROM {spans_flat}\n"
             f"WHERE {' AND '.join(all_where)}\n"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -3100,6 +3368,11 @@ class DashboardQueryBuilder:
         has_project_breakdown = any(
             bd.get("name") == "project" for bd in self.breakdowns
         )
+        project_labels = (
+            _distinct_project_labels(project_name_map)
+            if has_project_breakdown and project_name_map
+            else {}
+        )
 
         skill_dimension = next(
             (
@@ -3128,29 +3401,30 @@ class DashboardQueryBuilder:
             # Group rows by breakdown value if present
             # Use a dict of {iso_timestamp: value} for easy merging
             series_data: dict[str, dict[str, Any]] = {}
+            period_values = {}
+            has_period_aggregate = self.include_period_aggregate or any(
+                "is_period_aggregate" in row for row in rows
+            )
             for row in rows:
-                breakdown_key = str(row.get("breakdown_value", "total"))
-                if skill_dimension in {"skill", "skill_version"}:
-                    breakdown_key = skill_labels.get(breakdown_key, "Unknown skill")
-                elif skill_dimension == "skill_agent":
-                    project, service, agent = json.loads(breakdown_key)
-                    project_name = (project_name_map or {}).get(project, project)
-                    breakdown_key = (
-                        f"{agent or 'Unnamed agent'} / {service} / {project_name}"
-                    )
+                breakdown_value = row.get("breakdown_value", "total")
+                breakdown_key = str(breakdown_value)
                 # Resolve project UUID to name if breaking down by project
-                if has_project_breakdown and project_name_map:
+                if project_labels:
                     if " / " in breakdown_key:
                         # Multi-breakdown: resolve each segment independently
                         parts = breakdown_key.split(" / ")
-                        parts = [project_name_map.get(p, p) for p in parts]
+                        parts = [project_labels.get(p, p) for p in parts]
                         breakdown_key = " / ".join(parts)
                     else:
-                        breakdown_key = project_name_map.get(
-                            breakdown_key, breakdown_key
-                        )
+                        breakdown_key = project_labels.get(breakdown_key, breakdown_key)
                 if breakdown_key not in series_data:
                     series_data[breakdown_key] = {}
+                value = row.get("value")
+                if isinstance(value, float):
+                    value = round(value, 6) if math.isfinite(value) else None
+                if row.get("is_period_aggregate"):
+                    period_values[breakdown_key] = value
+                    continue
                 ts = row.get("time_bucket", "")
                 if hasattr(ts, "isoformat"):
                     # CH may return date or naive datetime; convert to
@@ -3160,15 +3434,30 @@ class DashboardQueryBuilder:
                     elif hasattr(ts, "tzinfo") and ts.tzinfo is None:
                         ts = ts.replace(tzinfo=UTC)
                     ts = ts.isoformat()
-                val = row.get("value")
-                if isinstance(val, float):
-                    val = round(val, 6)
-                series_data[breakdown_key][ts] = val
+                series_data[breakdown_key][ts] = value
 
             if not series_data:
                 series_data["total"] = {}
 
-            series_data, series_total = rank_and_cap_series(series_data)
+            if self.group_by:
+                from tracer.services.dashboard_group_by import group_by_series_label
+
+                # SQL already bounded and reaggregated Other. A second cap
+                # would silently discard that bucket (or one of the top values).
+                series_data = {
+                    group_by_series_label(name): data
+                    for name, data in series_data.items()
+                }
+                period_values = {
+                    group_by_series_label(name): value
+                    for name, value in period_values.items()
+                }
+                series_total = len(series_data)
+            else:
+                series_data, series_total = rank_and_cap_series(
+                    series_data,
+                    period_values=period_values if has_period_aggregate else None,
+                )
 
             # Preserve the ranked order from ``series_data``.
             series = []
@@ -3183,7 +3472,10 @@ class DashboardQueryBuilder:
                             else None,
                         }
                     )
-                series.append({"name": name, "data": filled})
+                formatted_series = {"name": name, "data": filled}
+                if has_period_aggregate:
+                    formatted_series["aggregate_value"] = period_values.get(name)
+                series.append(formatted_series)
 
             formatted_metric = {
                 "id": metric_info.get("id", ""),
@@ -3193,6 +3485,9 @@ class DashboardQueryBuilder:
                 "series": series,
                 "series_total": series_total,
                 "series_truncated": len(series) < series_total,
+                # Include period rows and series discarded by the display cap.
+                # Ingest sampling is independent of query completeness/exactness.
+                "estimated": any(bool(row.get("estimated")) for row in rows),
             }
             if skill_dimension:
                 formatted_metric["totals_note"] = "cohorts overlap; not additive"
@@ -3205,6 +3500,7 @@ class DashboardQueryBuilder:
 
         return {
             "metrics": formatted_metrics,
+            "estimated": any(metric["estimated"] for metric in formatted_metrics),
             "time_range": {
                 "start": start_date.isoformat(),
                 "end": end_date.isoformat(),
@@ -3222,6 +3518,8 @@ class DashboardQueryBuilder:
         "model": "model",
         "status": "status",
         "service_name": "service_name",
+        "environment": "environment",
+        "release": "release",
         "span_kind": "observation_type",
         "provider": "provider",
         "session": "toString(trace_session_id)",
@@ -3245,6 +3543,8 @@ class DashboardQueryBuilder:
         "status": "status",
         "model": "model",
         "service_name": "service_name",
+        "environment": "environment",
+        "release": "release",
         "span_kind": "observation_type",
         "provider": "provider",
         "session": "toString(trace_session_id)",
@@ -3455,6 +3755,10 @@ class DashboardQueryBuilder:
                 custom_attr_idx += 1
                 params[param_key] = safe_name
                 expr = f"{attr_map}[%({param_key})s]"
+                if attr_type == "number" and not self.group_by:
+                    # Use the same Float64 text conversion as grouped_span_sql,
+                    # including scientific notation; Python str() differs.
+                    expr = f"toString({expr})"
                 result.append(
                     {
                         "type": "column",
@@ -3647,6 +3951,18 @@ class DashboardQueryBuilder:
                     col = string_filter_col
                 elif f_name in SYSTEM_METRICS:
                     col = self._system_metric_expression(f_name)
+                    if f_name == "time_to_first_token" and op in (
+                        "less_than",
+                        "greater_than",
+                        "equal_to",
+                        "not_equal_to",
+                        "greater_than_or_equal",
+                        "less_than_or_equal",
+                        "between",
+                        "not_between",
+                    ):
+                        # Missing TTFT is not zero; keep legacy no-value operators.
+                        col = TTFT_FILTER_EXPRESSION
                 else:
                     self._reject_unknown_cataloged_system_dimension(
                         f,
@@ -4246,15 +4562,55 @@ def _generate_time_buckets(
     return buckets
 
 
+def _distinct_project_labels(project_name_map: dict[str, str]) -> dict[str, str]:
+    """Map each project UUID to a display label no other project shares.
+
+    Project names are unique only within a workspace and trace type, so two
+    projects on one dashboard can carry the same name. Keyed by the bare name,
+    their buckets and period totals overwrote each other in one series. A
+    shared name gets a short id suffix; a name used once is left as it is.
+    """
+    ids_by_name: dict[str, list[str]] = {}
+    for project_id, name in project_name_map.items():
+        ids_by_name.setdefault(name, []).append(project_id)
+    labels: dict[str, str] = {}
+    for name, project_ids in ids_by_name.items():
+        if len(project_ids) == 1:
+            labels[project_ids[0]] = name
+            continue
+        shared = {pid: f"{name} ({pid[:8]})" for pid in project_ids}
+        if len(set(shared.values())) < len(project_ids):
+            shared = {pid: f"{name} ({pid})" for pid in project_ids}
+        labels.update(shared)
+    return labels
+
+
+def _finite_rank_value(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def rank_and_cap_series(
     series_data: dict[str, dict[str, Any]],
+    period_values: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """Order breakdown series by summed value, largest first, and cap the count.
+    """Order breakdown series largest first, and cap the count.
 
     A breakdown groups by an attribute whose distinct-value count the request
     does not bound, and every returned series carries every time bucket, so the
     response grows as ``series x buckets`` with nothing to stop it. Bound the
     published series count here.
+
+    A series ranks by its exact full-period aggregate when the read returned
+    one: summing bucket averages or percentiles ranks a series by how many
+    buckets it spans, which can cut the series with the highest period value.
+    A series without a finite period value ranks by its summed buckets. Ties
+    keep their read order.
 
     Returns the ordered mapping together with the number of distinct series
     before the cap, so the response can say that it was truncated.
@@ -4267,11 +4623,16 @@ def rank_and_cap_series(
     # of that name) is a sentinel collision, and must still be capped.
     if set(series_data) == {"total"}:
         return series_data, total
-    ranked = sorted(
-        series_data.items(),
-        key=lambda kv: sum(v for v in kv[1].values() if v is not None),
-        reverse=True,
-    )
+
+    def rank(item: tuple[str, dict[str, Any]]) -> Any:
+        name, values = item
+        if period_values is not None:
+            period_value = _finite_rank_value(period_values.get(name))
+            if period_value is not None:
+                return period_value
+        return sum(v for v in values.values() if v is not None)
+
+    ranked = sorted(series_data.items(), key=rank, reverse=True)
     return dict(ranked[: settings.DASHBOARD_BREAKDOWN_MAX_SERIES]), total
 
 

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zonos-duties-mcp"
+version: "1.0.0"
+name: "Zonos Landed Cost MCP"
+description: "Classify SKU HS codes and compute cross-border import duties and VAT via Zonos MCP."
+vendor:
+  name: "Zonos"
+  domains:
+    - "zonos.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "customs"
+  - "cross-border"
+  - "ecommerce"
+tags:
+  - "zonos"
+  - "hs-classify"
+  - "duties"
+  - "mcp"
+docsUrl: "https://zonos.com/docs/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://zonos.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

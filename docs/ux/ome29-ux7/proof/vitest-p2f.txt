@@ -1,0 +1,25 @@
+vitest, one folder at a time, --maxWorkers=2; base 680c03737dc03722f629374330055e79a0031637, tip 729088038ea1743d80f359efa22f5ed324b51bd2
+
+[connectors] base: 783 tests, 783 passed, 0 failed (263 files)
+[connectors] tip:  801 tests, 801 passed, 0 failed (264 files)
+[connectors] PASS_TO_FAIL by id: 0
+[connectors] failed at base:
+[connectors] base-passing ids renamed or replaced at tip (no longer present by id):
+   connectors/components/TryTool.readable-result.test.jsx :: shows a domain as dotted label and value pairs
+   connectors/components/TryTool.readable-result.test.jsx :: keeps the exact raw answer closed until requested
+   connectors/components/TryTool.readable-result.test.jsx :: keeps credential fields out of the GraphQL table and preserves the raw answer
+   connectors/components/TryTool.readable-result.test.jsx :: keeps credential fields out of the GraphQL list and preserves the raw answer
+   connectors/components/TryTool.readable-result.test.jsx :: keeps the result disclosure targets mounted while collapsed
+
+[mcp] base: 1465 tests, 1462 passed, 3 failed (436 files)
+[mcp] tip:  1531 tests, 1531 passed, 0 failed (443 files)
+[mcp] PASS_TO_FAIL by id: 0
+[mcp] failed at base:
+   mcp/MCPManagementSection.siem-off-controls.test.jsx :: SIEM closure preserves actual 1009 saved controls Owner level=15 canEdit=true clients=true through OFF, degraded and recovery
+   mcp/MCPManagementSection.siem-off-controls.test.jsx :: SIEM closure preserves actual 1009 saved controls Admin level=8 canEdit=true clients=false through OFF, degraded and recovery
+   mcp/MCPManagementSection.siem-off-controls.test.jsx :: SIEM closure preserves actual 1009 saved controls Admin level=8 canEdit=true clients=true through OFF, degraded and recovery
+[mcp] base-passing ids renamed or replaced at tip (no longer present by id):
+   mcp/calls/ToolCallDrawer.summary.test.jsx :: keeps credential labels and values out of the non-send preview without changing the recorded result
+   mcp/calls/ToolCallsTab.held.test.jsx :: a call held for approval opens the Approvals tab when the record names no approval
+   mcp/calls/ToolCallsTab.held.test.jsx :: a call held for approval reads Held for approval on a phone's card
+   mcp/calls/toolCalls.held.test.js :: held for approval links to the Approvals tab, on the call's own approval when known

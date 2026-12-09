@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "questdb-cloud"
+version: "1.0.0"
+name: "QuestDB"
+description: "Operate QuestDB high-speed time-series instances, SQL queries, table partitions, and CSV exports."
+vendor:
+  name: "QuestDB"
+  domains:
+    - "questdb.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "time-series"
+  - "sql"
+  - "databases"
+tags:
+  - "questdb"
+  - "time-series"
+  - "ilp"
+  - "financial-data"
+docsUrl: "https://questdb.io/docs/reference/api/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://questdb.io/docs/reference/api/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

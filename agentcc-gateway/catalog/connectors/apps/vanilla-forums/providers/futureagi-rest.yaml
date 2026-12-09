@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "vanilla-forums"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vanilla-forums/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Higher Logic Vanilla API key"
+      help: "API credential from your Higher Logic Vanilla developer settings."
+      helpUrl: "https://success.vanillaforums.com/kb/articles/41-api-v2-overview"
+  verify:
+    tool: "list_vf_discussions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://success.vanillaforums.com/kb/articles/41-api-v2-overview"
+    format: "openapi-3"
+    sha256: "3923273dd7bb3f433f0e47b2444eb99014e6556f12e2fb1e536107495c6ebbbc"
+    licence: "Vendor API specification at vanillaforums.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://success.vanillaforums.com/kb/articles/41-api-v2-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "modern-treasury"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/modern-treasury/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Modern Treasury API key"
+      help: "API credential from your Modern Treasury developer settings."
+      helpUrl: "https://docs.moderntreasury.com/reference/overview"
+  verify:
+    tool: "list_mt_payment_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.moderntreasury.com/reference/overview"
+    format: "openapi-3"
+    sha256: "8bc5f5ce6c5cf6a2a4ca868f4fdd76cdfdbdb2098cc789d80a67a0e4f3cf31cd"
+    licence: "Vendor API specification at moderntreasury.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.moderntreasury.com/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

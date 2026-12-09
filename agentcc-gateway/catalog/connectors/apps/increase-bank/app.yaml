@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "increase-bank"
+version: "1.0.0"
+name: "Increase"
+description: "Programmable bank API with direct Fedwire, ACH, check deposits, and real-time webhooks."
+vendor:
+  name: "Increase"
+  domains:
+    - "increase.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "banking"
+  - "payments"
+  - "fintech"
+tags:
+  - "increase"
+  - "ach"
+  - "fedwire"
+  - "lockbox"
+  - "cards"
+docsUrl: "https://increase.com/documentation/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://increase.com/documentation/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

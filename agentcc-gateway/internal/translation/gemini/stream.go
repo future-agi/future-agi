@@ -257,7 +257,7 @@ func sseEvent(gr geminiResponse) ([]byte, error) {
 // Format: data: {"error":{"code":...,"message":"...","status":"INTERNAL"}}\n\n
 func buildErrorEvent(err error) []byte {
 	code := http.StatusInternalServerError
-	msg := models.RedactForCaller(err.Error())
+	msg := err.Error()
 	status := "INTERNAL"
 
 	// If it's a translation.ErrNotImplemented, use 501.

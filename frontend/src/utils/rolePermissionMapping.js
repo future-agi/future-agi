@@ -13,6 +13,7 @@ export const PERMISSIONS = {
   CREATE_EDIT_PROJECT: "create_edit_project",
   DELETE_PROJECT: "delete_project",
   ADD_TASKS_ALERTS: "add_tasks_alerts",
+  DELETE_TRACES: "delete_traces",
   CREATE_EXP: "create_exp",
   RUN_EXP: "run_exp",
   VIEW_RESULTS: "view_results",
@@ -260,6 +261,17 @@ export const RolePermission = {
       [ROLES.WORKSPACE_VIEWER]: false,
     },
     [PERMISSIONS.ADD_TASKS_ALERTS]: {
+      [ROLES.OWNER]: true,
+      [ROLES.ADMIN]: true,
+      [ROLES.MEMBER]: true,
+      [ROLES.VIEWER]: false,
+      [ROLES.WORKSPACE_ADMIN]: true,
+      [ROLES.WORKSPACE_MEMBER]: true,
+      [ROLES.WORKSPACE_VIEWER]: false,
+    },
+    // Deleting traces: the roles the API allows (futureagi/tracer/services/
+    // trace_delete.py can_delete_traces). Viewers read traces only.
+    [PERMISSIONS.DELETE_TRACES]: {
       [ROLES.OWNER]: true,
       [ROLES.ADMIN]: true,
       [ROLES.MEMBER]: true,

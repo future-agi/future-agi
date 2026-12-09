@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "influxdb-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/influxdb-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "InfluxDB Cloud API key"
+      help: "API credential from your InfluxDB Cloud developer settings."
+      helpUrl: "https://docs.influxdata.com/influxdb/cloud/api/"
+  verify:
+    tool: "list_influx_buckets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.influxdata.com/influxdb/cloud/api/"
+    format: "openapi-3"
+    sha256: "9dd278365aafe34ba7665a1e04d9c51e896ed704d6705f23a893d2efcaea6120"
+    licence: "Vendor API specification at influxdata.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.influxdata.com/influxdb/cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

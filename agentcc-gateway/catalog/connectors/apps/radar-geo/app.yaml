@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "radar-geo"
+version: "1.0.0"
+name: "Radar"
+description: "Power mobile geofencing, curbside arrival trips, autocomplete, and geo-compliance with Radar."
+vendor:
+  name: "Radar Labs"
+  domains:
+    - "radar.com"
+    - "radar.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "geospatial"
+  - "geofencing"
+  - "location-sdk"
+tags:
+  - "radar"
+  - "curbside"
+  - "trip-tracking"
+  - "fraud-geo"
+docsUrl: "https://radar.com/documentation/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://radar.com/documentation/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

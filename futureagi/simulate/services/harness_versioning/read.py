@@ -31,23 +31,8 @@ from simulate.models.harness_versioning import DiscardReason, HashKind, VersionS
 from simulate.services.harness_github import short_ref
 from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
-from simulate.services.harness_versioning.versions import (
-    actors_enabled,
-    default_agent_version_id,
-    default_pair,
-    versioning_enabled,
-    with_actor_digests,
-)
-from simulate.services.hosted_harness import (
-    HostedHarnessError,
-    VersionPicks,
-    resolve_run_pins,
-)
-
-if TYPE_CHECKING:
-    from simulate.services.harness_versioning.locked_versions import (
-        LockedVersionItem,
-    )
+from simulate.services.harness_versioning.versions import pins_runs, versioning_enabled
+from simulate.services.hosted_harness import HostedHarnessError
 
 logger = logging.getLogger(__name__)
 
@@ -81,19 +66,26 @@ _PROMPT_KINDS = ("provider", "phone", "livekit")
 SUITE_MEMBERS_PAGE = 50
 
 
-def versioning_flags(job: HostedHarnessJob | None = None) -> dict[str, bool]:
-    """The deployment's flags, or for `job` whether it shows versions. A design or a
-    customize copy has none; a Build from scratch environment gains release-backed
-    versions once an agent is connected onto it (`connect_target`)."""
-    metadata = ((job.payload or {}).get("metadata") or {}) if job is not None else {}
-    unversioned = (
-        job is not None
-        and isinstance(metadata.get("design"), dict)
-        and composition_of(job) is None
-    )
-    enabled = versioning_enabled() and not unversioned
+def versioning_flags(
+    environment: HostedHarnessJob | None = None,
+) -> dict[str, bool | str]:
+    """Availability plus persisted readiness when an environment is supplied.
+
+    Callers without an environment retain the two flags. Readiness describes
+    the pins that exist now, not whether a background backfill is running.
+    """
+    enabled = versioning_enabled()
     nudges = bool(getattr(settings, "HARNESS_VERSIONING_NUDGES_ENABLED", False))
-    return {"enabled": enabled, "nudges_enabled": enabled and nudges}
+    flags: dict[str, bool | str] = {
+        "enabled": enabled,
+        "nudges_enabled": enabled and nudges,
+    }
+    if environment is not None:
+        if not enabled:
+            flags["state"] = "off"
+        else:
+            flags["state"] = "ready" if pins_runs(environment) else "enabling"
+    return flags
 
 
 def require_versioning() -> None:

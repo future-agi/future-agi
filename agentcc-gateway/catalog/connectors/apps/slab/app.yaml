@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "slab"
+version: "1.0.0"
+name: "Slab"
+description: "Modern internal company wiki organizing verified posts, topics, and search."
+vendor:
+  name: "Slab"
+  domains:
+    - "slab.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "knowledge-base"
+  - "wiki"
+  - "internal-docs"
+tags:
+  - "slab"
+  - "posts"
+  - "topics"
+  - "wiki"
+docsUrl: "https://slab.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://slab.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

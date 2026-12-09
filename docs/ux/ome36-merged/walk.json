@@ -1,0 +1,2462 @@
+[
+  {
+    "scene": "s1",
+    "name": "Standalone install without Omega (real)",
+    "role": "admin",
+    "variant": "1440-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s1-admin-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still off — checked 29 Nov 2026, 07:10:14 UTC\n\nCheck again after your deployment admin connects a host.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "HOST",
+    "titleAfterCheck": "Sandboxes are off on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s1-admin-1440-light-checked.png",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 2067,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 2067,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5311,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1712,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1712,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": [
+      "GET /omega/api/readyz (real)",
+      "POST /accounts/omega/session-exchange/ (real)",
+      "GET /omega/api/healthz (real)"
+    ],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega/api/readyz",
+      "404 GET /omega-rollout/early-access/",
+      "404 POST /accounts/omega/session-exchange/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s2",
+    "name": "off by admin (not enabled on this deployment)",
+    "role": "admin",
+    "variant": "1440-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s2-admin-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still off — checked 29 Nov 2026, 07:10:28 UTC\n\nCheck again after your deployment admin connects a host.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "HOST",
+    "titleAfterCheck": "Sandboxes are off on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s2-admin-1440-light-checked.png",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1956,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1956,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5193,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1719,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1719,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s3",
+    "name": "off by deployment (file storage and account services)",
+    "role": "admin",
+    "variant": "1440-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s3-admin-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still unavailable — checked 29 Nov 2026, 07:10:41 UTC\n\nCheck again after both are connected.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "REASON",
+    "titleAfterCheck": "Sandboxes are unavailable on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s3-admin-1440-light-checked.png",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1934,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1934,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5169,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1700,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1700,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "409 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s4",
+    "name": "not available on this install (no host, no reason)",
+    "role": "admin",
+    "variant": "1440-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s4-admin-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still off — checked 29 Nov 2026, 07:10:55 UTC\n\nCheck again after your deployment admin connects a host.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "HOST",
+    "titleAfterCheck": "Sandboxes are off on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s4-admin-1440-light-checked.png",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1977,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1977,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5203,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1779,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1779,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s5",
+    "name": "recovering (upgrade in progress)",
+    "role": "admin",
+    "variant": "1440-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s5-admin-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still unavailable — checked 29 Nov 2026, 07:11:09 UTC\n\nTry again after the upgrade finishes.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "REASON",
+    "titleAfterCheck": "Sandboxes are unavailable on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s5-admin-1440-light-checked.png",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1939,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1939,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5169,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1718,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1718,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s6",
+    "name": "unknown (answered 503, no reason)",
+    "role": "admin",
+    "variant": "1440-light",
+    "expectedCause": "SERVICE",
+    "cause": "SERVICE",
+    "title": "Sandboxes are unavailable",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s6-admin-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still unavailable — checked 29 Nov 2026, 07:11:23 UTC\n\nShare the details with your deployment admin.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "SERVICE",
+    "titleAfterCheck": "Sandboxes are unavailable",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s6-admin-1440-light-checked.png",
+    "causeAfterReload": "SERVICE",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1978,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1978,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5209,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1674,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1674,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "503 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s1",
+    "name": "Standalone install without Omega (real)",
+    "role": "admin",
+    "variant": "390-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s1-admin-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1709,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1709,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1400,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1400,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": [
+      "GET /omega/api/readyz (real)",
+      "POST /accounts/omega/session-exchange/ (real)",
+      "GET /omega/api/healthz (real)"
+    ],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega/api/readyz",
+      "404 GET /omega-rollout/early-access/",
+      "404 POST /accounts/omega/session-exchange/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s2",
+    "name": "off by admin (not enabled on this deployment)",
+    "role": "admin",
+    "variant": "390-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s2-admin-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1564,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1564,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1443,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1443,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s3",
+    "name": "off by deployment (file storage and account services)",
+    "role": "admin",
+    "variant": "390-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s3-admin-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1579,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1579,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1451,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1451,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "409 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s4",
+    "name": "not available on this install (no host, no reason)",
+    "role": "admin",
+    "variant": "390-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s4-admin-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1379,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1379,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1449,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1449,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s5",
+    "name": "recovering (upgrade in progress)",
+    "role": "admin",
+    "variant": "390-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s5-admin-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1863,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1863,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1440,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1440,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s6",
+    "name": "unknown (answered 503, no reason)",
+    "role": "admin",
+    "variant": "390-light",
+    "expectedCause": "SERVICE",
+    "cause": "SERVICE",
+    "title": "Sandboxes are unavailable",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s6-admin-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "SERVICE",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1255,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1255,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1267,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1267,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "503 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s1",
+    "name": "Standalone install without Omega (real)",
+    "role": "admin",
+    "variant": "1440-dark",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s1-admin-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1959,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1959,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1651,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1651,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": [
+      "GET /omega/api/readyz (real)",
+      "POST /accounts/omega/session-exchange/ (real)",
+      "GET /omega/api/healthz (real)"
+    ],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega/api/readyz",
+      "404 GET /omega-rollout/early-access/",
+      "404 POST /accounts/omega/session-exchange/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s2",
+    "name": "off by admin (not enabled on this deployment)",
+    "role": "admin",
+    "variant": "1440-dark",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s2-admin-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1946,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1946,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1664,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1664,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s3",
+    "name": "off by deployment (file storage and account services)",
+    "role": "admin",
+    "variant": "1440-dark",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s3-admin-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1987,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1987,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1718,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1718,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "409 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s4",
+    "name": "not available on this install (no host, no reason)",
+    "role": "admin",
+    "variant": "1440-dark",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s4-admin-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1996,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1996,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1710,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1710,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s5",
+    "name": "recovering (upgrade in progress)",
+    "role": "admin",
+    "variant": "1440-dark",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s5-admin-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1946,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1946,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1693,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1693,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s6",
+    "name": "unknown (answered 503, no reason)",
+    "role": "admin",
+    "variant": "1440-dark",
+    "expectedCause": "SERVICE",
+    "cause": "SERVICE",
+    "title": "Sandboxes are unavailable",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s6-admin-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "SERVICE",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1989,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1989,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1667,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1667,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "503 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s1",
+    "name": "Standalone install without Omega (real)",
+    "role": "member",
+    "variant": "1440-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s1-member-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still off — checked 29 Nov 2026, 07:13:32 UTC\n\nCheck again after your deployment admin connects a host.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "HOST",
+    "titleAfterCheck": "Sandboxes are off on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s1-member-1440-light-checked.png",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1898,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1898,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5138,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1650,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1650,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": [
+      "GET /omega/api/readyz (real)",
+      "POST /accounts/omega/session-exchange/ (real)",
+      "GET /omega/api/healthz (real)"
+    ],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega/api/readyz",
+      "404 GET /omega-rollout/early-access/",
+      "404 POST /accounts/omega/session-exchange/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s2",
+    "name": "off by admin (not enabled on this deployment)",
+    "role": "member",
+    "variant": "1440-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s2-member-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still off — checked 29 Nov 2026, 07:13:46 UTC\n\nCheck again after your deployment admin connects a host.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "HOST",
+    "titleAfterCheck": "Sandboxes are off on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s2-member-1440-light-checked.png",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1924,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1924,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5162,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1764,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1764,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s3",
+    "name": "off by deployment (file storage and account services)",
+    "role": "member",
+    "variant": "1440-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s3-member-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still unavailable — checked 29 Nov 2026, 07:14:00 UTC\n\nCheck again after both are connected.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "REASON",
+    "titleAfterCheck": "Sandboxes are unavailable on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s3-member-1440-light-checked.png",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1898,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1898,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5130,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1679,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1679,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "409 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s4",
+    "name": "not available on this install (no host, no reason)",
+    "role": "member",
+    "variant": "1440-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s4-member-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still off — checked 29 Nov 2026, 07:14:13 UTC\n\nCheck again after your deployment admin connects a host.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "HOST",
+    "titleAfterCheck": "Sandboxes are off on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s4-member-1440-light-checked.png",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1913,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1913,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5151,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1669,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1669,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s5",
+    "name": "recovering (upgrade in progress)",
+    "role": "member",
+    "variant": "1440-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s5-member-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still unavailable — checked 29 Nov 2026, 07:14:27 UTC\n\nTry again after the upgrade finishes.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "REASON",
+    "titleAfterCheck": "Sandboxes are unavailable on this deployment",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s5-member-1440-light-checked.png",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1925,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1925,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5161,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1715,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1715,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s6",
+    "name": "unknown (answered 503, no reason)",
+    "role": "member",
+    "variant": "1440-light",
+    "expectedCause": "SERVICE",
+    "cause": "SERVICE",
+    "title": "Sandboxes are unavailable",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s6-member-1440-light.png",
+    "url": "/dashboard/sandboxes",
+    "checkResult": "Still unavailable — checked 29 Nov 2026, 07:14:41 UTC\n\nAsk your workspace admin to pass the request on.",
+    "checkOutcome": "same",
+    "focusAfterCheck": "recovery-action-check-again",
+    "previewOpen": true,
+    "causeAfterCheck": "SERVICE",
+    "titleAfterCheck": "Sandboxes are unavailable",
+    "legacyAfterCheck": false,
+    "genericAfterCheck": false,
+    "checkedFile": "s6-member-1440-light-checked.png",
+    "causeAfterReload": "SERVICE",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1964,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1964,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": {
+        "sinceMs": 5208,
+        "legacy": [],
+        "generic": [],
+        "causes": [],
+        "focusLoss": []
+      },
+      "afterPreview": {
+        "legacy": [],
+        "generic": []
+      },
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1638,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1638,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "503 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s1",
+    "name": "Standalone install without Omega (real)",
+    "role": "member",
+    "variant": "390-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s1-member-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1320,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1320,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1415,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1415,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": [
+      "GET /omega/api/readyz (real)",
+      "POST /accounts/omega/session-exchange/ (real)",
+      "GET /omega/api/healthz (real)"
+    ],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega/api/readyz",
+      "404 GET /omega-rollout/early-access/",
+      "404 POST /accounts/omega/session-exchange/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s2",
+    "name": "off by admin (not enabled on this deployment)",
+    "role": "member",
+    "variant": "390-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s2-member-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1527,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1527,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1096,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1096,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s3",
+    "name": "off by deployment (file storage and account services)",
+    "role": "member",
+    "variant": "390-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s3-member-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1719,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1719,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1453,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1453,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "409 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s4",
+    "name": "not available on this install (no host, no reason)",
+    "role": "member",
+    "variant": "390-light",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s4-member-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1249,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1249,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1474,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1474,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s5",
+    "name": "recovering (upgrade in progress)",
+    "role": "member",
+    "variant": "390-light",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s5-member-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1500,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1500,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1143,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1143,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s6",
+    "name": "unknown (answered 503, no reason)",
+    "role": "member",
+    "variant": "390-light",
+    "expectedCause": "SERVICE",
+    "cause": "SERVICE",
+    "title": "Sandboxes are unavailable",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s6-member-390-light.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "SERVICE",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1523,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1523,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1021,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1021,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "503 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s1",
+    "name": "Standalone install without Omega (real)",
+    "role": "member",
+    "variant": "1440-dark",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s1-member-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1908,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1908,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1596,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1596,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": [
+      "GET /omega/api/readyz (real)",
+      "POST /accounts/omega/session-exchange/ (real)",
+      "GET /omega/api/healthz (real)"
+    ],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega/api/readyz",
+      "404 POST /accounts/omega/session-exchange/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s2",
+    "name": "off by admin (not enabled on this deployment)",
+    "role": "member",
+    "variant": "1440-dark",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s2-member-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1898,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1898,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1665,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1665,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s3",
+    "name": "off by deployment (file storage and account services)",
+    "role": "member",
+    "variant": "1440-dark",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s3-member-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1913,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1913,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1663,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1663,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "409 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s4",
+    "name": "not available on this install (no host, no reason)",
+    "role": "member",
+    "variant": "1440-dark",
+    "expectedCause": "HOST",
+    "cause": "HOST",
+    "title": "Sandboxes are off on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s4-member-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "HOST",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1917,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1917,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1718,
+          "cause": "HOST"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1718,
+            "cause": "HOST"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s5",
+    "name": "recovering (upgrade in progress)",
+    "role": "member",
+    "variant": "1440-dark",
+    "expectedCause": "REASON",
+    "cause": "REASON",
+    "title": "Sandboxes are unavailable on this deployment",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s5-member-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "REASON",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1933,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1933,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1667,
+          "cause": "REASON"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1667,
+            "cause": "REASON"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/"
+    ],
+    "ok": true
+  },
+  {
+    "scene": "s6",
+    "name": "unknown (answered 503, no reason)",
+    "role": "member",
+    "variant": "1440-dark",
+    "expectedCause": "SERVICE",
+    "cause": "SERVICE",
+    "title": "Sandboxes are unavailable",
+    "legacyPresent": false,
+    "genericPresent": false,
+    "file": "s6-member-1440-dark.png",
+    "url": "/dashboard/sandboxes",
+    "causeAfterReload": "SERVICE",
+    "legacyAfterReload": false,
+    "flashSeen": false,
+    "genericSeen": false,
+    "flash": {
+      "load": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1891,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1891,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      },
+      "checkAgain": null,
+      "afterPreview": null,
+      "reload": {
+        "legacy": [],
+        "generic": [],
+        "recoveryFirst": {
+          "t": 1665,
+          "cause": "SERVICE"
+        },
+        "recoveryCauses": [
+          {
+            "t": 1665,
+            "cause": "SERVICE"
+          }
+        ],
+        "focusLoss": [],
+        "href": "http://localhost:3000/dashboard/sandboxes"
+      }
+    },
+    "focusLost": false,
+    "omegaRequests": ["GET readyz", "POST session-exchange", "GET list"],
+    "consoleErrors": [],
+    "failedResponses": [
+      "404 POST /accounts/handoff/ws-ticket/",
+      "404 GET /omega-rollout/early-access/",
+      "503 GET /omega/api/workspace/sandboxes"
+    ],
+    "ok": true
+  }
+]

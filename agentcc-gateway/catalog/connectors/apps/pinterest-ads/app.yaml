@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "pinterest-ads"
+version: "1.0.0"
+name: "Pinterest Ads"
+description: "Pinterest Advertising API managing shopping campaigns, promoted pins, audiences, and catalogs."
+vendor:
+  name: "Pinterest"
+  domains:
+    - "ads.pinterest.com"
+    - "pinterest.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "paid-social"
+  - "visual-discovery"
+  - "advertising"
+tags:
+  - "pinterest"
+  - "shopping-ads"
+  - "catalogs"
+  - "conversions"
+docsUrl: "https://developers.pinterest.com/docs/api/v5/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.pinterest.com/docs/api/v5/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

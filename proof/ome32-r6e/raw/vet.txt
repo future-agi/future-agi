@@ -1,0 +1,1 @@
+(go vet ./... at 99b84570: no output; exit 0 recorded in tenrun-meta.txt)

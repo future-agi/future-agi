@@ -1,7 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect } from "react";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -18,6 +17,7 @@ import {
   Divider,
   CircularProgress,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 import axios, { endpoints } from "src/utils/axios";
 import { logger } from "src/utils/logger";
@@ -503,7 +503,7 @@ const GuardrailCheckDialog = ({
   const hideConfidence = providerMeta?.hideConfidence === true;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -694,11 +694,11 @@ const GuardrailCheckDialog = ({
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={handleSave}>
+        <Button variant="contained" color="primary" onClick={handleSave}>
           Save
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

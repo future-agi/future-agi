@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onomondo"
+version: "1.0.0"
+name: "Onomondo"
+description: "Manage global IoT SIMs, SoftSIM profiles, cloud connectors, and packet traces via Onomondo."
+vendor:
+  name: "Onomondo"
+  domains:
+    - "onomondo.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cellular-iot"
+  - "iot"
+  - "connectors"
+tags:
+  - "onomondo"
+  - "softsim"
+  - "network-logs"
+  - "connectors"
+docsUrl: "https://onomondo.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://onomondo.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,5 @@
+Gitleaks version: 8.30.1
+Archive SHA-256 (verified): 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+Range: 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc..1ec23c842d61af4a7d389928ff2f08fa7d74d7cd
+Repository configuration finding count: 0
+Embedded defaults finding count: 0

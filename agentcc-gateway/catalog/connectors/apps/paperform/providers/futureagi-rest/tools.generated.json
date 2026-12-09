@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://paperform.co/help",
+    "sha256": "3f70028264a488206ae1855a13f4e71ac62fec0248f4e8db53413da43e462ac3"
+  },
+  "tools": [
+    {
+      "name": "list_pf_forms",
+      "title": "List Paperform pf forms",
+      "description": "Retrieve a paginated list of pf forms from Paperform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pf forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pf_form",
+      "title": "Get Paperform pf form",
+      "description": "Fetch full details for one Paperform pf form by pf_form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{pf_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pf_form_id": {
+            "type": "string",
+            "description": "Paperform pf form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "pf_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pf_form",
+      "title": "Create Paperform pf form",
+      "description": "Create a new pf form record in Paperform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Form title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Custom form slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pf_form",
+      "title": "Update Paperform pf form",
+      "description": "Update fields on an existing Paperform pf form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/forms/{pf_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pf_form_id": {
+            "type": "string",
+            "description": "Paperform pf form identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Form title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Custom form slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "pf_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pf_form",
+      "title": "Delete Paperform pf form",
+      "description": "Permanently delete a pf form from Paperform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/forms/{pf_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pf_form_id": {
+            "type": "string",
+            "description": "Paperform pf form identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "pf_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pf_submissions",
+      "title": "List Paperform pf submissions",
+      "description": "Retrieve a paginated list of pf submissions from Paperform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{form_slug}/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pf submissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pf_submission",
+      "title": "Get Paperform pf submission",
+      "description": "Fetch full details for one Paperform pf submission by pf_submission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{form_slug}/submissions/{pf_submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "pf_submission_id": {
+            "type": "string",
+            "description": "Paperform pf submission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "pf_submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pf_submission",
+      "title": "Create Paperform pf submission",
+      "description": "Create a new pf submission record in Paperform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forms/{form_slug}/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "data": {
+            "type": "object",
+            "description": "Submitted field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pf_submission",
+      "title": "Delete Paperform pf submission",
+      "description": "Permanently delete a pf submission from Paperform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/forms/{form_slug}/submissions/{pf_submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "pf_submission_id": {
+            "type": "string",
+            "description": "Paperform pf submission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "pf_submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pf_products",
+      "title": "List Paperform pf products",
+      "description": "Retrieve a paginated list of pf products from Paperform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{form_slug}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pf products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pf_product",
+      "title": "Get Paperform pf product",
+      "description": "Fetch full details for one Paperform pf product by pf_product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{form_slug}/products/{pf_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "pf_product_id": {
+            "type": "string",
+            "description": "Paperform pf product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "pf_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pf_product",
+      "title": "Create Paperform pf product",
+      "description": "Create a new pf product record in Paperform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forms/{form_slug}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Form product item"
+          },
+          "price": {
+            "type": "number",
+            "description": "Unit price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "name",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pf_product",
+      "title": "Update Paperform pf product",
+      "description": "Update fields on an existing Paperform pf product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/forms/{form_slug}/products/{pf_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "pf_product_id": {
+            "type": "string",
+            "description": "Paperform pf product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Form product item"
+          },
+          "price": {
+            "type": "number",
+            "description": "Unit price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "pf_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pf_webhooks",
+      "title": "List Paperform pf webhooks",
+      "description": "Retrieve a paginated list of pf webhooks from Paperform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{form_slug}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pf webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pf_webhook",
+      "title": "Get Paperform pf webhook",
+      "description": "Fetch full details for one Paperform pf webhook by pf_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{form_slug}/webhooks/{pf_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "pf_webhook_id": {
+            "type": "string",
+            "description": "Paperform pf webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "pf_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pf_webhook",
+      "title": "Create Paperform pf webhook",
+      "description": "Create a new pf webhook record in Paperform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forms/{form_slug}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          },
+          "target_url": {
+            "type": "string",
+            "description": "Webhook endpoint URL"
+          },
+          "triggers": {
+            "type": "array",
+            "description": "submission_created or partial",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "target_url",
+          "triggers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pf_form_fields",
+      "title": "Get Paperform field schema",
+      "description": "Inspect all question keys, types, and validation rules on a form.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{form_slug}/fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Form slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "duplicate_pf_form",
+      "title": "Duplicate Paperform template",
+      "description": "Clone an existing Paperform template into a new editable form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forms/{form_slug}/duplicate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_slug": {
+            "type": "string",
+            "description": "Source form slug"
+          },
+          "new_title": {
+            "type": "string",
+            "description": "Cloned form title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paperform.co",
+        "required": [
+          "form_slug",
+          "new_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

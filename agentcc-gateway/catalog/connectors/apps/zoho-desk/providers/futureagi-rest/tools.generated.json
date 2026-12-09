@@ -1,0 +1,187 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://desk.zoho.com/DeskAPIDocument",
+    "sha256": "d7ac85b5d9fc74f23ae96c00a361a7874bffed93feb3266d33d979abb9c8e96d"
+  },
+  "tools": [
+    {
+      "name": "list_tickets",
+      "title": "List Zoho Desk tickets",
+      "description": "List customer support tickets in Zoho Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Desk.tickets.ALL",
+        "Desk.contacts.READ"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Status filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://desk.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ticket",
+      "title": "Get Zoho Desk ticket",
+      "description": "Retrieve full details of a Zoho Desk ticket by ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Desk.tickets.ALL",
+        "Desk.contacts.READ"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets/{ticketId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticketId": {
+            "type": "string",
+            "description": "Ticket ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ticketId"
+        ],
+        "x-origin": "https://desk.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ticket",
+      "title": "Create Zoho Desk ticket",
+      "description": "Create a new customer support ticket in Zoho Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "Desk.tickets.ALL",
+        "Desk.contacts.READ"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "departmentId": {
+            "type": "string",
+            "description": "Department ID"
+          },
+          "contactId": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Ticket description"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Priority"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "departmentId",
+          "contactId"
+        ],
+        "x-origin": "https://desk.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_ticket_comment",
+      "title": "Comment on Zoho Desk ticket",
+      "description": "Add a public or private comment to a Zoho Desk ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "Desk.tickets.ALL",
+        "Desk.contacts.READ"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tickets/{ticketId}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticketId": {
+            "type": "string",
+            "description": "Ticket ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Comment text"
+          },
+          "isPublic": {
+            "type": "boolean",
+            "description": "Public comment"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ticketId",
+          "content"
+        ],
+        "x-origin": "https://desk.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "woodpecker-ci"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/woodpecker-ci/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Woodpecker CI API key"
+      help: "API credential from your Woodpecker CI developer settings."
+      helpUrl: "https://woodpecker-ci.org/docs/usage/api"
+  verify:
+    tool: "list_wp_pipelines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://woodpecker-ci.org/docs/usage/api"
+    format: "openapi-3"
+    sha256: "c3320a267845449a6dd6f0402ac9bb35b30f5e4a6f86694b03e5dc19e36c1787"
+    licence: "Vendor API specification at woodpecker-ci.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://woodpecker-ci.org/docs/usage/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

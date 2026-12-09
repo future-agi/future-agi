@@ -50,13 +50,16 @@ export const getListPagerState = ({
   const seen = Math.max(0, start + rows);
   const total = reportedTotal(metadata);
   const exactTotal = total !== null && !isLowerBound(metadata) ? total : null;
+  // Without an exact total, the most the list is proven to hold: the rows
+  // already seen, or the API's lower bound when that is higher.
+  const totalAtLeast = exactTotal === null ? Math.max(seen, total ?? 0) : null;
 
   // A non-cursor list reports a real total, so a further page is proven
   // whenever that total exceeds the rows seen. The reasoning that forbids
   // counting pages out of a cursor lower bound does not apply here.
   if (!hasCursorContract(metadata)) {
     const provenNext = exactTotal !== null && exactTotal > seen;
-    return { hasMore: provenNext, seen, provenNext, exactTotal };
+    return { hasMore: provenNext, seen, provenNext, exactTotal, totalAtLeast };
   }
 
   const hasMore = metadata.has_more === true;
@@ -65,6 +68,7 @@ export const getListPagerState = ({
     seen,
     provenNext: hasMore && total !== null && total > seen,
     exactTotal,
+    totalAtLeast,
   };
 };
 

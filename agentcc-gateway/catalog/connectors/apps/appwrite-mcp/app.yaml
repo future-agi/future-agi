@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appwrite-mcp"
+version: "1.0.0"
+name: "Appwrite Cloud MCP"
+description: "Official Appwrite remote MCP server for managing databases, documents, buckets, and functions."
+vendor:
+  name: "Appwrite"
+  domains:
+    - "appwrite.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "baas"
+  - "document-db"
+  - "mcp"
+tags:
+  - "appwrite"
+  - "collections"
+  - "storage"
+  - "mcp"
+docsUrl: "https://appwrite.io/docs/tooling/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://appwrite.io/docs/tooling/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

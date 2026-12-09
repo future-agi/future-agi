@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.craft.do",
+    "sha256": "08bce099601de82a8749ac9f1f52c750980c9bf0202f9dab9eedb9519dc4b444"
+  },
+  "tools": [
+    {
+      "name": "list_craft_spaces",
+      "title": "List Craft craft spaces",
+      "description": "Retrieve a paginated list of craft spaces from Craft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum craft spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_craft_space",
+      "title": "Get Craft craft space",
+      "description": "Fetch full details for one Craft craft space by craft_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{craft_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "craft_space_id": {
+            "type": "string",
+            "description": "Craft craft space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "craft_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_craft_space",
+      "title": "Create Craft craft space",
+      "description": "Create a new craft space record in Craft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Space title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_craft_space",
+      "title": "Update Craft craft space",
+      "description": "Update fields on an existing Craft craft space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spaces/{craft_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "craft_space_id": {
+            "type": "string",
+            "description": "Craft craft space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Space title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "craft_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_craft_documents",
+      "title": "List Craft craft documents",
+      "description": "Retrieve a paginated list of craft documents from Craft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum craft documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_craft_document",
+      "title": "Get Craft craft document",
+      "description": "Fetch full details for one Craft craft document by craft_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{craft_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "craft_document_id": {
+            "type": "string",
+            "description": "Craft craft document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "craft_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_craft_document",
+      "title": "Create Craft craft document",
+      "description": "Create a new craft document record in Craft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Initial markdown content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "title",
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_craft_document",
+      "title": "Update Craft craft document",
+      "description": "Update fields on an existing Craft craft document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/documents/{craft_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "craft_document_id": {
+            "type": "string",
+            "description": "Craft craft document identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Initial markdown content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "craft_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_craft_document",
+      "title": "Delete Craft craft document",
+      "description": "Permanently delete a craft document from Craft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/documents/{craft_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "craft_document_id": {
+            "type": "string",
+            "description": "Craft craft document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "craft_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_craft_blocks",
+      "title": "List Craft craft blocks",
+      "description": "Retrieve a paginated list of craft blocks from Craft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{document_id}/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum craft blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_craft_block",
+      "title": "Get Craft craft block",
+      "description": "Fetch full details for one Craft craft block by craft_block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{document_id}/blocks/{craft_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "craft_block_id": {
+            "type": "string",
+            "description": "Craft craft block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "document_id",
+          "craft_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_craft_block",
+      "title": "Create Craft craft block",
+      "description": "Create a new craft block record in Craft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents/{document_id}/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Block text content"
+          },
+          "style": {
+            "type": "string",
+            "description": "heading, body, code, or card"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "document_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_craft_block",
+      "title": "Update Craft craft block",
+      "description": "Update fields on an existing Craft craft block.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/documents/{document_id}/blocks/{craft_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "craft_block_id": {
+            "type": "string",
+            "description": "Craft craft block identifier"
+          },
+          "content": {
+            "type": "string",
+            "description": "Block text content"
+          },
+          "style": {
+            "type": "string",
+            "description": "heading, body, code, or card"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "document_id",
+          "craft_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_craft_block",
+      "title": "Delete Craft craft block",
+      "description": "Permanently delete a craft block from Craft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/documents/{document_id}/blocks/{craft_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "craft_block_id": {
+            "type": "string",
+            "description": "Craft craft block identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "document_id",
+          "craft_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_craft_folders",
+      "title": "List Craft craft folders",
+      "description": "Retrieve a paginated list of craft folders from Craft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum craft folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_craft_folder",
+      "title": "Get Craft craft folder",
+      "description": "Fetch full details for one Craft craft folder by craft_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders/{craft_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "craft_folder_id": {
+            "type": "string",
+            "description": "Craft craft folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "craft_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_craft_folder",
+      "title": "Create Craft craft folder",
+      "description": "Create a new craft folder record in Craft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "name",
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "append_daily_note",
+      "title": "Append to Craft Daily Note",
+      "description": "Add markdown tasks or notes to a specific date's Craft Daily Note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/daily-notes/{date}/append"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Markdown block content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "date",
+          "markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_craft_markdown",
+      "title": "Export Craft doc as Markdown",
+      "description": "Render a structured Craft document and nested blocks as Markdown.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{document_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.do",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

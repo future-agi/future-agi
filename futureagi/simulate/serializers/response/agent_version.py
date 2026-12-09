@@ -6,10 +6,12 @@ from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentVersion
-from simulate.serializers.harness_environment import HarnessEnvironmentWorkerSerializer
-from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.agent_definition import (
+    has_vapi_public_key,
+    resolve_api_key_for_version,
+)
 from simulate.services.agent_setup import agent_summary
-from tfc.permissions.utils import cached_is_read_only_user
+from simulate.utils.snapshot_projection import scrub_snapshot_secrets
 from tracer.services.observability_switch import snapshot_as_shown
 
 logger = structlog.get_logger(__name__)
@@ -180,7 +182,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
     def to_representation(self, instance):
         """Ensure configuration_snapshot is JSON-safe by stringifying UUIDs."""
         data = super().to_representation(instance)
-        snapshot = data.get("configuration_snapshot")
+        snapshot = scrub_snapshot_secrets(data.get("configuration_snapshot"))
         if isinstance(snapshot, dict):
             for key in ["organization", "knowledge_base", "workspace", "id"]:
                 if key in snapshot and snapshot[key] is not None:
@@ -203,6 +205,12 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
                     creds.get_masked_api_key() if creds.api_key else ""
                 )
                 snapshot["livekit_api_secret"] = creds.get_masked_api_secret()
+                data["configuration_snapshot"] = snapshot
+            # Display-only, never persisted: whether a Vapi public key is saved.
+            # The key itself is never returned.
+            if isinstance(snapshot, dict) and creds.provider_type == "vapi":
+                snapshot = {**snapshot}
+                snapshot["has_vapi_public_key"] = has_vapi_public_key(creds)
                 data["configuration_snapshot"] = snapshot
         except AgentVersion.credentials.RelatedObjectDoesNotExist:
             pass

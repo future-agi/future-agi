@@ -1,0 +1,6235 @@
+{
+  "base": "e518329d31d58ebb3aa1bbbc1b48dc3763f05c0e",
+  "tip": "3f94a3f4df69ff5a0f8a9a494b3548d25f957963",
+  "browser": "Playwright Chromium, real DashboardLayout / ObserverWrapper / trace, span, and session views, light theme, all data from local synthetic API responses",
+  "scrollSetup": "Grid rows scrolled to the end; the shell is scrolled, the viewport height changes by 4px and back to trigger the real grid fit hook, and the shell returns to the top or the nearest scroll position with Next visible. This reproduces a footer in the same vertical band as the launcher, as in the graded screenshot.",
+  "sampleAndPage2": "Next and launcher bounding boxes, overlap, edge/center hit tests, other visible toolbar and pager controls, scroll metrics, page range, and toast count. Scroll metrics order: scrollWidth, clientWidth, scrollLeft, scrollHeight, clientHeight, scrollTop.",
+  "before": [
+    {
+      "view": "traces",
+      "width": 768,
+      "height": 1024,
+      "shot": "r6-item5-traces-before-768.png",
+      "sample": {
+        "next": {
+          "left": 670,
+          "top": 960,
+          "right": 733,
+          "bottom": 992,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 716,
+          "top": 968,
+          "right": 756,
+          "bottom": 1008,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": {
+          "width": 17,
+          "height": 24
+        },
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Ask the AI assistant",
+            "correct": false
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Ask the AI assistant",
+            "correct": false
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 961,
+              "right": 184,
+              "bottom": 991,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 485,
+              "top": 960,
+              "right": 550,
+              "bottom": 992,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 556,
+              "top": 960,
+              "right": 588,
+              "bottom": 992,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 594,
+              "top": 960,
+              "right": 626,
+              "bottom": 992,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 670,
+              "top": 960,
+              "right": 733,
+              "bottom": 992,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": {
+              "width": 17,
+              "height": 24
+            }
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "16px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [768, 768, 0, 1025, 1024, 0],
+          "main": [768, 768, 0, 1072, 976, 0],
+          "pane": [768, 768, 0, 736, 736, 0],
+          "grid": [736, 736, 0, 900, 395, 505]
+        }
+      },
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 1280,
+      "height": 800,
+      "shot": "r6-item5-traces-before-1280.png",
+      "sample": {
+        "next": {
+          "left": 1182,
+          "top": 688,
+          "right": 1245,
+          "bottom": 720,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1228,
+          "top": 744,
+          "right": 1268,
+          "bottom": 784,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 689,
+              "right": 384,
+              "bottom": 719,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 997,
+              "top": 688,
+              "right": 1062,
+              "bottom": 720,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1068,
+              "top": 688,
+              "right": 1100,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1106,
+              "top": 688,
+              "right": 1138,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1182,
+              "top": 688,
+              "right": 1245,
+              "bottom": 720,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "16px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1280, 1280, 0, 801, 800, 0],
+          "main": [1080, 1080, 0, 848, 800, 0],
+          "pane": [1080, 1080, 0, 546, 546, 0],
+          "grid": [1048, 1048, 0, 900, 205, 695]
+        }
+      },
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 1440,
+      "height": 900,
+      "shot": "r6-item5-traces-before-1440.png",
+      "sample": {
+        "next": {
+          "left": 1342,
+          "top": 836,
+          "right": 1405,
+          "bottom": 868,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1388,
+          "top": 844,
+          "right": 1428,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": {
+          "width": 17,
+          "height": 24
+        },
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Ask the AI assistant",
+            "correct": false
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Ask the AI assistant",
+            "correct": false
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 837,
+              "right": 384,
+              "bottom": 867,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 1157,
+              "top": 836,
+              "right": 1222,
+              "bottom": 868,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1228,
+              "top": 836,
+              "right": 1260,
+              "bottom": 868,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1266,
+              "top": 836,
+              "right": 1298,
+              "bottom": 868,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1342,
+              "top": 836,
+              "right": 1405,
+              "bottom": 868,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": {
+              "width": 17,
+              "height": 24
+            }
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "16px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1440, 1440, 0, 901, 900, 0],
+          "main": [1240, 1240, 0, 956, 900, 0],
+          "pane": [1240, 1240, 0, 734, 694, 0],
+          "grid": [1208, 1208, 0, 900, 393, 507]
+        }
+      },
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 390,
+      "height": 844,
+      "shot": "r6-item5-traces-before-390.png",
+      "sample": {
+        "next": {
+          "left": 252,
+          "top": 732,
+          "right": 315,
+          "bottom": 764,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 338,
+          "top": 788,
+          "right": 378,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 697,
+              "right": 184,
+              "bottom": 727,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 67,
+              "top": 732,
+              "right": 132,
+              "bottom": 764,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 138,
+              "top": 732,
+              "right": 170,
+              "bottom": 764,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 176,
+              "top": 732,
+              "right": 208,
+              "bottom": 764,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 252,
+              "top": 732,
+              "right": 315,
+              "bottom": 764,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [390, 390, 0, 845, 844, 0],
+          "main": [390, 390, 0, 844, 796, 0],
+          "pane": [390, 390, 0, 626, 626, 0],
+          "grid": [358, 358, 0, 900, 239, 661]
+        }
+      },
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 360,
+      "height": 780,
+      "shot": "r6-item5-traces-before-360.png",
+      "sample": {
+        "next": {
+          "left": 222,
+          "top": 668,
+          "right": 285,
+          "bottom": 700,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 308,
+          "top": 724,
+          "right": 348,
+          "bottom": 764,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 633,
+              "right": 184,
+              "bottom": 663,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 37,
+              "top": 668,
+              "right": 102,
+              "bottom": 700,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 108,
+              "top": 668,
+              "right": 140,
+              "bottom": 700,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 146,
+              "top": 668,
+              "right": 178,
+              "bottom": 700,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 222,
+              "top": 668,
+              "right": 285,
+              "bottom": 700,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [360, 360, 0, 781, 780, 0],
+          "main": [360, 360, 0, 780, 732, 0],
+          "pane": [360, 360, 0, 562, 562, 0],
+          "grid": [328, 328, 0, 900, 175, 725]
+        }
+      },
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 1024,
+      "height": 768,
+      "shot": "r6-item5-traces-before-1024.png",
+      "sample": {
+        "next": {
+          "left": 926,
+          "top": 664,
+          "right": 989,
+          "bottom": 696,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 972,
+          "top": 712,
+          "right": 1012,
+          "bottom": 752,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 665,
+              "right": 384,
+              "bottom": 695,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 741,
+              "top": 664,
+              "right": 806,
+              "bottom": 696,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 812,
+              "top": 664,
+              "right": 844,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 850,
+              "top": 664,
+              "right": 882,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 926,
+              "top": 664,
+              "right": 989,
+              "bottom": 696,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "16px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1024, 1024, 0, 769, 768, 0],
+          "main": [824, 824, 0, 824, 768, 0],
+          "pane": [824, 824, 0, 522, 522, 0],
+          "grid": [792, 792, 0, 900, 181, 719]
+        }
+      },
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    }
+  ],
+  "after": [
+    {
+      "view": "traces",
+      "width": 768,
+      "height": 1024,
+      "shot": "r6-item5-traces-768.png",
+      "sample": {
+        "next": {
+          "left": 630,
+          "top": 960,
+          "right": 693,
+          "bottom": 992,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 716,
+          "top": 968,
+          "right": 756,
+          "bottom": 1008,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 961,
+              "right": 184,
+              "bottom": 991,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 445,
+              "top": 960,
+              "right": 510,
+              "bottom": 992,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 516,
+              "top": 960,
+              "right": 548,
+              "bottom": 992,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 554,
+              "top": 960,
+              "right": 586,
+              "bottom": 992,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 630,
+              "top": 960,
+              "right": 693,
+              "bottom": 992,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [768, 768, 0, 1025, 1024, 0],
+          "main": [768, 768, 0, 1072, 976, 0],
+          "pane": [768, 768, 0, 736, 736, 0],
+          "grid": [736, 736, 0, 900, 395, 505]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 630,
+          "top": 912,
+          "right": 693,
+          "bottom": 944,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 716,
+          "top": 968,
+          "right": 756,
+          "bottom": 1008,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 913,
+              "right": 184,
+              "bottom": 943,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 407,
+              "top": 912,
+              "right": 472,
+              "bottom": 944,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 478,
+              "top": 912,
+              "right": 510,
+              "bottom": 944,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 516,
+              "top": 912,
+              "right": 548,
+              "bottom": 944,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 554,
+              "top": 912,
+              "right": 586,
+              "bottom": 944,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 630,
+              "top": 912,
+              "right": 693,
+              "bottom": 944,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 150",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [768, 768, 0, 1025, 1024, 0],
+          "main": [768, 768, 0, 1024, 976, 0],
+          "pane": [768, 768, 0, 688, 688, 0],
+          "grid": [736, 736, 0, 900, 347, 553]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 1280,
+      "height": 800,
+      "shot": "r6-item5-traces-1280.png",
+      "sample": {
+        "next": {
+          "left": 1142,
+          "top": 736,
+          "right": 1205,
+          "bottom": 768,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1228,
+          "top": 744,
+          "right": 1268,
+          "bottom": 784,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 737,
+              "right": 384,
+              "bottom": 767,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 957,
+              "top": 736,
+              "right": 1022,
+              "bottom": 768,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1028,
+              "top": 736,
+              "right": 1060,
+              "bottom": 768,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1066,
+              "top": 736,
+              "right": 1098,
+              "bottom": 768,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1142,
+              "top": 736,
+              "right": 1205,
+              "bottom": 768,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1280, 1280, 0, 801, 800, 0],
+          "main": [1080, 1080, 0, 856, 800, 0],
+          "pane": [1080, 1080, 0, 594, 554, 0],
+          "grid": [1048, 1048, 0, 900, 253, 647]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 1142,
+          "top": 688,
+          "right": 1205,
+          "bottom": 720,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1228,
+          "top": 744,
+          "right": 1268,
+          "bottom": 784,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 689,
+              "right": 384,
+              "bottom": 719,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 919,
+              "top": 688,
+              "right": 984,
+              "bottom": 720,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 990,
+              "top": 688,
+              "right": 1022,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1028,
+              "top": 688,
+              "right": 1060,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 1066,
+              "top": 688,
+              "right": 1098,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1142,
+              "top": 688,
+              "right": 1205,
+              "bottom": 720,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "26–50 of 150",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1280, 1280, 0, 801, 800, 0],
+          "main": [1080, 1080, 0, 848, 800, 0],
+          "pane": [1080, 1080, 0, 546, 546, 0],
+          "grid": [1048, 1048, 0, 900, 205, 695]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 1440,
+      "height": 900,
+      "shot": "r6-item5-traces-1440.png",
+      "sample": {
+        "next": {
+          "left": 1302,
+          "top": 788,
+          "right": 1365,
+          "bottom": 820,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1388,
+          "top": 844,
+          "right": 1428,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 789,
+              "right": 384,
+              "bottom": 819,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 1117,
+              "top": 788,
+              "right": 1182,
+              "bottom": 820,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1188,
+              "top": 788,
+              "right": 1220,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1226,
+              "top": 788,
+              "right": 1258,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1302,
+              "top": 788,
+              "right": 1365,
+              "bottom": 820,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1440, 1440, 0, 901, 900, 0],
+          "main": [1240, 1240, 0, 948, 900, 0],
+          "pane": [1240, 1240, 0, 686, 686, 0],
+          "grid": [1208, 1208, 0, 900, 345, 555]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 1302,
+          "top": 788,
+          "right": 1365,
+          "bottom": 820,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1388,
+          "top": 844,
+          "right": 1428,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 789,
+              "right": 384,
+              "bottom": 819,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 1079,
+              "top": 788,
+              "right": 1144,
+              "bottom": 820,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1150,
+              "top": 788,
+              "right": 1182,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1188,
+              "top": 788,
+              "right": 1220,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 1226,
+              "top": 788,
+              "right": 1258,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1302,
+              "top": 788,
+              "right": 1365,
+              "bottom": 820,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "26–50 of 150",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1440, 1440, 0, 901, 900, 0],
+          "main": [1240, 1240, 0, 948, 900, 0],
+          "pane": [1240, 1240, 0, 686, 686, 0],
+          "grid": [1208, 1208, 0, 900, 345, 555]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 390,
+      "height": 844,
+      "shot": "r6-item5-traces-390.png",
+      "sample": {
+        "next": {
+          "left": 252,
+          "top": 732,
+          "right": 315,
+          "bottom": 764,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 338,
+          "top": 788,
+          "right": 378,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 697,
+              "right": 184,
+              "bottom": 727,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 67,
+              "top": 732,
+              "right": 132,
+              "bottom": 764,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 138,
+              "top": 732,
+              "right": 170,
+              "bottom": 764,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 176,
+              "top": 732,
+              "right": 208,
+              "bottom": 764,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 252,
+              "top": 732,
+              "right": 315,
+              "bottom": 764,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [390, 390, 0, 845, 844, 0],
+          "main": [390, 390, 0, 844, 796, 0],
+          "pane": [390, 390, 0, 626, 626, 0],
+          "grid": [358, 358, 0, 900, 239, 661]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 252,
+          "top": 732,
+          "right": 315,
+          "bottom": 764,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 338,
+          "top": 788,
+          "right": 378,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 665,
+              "right": 184,
+              "bottom": 695,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 98,
+              "top": 700,
+              "right": 163,
+              "bottom": 732,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 169,
+              "top": 700,
+              "right": 201,
+              "bottom": 732,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 207,
+              "top": 700,
+              "right": 239,
+              "bottom": 732,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 245,
+              "top": 700,
+              "right": 277,
+              "bottom": 732,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 252,
+              "top": 732,
+              "right": 315,
+              "bottom": 764,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 150",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [390, 390, 0, 845, 844, 0],
+          "main": [390, 390, 0, 844, 796, 0],
+          "pane": [390, 390, 0, 626, 626, 0],
+          "grid": [358, 358, 0, 900, 207, 693]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 360,
+      "height": 780,
+      "shot": "r6-item5-traces-360.png",
+      "sample": {
+        "next": {
+          "left": 222,
+          "top": 668,
+          "right": 285,
+          "bottom": 700,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 308,
+          "top": 724,
+          "right": 348,
+          "bottom": 764,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 633,
+              "right": 184,
+              "bottom": 663,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 37,
+              "top": 668,
+              "right": 102,
+              "bottom": 700,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 108,
+              "top": 668,
+              "right": 140,
+              "bottom": 700,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 146,
+              "top": 668,
+              "right": 178,
+              "bottom": 700,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 222,
+              "top": 668,
+              "right": 285,
+              "bottom": 700,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [360, 360, 0, 781, 780, 0],
+          "main": [360, 360, 0, 780, 732, 0],
+          "pane": [360, 360, 0, 562, 562, 0],
+          "grid": [328, 328, 0, 900, 175, 725]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 222,
+          "top": 668,
+          "right": 285,
+          "bottom": 700,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 308,
+          "top": 724,
+          "right": 348,
+          "bottom": 764,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 601,
+              "right": 184,
+              "bottom": 631,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 68,
+              "top": 636,
+              "right": 133,
+              "bottom": 668,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 139,
+              "top": 636,
+              "right": 171,
+              "bottom": 668,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 177,
+              "top": 636,
+              "right": 209,
+              "bottom": 668,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 215,
+              "top": 636,
+              "right": 247,
+              "bottom": 668,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 222,
+              "top": 668,
+              "right": 285,
+              "bottom": 700,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 150",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [360, 360, 0, 781, 780, 0],
+          "main": [360, 360, 0, 780, 732, 0],
+          "pane": [360, 360, 0, 562, 562, 0],
+          "grid": [328, 328, 0, 900, 143, 757]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "traces",
+      "width": 1024,
+      "height": 768,
+      "shot": "r6-item5-traces-1024.png",
+      "sample": {
+        "next": {
+          "left": 886,
+          "top": 664,
+          "right": 949,
+          "bottom": 696,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 972,
+          "top": 712,
+          "right": 1012,
+          "bottom": 752,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 665,
+              "right": 384,
+              "bottom": 695,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 701,
+              "top": 664,
+              "right": 766,
+              "bottom": 696,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 772,
+              "top": 664,
+              "right": 804,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 810,
+              "top": 664,
+              "right": 842,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 886,
+              "top": 664,
+              "right": 949,
+              "bottom": 696,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 150",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1024, 1024, 0, 769, 768, 0],
+          "main": [824, 824, 0, 824, 768, 0],
+          "pane": [824, 824, 0, 522, 522, 0],
+          "grid": [792, 792, 0, 900, 181, 719]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 886,
+          "top": 664,
+          "right": 949,
+          "bottom": 696,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 972,
+          "top": 712,
+          "right": 1012,
+          "bottom": 752,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 665,
+              "right": 384,
+              "bottom": 695,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 663,
+              "top": 664,
+              "right": 728,
+              "bottom": 696,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 734,
+              "top": 664,
+              "right": 766,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 772,
+              "top": 664,
+              "right": 804,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 810,
+              "top": 664,
+              "right": 842,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 886,
+              "top": 664,
+              "right": 949,
+              "bottom": 696,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 150",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1024, 1024, 0, 769, 768, 0],
+          "main": [824, 824, 0, 824, 768, 0],
+          "pane": [824, 824, 0, 522, 522, 0],
+          "grid": [792, 792, 0, 900, 181, 719]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace/get_graph_methods/",
+        "POST /tracer/trace/list_traces_of_session/"
+      ]
+    },
+    {
+      "view": "spans",
+      "width": 768,
+      "height": 1024,
+      "shot": "r6-item5-spans-768.png",
+      "sample": {
+        "next": {
+          "left": 630,
+          "top": 960,
+          "right": 693,
+          "bottom": 992,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 716,
+          "top": 968,
+          "right": 756,
+          "bottom": 1008,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 961,
+              "right": 184,
+              "bottom": 991,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 445,
+              "top": 960,
+              "right": 510,
+              "bottom": 992,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 516,
+              "top": 960,
+              "right": 548,
+              "bottom": 992,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 554,
+              "top": 960,
+              "right": 586,
+              "bottom": 992,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 630,
+              "top": 960,
+              "right": 693,
+              "bottom": 992,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 180",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [768, 768, 0, 1025, 1024, 0],
+          "main": [768, 768, 0, 1072, 976, 0],
+          "pane": [768, 768, 0, 736, 736, 0],
+          "grid": [736, 736, 0, 900, 395, 505]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 630,
+          "top": 912,
+          "right": 693,
+          "bottom": 944,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 716,
+          "top": 968,
+          "right": 756,
+          "bottom": 1008,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 913,
+              "right": 184,
+              "bottom": 943,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 407,
+              "top": 912,
+              "right": 472,
+              "bottom": 944,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 478,
+              "top": 912,
+              "right": 510,
+              "bottom": 944,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 516,
+              "top": 912,
+              "right": 548,
+              "bottom": 944,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 554,
+              "top": 912,
+              "right": 586,
+              "bottom": 944,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 630,
+              "top": 912,
+              "right": 693,
+              "bottom": 944,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 180",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [768, 768, 0, 1025, 1024, 0],
+          "main": [768, 768, 0, 1024, 976, 0],
+          "pane": [768, 768, 0, 688, 688, 0],
+          "grid": [736, 736, 0, 900, 347, 553]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/observation-span/get_graph_methods/",
+        "POST /tracer/observation-span/list_spans_observe/"
+      ]
+    },
+    {
+      "view": "spans",
+      "width": 1280,
+      "height": 800,
+      "shot": "r6-item5-spans-1280.png",
+      "sample": {
+        "next": {
+          "left": 1142,
+          "top": 688,
+          "right": 1205,
+          "bottom": 720,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1228,
+          "top": 744,
+          "right": 1268,
+          "bottom": 784,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 689,
+              "right": 384,
+              "bottom": 719,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 957,
+              "top": 688,
+              "right": 1022,
+              "bottom": 720,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1028,
+              "top": 688,
+              "right": 1060,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1066,
+              "top": 688,
+              "right": 1098,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1142,
+              "top": 688,
+              "right": 1205,
+              "bottom": 720,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 180",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1280, 1280, 0, 801, 800, 0],
+          "main": [1080, 1080, 0, 848, 800, 0],
+          "pane": [1080, 1080, 0, 546, 546, 0],
+          "grid": [1048, 1048, 0, 900, 205, 695]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 1142,
+          "top": 688,
+          "right": 1205,
+          "bottom": 720,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1228,
+          "top": 744,
+          "right": 1268,
+          "bottom": 784,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 689,
+              "right": 384,
+              "bottom": 719,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 919,
+              "top": 688,
+              "right": 984,
+              "bottom": 720,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 990,
+              "top": 688,
+              "right": 1022,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1028,
+              "top": 688,
+              "right": 1060,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 1066,
+              "top": 688,
+              "right": 1098,
+              "bottom": 720,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1142,
+              "top": 688,
+              "right": 1205,
+              "bottom": 720,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "26–50 of 180",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1280, 1280, 0, 801, 800, 0],
+          "main": [1080, 1080, 0, 848, 800, 0],
+          "pane": [1080, 1080, 0, 546, 546, 0],
+          "grid": [1048, 1048, 0, 900, 205, 695]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/observation-span/get_graph_methods/",
+        "POST /tracer/observation-span/list_spans_observe/"
+      ]
+    },
+    {
+      "view": "spans",
+      "width": 1440,
+      "height": 900,
+      "shot": "r6-item5-spans-1440.png",
+      "sample": {
+        "next": {
+          "left": 1302,
+          "top": 836,
+          "right": 1365,
+          "bottom": 868,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1388,
+          "top": 844,
+          "right": 1428,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 837,
+              "right": 384,
+              "bottom": 867,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 1117,
+              "top": 836,
+              "right": 1182,
+              "bottom": 868,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1188,
+              "top": 836,
+              "right": 1220,
+              "bottom": 868,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1226,
+              "top": 836,
+              "right": 1258,
+              "bottom": 868,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1302,
+              "top": 836,
+              "right": 1365,
+              "bottom": 868,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 180",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1440, 1440, 0, 901, 900, 0],
+          "main": [1240, 1240, 0, 956, 900, 0],
+          "pane": [1240, 1240, 0, 734, 694, 0],
+          "grid": [1208, 1208, 0, 900, 393, 507]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 1302,
+          "top": 788,
+          "right": 1365,
+          "bottom": 820,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1388,
+          "top": 844,
+          "right": 1428,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 789,
+              "right": 384,
+              "bottom": 819,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 1079,
+              "top": 788,
+              "right": 1144,
+              "bottom": 820,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1150,
+              "top": 788,
+              "right": 1182,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1188,
+              "top": 788,
+              "right": 1220,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 1226,
+              "top": 788,
+              "right": 1258,
+              "bottom": 820,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1302,
+              "top": 788,
+              "right": 1365,
+              "bottom": 820,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "26–50 of 180",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1440, 1440, 0, 901, 900, 0],
+          "main": [1240, 1240, 0, 948, 900, 0],
+          "pane": [1240, 1240, 0, 686, 686, 0],
+          "grid": [1208, 1208, 0, 900, 345, 555]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/observation-span/get_graph_methods/",
+        "POST /tracer/observation-span/list_spans_observe/"
+      ]
+    },
+    {
+      "view": "spans",
+      "width": 390,
+      "height": 844,
+      "shot": "r6-item5-spans-390.png",
+      "sample": {
+        "next": {
+          "left": 252,
+          "top": 732,
+          "right": 315,
+          "bottom": 764,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 338,
+          "top": 788,
+          "right": 378,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 697,
+              "right": 184,
+              "bottom": 727,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 67,
+              "top": 732,
+              "right": 132,
+              "bottom": 764,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 138,
+              "top": 732,
+              "right": 170,
+              "bottom": 764,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 176,
+              "top": 732,
+              "right": 208,
+              "bottom": 764,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 252,
+              "top": 732,
+              "right": 315,
+              "bottom": 764,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 180",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [390, 390, 0, 845, 844, 0],
+          "main": [390, 390, 0, 844, 796, 0],
+          "pane": [390, 390, 0, 626, 626, 0],
+          "grid": [358, 358, 0, 900, 239, 661]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 252,
+          "top": 732,
+          "right": 315,
+          "bottom": 764,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 338,
+          "top": 788,
+          "right": 378,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 665,
+              "right": 184,
+              "bottom": 695,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 98,
+              "top": 700,
+              "right": 163,
+              "bottom": 732,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 169,
+              "top": 700,
+              "right": 201,
+              "bottom": 732,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 207,
+              "top": 700,
+              "right": 239,
+              "bottom": 732,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 245,
+              "top": 700,
+              "right": 277,
+              "bottom": 732,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 252,
+              "top": 732,
+              "right": 315,
+              "bottom": 764,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 180",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [390, 390, 0, 845, 844, 0],
+          "main": [390, 390, 0, 844, 796, 0],
+          "pane": [390, 390, 0, 626, 626, 0],
+          "grid": [358, 358, 0, 900, 207, 693]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/observation-span/get_graph_methods/",
+        "POST /tracer/observation-span/list_spans_observe/"
+      ]
+    },
+    {
+      "view": "spans",
+      "width": 360,
+      "height": 780,
+      "shot": "r6-item5-spans-360.png",
+      "sample": {
+        "next": {
+          "left": 222,
+          "top": 716,
+          "right": 285,
+          "bottom": 748,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 308,
+          "top": 724,
+          "right": 348,
+          "bottom": 764,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 681,
+              "right": 184,
+              "bottom": 711,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 37,
+              "top": 716,
+              "right": 102,
+              "bottom": 748,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 108,
+              "top": 716,
+              "right": 140,
+              "bottom": 748,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 146,
+              "top": 716,
+              "right": 178,
+              "bottom": 748,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 222,
+              "top": 716,
+              "right": 285,
+              "bottom": 748,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 180",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [360, 360, 0, 781, 780, 0],
+          "main": [360, 360, 0, 828, 732, 0],
+          "pane": [360, 360, 0, 610, 610, 0],
+          "grid": [328, 328, 0, 900, 223, 677]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 222,
+          "top": 668,
+          "right": 285,
+          "bottom": 700,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 308,
+          "top": 724,
+          "right": 348,
+          "bottom": 764,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 601,
+              "right": 184,
+              "bottom": 631,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 68,
+              "top": 636,
+              "right": 133,
+              "bottom": 668,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 139,
+              "top": 636,
+              "right": 171,
+              "bottom": 668,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 177,
+              "top": 636,
+              "right": 209,
+              "bottom": 668,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 215,
+              "top": 636,
+              "right": 247,
+              "bottom": 668,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 222,
+              "top": 668,
+              "right": 285,
+              "bottom": 700,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 180",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [360, 360, 0, 781, 780, 0],
+          "main": [360, 360, 0, 780, 732, 0],
+          "pane": [360, 360, 0, 562, 562, 0],
+          "grid": [328, 328, 0, 900, 143, 757]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/observation-span/get_graph_methods/",
+        "POST /tracer/observation-span/list_spans_observe/"
+      ]
+    },
+    {
+      "view": "spans",
+      "width": 1024,
+      "height": 768,
+      "shot": "r6-item5-spans-1024.png",
+      "sample": {
+        "next": {
+          "left": 886,
+          "top": 712,
+          "right": 949,
+          "bottom": 744,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 972,
+          "top": 712,
+          "right": 1012,
+          "bottom": 752,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 713,
+              "right": 384,
+              "bottom": 743,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 701,
+              "top": 712,
+              "right": 766,
+              "bottom": 744,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 772,
+              "top": 712,
+              "right": 804,
+              "bottom": 744,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 810,
+              "top": 712,
+              "right": 842,
+              "bottom": 744,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 886,
+              "top": 712,
+              "right": 949,
+              "bottom": 744,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 180",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1024, 1024, 0, 769, 768, 0],
+          "main": [824, 824, 0, 824, 768, 0],
+          "pane": [824, 824, 0, 570, 522, 0],
+          "grid": [792, 792, 0, 900, 229, 671]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 886,
+          "top": 664,
+          "right": 949,
+          "bottom": 696,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 972,
+          "top": 712,
+          "right": 1012,
+          "bottom": 752,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 665,
+              "right": 384,
+              "bottom": 695,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 663,
+              "top": 664,
+              "right": 728,
+              "bottom": 696,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 734,
+              "top": 664,
+              "right": 766,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 772,
+              "top": 664,
+              "right": 804,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 810,
+              "top": 664,
+              "right": 842,
+              "bottom": 696,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 886,
+              "top": 664,
+              "right": 949,
+              "bottom": 696,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 180",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1024, 1024, 0, 769, 768, 0],
+          "main": [824, 824, 0, 824, 768, 0],
+          "pane": [824, 824, 0, 522, 522, 0],
+          "grid": [792, 792, 0, 900, 181, 719]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/observation-span/get_graph_methods/",
+        "POST /tracer/observation-span/list_spans_observe/"
+      ]
+    },
+    {
+      "view": "sessions",
+      "width": 768,
+      "height": 1024,
+      "shot": "r6-item5-sessions-768.png",
+      "sample": {
+        "next": {
+          "left": 630,
+          "top": 864,
+          "right": 693,
+          "bottom": 896,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 716,
+          "top": 968,
+          "right": 756,
+          "bottom": 1008,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 865,
+              "right": 184,
+              "bottom": 895,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 445,
+              "top": 864,
+              "right": 510,
+              "bottom": 896,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 516,
+              "top": 864,
+              "right": 548,
+              "bottom": 896,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 554,
+              "top": 864,
+              "right": 586,
+              "bottom": 896,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 630,
+              "top": 864,
+              "right": 693,
+              "bottom": 896,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 120",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [768, 768, 0, 1025, 1024, 0],
+          "main": [768, 768, 0, 976, 976, 0],
+          "pane": [768, 768, 0, 704, 704, 0],
+          "grid": [736, 736, 0, 900, 387, 513]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 630,
+          "top": 864,
+          "right": 693,
+          "bottom": 896,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 716,
+          "top": 968,
+          "right": 756,
+          "bottom": 1008,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 865,
+              "right": 184,
+              "bottom": 895,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 407,
+              "top": 864,
+              "right": 472,
+              "bottom": 896,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 478,
+              "top": 864,
+              "right": 510,
+              "bottom": 896,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 516,
+              "top": 864,
+              "right": 548,
+              "bottom": 896,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 554,
+              "top": 864,
+              "right": 586,
+              "bottom": 896,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 630,
+              "top": 864,
+              "right": 693,
+              "bottom": 896,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 120",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [768, 768, 0, 1025, 1024, 0],
+          "main": [768, 768, 0, 976, 976, 0],
+          "pane": [768, 768, 0, 704, 704, 0],
+          "grid": [736, 736, 0, 900, 387, 513]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace-session/get_session_graph_data/",
+        "POST /tracer/trace-session/list_sessions/"
+      ]
+    },
+    {
+      "view": "sessions",
+      "width": 1280,
+      "height": 800,
+      "shot": "r6-item5-sessions-1280.png",
+      "sample": {
+        "next": {
+          "left": 1142,
+          "top": 640,
+          "right": 1205,
+          "bottom": 672,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1228,
+          "top": 744,
+          "right": 1268,
+          "bottom": 784,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 641,
+              "right": 384,
+              "bottom": 671,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 957,
+              "top": 640,
+              "right": 1022,
+              "bottom": 672,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1028,
+              "top": 640,
+              "right": 1060,
+              "bottom": 672,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1066,
+              "top": 640,
+              "right": 1098,
+              "bottom": 672,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1142,
+              "top": 640,
+              "right": 1205,
+              "bottom": 672,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 120",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1280, 1280, 0, 801, 800, 0],
+          "main": [1080, 1080, 0, 800, 800, 0],
+          "pane": [1080, 1080, 0, 552, 552, 0],
+          "grid": [1048, 1048, 0, 900, 235, 665]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 1142,
+          "top": 640,
+          "right": 1205,
+          "bottom": 672,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1228,
+          "top": 744,
+          "right": 1268,
+          "bottom": 784,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 641,
+              "right": 384,
+              "bottom": 671,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 919,
+              "top": 640,
+              "right": 984,
+              "bottom": 672,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 990,
+              "top": 640,
+              "right": 1022,
+              "bottom": 672,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1028,
+              "top": 640,
+              "right": 1060,
+              "bottom": 672,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 1066,
+              "top": 640,
+              "right": 1098,
+              "bottom": 672,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1142,
+              "top": 640,
+              "right": 1205,
+              "bottom": 672,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "26–50 of 120",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1280, 1280, 0, 801, 800, 0],
+          "main": [1080, 1080, 0, 800, 800, 0],
+          "pane": [1080, 1080, 0, 552, 552, 0],
+          "grid": [1048, 1048, 0, 900, 235, 665]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace-session/get_session_graph_data/",
+        "POST /tracer/trace-session/list_sessions/"
+      ]
+    },
+    {
+      "view": "sessions",
+      "width": 1440,
+      "height": 900,
+      "shot": "r6-item5-sessions-1440.png",
+      "sample": {
+        "next": {
+          "left": 1302,
+          "top": 740,
+          "right": 1365,
+          "bottom": 772,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1388,
+          "top": 844,
+          "right": 1428,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 741,
+              "right": 384,
+              "bottom": 771,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 1117,
+              "top": 740,
+              "right": 1182,
+              "bottom": 772,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1188,
+              "top": 740,
+              "right": 1220,
+              "bottom": 772,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1226,
+              "top": 740,
+              "right": 1258,
+              "bottom": 772,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1302,
+              "top": 740,
+              "right": 1365,
+              "bottom": 772,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "1–25 of 120",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1440, 1440, 0, 901, 900, 0],
+          "main": [1240, 1240, 0, 900, 900, 0],
+          "pane": [1240, 1240, 0, 692, 692, 0],
+          "grid": [1208, 1208, 0, 900, 375, 525]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 1302,
+          "top": 740,
+          "right": 1365,
+          "bottom": 772,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 1388,
+          "top": 844,
+          "right": 1428,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 741,
+              "right": 384,
+              "bottom": 771,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 1079,
+              "top": 740,
+              "right": 1144,
+              "bottom": 772,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 1150,
+              "top": 740,
+              "right": 1182,
+              "bottom": 772,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 1188,
+              "top": 740,
+              "right": 1220,
+              "bottom": 772,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 1226,
+              "top": 740,
+              "right": 1258,
+              "bottom": 772,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 1302,
+              "top": 740,
+              "right": 1365,
+              "bottom": 772,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "nowrap",
+        "navWrap": "nowrap",
+        "range": "26–50 of 120",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1440, 1440, 0, 901, 900, 0],
+          "main": [1240, 1240, 0, 900, 900, 0],
+          "pane": [1240, 1240, 0, 692, 692, 0],
+          "grid": [1208, 1208, 0, 900, 375, 525]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace-session/get_session_graph_data/",
+        "POST /tracer/trace-session/list_sessions/"
+      ]
+    },
+    {
+      "view": "sessions",
+      "width": 390,
+      "height": 844,
+      "shot": "r6-item5-sessions-390.png",
+      "sample": {
+        "next": {
+          "left": 252,
+          "top": 684,
+          "right": 315,
+          "bottom": 716,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 338,
+          "top": 788,
+          "right": 378,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 649,
+              "right": 184,
+              "bottom": 679,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 67,
+              "top": 684,
+              "right": 132,
+              "bottom": 716,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 138,
+              "top": 684,
+              "right": 170,
+              "bottom": 716,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 176,
+              "top": 684,
+              "right": 208,
+              "bottom": 716,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 252,
+              "top": 684,
+              "right": 315,
+              "bottom": 716,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 120",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [390, 390, 0, 845, 844, 0],
+          "main": [390, 390, 0, 796, 796, 0],
+          "pane": [390, 390, 0, 612, 612, 0],
+          "grid": [358, 358, 0, 900, 249, 651]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 252,
+          "top": 684,
+          "right": 315,
+          "bottom": 716,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 338,
+          "top": 788,
+          "right": 378,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 617,
+              "right": 184,
+              "bottom": 647,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 98,
+              "top": 652,
+              "right": 163,
+              "bottom": 684,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 169,
+              "top": 652,
+              "right": 201,
+              "bottom": 684,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 207,
+              "top": 652,
+              "right": 239,
+              "bottom": 684,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 245,
+              "top": 652,
+              "right": 277,
+              "bottom": 684,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 252,
+              "top": 684,
+              "right": 315,
+              "bottom": 716,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 120",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [390, 390, 0, 845, 844, 0],
+          "main": [390, 390, 0, 796, 796, 0],
+          "pane": [390, 390, 0, 612, 612, 0],
+          "grid": [358, 358, 0, 900, 217, 683]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace-session/get_session_graph_data/",
+        "POST /tracer/trace-session/list_sessions/"
+      ]
+    },
+    {
+      "view": "sessions",
+      "width": 360,
+      "height": 780,
+      "shot": "r6-item5-sessions-360.png",
+      "sample": {
+        "next": {
+          "left": 222,
+          "top": 620,
+          "right": 285,
+          "bottom": 652,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 308,
+          "top": 724,
+          "right": 348,
+          "bottom": 764,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 585,
+              "right": 184,
+              "bottom": 615,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 37,
+              "top": 620,
+              "right": 102,
+              "bottom": 652,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 108,
+              "top": 620,
+              "right": 140,
+              "bottom": 652,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 146,
+              "top": 620,
+              "right": 178,
+              "bottom": 652,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 222,
+              "top": 620,
+              "right": 285,
+              "bottom": 652,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 120",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [360, 360, 0, 781, 780, 0],
+          "main": [360, 360, 0, 732, 732, 0],
+          "pane": [360, 360, 0, 548, 548, 0],
+          "grid": [328, 328, 0, 900, 185, 715]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 222,
+          "top": 620,
+          "right": 285,
+          "bottom": 652,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 308,
+          "top": 724,
+          "right": 348,
+          "bottom": 764,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 128,
+              "top": 553,
+              "right": 184,
+              "bottom": 583,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 68,
+              "top": 588,
+              "right": 133,
+              "bottom": 620,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 139,
+              "top": 588,
+              "right": 171,
+              "bottom": 620,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 177,
+              "top": 588,
+              "right": 209,
+              "bottom": 620,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 215,
+              "top": 588,
+              "right": 247,
+              "bottom": 620,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 222,
+              "top": 620,
+              "right": 285,
+              "bottom": 652,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 120",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [360, 360, 0, 781, 780, 0],
+          "main": [360, 360, 0, 732, 732, 0],
+          "pane": [360, 360, 0, 548, 548, 0],
+          "grid": [328, 328, 0, 900, 153, 747]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace-session/get_session_graph_data/",
+        "POST /tracer/trace-session/list_sessions/"
+      ]
+    },
+    {
+      "view": "sessions",
+      "width": 1024,
+      "height": 768,
+      "shot": "r6-item5-sessions-1024.png",
+      "sample": {
+        "next": {
+          "left": 886,
+          "top": 608,
+          "right": 949,
+          "bottom": 640,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 972,
+          "top": 712,
+          "right": 1012,
+          "bottom": 752,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 609,
+              "right": 384,
+              "bottom": 639,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 701,
+              "top": 608,
+              "right": 766,
+              "bottom": 640,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 772,
+              "top": 608,
+              "right": 804,
+              "bottom": 640,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 810,
+              "top": 608,
+              "right": 842,
+              "bottom": 640,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 886,
+              "top": 608,
+              "right": 949,
+              "bottom": 640,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "1–25 of 120",
+        "page": "1",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1024, 1024, 0, 769, 768, 0],
+          "main": [824, 824, 0, 768, 768, 0],
+          "pane": [824, 824, 0, 496, 496, 0],
+          "grid": [792, 792, 0, 900, 179, 721]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "page2": {
+        "next": {
+          "left": 886,
+          "top": 608,
+          "right": 949,
+          "bottom": 640,
+          "width": 63,
+          "height": 32
+        },
+        "fab": {
+          "left": 972,
+          "top": 712,
+          "right": 1012,
+          "bottom": 752,
+          "width": 40,
+          "height": 40
+        },
+        "overlap": null,
+        "nextHit": [
+          {
+            "x": 4,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 31.5,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 16,
+            "target": "Next page",
+            "correct": true
+          },
+          {
+            "x": 59,
+            "y": 28,
+            "target": "Next page",
+            "correct": true
+          }
+        ],
+        "fabHit": [
+          {
+            "x": 20,
+            "y": 20,
+            "target": "Ask the AI assistant",
+            "correct": true
+          }
+        ],
+        "controls": [
+          {
+            "label": "25",
+            "box": {
+              "left": 328,
+              "top": 609,
+              "right": 384,
+              "bottom": 639,
+              "width": 56,
+              "height": 30
+            },
+            "overlap": null
+          },
+          {
+            "label": "Previous page",
+            "box": {
+              "left": 663,
+              "top": 608,
+              "right": 728,
+              "bottom": 640,
+              "width": 65,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 1",
+            "box": {
+              "left": 734,
+              "top": 608,
+              "right": 766,
+              "bottom": 640,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 2",
+            "box": {
+              "left": 772,
+              "top": 608,
+              "right": 804,
+              "bottom": 640,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Go to page 3",
+            "box": {
+              "left": 810,
+              "top": 608,
+              "right": 842,
+              "bottom": 640,
+              "width": 32,
+              "height": 32
+            },
+            "overlap": null
+          },
+          {
+            "label": "Next page",
+            "box": {
+              "left": 886,
+              "top": 608,
+              "right": 949,
+              "bottom": 640,
+              "width": 63,
+              "height": 32
+            },
+            "overlap": null
+          }
+        ],
+        "otherOverlaps": [],
+        "paddingRight": "56px",
+        "footerWrap": "wrap",
+        "navWrap": "wrap",
+        "range": "26–50 of 120",
+        "page": "2",
+        "theme": "light",
+        "bannerCount": 0,
+        "gridEnd": 0,
+        "scroll": {
+          "document": [1024, 1024, 0, 769, 768, 0],
+          "main": [824, 824, 0, 768, 768, 0],
+          "pane": [824, 824, 0, 496, 496, 0],
+          "grid": [792, 792, 0, 900, 179, 721]
+        },
+        "nextToFabHorizontalGap": 23
+      },
+      "clickedChevron": true,
+      "returnedToPage1": true,
+      "clickedAskLauncher": true,
+      "requests": [
+        "GET /accounts/user-info/",
+        "GET /accounts/workspace/list/",
+        "GET /api/capabilities/",
+        "GET /api/deployment-info/",
+        "GET /tracer/project/11111111-1111-4111-8111-111111111111/",
+        "GET /tracer/project/list_project_ids/",
+        "GET /tracer/saved-views/",
+        "POST /tracer/dashboard/filter_values/",
+        "POST /tracer/trace-session/get_session_graph_data/",
+        "POST /tracer/trace-session/list_sessions/"
+      ]
+    }
+  ],
+  "phones": [
+    {
+      "width": 390,
+      "identicalNextFabAndPagerControls": true,
+      "identicalWrapAndScroll": true,
+      "byteIdenticalPngs": true
+    },
+    {
+      "width": 360,
+      "identicalNextFabAndPagerControls": true,
+      "identicalWrapAndScroll": true,
+      "byteIdenticalPngs": true
+    }
+  ]
+}

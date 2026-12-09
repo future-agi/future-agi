@@ -1,0 +1,663 @@
+file	f33_rc	f33_total	f33_passed	f33_failed	f33_skipped	f33_note	tip_rc	tip_total	tip_passed	tip_failed	tip_skipped	tip_note
+src/components/traceDetail/__tests__/SpanDetailPane.phoneRaw.test.jsx	0	3	3	0	0		0	17	17	0	0	
+src/layouts/dashboard/__tests__/RouteSkeleton.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/layouts/dashboard/__tests__/compact-settings-shell.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/layouts/dashboard/__tests__/config-navigation.test.jsx	0	20	20	0	0		0	20	20	0	0	
+src/layouts/dashboard/__tests__/dashboard-layout-omega.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/layouts/dashboard/__tests__/document-title.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/layouts/dashboard/__tests__/fa-mobile-bar.g4b.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/layouts/dashboard/__tests__/falcon-launcher-placement.test.jsx	0	25	25	0	0		1	25	24	1	0	
+src/layouts/dashboard/__tests__/falcon-nav-item.test.jsx	0	40	40	0	0		0	40	40	0	0	
+src/layouts/dashboard/__tests__/falcon-selection-action.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/layouts/dashboard/__tests__/narrow-routes.test.js	0	2	2	0	0		0	2	2	0	0	
+src/layouts/dashboard/__tests__/nav-baseline.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/layouts/dashboard/__tests__/nav-distinct-icons.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/layouts/dashboard/__tests__/nav-gateway-catalog.test.jsx	0	15	15	0	0		0	15	15	0	0	
+src/layouts/dashboard/__tests__/nav-gateway-integrations-restore.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/layouts/dashboard/__tests__/nav-gateway.g4.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/layouts/dashboard/__tests__/nav-gateway.test.jsx	0	25	25	0	0		0	25	25	0	0	
+src/layouts/dashboard/__tests__/nav-omega-gateway-probe.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/layouts/dashboard/__tests__/nav-omega-off-current.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/layouts/dashboard/__tests__/nav-omega.test.jsx	1	8	7	1	0		1	8	7	1	0	
+src/layouts/dashboard/__tests__/nav-settings-early-access.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/layouts/dashboard/__tests__/phone-drawer-tap-targets.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/layouts/dashboard/__tests__/responsive-navigation.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/layouts/dashboard/__tests__/search-commands-button.test.jsx	1	12	11	1	0		1	12	10	2	0	
+src/layouts/dashboard/__tests__/settings-nav-api-keys.test.jsx	0	14	14	0	0		0	16	16	0	0	
+src/layouts/dashboard/__tests__/settings-nav-falcon-connectors.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/layouts/dashboard/__tests__/settings-nav-hosted-sandboxes.test.jsx	1	43	42	1	0		1	43	41	2	0	
+src/layouts/dashboard/__tests__/settings-nav-integrations.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/layouts/dashboard/__tests__/settings-nav-sentence-case.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/layouts/dashboard/__tests__/settings-panel-switcher-overlap.test.jsx	0	23	23	0	0		0	23	23	0	0	
+src/layouts/dashboard/__tests__/shortcut-sheet-command-key.test.jsx	1	2	1	1	0		1	2	1	1	0	
+src/layouts/dashboard/__tests__/simulate-hosted-sandboxes-off.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/layouts/dashboard/__tests__/workspace-search-keyboard.r7.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/layouts/dashboard/__tests__/workspace-switcher-keyboard.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/common/EvaluationDrawer/__tests__/EvaluationDrawer.phone-layer.test.jsx	0	2	2	0	0		0	7	7	0	0	
+src/sections/develop-detail/DataTab/AddEvaluationFeeback/AddEvaluationFeeback.render.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/AddEvaluationFeeback/feedback_value.test.jsx	0	24	24	0	0		0	24	24	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/columnRole.real.test.js	0	7	7	0	0		0	7	7	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/dataGridCatalog.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/dataGridView.test.js	0	22	22	0	0		0	22	22	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/dataHelpMissing.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/dataHelpRealData.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/failed-filter-capability.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/failed-filters.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/floating-selection-bar-grid-end.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/floating-selection-bar-phone.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/floating-selection-bar-wrap.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/gridContextMenu.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/header-money-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/ho-d4-collab-columns.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/ho-d6-select-all-paging.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/l7c-g1-url-status.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/m6-gridCollabMenu.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/pinnedEdge.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/r2SystemFilters.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/r3Toolbar.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/row-assign-not-offered.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/row-source-cell.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-grid-layout.test.js	0	11	11	0	0		0	11	11	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-row-consumers.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-view-contract.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-view-hydration.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-view-menu-sort.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-view-split-clear.test.js	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-view-split-hydration.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-view-split-link.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/saved-views-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/simulated-output-removed.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/DataGrid/__tests__/w5-a-selection-query-scope.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/DataMenuList/DataMenuList.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/FieldEditor.datetime.test.jsx	0	13	13	0	0		0	13	13	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/FieldEditor.integer.test.jsx	0	21	21	0	0		0	21	21	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowAnnotationsTab.readFailure.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowFieldsTab.inputFields.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowFieldsTab.runsCount.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowRunDetail.trials.test.jsx	0	14	14	0	0		0	14	14	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowRunsTab.externalHandoff.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowRunsTab.serverShape.test.jsx	0	49	49	0	0		0	49	49	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowRunsTab.standalone.test.jsx	0	19	19	0	0		0	19	19	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowView.saveDraft.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowViewBody.clearFilters.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/RowViewBody.runsCount.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/activityModel.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/annotationsModel.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/dataset-version-visibility.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/editStats.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/focus-cell-in-view.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/int-l1-row-doors.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/k4f-a-review-row.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/k4f-a-row-nav.test.js	0	10	10	0	0		0	10	10	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/m6-rowAccessGate.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/p0-705-activity-comments.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/qa5-row-read-error.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/r3RowHelpers.test.js	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/removed-row-doors.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/rerunPoll.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-activity-history.test.jsx	0	13	13	0	0		0	13	13	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-activity-model.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-api-path.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-comments-not-offered.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-corrections.test.jsx	0	7	7	0	0		0	7	7	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-not-found.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-read-contract.test.js	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-runs-read-not-offered.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-source-gate.test.jsx	0	77	77	0	0		0	77	77	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-source-pills.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-source-request.test.jsx	0	14	14	0	0		0	14	14	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-source-tabs.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-version-commands.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-view-commands.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-view-no-task-tab.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-view-phone-keys.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/row-view-runs-not-offered.test.jsx	0	15	15	0	0		0	15	15	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/rowModel.test.js	0	20	20	0	0		0	20	20	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/rowSummary.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/runsModel.direction.test.jsx	0	22	22	0	0		0	22	22	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/source-trajectory-pagination.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/toolCallModel.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/w4-a-grid-sort-nav.test.js	0	37	37	0	0		0	37	37	0	0	
+src/sections/develop-detail/DataTab/DatapointDrawerV2/__tests__/w4-b-activityModel.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/DevelopFilterBox.test.js	0	28	28	0	0		0	28	28	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/collab-fields-served.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/groupByColumn.test.js	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/ho-d3-collab-fields.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/ho-d3-collab-operators.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/nestedFilterContract.test.js	0	32	32	0	0		0	32	32	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/nestedFilterPanel.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/w4-a-datetime-null-filter.test.js	0	21	21	0	0		0	21	21	0	0	
+src/sections/develop-detail/DataTab/DevelopFilters/__tests__/w4-a-datetime-roundtrip.test.js	0	22	22	0	0		0	22	22	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/edit-image-buttons.test.jsx	0	19	19	0	0		0	19	19	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/edit-image-cell-dialog.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/edit-image-dark-dialog.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/edit-image-standard-dialog.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/edit-image-stored-name.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-editor.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-focus-return.test.jsx	0	7	7	0	0		0	7	7	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-keyboard.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-old-value.test.jsx	ABSENT	0	0	0	0	absent	0	1	1	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-reveal.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/w10-json-cell-add-enter-plain-values.test.jsx	0	18	18	0	0		0	18	18	0	0	
+src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/w4-a-json-root-roundtrip.test.jsx	0	18	18	0	0		0	18	18	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/gate713-split-carry.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/live-training-cache.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/manage-splits-version-copy.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/split-catalog-states.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/split-claim-cost-line.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/split-claim-scope.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/split-response-contract.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/split-search-ownership.test.js	0	8	8	0	0		0	8	8	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/training-door-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/w9-c-training-set-dialog.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/Splits/__tests__/w9-c-training-set.test.js	0	17	17	0	0		0	17	17	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/as-of-link-live-rows.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/as-of-link-processing-refresh.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/blank-row-undo-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/brand-focus.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/cell-before-after.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/changeLabels.test.js	0	15	15	0	0		0	15	15	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/changeSetEnvironment.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/changeSetStore.test.js	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/discard-loss-text.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/environmentRegistry.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/evalCoverage.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/experiment-rows-url-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/l1-classic-writes.test.js	0	8	8	0	0		0	8	8	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/l1-rowfields-layout.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/l5-g3-unsaved-door.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/m12-restore-version-emptied.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/number-cell-edit-g8.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/pending-bar-dark-toast.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/pending-discard-confirm.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/pending-discard-no-version.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/pendingRepaint.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/pendingRows.test.js	0	7	7	0	0		0	7	7	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/phone-edited-columns.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/phone-pending-bar.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/r3EvalAutoMap.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/restore-version-readiness.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/retestEvals.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/save-version-inline-errors.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/save-version-phone.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/selection-copies-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/tag-rows-picker.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/unsaved-selection-launch-gating.test.jsx	0	13	13	0	0		0	13	13	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/unsavedSelection.test.js	0	10	10	0	0		0	10	10	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/version-history-read-state.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/version-note-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/version-source-unavailable.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/versionChipMenu.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/versionText.test.js	0	17	17	0	0		0	17	17	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/versionTextR3.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/versionedCellEdit.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/Versions/__tests__/versionedSource.test.js	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/__tests__/CompareData.contract.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/__tests__/DevelopDataV2.assignments.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/__tests__/DevelopDataV2.processing.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/__tests__/DevelopDataV2.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/__tests__/access-gates-g8.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/__tests__/add-production-g8.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/__tests__/as-of-footer-g8.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/__tests__/cell-write-echo.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/develop-detail/DataTab/__tests__/cell-write-overlap.test.jsx	0	13	13	0	0		0	13	13	0	0	
+src/sections/develop-detail/DataTab/__tests__/column-mutation-errors.test.jsx	0	36	36	0	0		0	36	36	0	0	
+src/sections/develop-detail/DataTab/__tests__/column-mutation-refresh.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/__tests__/common.test.js	0	9	9	0	0		0	9	9	0	0	
+src/sections/develop-detail/DataTab/__tests__/corrections-host.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/develop-detail/DataTab/__tests__/dataset-version-copy.test.jsx	0	37	37	0	0		0	37	37	0	0	
+src/sections/develop-detail/DataTab/__tests__/datasetNotFound.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/develop-detail/DataTab/__tests__/datetime-clear.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/develop-detail/DataTab/__tests__/grid-refresh-after-version-save.test.js	0	1	1	0	0		0	1	1	0	0	
+src/sections/develop-detail/DataTab/__tests__/gridEditCancellation.test.jsx	1	11	7	4	0		1	11	7	4	0	
+src/sections/develop-detail/DataTab/__tests__/integer-grid-edit.test.jsx	0	7	7	0	0		0	7	7	0	0	
+src/sections/develop-detail/DataTab/__tests__/k4f-c-media-pending.test.js	0	30	30	0	0		0	30	30	0	0	
+src/sections/develop-detail/DataTab/__tests__/k4f-c-review2-media.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/__tests__/m12-edit-column-type-confirm.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/__tests__/qa5-dataset-recovery.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/__tests__/qa5-datasource-error.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/__tests__/qa5-grid-recovery-lifecycle.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/develop-detail/DataTab/__tests__/tab-row-wrap.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/develop-detail/DataTab/__tests__/w3-c-other-workspace.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/__tests__/whenIdle.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/develop-detail/DataTab/dataset_point_read.test.js	0	10	10	0	0		0	10	10	0	0	
+src/sections/evals/components/TracingTestMode.mapping-row-long-name.test.jsx	0	6	6	0	0		0	17	17	0	0	
+src/sections/experiment-detail/matrix/__tests__/choice-label-matrix.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/experiment-detail/matrix/__tests__/headerVerdict.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/experiment-detail/matrix/__tests__/matrix-hover-failed-name.test.jsx	ABSENT	0	0	0	0	absent	0	4	4	0	0	
+src/sections/experiment-detail/matrix/__tests__/matrixCell.nothingCounted.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/experiment-detail/matrix/__tests__/matrixGroups.nothingCounted.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/experiment-detail/matrix/__tests__/matrixMeasurements.test.js	0	8	8	0	0		0	8	8	0	0	
+src/sections/experiment-detail/matrix/__tests__/matrixModel.test.js	0	22	22	0	0		0	22	22	0	0	
+src/sections/experiment-detail/matrix/__tests__/matrixSuccess.nothingCounted.test.js	0	10	10	0	0		0	10	10	0	0	
+src/sections/experiment-detail/matrix/__tests__/paretoLabels.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/experiment-detail/matrix/__tests__/r5a-matrix-empty-gutter.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/experiment-detail/matrix/__tests__/r5i-matrix-phone-scroll.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/experiment-detail/matrix/__tests__/r5m-experiment-matrix-baseline.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx	ABSENT	0	0	0	0	absent	0	9	9	0	0	
+src/sections/experiment-detail/matrix/__tests__/runFingerprint.test.js	0	1	1	0	0		0	1	1	0	0	
+src/sections/experiment-detail/matrix/__tests__/w11-comparable-runs.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/experiment-detail/matrix/__tests__/w11-compare-matrix.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/experiment-detail/matrix/__tests__/w11-experiment-matrix.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/experiment-detail/matrix/__tests__/w11-matrix-reads.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/experiment-detail/matrix/__tests__/w28-matrix-completed.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/experiment-detail/matrix/__tests__/w5-matrix-group-by-metadata.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-anomaly-detection-validation.test.js	0	19	19	0	0		0	19	19	0	0	
+src/sections/projects/Alerts/__tests__/alert-anomaly-state-and-history.test.jsx	0	24	24	0	0		0	24	24	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-legend-color.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-local-time.test.jsx	0	15	15	0	0		0	15	15	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-series-name.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-threshold-words.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-choice-field-visibility.test.jsx	0	16	16	0	0		0	16	16	0	0	
+src/sections/projects/Alerts/__tests__/alert-confirm-remove-row.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-create-flow-390-footer.test.jsx	0	6	6	0	0		0	9	9	0	0	
+src/sections/projects/Alerts/__tests__/alert-create-flow-phone-width.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-create-focus-above-footer-390.test.jsx	0	3	3	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-date-range-phone-width.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-define-alert-phone-width.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-390-fit.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-percentage-rule.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-phone-width.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-provider-cannot-fire.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-share-cannot-fire.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-threshold-words.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-duplicate-phone-width.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-below-and-eval-name.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-earlier-rule.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-keeps-threshold-words.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-preview-range-sentence.test.jsx	1	7	5	2	0		1	7	5	2	0	
+src/sections/projects/Alerts/__tests__/alert-edit-provider-range.test.jsx	0	7	7	0	0		0	7	7	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-provider-side.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-without-warning.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-eval-metric-empty-state.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-event-fields.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-feedback-score-defaults.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-feedback-score-metric.test.js	0	12	12	0	0		0	12	12	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-bar.test.js	0	10	10	0	0		0	10	10	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-chips.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-hydration.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-operators.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/projects/Alerts/__tests__/alert-issues-table-phone-width.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-issues-toolbar-phone-width.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-list-earlier-rule.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-list-name-390.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-never-fired.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-chart-series-name.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-earlier-label.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-side-wording.test.js	0	9	9	0	0		0	9	9	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-threshold-minus.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-threshold-range.test.js	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-rate-threshold-fields.test.jsx	0	48	48	0	0		0	48	48	0	0	
+src/sections/projects/Alerts/__tests__/alert-saved-without-warning.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-share-axis-range.test.jsx	0	14	14	0	0		0	14	14	0	0	
+src/sections/projects/Alerts/__tests__/alert-share-axis-unit.test.jsx	1	12	11	1	0		1	12	11	1	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-chart-time-axis.test.jsx	0	26	26	0	0		0	26	26	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-chip-column-width.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-exclusion-updater.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-issue-status.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-resolve-selection.test.js	0	12	12	0	0		0	12	12	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-view-edit-metric-type.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-view-trace-button.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-step-number-contrast.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-step-tabs-phone-width.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-system-metric-transition.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-threshold-direction-keeps-values.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-threshold-fields-phone-width.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-threshold-type-labels.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-trace-link.test.js	0	16	16	0	0		0	16	16	0	0	
+src/sections/projects/Alerts/__tests__/alert-unconfigured-destination-form.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-unconfigured-destination.test.js	0	7	7	0	0		0	7	7	0	0	
+src/sections/projects/Alerts/__tests__/alert-webhook-notification.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alerts-create-shows-new-alert.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/alerts-create-viewer-reason.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-alert-type-width.test.jsx	0	3	3	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-name-ellipsis.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-selection-sync.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-toolbar-phone-width.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/alerts-toolbar-icon-names.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/dynatrace-notification.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/projects/Alerts/__tests__/empty-alerts-viewer-reason.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/__tests__/eval-choice-threshold.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/filter-contract.test.js	0	9	9	0	0		0	9	9	0	0	
+src/sections/projects/Alerts/__tests__/list-filter-params.test.js	0	8	8	0	0		0	8	8	0	0	
+src/sections/projects/Alerts/__tests__/monitor-filters-to-trace-rows.test.js	0	13	13	0	0		0	13	13	0	0	
+src/sections/projects/Alerts/__tests__/monitor-secret-masking.test.js	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/ome146-alert-chart-strip.test.jsx	ABSENT	0	0	0	0	absent	0	7	7	0	0	
+src/sections/projects/Alerts/__tests__/ome146-alert-focus-reveal.test.jsx	ABSENT	0	0	0	0	absent	0	4	4	0	0	
+src/sections/projects/Alerts/__tests__/ome146-alert-wizard-step2.test.jsx	ABSENT	0	0	0	0	absent	0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/pagerduty-notification.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Alerts/__tests__/r5l-alert-select-tab-closes.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/Alerts/__tests__/r5m-alert-create-picker-layout.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Alerts/__tests__/r5o-alert-menus-overlay.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Alerts/__tests__/threshold-preview-values.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/components/AlertDateRangeStrip.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Alerts/components/ThresholdPreview.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/projects/ChartsView/__tests__/ChartsView.costCoverage.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/ChartsView/__tests__/ChartsWithFetch.polling.test.js	0	13	13	0	0		0	13	13	0	0	
+src/sections/projects/ChartsView/__tests__/ChartsWithFetch.test.jsx	0	16	16	0	0		0	16	16	0	0	
+src/sections/projects/ChartsView/__tests__/common.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/EmbeddingProjector/__tests__/EmbeddingProjector.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/EmbeddingProjector/__tests__/EmbeddingProjectorRuntime.test.jsx	0	14	14	0	0		0	14	14	0	0	
+src/sections/projects/EmbeddingProjector/__tests__/projectorModel.test.js	0	9	9	0	0		0	9	9	0	0	
+src/sections/projects/Insights/__tests__/CategoryExplorer.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/Insights/__tests__/Citation.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/projects/Insights/__tests__/EditDrawer.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/projects/Insights/__tests__/ExamplePanel.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Insights/__tests__/InsightsView.test.jsx	0	101	101	0	0		0	101	101	0	0	
+src/sections/projects/Insights/__tests__/MethodNote.test.jsx	0	8	8	0	0		0	8	8	0	0	
+src/sections/projects/Insights/__tests__/NewReport.previewScope.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/Insights/__tests__/PreviewExamples.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/projects/Insights/__tests__/RerunDialog.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/projects/Insights/__tests__/RunProgress.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/projects/Insights/__tests__/TrendCard.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Insights/__tests__/insightsChanges.test.js	0	10	10	0	0		0	10	10	0	0	
+src/sections/projects/Insights/__tests__/insightsCitations.test.js	0	7	7	0	0		0	7	7	0	0	
+src/sections/projects/Insights/__tests__/insightsColumns.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/Insights/__tests__/insightsDistribution.test.js	0	17	17	0	0		0	17	17	0	0	
+src/sections/projects/Insights/__tests__/insightsEstimateContract.test.js	0	7	7	0	0		0	7	7	0	0	
+src/sections/projects/Insights/__tests__/insightsEvidence.test.js	0	7	7	0	0		0	7	7	0	0	
+src/sections/projects/Insights/__tests__/insightsFindings.test.js	0	18	18	0	0		0	18	18	0	0	
+src/sections/projects/Insights/__tests__/insightsFormat.test.js	0	21	21	0	0		0	21	21	0	0	
+src/sections/projects/Insights/__tests__/insightsNotable.test.js	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/Insights/__tests__/insightsPolling.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/Insights/__tests__/insightsReport.test.js	0	20	20	0	0		0	20	20	0	0	
+src/sections/projects/Insights/__tests__/insightsScope.test.js	0	19	19	0	0		0	19	19	0	0	
+src/sections/projects/Insights/__tests__/insightsTrend.test.js	0	14	14	0	0		0	14	14	0	0	
+src/sections/projects/Insights/__tests__/insightsViewer.test.jsx	0	7	7	0	0		0	7	7	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.diffOverlay.test.jsx	0	14	14	0	0		0	14	14	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.readableStart.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.test.jsx	0	113	113	0	0		0	113	113	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/AgentGraph.zoomControls.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/AgentPath.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/AgentPath.viewport.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/GraphSection.test.jsx	0	14	14	0	0		0	14	14	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/LeftControl.score-eval.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/PrimaryGraph.metric-picker-order.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/PrimaryGraph.test.jsx	0	59	59	0	0		0	59	59	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/PrimaryGraph.timestamps.test.js	0	16	16	0	0		0	16	16	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/agentPathUtils.test.js	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/LLMTracing/GraphSection/__tests__/graphFilterUtils.test.js	0	62	62	0	0		0	62	62	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/instantEvalAnswers.test.js	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/instantEvalPayloads.test.js	0	14	14	0	0		0	14	14	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/instantEvalUnits.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/keepAnswering.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/results.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/toolbarActions.test.jsx	0	14	14	0	0		0	14	14	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/uniqueQuestionDrafts.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/useInstantEval.test.js	0	35	35	0	0		0	35	35	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/useJevAvailability.keyCheck.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/LLMTracing/InstantEval/__tests__/useJevAvailability.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/AskComposer.noIds.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/AskPage.busyRuns.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/AskPage.test.jsx	0	103	103	0	0		0	103	103	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/AskRail.cardControls.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/AskRail.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/AskRunView.integration.test.jsx	0	16	16	0	0		0	16	16	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/askPageHelpers.test.js	0	37	37	0	0		0	37	37	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/askRowsTable.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/askRunCosts.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/askRunNarrow.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/askUsersTable.test.jsx	0	7	7	0	0		0	7	7	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/askViewer.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/useAskRows.test.js	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/__tests__/useAskRun.test.js	0	12	12	0	0		0	12	12	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/AskViz.test.jsx	0	28	28	0	0		0	28	28	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/askHeatmapReadMore.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/askReal100k.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/askRealRun.test.js	0	4	4	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/askScale.test.jsx	0	22	22	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/askUsers.test.jsx	0	6	6	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/askViz.test.js	0	54	54	0	0	suites=2	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/heatmapRange.test.jsx	0	7	7	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/InstantEval/page/viz/__tests__/timelineDst.test.js	0	3	3	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/Renderers/__tests__/CustomTraceRenderer.tags.test.jsx	0	3	3	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/Renderers/__tests__/CustomTraceRenderer.tokens.test.js	0	17	17	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/Renderers/__tests__/DefaultCell.layout.test.jsx	0	6	6	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/Renderers/__tests__/NameCell.layout.test.jsx	0	5	5	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/Renderers/__tests__/TagsCell.test.jsx	0	15	15	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/Renderers/__tests__/TimestampCell.test.jsx	0	4	4	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/Renderers/__tests__/TimestampCell.timezone.test.jsx	0	8	8	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/AttributeInventoryControls.test.jsx	0	6	6	0	0		0	6	6	0	0	
+src/sections/projects/LLMTracing/__tests__/BulkActionsBar.test.jsx	0	20	20	0	0		0	20	20	0	0	
+src/sections/projects/LLMTracing/__tests__/BulkDeleteTraces.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/LLMTracing/__tests__/BulkExportButton.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/LLMTracing/__tests__/BulkExportOptions.test.jsx	0	5	5	0	0		0	5	5	0	0	
+src/sections/projects/LLMTracing/__tests__/BulkExportScheduleAccess.test.jsx	0	9	9	0	0		0	9	9	0	0	
+src/sections/projects/LLMTracing/__tests__/BulkExportSchedules.endpoint.test.jsx	0	2	2	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/BulkExportSchedules.test.jsx	0	8	8	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/BulkExportWarehouse.test.jsx	0	5	5	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/BulkExportWarehouseEdit.test.jsx	0	3	3	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/CostCell.test.jsx	0	7	7	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/CursorGridPagination.fabClearance.test.jsx	0	6	6	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/CursorGridPagination.range.test.jsx	0	8	8	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/CursorGridPagination.test.jsx	0	21	21	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/CustomColumnDialog.test.jsx	0	6	6	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/DisplayPanel.settings-actions.test.jsx	0	12	12	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/DisplayPanel.test.jsx	0	6	6	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/FilterChips.bookmarked.test.jsx	0	4	4	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/FilterChips.test.jsx	0	28	28	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/InputOutputSearch.phoneWidth.test.jsx	0	3	3	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingSpanDetailDrawer.refreshGrid.test.jsx	0	5	5	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingSpanDetailDrawer.test.jsx	0	3	3	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingTraceDetailDrawer.bookmark.test.jsx	0	2	2	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingTraceDetailDrawer.readOnly.test.jsx	0	1	1	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingTraceDetailDrawer.test.jsx	0	5	5	0	0		PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.action-population.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.agent-graph-compare.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.annotation-queue-select-all.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.bookmarked-filter.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.collector-span-annotations.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.dataset-span-selection.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.environment-select-all.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.idle-renders.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.link-filter-precedence.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.list-empty-states.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.missing-project-toasts.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.restricted-replay.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.saved-view-dirty-state.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.shareWithProject.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.spansToggle.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.voice-bulk-actions.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.voice-compare-drawer.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/LLMTracingView.voice-graph-scope.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ListCursorContinuationNotice.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveLinkOrigin.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.bulk-selection-filter.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.compare-capabilities.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.custom-date.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.filter-target-switch.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.fitsWidth.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.inputOutputSearch.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.moreMenu.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.spans-toggle.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.status-filter.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ObserveToolbar.timestamp-filter.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/ReplayTraces.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/SelectAllBanner.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/SpanStatusReadability.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceFilterPanel.phoneConditionRow.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceFilterPanel.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceFilterPanel.timestamp-filter.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceGrid.attribute-keys.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceGrid.bookmark-truncated.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceGrid.bookmark.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.cursor-continuation.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.empty-overlay.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/TraceSpanGrid.list-window.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/annotation-columns.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/applyQuickFilters.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/attributeKeyCursorPagination.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/autoApplyFilters.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/buildAddEvalsDraft.predicates.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/buildAddEvalsDraft.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/captureListCoverage.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/cleanDataTableCursorPause.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/defaultColumns.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/evalCellModel.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/evalGlyph.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/evalTileOverflow.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/filterValuePickerUtils.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/filterValuePickerWhitespace.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/filter_persistence.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/formatters.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/formatters.walkCostFormat.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/getTraceListColumnDefs.tags.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/inputOutputSearch.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/listCursorPagination.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/listPagerState.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/listTotalMetadata.select-all-empty.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/listTotalMetadata.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/listWindowEmptyState.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/normalizeConfigKeys.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/normalizeFilterRowOperator.is_alias.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/numericValidation.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/observeListPayload.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/observedUsagePlainCopy.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/projectSourceMode.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/qa5-filter-names.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/savedViewColumns.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/spanPhysicalIdentity.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/spanReadReference.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/states.history.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/statusMessageFilter.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/tabStore.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/traceGridRowId.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/usageSort.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/usageSortHeader.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/useCursorAttributeInventory.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/useCursorGridPagination.range.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/useCursorGridPagination.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/useExactTraceAttributeProperties.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/useLLMTracingFilters.live-presets.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/useLLMTracingFilters.preset-dates.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/usersFilterCapabilities.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/viewMode.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/LLMTracing/__tests__/voiceCallFilterFields.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/QueryCatalog.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/QueryDialogs.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/QueryEstimate.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/QueryExamples.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/QueryProvenance.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/QueryResults.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/SQLQueryView.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/SQLQueryWidget.multiple.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/SQLQueryWidget.pending.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/SQLQueryWidget.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/api.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/queryPresentation.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/sqlCompletions.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SQLQuery/useSQLExecution.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/ScoreAnalytics/__tests__/ScoreAnalyticsPanels.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/ScoreAnalytics/__tests__/ScoreAnalyticsView.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/ScoreAnalytics/__tests__/scoreAnalyticsCharts.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/ReplaySessions/__tests__/replayAccess.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/SessionTurnFieldsDialog.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/ConversationCard.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/EvaluationsContent.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/ListViews.paginationFold.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Observe-view-actions.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Session-grid.cursor.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Session-grid.empty-state.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/SessionCellRenderer.alignment.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Sessions-view.compareGraph.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Sessions-view.environment-select-all.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Sessions-view.restricted-replay.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Sessions-view.setDefault.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Sessions-view.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/Sessions-view.user-group-by.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/TraceCardRightSection.project-identity.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/common.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/__tests__/session_cell_cost.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/sessionTurnFields.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/SessionsView/useSessionTurnFields.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/SessionHistory.turn-fields.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/TracesDrawer.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/TracesDrawer.turn-fields.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/__tests__/Header.observeComments.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/__tests__/SessionDrawer.layout.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/__tests__/SessionEvalsList.error.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/__tests__/SessionEvalsList.pagination.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/__tests__/SessionEvalsList.results.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/__tests__/SessionHeader.share.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/TracesDrawer/__tests__/TracesDrawer.loadError.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/CrossProjectUserDetailPage/__tests__/CrossProjectUserDetailPage.back.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/CrossProjectUserDetailPage/__tests__/CrossProjectUserDetailPage.layout.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/CrossProjectUserDetailPage/__tests__/UserDetailTabBar.dateWindow.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/CrossProjectUserDetailPage/__tests__/UserDetailTabBar.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/UserDetails/__tests__/UserMetricsGraphSection.costCoverage.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/ActionsCellRenderer.detailDateWindow.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersEmptyScreen.setupSteps.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersEmptyScreen.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersGrid.detailDateWindow.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersGrid.pagerTotal.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersGrid.pinnedHeaderRule.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersGrid.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.compareGraph.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.costCoverage.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.environment.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.evalPassRate.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.projectScope.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.rangeEmpty.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.setDefault.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.setupScreen.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/UsersView.visibility.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/buildUsersRequestFilters.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/sessionCountHonesty.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/useProjectFilterField.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/UsersView/__tests__/userSortContract.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/DateTimeRangePicker.propagation.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/DateTimeRangePicker.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/EnvironmentPicker.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/ObserveHeader.exact-refresh.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/ObserveHeader.narrow-width.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/ObserveHeader.phone-width.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/ObserveHeader.phoneRow.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/ObservePage.pagerWidth.test.jsx	0	3	3	0	0		0	6	6	0	0	
+src/sections/projects/__tests__/ObservePage.saved-view-scope.test.jsx	0	12	12	0	0		0	12	12	0	0	
+src/sections/projects/__tests__/ObservePage.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/projects/__tests__/ScopeFilterBar.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/date-range-reopen.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/dateRangeDefaults.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/legacyPresetInference.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/observeFilterConfig.datetime.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/observeFilterConfig.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/observeFilterConfig.timestamp.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/observeHandoff.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/observePopulation.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/observeScope.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/project-automation-rules.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/requestErrors.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/rollingPresetWindow.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/saved-view-custom-dates.test.jsx	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/saved-view-utils.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/__tests__/timeWindowPresets.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/projects/monitor_graph_read.test.js	PENDING	0	0	0	0	no-json	PENDING	0	0	0	0	no-json
+src/sections/task-compare/__tests__/canonicalRunIds.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/fixStepHrefCause.test.js	0	1	1	0	0		0	1	1	0	0	
+src/sections/task-compare/__tests__/itR1G4.test.js	0	8	8	0	0		0	8	8	0	0	
+src/sections/task-compare/__tests__/itR4G4.test.js	0	4	4	0	0		0	4	4	0	0	
+src/sections/task-compare/__tests__/itR5G4.test.js	0	6	6	0	0		0	6	6	0	0	
+src/sections/task-compare/__tests__/laneEvidence.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/task-compare/__tests__/legacyCompare.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/task-compare/__tests__/legacyLanes.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/ome146-phone-steps.test.jsx	ABSENT	0	0	0	0	absent	0	14	14	0	0	
+src/sections/task-compare/__tests__/ome146-recorded-call.test.jsx	ABSENT	0	0	0	0	absent	0	6	6	0	0	
+src/sections/task-compare/__tests__/ome990-partial-label.test.jsx	0	10	10	0	0		0	10	10	0	0	
+src/sections/task-compare/__tests__/r4Trajectory.test.js	0	5	5	0	0		0	5	5	0	0	
+src/sections/task-compare/__tests__/r5n-back-without-runs.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/r5o-header-wrap.test.jsx	0	2	2	0	0		0	2	2	0	0	
+src/sections/task-compare/__tests__/r5o-legacy-lanes-state.test.jsx	0	4	4	0	0		0	4	4	0	0	
+src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/r5p-no-example-row.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx	0	7	7	0	0		0	16	16	0	0	
+src/sections/task-compare/__tests__/r5q-expected-card-fit.test.jsx	0	5	5	0	0		0	6	6	0	0	
+src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx	0	7	7	0	0		0	7	7	0	0	
+src/sections/task-compare/__tests__/r5r-mixed-compare-lanes.test.jsx	1	7	6	1	0		0	20	20	0	0	
+src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx	0	11	11	0	0		0	11	11	0	0	
+src/sections/task-compare/__tests__/r5r-same-payload-same-label.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/reviewOwnership.test.jsx	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/stepsMatchText.test.js	0	3	3	0	0		0	3	3	0	0	
+src/sections/task-compare/__tests__/traceScope.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/sections/task-compare/__tests__/w5-b-setup-tab.test.jsx	0	1	1	0	0		0	1	1	0	0	
+src/utils/__tests__/drawerLayer.test.js	0	2	2	0	0		0	5	5	0	0	

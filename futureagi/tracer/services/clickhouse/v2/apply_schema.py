@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import sys
 import time
 from collections.abc import Iterable
@@ -311,6 +312,26 @@ def discover_files(schema_dir: Path, only: Iterable[str] | None) -> list[SchemaF
     return [SchemaFile.from_path(p) for p in files]
 
 
+# 020 strips the table TTLs. A table created without one (or a re-run after
+# 020 stopped part-way) answers Code 36 BAD_ARGUMENTS "doesn't have any table
+# TTL expression": that table is already in the state 020 wants.
+_REMOVE_TTL = re.compile(
+    r"\A\s*ALTER\s+TABLE\s+[`\"\w.]+(?:\s+ON\s+CLUSTER\s+\S+)?\s+REMOVE\s+TTL\s*;?\s*\Z",
+    re.IGNORECASE,
+)
+_NO_TTL_TO_REMOVE = "doesn't have any table TTL expression"
+
+
+def _remove_ttl_already_satisfied(stmt: str, exc: Exception) -> bool:
+    """Only a bare REMOVE TTL whose table has no TTL counts as already applied."""
+    msg = str(exc)
+    return (
+        bool(_REMOVE_TTL.match(stmt))
+        and _NO_TTL_TO_REMOVE in msg
+        and ("Code: 36" in msg or "code: 36" in msg or "BAD_ARGUMENTS" in msg)
+    )
+
+
 def apply_file(
     client,
     sf: SchemaFile,
@@ -378,6 +399,15 @@ def apply_file(
         try:
             client.command(with_dictionary_credentials(stmt, ch_user, ch_password))
         except Exception as e:
+            if _remove_ttl_already_satisfied(stmt, e):
+                log.info(
+                    "statement_already_satisfied",
+                    file=sf.path.name,
+                    n=i,
+                    preview=first_line,
+                    reason="table has no TTL to remove",
+                )
+                continue
             log.error(
                 "statement_failed",
                 file=sf.path.name,

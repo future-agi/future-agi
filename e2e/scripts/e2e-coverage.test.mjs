@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   AREA_OF_E2E_DIR,
-  FE_AREA,
   buildPinnedIndex,
   classifyChange,
   classifyPath,
@@ -1013,3 +1012,8 @@ for (const n of [2265, 2182, 1976, 2321, 2358, 2300]) {
     assert.deepEqual(r.areas, fx.expected.areas);
   });
 }
+
+test("integration flows own the INT prefix without renumbering gateway flows", () => {
+  assert.equal(AREA_OF_E2E_DIR.integrations, "INT");
+  assert.equal(AREA_OF_E2E_DIR.gateway, "GW");
+});

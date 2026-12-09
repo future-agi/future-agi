@@ -1,0 +1,34 @@
+# Runway's hosted MCP server with MCP OAuth: the client discovers the
+# authorization server from the server's protected-resource metadata and
+# registers itself dynamically (DCR), then the user signs in with a Runway
+# account. Runway documents no API key for this server, so OAuth is the only
+# way in. EE takes only a declared oauth2 spec with a pre-registered client,
+# so it gets none. OSS is left out until omega mcp login can register a client.
+schema: "connector-manifest/v1#provider"
+app: runway
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.runwayml.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://mcp.runwayml.com/
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.runwayml.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

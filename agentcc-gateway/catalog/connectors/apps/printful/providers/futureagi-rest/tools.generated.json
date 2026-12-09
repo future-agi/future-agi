@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.printful.com/docs/",
+    "sha256": "9500c6ad3286c85a02be4b6b31b35bc33971c555b13f004bac9af995a8a410c6"
+  },
+  "tools": [
+    {
+      "name": "list_sync_products",
+      "title": "List Printful sync products",
+      "description": "Retrieve a paginated list of sync products from Printful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/store/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sync products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sync_product",
+      "title": "Get Printful sync product",
+      "description": "Fetch full details for one Printful sync product by sync_product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/store/products/{sync_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_product_id": {
+            "type": "string",
+            "description": "Printful sync product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "sync_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sync_product",
+      "title": "Create Printful sync product",
+      "description": "Create a new sync product record in Printful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/store/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Merchandise store product title"
+          },
+          "thumbnail": {
+            "type": "string",
+            "description": "Preview image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sync_product",
+      "title": "Update Printful sync product",
+      "description": "Update fields on an existing Printful sync product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/store/products/{sync_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_product_id": {
+            "type": "string",
+            "description": "Printful sync product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Merchandise store product title"
+          },
+          "thumbnail": {
+            "type": "string",
+            "description": "Preview image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "sync_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sync_product",
+      "title": "Delete Printful sync product",
+      "description": "Permanently delete a sync product from Printful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/store/products/{sync_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_product_id": {
+            "type": "string",
+            "description": "Printful sync product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "sync_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_print_orders",
+      "title": "List Printful print orders",
+      "description": "Retrieve a paginated list of print orders from Printful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum print orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_print_order",
+      "title": "Get Printful print order",
+      "description": "Fetch full details for one Printful print order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Printful print order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_print_order",
+      "title": "Create Printful print order",
+      "description": "Create a new print order record in Printful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient": {
+            "type": "object",
+            "description": "Customer shipping address object"
+          },
+          "items": {
+            "type": "array",
+            "description": "Printful variant line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "recipient",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_print_order",
+      "title": "Update Printful print order",
+      "description": "Update fields on an existing Printful print order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Printful print order identifier"
+          },
+          "recipient": {
+            "type": "object",
+            "description": "Customer shipping address object"
+          },
+          "items": {
+            "type": "array",
+            "description": "Printful variant line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_print_order",
+      "title": "Delete Printful print order",
+      "description": "Permanently delete a print order from Printful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Printful print order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mockup_tasks",
+      "title": "List Printful mockup tasks",
+      "description": "Retrieve a paginated list of mockup tasks from Printful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mockup-generator/create-task/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Printful catalog product ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mockup tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mockup_task",
+      "title": "Get Printful mockup task",
+      "description": "Fetch full details for one Printful mockup task by task_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mockup-generator/create-task/{product_id}/{task_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Printful catalog product ID"
+          },
+          "task_key": {
+            "type": "string",
+            "description": "Printful mockup task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "product_id",
+          "task_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mockup_task",
+      "title": "Create Printful mockup task",
+      "description": "Create a new mockup task record in Printful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/mockup-generator/create-task/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Printful catalog product ID"
+          },
+          "variant_ids": {
+            "type": "array",
+            "description": "Garment color and size variant IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "description": "Print placement artwork specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "product_id",
+          "variant_ids",
+          "files"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_print_files",
+      "title": "List Printful print files",
+      "description": "Retrieve a paginated list of print files from Printful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum print files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_print_file",
+      "title": "Get Printful print file",
+      "description": "Fetch full details for one Printful print file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Printful print file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_print_file",
+      "title": "Create Printful print file",
+      "description": "Create a new print file record in Printful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "300-DPI print artwork HTTPS URL"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Artwork filename"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_print_rates",
+      "title": "Estimate Printful shipping rates",
+      "description": "Calculate print fulfillment and regional courier rates before order submit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/shipping/rates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient": {
+            "type": "object",
+            "description": "Destination country and ZIP"
+          },
+          "items": {
+            "type": "array",
+            "description": "Catalog variant quantities",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "recipient",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_print_order",
+      "title": "Confirm Printful draft order",
+      "description": "Submit a draft print-on-demand order immediately into production.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders/{order_id}/confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Printful order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printful.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

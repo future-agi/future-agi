@@ -1,0 +1,6 @@
+# Discovery, registration and token exchange use the normal public roots only.
+# Keep the public fixture PEM mounted for the independent read-only observer.
+services:
+  app:
+    environment:
+      SSL_CERT_FILE: ""

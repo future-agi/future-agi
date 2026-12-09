@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://judge.me/api/docs",
+    "sha256": "5a922df92fa29000875530d9462f2c6cf9a62235f620a48c9b710f81e7c8891f"
+  },
+  "tools": [
+    {
+      "name": "list_jm_reviews",
+      "title": "List Judge.me jm reviews",
+      "description": "Retrieve a paginated list of jm reviews from Judge.me.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jm reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jm_review",
+      "title": "Get Judge.me jm review",
+      "description": "Fetch full details for one Judge.me jm review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Judge.me jm review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jm_review",
+      "title": "Create Judge.me jm review",
+      "description": "Create a new jm review record in Judge.me.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "External product ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Reviewer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reviewer display name"
+          },
+          "rating": {
+            "type": "integer",
+            "description": "1-5 stars"
+          },
+          "body": {
+            "type": "string",
+            "description": "Review text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "id",
+          "email",
+          "name",
+          "rating",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jm_review",
+      "title": "Update Judge.me jm review",
+      "description": "Update fields on an existing Judge.me jm review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Judge.me jm review identifier"
+          },
+          "id": {
+            "type": "integer",
+            "description": "External product ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Reviewer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reviewer display name"
+          },
+          "rating": {
+            "type": "integer",
+            "description": "1-5 stars"
+          },
+          "body": {
+            "type": "string",
+            "description": "Review text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jm_review",
+      "title": "Delete Judge.me jm review",
+      "description": "Permanently delete a jm review from Judge.me.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Judge.me jm review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jm_products",
+      "title": "List Judge.me jm products",
+      "description": "Retrieve a paginated list of jm products from Judge.me.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jm products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jm_product",
+      "title": "Get Judge.me jm product",
+      "description": "Fetch full details for one Judge.me jm product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Judge.me jm product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jm_products",
+      "title": "Search Judge.me jm products",
+      "description": "Search and filter Judge.me jm products by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for jm products"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jm_product",
+      "title": "Update Judge.me jm product",
+      "description": "Update fields on an existing Judge.me jm product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Judge.me jm product identifier"
+          },
+          "handle": {
+            "type": "string",
+            "description": "Storefront product handle"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jm_reviewers",
+      "title": "List Judge.me jm reviewers",
+      "description": "Retrieve a paginated list of jm reviewers from Judge.me.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reviewers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jm reviewers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jm_reviewer",
+      "title": "Get Judge.me jm reviewer",
+      "description": "Fetch full details for one Judge.me jm reviewer by reviewer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reviewers/{reviewer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reviewer_id": {
+            "type": "string",
+            "description": "Judge.me jm reviewer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "reviewer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jm_reviewers",
+      "title": "Search Judge.me jm reviewers",
+      "description": "Search and filter Judge.me jm reviewers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reviewers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for jm reviewers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jm_reviewer",
+      "title": "Update Judge.me jm reviewer",
+      "description": "Update fields on an existing Judge.me jm reviewer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/reviewers/{reviewer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reviewer_id": {
+            "type": "string",
+            "description": "Judge.me jm reviewer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shopper name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "reviewer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jm_widgets",
+      "title": "List Judge.me jm widgets",
+      "description": "Retrieve a paginated list of jm widgets from Judge.me.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/widgets/product_review"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jm widgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jm_widget",
+      "title": "Get Judge.me jm widget",
+      "description": "Fetch full details for one Judge.me jm widget by external_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/widgets/product_review/{external_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Judge.me jm widget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jm_widgets",
+      "title": "Search Judge.me jm widgets",
+      "description": "Search and filter Judge.me jm widgets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/widgets/product_review/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for jm widgets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jm_widget",
+      "title": "Delete Judge.me jm widget",
+      "description": "Permanently delete a jm widget from Judge.me.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/widgets/product_review/{external_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Judge.me jm widget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "curate_judgeme_review",
+      "title": "Curate or hide Judge.me review",
+      "description": "Publish, feature, or hide a submitted product review in storefront widgets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/reviews/{review_id}/curate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "integer",
+            "description": "Review ID"
+          },
+          "curated": {
+            "type": "string",
+            "description": "ok, spam, or not-yet"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me",
+        "required": [
+          "review_id",
+          "curated"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_judgeme_review_count",
+      "title": "Get Judge.me product review count",
+      "description": "Fetch total published and verified-buyer review counts for a product or shop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reviews/count"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Optional Judge.me product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://judge.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

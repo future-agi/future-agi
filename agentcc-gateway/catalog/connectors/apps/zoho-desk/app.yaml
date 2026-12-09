@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-desk"
+version: "1.0.0"
+name: "Zoho Desk"
+description: "List, create, update, and comment on customer support tickets via Zoho Desk REST API v1."
+vendor:
+  name: "Zoho Desk"
+  domains:
+    - "desk.zoho.com"
+    - "zoho.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-support"
+tags:
+  - "crm"
+  - "customer-support"
+docsUrl: "https://desk.zoho.com/DeskAPIDocument"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://desk.zoho.com/DeskAPIDocument"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://desk.zoho.com/DeskAPIDocument"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

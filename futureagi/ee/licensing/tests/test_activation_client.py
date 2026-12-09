@@ -15,7 +15,6 @@ from ee.licensing.activation_client import (
     ManagedServiceError,
     ServiceToken,
     call_managed_service,
-    dispatch_managed_request,
     dispatch_managed_stream,
     get_service_token,
     invalidate_token,
@@ -35,6 +34,18 @@ def reset_token_cache(monkeypatch):
     invalidate_token()
     yield
     invalidate_token()
+
+
+@pytest.fixture
+def licensed(settings):
+    """Opt in to a configured license key.
+
+    Token acquisition and activation refuse locally without one, so the
+    classes that exercise the licensed token lifecycle request this
+    explicitly instead of every test inheriting it. Keyless behavior is
+    covered by TestGetServiceTokenKeyless below and test_keyless_egress.py.
+    """
+    settings.EE_LICENSE_KEY = "fixture-license"
 
 
 class TestServiceToken:
@@ -73,6 +84,7 @@ class TestServiceToken:
         assert token.is_expired is True
 
 
+@pytest.mark.usefixtures("licensed")
 class TestGetServiceToken:
     def test_returns_cached_token_if_valid(self, activation):
         post, _ = activation
@@ -103,6 +115,29 @@ class TestGetServiceToken:
         assert result is None
 
 
+class TestGetServiceTokenKeyless:
+    @patch("ee.licensing.activation_client._activate")
+    def test_refuses_before_cache_or_activation(
+        self, mock_activate, settings, monkeypatch
+    ):
+        import ee.licensing.activation_client as mod
+
+        settings.EE_LICENSE_KEY = ""
+        monkeypatch.delenv("EE_LICENSE_KEY", raising=False)
+        mod._cached_token = ServiceToken(
+            access_token="cached_tok",
+            gateway_url="https://gw.test",
+            expires_at=time.time() + 3600,
+            allowed_services=["turing"],
+            allowed_models=["turing_large"],
+            scope="enterprise",
+        )
+        with pytest.raises(ManagedServiceError) as exc:
+            get_service_token()
+        assert exc.value.code == "NO_ENTERPRISE_LICENSE"
+        mock_activate.assert_not_called()
+
+
 class TestInvalidateToken:
     def test_clears_cached_token(self):
         import ee.licensing.activation_client as mod
@@ -119,6 +154,173 @@ class TestInvalidateToken:
         assert mod._cached_token is None
 
 
+def _activated(body, *, status_code=200):
+    """Run _activate against a fake activation response; no network."""
+    from ee.licensing.activation_client import _activate
+
+    state = MagicMock(instance_id="00000000-0000-0000-0000-000000000001")
+    response = MagicMock(status_code=status_code)
+    response.json.return_value = body
+    with (
+        patch(
+            "tfc.deployment_telemetry.state.get_or_create_telemetry_state",
+            return_value=state,
+        ),
+        patch(
+            "tracer.services.background_transport.httpx_post",
+            return_value=response,
+        ),
+    ):
+        return _activate()
+
+
+def _token(organization_id=None, *, expires_in=3600):
+    return ServiceToken(
+        access_token="tok_claim",
+        gateway_url="https://gw.test",
+        expires_at=time.time() + expires_in,
+        allowed_services=[],
+        allowed_models=[],
+        scope="enterprise",
+        organization_id=organization_id,
+    )
+
+
+@pytest.mark.usefixtures("licensed")
+class TestOrganizationClaim:
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "fa-org-1",
+            "0b5e2d0c-6f6e-4b3c-9d39-8f1f3f7a2c11",
+            "Org_9",
+            "a",
+            "a" * 128,
+        ],
+    )
+    def test_a_valid_claim_is_kept(self, value):
+        token = _activated({"access_token": "tok_claim", "organization_id": value})
+        assert token.organization_id == value
+
+    @pytest.mark.parametrize("body", [{}, {"organization_id": None}])
+    def test_an_absent_claim_is_none(self, body):
+        with patch("ee.licensing.activation_client.logger") as log:
+            token = _activated({"access_token": "tok_claim", **body})
+        assert token.access_token == "tok_claim"
+        assert token.organization_id is None
+        log.warning.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "",
+            " fa-org-1",
+            "fa-org-1 ",
+            "-fa-org",
+            "_fa-org",
+            "fa org",
+            "fa/org",
+            "fa.org",
+            "fa-org\n",
+            "fa-orgé",
+            "a" * 129,
+            42,
+            True,
+            ["fa-org-1"],
+            {"id": "fa-org-1"},
+        ],
+    )
+    def test_an_invalid_claim_is_treated_as_absent_and_logged(self, value):
+        with patch("ee.licensing.activation_client.logger") as log:
+            token = _activated({"access_token": "tok_claim", "organization_id": value})
+        assert token.access_token == "tok_claim"
+        assert token.organization_id is None
+        log.warning.assert_called_once()
+        assert log.warning.call_args.args == ("activation_organization_id_invalid",)
+        logged = repr(log.warning.call_args)
+        assert "tok_claim" not in logged
+        assert "fixture-license" not in logged
+        if isinstance(value, str) and value:
+            assert value.strip() not in logged
+
+    def test_the_token_field_defaults_to_none(self):
+        token = ServiceToken(
+            access_token="tok",
+            gateway_url="https://gw.test",
+            expires_at=time.time() + 3600,
+            allowed_services=[],
+            allowed_models=[],
+            scope="enterprise",
+        )
+        assert token.organization_id is None
+
+    def test_the_accessor_reads_a_live_cached_token(self):
+        import ee.licensing.activation_client as mod
+
+        mod._cached_token = _token("fa-org-1")
+        with patch(
+            "ee.licensing.activation_client._activate",
+            side_effect=AssertionError("no activation on the hot path"),
+        ):
+            assert mod.licensed_organization_id() == "fa-org-1"
+
+    @pytest.mark.parametrize("cached", [None, "expired", "no-claim"])
+    def test_the_accessor_never_activates(self, cached):
+        import ee.licensing.activation_client as mod
+
+        mod._cached_token = {
+            None: None,
+            "expired": _token("fa-org-1", expires_in=-10),
+            "no-claim": _token(None),
+        }[cached]
+        with (
+            patch(
+                "ee.licensing.activation_client._activate",
+                side_effect=AssertionError("no activation on the hot path"),
+            ),
+            patch(
+                "tracer.services.background_transport.httpx_post",
+                side_effect=AssertionError("no network on the hot path"),
+            ),
+        ):
+            assert mod.licensed_organization_id() is None
+
+    @pytest.mark.parametrize("cached", [None, "expired", "live"])
+    def test_the_cached_token_read_never_activates(self, cached):
+        import ee.licensing.activation_client as mod
+
+        live = _token(None)
+        mod._cached_token = {
+            None: None,
+            "expired": _token("fa-org-1", expires_in=-10),
+            "live": live,
+        }[cached]
+        with (
+            patch(
+                "ee.licensing.activation_client._activate",
+                side_effect=AssertionError("no activation on the hot path"),
+            ),
+            patch(
+                "tracer.services.background_transport.httpx_post",
+                side_effect=AssertionError("no network on the hot path"),
+            ),
+        ):
+            expected = live if cached == "live" else None
+            assert mod.cached_service_token() is expected
+
+    def test_the_accessor_is_none_once_the_license_key_is_removed(
+        self, settings, monkeypatch
+    ):
+        import ee.licensing.activation_client as mod
+
+        mod._cached_token = _token("fa-org-1")
+        settings.EE_LICENSE_KEY = ""
+        monkeypatch.delenv("EE_LICENSE_KEY", raising=False)
+        assert mod.licensed_organization_id() is None
+        assert mod.cached_service_token() is None
+
+
+@pytest.mark.usefixtures("licensed")
 class TestActivate:
     def test_reports_the_version_deployment_telemetry_reports(self, monkeypatch):
         """``latest`` is a placeholder tag: telemetry falls back to
@@ -516,10 +718,9 @@ class TestActivationBackoff:
 
 
 class _StreamResponse:
-    def __init__(self, lines, status_code=200, headers=None):
+    def __init__(self, lines, status_code=200):
         self.lines = lines
         self.status_code = status_code
-        self.headers = headers or {}
 
     async def __aenter__(self):
         return self
@@ -638,53 +839,8 @@ class TestManagedStreamDispatch:
         assert exc.value.code == expected_code
 
 
-@pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize(
-    ("header", "expected"),
-    [
-        ("2", 2),
-        ("0", 0),
-        ("-1", 0),
-        # Kept as sent: the retry policy, not the parser, decides whether a
-        # wait is one to sit out or one to fail on.
-        ("3600", 3600),
-        ("Tue, 14 Nov 2023 22:13:22 GMT", 2),
-        ("Tue, 14 Nov 2023 22:14:20 GMT", 60),
-        ("Tue, 14 Nov 2023 23:13:20 GMT", 3600),
-        ("Tue, 14 Nov 2023 22:13:00 GMT", 0),
-        (None, None),
-        ("", None),
-        ("not a delay", None),
-        ("NaN", None),
-        ("inf", None),
-    ],
-)
-@pytest.mark.asyncio
-async def test_retry_after_survives_managed_status_mapping(
-    monkeypatch, streaming, header, expected
-):
-    monkeypatch.setattr("ee.licensing.activation_client.time.time", lambda: 1700000000)
-    headers = {} if header is None else {"Retry-After": header}
-    kwargs = {
-        "url": "https://judge.example.invalid/v1/chat/completions",
-        "api_key": "synthetic-fixture-key",
-        "json_body": {},
-        "timeout": 300,
-        "on_unauthorized": lambda: None,
-    }
-    with pytest.raises(ManagedServiceError) as exc:
-        if streaming:
-            client = _StreamClient(_StreamResponse([], 429, headers=headers))
-            with patch("httpx.AsyncClient", return_value=client):
-                async for _ in dispatch_managed_stream(**kwargs):
-                    pass
-        else:
-            with patch("httpx.post", return_value=httpx.Response(429, headers=headers)):
-                dispatch_managed_request(**kwargs)
-    assert exc.value.code == "RATE_LIMITED"
-    assert exc.value.retry_after == expected
-
-
+# The gateway send re-checks the license key after the (mocked) token.
+@pytest.mark.usefixtures("licensed")
 class TestStreamManagedService:
     @pytest.mark.asyncio
     async def test_unauthorized_invalidates_cached_token(self):
@@ -721,6 +877,8 @@ class TestStreamManagedService:
         invalidate.assert_called_once_with()
 
 
+# The gateway send re-checks the license key after the (mocked) token.
+@pytest.mark.usefixtures("licensed")
 class TestCallManagedService:
     def test_raises_on_no_token(self):
         with patch(

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "emburse"
+version: "1.0.0"
+name: "Emburse"
+description: "Enterprise travel, expense, and AP suite powering Chrome River, Certify, and Abacus workflows."
+vendor:
+  name: "Emburse"
+  domains:
+    - "emburse.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "expense-mgmt"
+  - "ap-automation"
+  - "travel"
+tags:
+  - "emburse"
+  - "certify"
+  - "chromeriver"
+  - "cards"
+docsUrl: "https://developer.emburse.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.emburse.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

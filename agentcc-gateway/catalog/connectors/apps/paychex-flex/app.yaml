@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "paychex-flex"
+version: "1.0.0"
+name: "Paychex Flex"
+description: "SMB payroll runs, pay checks, direct deposits, and HR worker administration."
+vendor:
+  name: "Paychex"
+  domains:
+    - "paychex.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payroll"
+  - "hr-admin"
+  - "benefits"
+tags:
+  - "paychex"
+  - "payroll"
+  - "checks"
+  - "workers"
+docsUrl: "https://developer.paychex.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.paychex.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

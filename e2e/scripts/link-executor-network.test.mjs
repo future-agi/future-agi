@@ -39,10 +39,6 @@ test("every code-evaluation worker can reach the isolated executor without local
   );
   assert.equal(result.status, 0, result.stderr);
   const config = JSON.parse(result.stdout);
-  for (const service of ["link-canary", "link-worker-canary"]) {
-    assert.ok(config.services[service].healthcheck?.test.includes("http://127.0.0.1/health"),
-      `${service} must serve its journal before the managed stack is ready`);
-  }
   for (const [name, service] of Object.entries(config.services)) {
     assert.equal(
       Object.hasOwn(service.environment ?? {}, "LINK_EVAL_ALLOWED_HOSTS"),
@@ -124,10 +120,6 @@ test("standalone supplies the same listeners and source-selected internal execut
   );
   assert.equal(result.status, 0, result.stderr);
   const config = JSON.parse(result.stdout);
-  for (const service of ["link-canary", "link-worker-canary"]) {
-    assert.ok(config.services[service].healthcheck?.test.includes("http://127.0.0.1/health"),
-      `${service} must serve its journal before the managed stack is ready`);
-  }
   const executor = config.services["code-executor"];
   assert.equal(executor.image, "futureagi/code-executor:source-witness");
   assert.deepEqual(
@@ -168,8 +160,8 @@ test("standalone supplies the same listeners and source-selected internal execut
     );
   }
   for (const [service, ip, port] of [
-    ["link-canary", "11.23.0.10", "28082"],
-    ["link-worker-canary", "11.23.0.11", "28083"],
+    ["link-canary", "11.23.0.10", "28087"],
+    ["link-worker-canary", "11.23.0.11", "28088"],
   ]) {
     assert.equal(
       config.services[service].networks["link-public"].ipv4_address,
@@ -223,26 +215,13 @@ test("both CI legs build and select the executor from the checked-out source", (
   );
   const steps = workflow.jobs.e2e.steps;
   const build = steps.find(
-    (step) => step.name === "Build the stack images from PR code",
+    (step) => step.name === "Build code-executor image from PR code",
   );
   assert.equal(build.if, undefined, "standalone must build too");
-  // Every leg builds code-executor, whatever the BUILD_* flags select.
-  assert.match(build.run, /^targets=\(code-executor\)$/m);
-  const hcl = readFileSync(
-    new URL("../stack/docker-bake.hcl", import.meta.url),
-    "utf8",
-  );
-  const target = hcl.slice(
-    hcl.indexOf('target "code-executor" {'),
-    hcl.indexOf("\n}", hcl.indexOf('target "code-executor" {')),
-  );
-  assert.match(target, /context\s*=\s*"futureagi\/code-executor"/);
-  assert.match(target, /dockerfile\s*=\s*"Dockerfile"/);
-  assert.match(target, /output\s*=\s*\["type=docker"\]/);
-  assert.match(
-    target,
-    /tags\s*=\s*\["futureagi\/code-executor:\$\{IMAGE_TAG\}"\]/,
-  );
+  assert.equal(build.with.context, "futureagi/code-executor");
+  assert.equal(build.with.file, "futureagi/code-executor/Dockerfile");
+  assert.equal(build.with.load, true);
+  assert.equal(build.with.tags, "futureagi/code-executor:${{ env.IMAGE_TAG }}");
   const selection = steps.find(
     (step) => step.name === "Select the source-built executor in both stacks",
   );

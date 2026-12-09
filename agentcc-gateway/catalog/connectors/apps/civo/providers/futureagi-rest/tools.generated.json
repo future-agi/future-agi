@@ -1,0 +1,726 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.civo.com/api",
+    "sha256": "88658dcbb17c86706896d47c95a9ceed4ef6ad59fd4263aef48c07ee92bf5e62"
+  },
+  "tools": [
+    {
+      "name": "list_civo_k3s_clusters",
+      "title": "List Civo Cloud civo k3s clusters",
+      "description": "Retrieve a paginated list of civo k3s clusters from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/kubernetes/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum civo k3s clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_civo_k3s_cluster",
+      "title": "Get Civo Cloud civo k3s cluster",
+      "description": "Fetch full details for one Civo Cloud civo k3s cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/kubernetes/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Civo Cloud civo k3s cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_civo_k3s_cluster",
+      "title": "Create Civo Cloud civo k3s cluster",
+      "description": "Create a new civo k3s cluster record in Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/kubernetes/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "K3s cluster name"
+          },
+          "num_target_nodes": {
+            "type": "integer",
+            "description": "Worker node count"
+          },
+          "target_nodes_size": {
+            "type": "string",
+            "description": "Node size slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "name",
+          "num_target_nodes",
+          "target_nodes_size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_civo_k3s_cluster",
+      "title": "Update Civo Cloud civo k3s cluster",
+      "description": "Update fields on an existing Civo Cloud civo k3s cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/kubernetes/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Civo Cloud civo k3s cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "K3s cluster name"
+          },
+          "num_target_nodes": {
+            "type": "integer",
+            "description": "Worker node count"
+          },
+          "target_nodes_size": {
+            "type": "string",
+            "description": "Node size slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_civo_k3s_cluster",
+      "title": "Delete Civo Cloud civo k3s cluster",
+      "description": "Permanently delete a civo k3s cluster from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/kubernetes/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Civo Cloud civo k3s cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_civo_instances",
+      "title": "List Civo Cloud civo instances",
+      "description": "Retrieve a paginated list of civo instances from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum civo instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_civo_instance",
+      "title": "Get Civo Cloud civo instance",
+      "description": "Fetch full details for one Civo Cloud civo instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Civo Cloud civo instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_civo_instance",
+      "title": "Create Civo Cloud civo instance",
+      "description": "Create a new civo instance record in Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "description": "Instance hostname"
+          },
+          "size": {
+            "type": "string",
+            "description": "Instance flavor"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Disk image UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "hostname",
+          "size",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_civo_instance",
+      "title": "Update Civo Cloud civo instance",
+      "description": "Update fields on an existing Civo Cloud civo instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Civo Cloud civo instance identifier"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Instance hostname"
+          },
+          "size": {
+            "type": "string",
+            "description": "Instance flavor"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Disk image UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_civo_instance",
+      "title": "Delete Civo Cloud civo instance",
+      "description": "Permanently delete a civo instance from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Civo Cloud civo instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_civo_firewalls",
+      "title": "List Civo Cloud civo firewalls",
+      "description": "Retrieve a paginated list of civo firewalls from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/firewalls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum civo firewalls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_civo_firewall",
+      "title": "Get Civo Cloud civo firewall",
+      "description": "Fetch full details for one Civo Cloud civo firewall by firewall_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/firewalls/{firewall_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "firewall_id": {
+            "type": "string",
+            "description": "Civo Cloud civo firewall identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "firewall_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_civo_firewall",
+      "title": "Create Civo Cloud civo firewall",
+      "description": "Create a new civo firewall record in Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/firewalls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Firewall label"
+          },
+          "network_id": {
+            "type": "string",
+            "description": "Target network UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "name",
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_civo_firewall",
+      "title": "Delete Civo Cloud civo firewall",
+      "description": "Permanently delete a civo firewall from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/firewalls/{firewall_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "firewall_id": {
+            "type": "string",
+            "description": "Civo Cloud civo firewall identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "firewall_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_civo_volumes",
+      "title": "List Civo Cloud civo volumes",
+      "description": "Retrieve a paginated list of civo volumes from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum civo volumes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_civo_volume",
+      "title": "Get Civo Cloud civo volume",
+      "description": "Fetch full details for one Civo Cloud civo volume by volume_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "Civo Cloud civo volume identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_civo_volume",
+      "title": "Create Civo Cloud civo volume",
+      "description": "Create a new civo volume record in Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Volume name"
+          },
+          "size_gb": {
+            "type": "integer",
+            "description": "Capacity in GB"
+          },
+          "network_id": {
+            "type": "string",
+            "description": "Network UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "name",
+          "size_gb",
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_civo_volume",
+      "title": "Delete Civo Cloud civo volume",
+      "description": "Permanently delete a civo volume from Civo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "Civo Cloud civo volume identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "recycle_civo_k3s_node",
+      "title": "Recycle Civo K3s node",
+      "description": "Drain and replace a single worker node in a Civo K3s cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/kubernetes/clusters/{cluster_id}/recycle"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Node hostname to recycle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com",
+        "required": [
+          "cluster_id",
+          "hostname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_civo_marketplace_apps",
+      "title": "List Civo Marketplace apps",
+      "description": "Browse one-click Kubernetes add-ons in the Civo Marketplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/kubernetes/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Civo region code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.civo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

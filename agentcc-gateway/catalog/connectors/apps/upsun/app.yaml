@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "upsun"
+version: "1.0.0"
+name: "Upsun"
+description: "Automate Upsun multi-cloud apps, container resource sizing, preview branches, and integrations."
+vendor:
+  name: "Platform.sh"
+  domains:
+    - "upsun.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "containers"
+  - "hosting"
+tags:
+  - "upsun"
+  - "paas"
+  - "autoscaling"
+  - "preview-envs"
+docsUrl: "https://docs.upsun.com/api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.upsun.com/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

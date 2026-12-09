@@ -111,7 +111,8 @@ def run_selected(rerun, metrics=None, rows=None):
     )
 
 
-def result_for_row(self, row, mappings):
+def result_for_row(self, row, mappings, *, selected_row=False):
+    # Same signature as EvaluationRunner._process_eval_result.
     value = f"row-{row.order}"
     return {"reason": value}, CellStatus.PASS.value, value
 
@@ -353,7 +354,7 @@ def test_queued_rows_execute_the_version_stamped_before_fanout(rerun, binding):
     first_wave = Barrier(5, action=activate_new_version, timeout=20)
     executions = {}
 
-    def evaluate(self, row, mappings):
+    def evaluate(self, row, mappings, *, selected_row=False):
         if row.order < 5:
             first_wave.wait()
         executions[row.order] = (
@@ -495,7 +496,7 @@ def test_full_run_counts_an_unstored_result_as_a_failed_row(rerun):
     must still return normally so its task is never retried."""
     evaluated, lock = [], Lock()
 
-    def evaluate(self, row, mappings):
+    def evaluate(self, row, mappings, *, selected_row=False):
         with lock:
             evaluated.append(row.id)
         if row.id == rerun.rows[0].id:
@@ -533,7 +534,7 @@ def test_full_run_counts_an_unstored_result_as_a_failed_row(rerun):
 def test_reporting_failure_does_not_request_replay_of_finished_evaluations(rerun):
     evaluated = []
 
-    def evaluate(self, row, mappings):
+    def evaluate(self, row, mappings, *, selected_row=False):
         evaluated.append(row.id)
         return result_for_row(self, row, mappings)
 

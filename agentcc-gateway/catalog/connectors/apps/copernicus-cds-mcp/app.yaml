@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "copernicus-cds-mcp"
+version: "1.0.0"
+name: "Copernicus Climate MCP"
+description: "Query ERA5 atmospheric reanalysis and European satellite climate datasets via Copernicus MCP."
+vendor:
+  name: "ECMWF Copernicus"
+  domains:
+    - "copernicus.eu"
+eeCategory: "research"
+group: "other"
+categories:
+  - "climate"
+  - "satellite"
+  - "earth-observation"
+tags:
+  - "copernicus"
+  - "era5"
+  - "climate-reanalysis"
+  - "mcp"
+docsUrl: "https://cds.climate.copernicus.eu/how-to-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cds.climate.copernicus.eu/how-to-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

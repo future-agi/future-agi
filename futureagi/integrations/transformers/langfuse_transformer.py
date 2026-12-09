@@ -4,6 +4,7 @@ import uuid
 from typing import Any
 
 from integrations.transformers.base import BaseTraceTransformer, register_transformer
+from tracer.services.clickhouse.v2.adapter import dimension_value
 from tracer.utils.adapters.base import (
     extract_query,
     flatten_input_messages,
@@ -171,36 +172,21 @@ class LangfuseTransformer(BaseTraceTransformer):
                 trace_session_id=raw_trace.get("sessionId"),
             )
 
-            raw_metadata = obs.get("metadata") or {}
-            metadata = (
-                dict(raw_metadata)
-                if isinstance(raw_metadata, dict)
-                else {"original_metadata": raw_metadata}
+            # Langfuse environment / release become the hot ``environment`` /
+            # ``release`` span columns (the CH adapter reads these keys first).
+            # The observation's own environment wins over its trace's.
+            # Rendered like the adapter / collector derivation (no ".0" on
+            # integral floats, maps/lists skipped, capped at 256 chars).
+            environment = dimension_value(obs.get("environment")) or dimension_value(
+                raw_trace.get("environment")
             )
-            # A posted metadata field is not a connector attestation. The real
-            # connector supplies its configured host and provider-returned project ID.
-            metadata.pop("fi.external.langfuse", None)
-            if source_origin is not None and source_project_id is not None:
-                from model_hub.services.skills_hub.r3.external_trace_capture import (
-                    retained_external_lineage,
-                )
-
-                try:
-                    metadata["fi.external.langfuse"] = retained_external_lineage(
-                        origin=source_origin,
-                        project_id=source_project_id,
-                        trace_id=raw_trace["id"],
-                        observation_id=obs["id"],
-                    )
-                except ValueError:
-                    # Fail closed on provenance, not on existing trace ingestion.
-                    logging.getLogger(__name__).warning(
-                        "Langfuse source identity cannot supply a navigation link",
-                        exc_info=True,
-                    )
-                    metadata["fi.external.langfuse.status"] = (
-                        "unsupported_source_identity"
-                    )
+            if environment:
+                eval_attrs["langfuse.environment"] = environment
+            release = dimension_value(obs.get("release")) or dimension_value(
+                raw_trace.get("release")
+            )
+            if release:
+                eval_attrs["langfuse.release"] = release
 
             span_dict = {
                 "id": obs["id"],
@@ -241,19 +227,21 @@ class LangfuseTransformer(BaseTraceTransformer):
 
         for score in scores:
             data_type = (score.get("dataType") or "").upper()
-            value = score.get("value")
-            number = _score_number(value)
-            text = score.get("stringValue") or ""
-            if not text and number is None and isinstance(value, str):
-                text = value
+            output_float = score.get("value")
+            output_str = score.get("stringValue") or ""
+            # Ingestion sends category strings in value; fetched snapshots may
+            # instead carry a numeric value alongside the stringValue label.
+            if data_type == "CATEGORICAL" and isinstance(output_float, str):
+                output_str = output_float
+                output_float = None
 
             eval_dict = {
                 "langfuse_score_id": score.get("id", str(uuid.uuid4())),
                 "trace_id": trace_id,
                 "observation_id": score.get("observationId"),
                 "eval_type_id": score.get("name") or "",
-                "output_float": number,
-                "output_str": text,
+                "output_float": output_float,
+                "output_str": output_str,
                 "eval_explanation": score.get("comment") or "",
                 "output_bool": (
                     score.get("value") == 1 if data_type == "BOOLEAN" else None

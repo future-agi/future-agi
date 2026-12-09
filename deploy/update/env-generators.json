@@ -27,6 +27,33 @@
       "entrypoint": "write_secrets",
       "availability": "every_install",
       "reason": "The installer fills absent webhook and Standalone Redis credentials; existing values are retained."
+    },
+    {
+      "variables": ["AGENTCC_MCP_STATE_KEYS"],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "gen_secret",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer library and manual bin/update apply fill only an absent or empty state-key list with 32 random bytes as 64 hex characters; valid configured lists are preserved exactly. Automatic and dry-run paths neither generate a key nor add a missing-key refusal. Production setup and Helm are not covered."
+    },
+    {
+      "variables": ["FI_COLLECTOR_MEDIA_SECRET"],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "gen_secret",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer fills an absent secret, or the published starting value, on every install. bin/update apply (deploy/update/media_secret.py) fills an absent, empty, under 32 character or published starting value with 64 hex characters in its own env commit, before the backup on an update and also on an install already on the release, so media offload stays on after an update; a valid operator value is kept unchanged. A usable value exported in the shell over an env file without one is used and the file is kept; a weak export, or one that differs from the file, is refused. Unattended and production runs do not write it and print one line naming it when it is missing or weak."
+    },
+    {
+      "variables": ["FI_API_SECRET_PEPPER"],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "rotate_published_api_secret_pepper",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer, and bin/update apply before an update (deploy/update/pepper.py, the same rule), replace an unset, empty, published or CHANGEME- pepper and keep the previous value in FI_API_SECRET_PEPPERS_RETIRED; an operator's pepper is kept."
     }
   ]
 }

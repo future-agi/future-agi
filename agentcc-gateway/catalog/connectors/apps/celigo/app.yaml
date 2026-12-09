@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "celigo"
+version: "1.0.0"
+name: "Celigo"
+description: "Cloud iPaaS managing ERP-to-SaaS integration flows, exports, and error queues."
+vendor:
+  name: "Celigo"
+  domains:
+    - "celigo.com"
+    - "integrator.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ipaas"
+  - "erp-integration"
+  - "workflow-automation"
+tags:
+  - "celigo"
+  - "integrator-io"
+  - "flows"
+  - "ipaas"
+docsUrl: "https://docs.celigo.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.celigo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

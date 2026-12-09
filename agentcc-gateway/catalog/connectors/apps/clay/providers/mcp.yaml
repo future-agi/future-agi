@@ -1,0 +1,73 @@
+# Clay's hosted MCP server with OAuth from Clay's authorization server, which
+# registers clients dynamically (no client id metadata documents). The server
+# answers an unauthenticated call with a 401 whose WWW-Authenticate names its
+# protected-resource metadata. The server advertises the scope mcp. EE reads a
+# pre-registered client from its environment and cannot register one, so it
+# gets none.
+schema: "connector-manifest/v1#provider"
+app: clay
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.clay.com/v3/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.clay.com/oauth/authorize
+    tokenUrl: https://api.clay.com/oauth/token
+    scopes: [mcp]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://api.clay.com/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://api.clay.com/.well-known/oauth-protected-resource/v3/mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://www.clay.com/guides/clay-mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://api.clay.com/.well-known/oauth-protected-resource/v3/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://api.clay.com/.well-known/oauth-protected-resource/v3/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.clay.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.clay.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://api.clay.com/.well-known/oauth-protected-resource/v3/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://api.clay.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://api.clay.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://api.clay.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

@@ -1,0 +1,35 @@
+# OME-28 port r4 shots
+
+- 01-span-tree-1440-dark.png
+- 01-span-tree-1440-light.png
+- 01-span-tree-390-light.png
+- 02-evals-root-1440-dark.png
+- 02-evals-root-1440-light.png
+- 02-evals-root-390-light.png
+- 02-evals-root-breakdown-1440-dark.png
+- 02-evals-root-breakdown-1440-light.png
+- 02-evals-root-breakdown-390-light.png
+- 03-task-header-1440-dark.png
+- 03-task-header-1440-light.png
+- 03-task-header-390-light.png
+- 03-task-usage-grid-1440-dark.png
+- 03-task-usage-grid-1440-light.png
+- 03-task-usage-grid-390-light.png
+- 04-explanation-copied-1440-dark.png
+- 04-explanation-copied-1440-light.png
+- 04-explanation-copied-390-light.png
+- 05-counted-1440-dark.png
+- 05-counted-1440-light.png
+- 05-counted-390-light.png
+- 06-drawer-header-1440-dark.png
+- 06-drawer-header-1440-light.png
+- 06-drawer-header-390-light.png
+- 06-span-list-1440-dark.png
+- 06-span-list-1440-light.png
+- 06-span-list-390-light.png
+- 06-span-list-chips-1440-dark.png
+- 06-span-list-chips-1440-light.png
+- 06-span-list-chips-390-light.png
+- 06-trace-list-1440-dark.png
+- 06-trace-list-1440-light.png
+- 06-trace-list-390-light.png

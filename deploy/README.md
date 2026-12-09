@@ -13,8 +13,9 @@ Before you start:
 First prepare configuration without starting services. The script preserves an
 existing environment file byte-for-byte; it never regenerates its credentials.
 For a new file it preserves explicitly supplied application secrets, generating
-only missing ones. Catalog reader/writer passwords and all seven reviewed
-application/collector/runner image versions must be supplied explicitly.
+only missing ones. Catalog reader/writer passwords, all eight reviewed
+application/collector/runner/checker image versions and the Omega Hub's runner
+host (see [Omega Hub](#omega-hub)) must be supplied explicitly.
 For retained data with a missing environment file, restore the original configuration
 instead of generating new application or catalog credentials.
 
@@ -58,6 +59,12 @@ docker compose --env-file deploy/.env.production \
 
 Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, `docker compose config` names it and exits before any service starts.
 
+To run the Omega Hub, set `COMPOSE_PROFILES=hub` in `deploy/.env.production` (a new file from
+`deploy/setup.sh` already has it), and add `-f deploy/docker-compose.production.hub.yml` right
+after `-f deploy/docker-compose.production.yml` to every production Compose command in this
+guide, `$COMPOSE` included. Without `COMPOSE_PROFILES=hub` the Hub is off, no Hub service runs
+and the Hub's settings are not needed; see [Omega Hub](#omega-hub).
+
 ## Prerequisites
 
 - Docker Engine 24.0+ and Docker Compose v2.24+, except v2.24.1 (it rejects the
@@ -90,13 +97,15 @@ all. A first install has to run these jobs once, deliberately, one at a time,
 reviewing each before the next.
 
 Run them against the production env file, overriding only the command so each job
-applies instead of checking. `run --rm` starts that one job (and any datastore it
-depends on that is not running yet); it never brings up the application.
+applies instead of checking. `run --rm` starts the named job and any required
+dependencies that are not already satisfied; it does not bring up the application.
 
 ```bash
 cd <repo root>
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+# With the Omega Hub on (COMPOSE_PROFILES lists hub), add
+# -f deploy/docker-compose.production.hub.yml at the end of COMPOSE.
 
 # 1. PostgreSQL schema, system evals and personas, and Temporal schedules.
 #    Run the image's own entrypoint with SERVICE_TYPE=bootstrap rather than a
@@ -117,8 +126,15 @@ $COMPOSE run --rm \
 # 2. Native ClickHouse objects.
 $COMPOSE run --rm clickhouse-native-bootstrap --phase native --apply
 
-# 3. PeerDB Temporal namespace, then peers and mirrors.
+# 3. PeerDB Temporal namespace, then peers and mirrors. peerdb-server creates
+#    PeerDB's own catalog tables when it starts, and `run --rm peerdb-init`
+#    does not start it: start it first and wait for its `peers` table, or
+#    peerdb-init stops with "PeerDB inventory request failed" (relation
+#    "peers" does not exist).
 $COMPOSE run --rm peerdb-temporal-init --apply
+$COMPOSE up -d --no-build peerdb-server
+until $COMPOSE exec -T peerdb-catalog psql -U postgres -tAc \
+  "select 1 from information_schema.tables where table_name = 'peers'" | grep -q 1; do sleep 3; done
 $COMPOSE run --rm peerdb-init --apply
 
 # 4. CDC-derived objects, once the mirrors above report ready.
@@ -244,6 +260,9 @@ docker compose --env-file deploy/.env.production \
   --apply
 ```
 
+With the Omega Hub on, add `-f deploy/docker-compose.production.hub.yml` after
+`-f deploy/docker-compose.production.yml` in that command.
+
 The source credential only ever runs one bounded `SELECT` per page against the
 span table, so give it a read-only login rather than the writer. Kafka
 destination and per-span limits are inherited from the `fi-collector` service
@@ -313,6 +332,9 @@ the [Configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 
 ```bash
 SECRET_KEY=$(openssl rand -hex 32)
+# Pepper of the keyed hash that stores API secrets; the backend and fi-collector
+# read the same value. Never change it once keys exist.
+FI_API_SECRET_PEPPER=$(openssl rand -hex 32)
 AGENTCC_INTERNAL_API_KEY=$(openssl rand -hex 32)
 AGENTCC_ADMIN_TOKEN=$(openssl rand -hex 32)
 # Shared by the gateway and the backend: the gateway sends its request logs
@@ -320,23 +342,27 @@ AGENTCC_ADMIN_TOKEN=$(openssl rand -hex 32)
 AGENTCC_WEBHOOK_SECRET=$(openssl rand -hex 32)
 PG_PASSWORD=$(openssl rand -hex 16)
 MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)
-# Fernet key for integration credentials stored in Postgres (optional until
-# you connect an integration; without it, connecting one fails).
+# Fernet key: encrypts every organization's system API key and the integration
+# credentials stored in Postgres. Required: the app refuses to start without it.
 INTEGRATION_ENCRYPTION_KEY=$(python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
 ```
 
-For a new installation, paste each into `deploy/.env.production`. For retained
-installations, reuse the original values: a new `INTEGRATION_ENCRYPTION_KEY`
-cannot decrypt credentials stored with the old one. A retained file without
-`AGENTCC_WEBHOOK_SECRET` records no gateway request logs: add the line with a
-new value (it is safe to set at any time), then run the production `up -d`
-command again so `backend` and `agentcc-gateway` are recreated with it. Only those
-two containers read `AGENTCC_WEBHOOK_SECRET`. Setup clears ambient secret variables,
-so a value exported in the shell is not used: put it in the env file. Also supply
+For a new installation, paste each into `deploy/.env.production` (`setup.sh`
+generates all of them). For retained installations, reuse the original values:
+a new `INTEGRATION_ENCRYPTION_KEY` cannot decrypt what the old one encrypted, and
+a new `FI_API_SECRET_PEPPER` makes every API key fail. Also supply
 `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
 the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
 Setup never generates or rotates catalog passwords; changing an env value does not
 change an installed ClickHouse user's password.
+
+Upgrading a retained installation to a release that stores API secrets as a
+keyed hash: add `FI_API_SECRET_PEPPER` (new) and, if it is still empty,
+`INTEGRATION_ENCRYPTION_KEY` to `deploy/.env.production` before pulling the new
+images. Generating the encryption key is safe only while it is empty: with this
+overlay's `ENV_TYPE=production` nothing can have been encrypted without it.
+Without either value, `compose config` (and `setup.sh`) names the missing
+variable, and the app refuses to start.
 
 The catalog consumer detects table topology automatically; no quorum env setting
 is needed. Plain `AggregatingMergeTree` tables need only their existing table
@@ -358,15 +384,17 @@ topology stops the consumer without committing the Kafka record.
 
 Each image is independently versioned. Include the collector release in `.env.production`:
 
-| Variable                    | Image                                                                    |
-| --------------------------- | ------------------------------------------------------------------------ |
-| `FUTURE_AGI_VERSION`        | `futureagi/future-agi` (backend + worker)                                |
-| `FRONTEND_VERSION`          | `futureagi/frontend`                                                     |
-| `FI_COLLECTOR_VERSION`      | `futureagi/fi-collector` (collector, consumer and packaged backfill)     |
-| `AGENTCC_GATEWAY_VERSION`   | `futureagi/agentcc-gateway`                                              |
-| `SERVING_VERSION`           | `futureagi/serving` (CPU; `<version>-gpu` is the CUDA build, amd64 only) |
-| `CODE_EXECUTOR_VERSION`     | `futureagi/code-executor`                                                |
-| `SIMULATION_RUNNER_VERSION` | `futureagi/future-agi-simulation-runner` (separate SDK worker image)     |
+| Variable                    | Image                                                                            |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `FUTURE_AGI_VERSION`        | `futureagi/future-agi` (backend + worker)                                        |
+| `FRONTEND_VERSION`          | `futureagi/frontend`                                                             |
+| `FI_COLLECTOR_VERSION`      | `futureagi/fi-collector` (collector, consumer and packaged backfill)             |
+| `AGENTCC_GATEWAY_VERSION`   | `futureagi/agentcc-gateway`                                                      |
+| `SERVING_VERSION`           | `futureagi/serving` (CPU; `<version>-gpu` is the CUDA build, amd64 only)         |
+| `CODE_EXECUTOR_VERSION`     | `futureagi/code-executor`                                                        |
+| `SIMULATION_RUNNER_VERSION` | `futureagi/future-agi-simulation-runner` (separate SDK worker image)             |
+| `OMEGA_HUB_CHECKER_VERSION` | `futureagi/omega-hub-checker` (the Omega Hub's checker, [Omega Hub](#omega-hub)) |
+| `OMEGA_HUB_RUNNER_IMAGE`    | the image uploads run in, a full reference pinned by digest (not a tag)          |
 
 Use reviewed release tags and record their verified registry digests, source SHAs
 and CPU architecture manifests; a version-looking tag alone is not immutable proof.
@@ -393,6 +421,13 @@ No example tag or digest here is a qualified release. Backend, all applicable
 workers and frontend must match the reviewed source; unchanged dependencies need
 not be rebuilt. Keep these receipts for both fresh and retained-volume rehearsals.
 
+`CODE_EXECUTOR_VERSION` is required here, so this overlay always runs the
+code executor by the tag you set. The digest that `docker-compose.distributed.yml`
+uses by default (`deploy/code-executor-image.json`,
+[INSTALLATION.md](../INSTALLATION.md#code-executor-image-pin)) applies only
+when the variable is empty. To run the executor by digest, name the digest in
+an extra Compose file, as for the other images.
+
 From this release, upgrade the gateway first: `AGENTCC_GATEWAY_VERSION` must be
 at this release (or later) before `FUTURE_AGI_VERSION` is. The backend calls Jev
 evaluators through the gateway's `/v1/systemone`; an older gateway answers 404,
@@ -416,6 +451,38 @@ docker compose --env-file deploy/.env.production \
   up -d --no-build --wait --wait-timeout 1200
 ```
 
+With the Omega Hub on, add `-f deploy/docker-compose.production.hub.yml` after
+`-f deploy/docker-compose.production.yml` in both commands.
+
+**Code executor confinement.** The overlay keeps the executor settings of
+`docker-compose.distributed.yml`:
+
+- it is not privileged;
+- seccomp uses `deploy/seccomp/fa-code-executor.json`. Compose reads that file
+  from the checkout when it creates the container, so nothing is installed
+  on the host for it;
+- AppArmor uses the profile `fa-code-executor`, which must already be loaded
+  on the Docker host if AppArmor is on there. Otherwise Docker cannot start
+  the container.
+
+Load the profile once, before the first boot:
+
+```bash
+sudo install -m 0644 deploy/apparmor/fa-code-executor /etc/apparmor.d/fa-code-executor
+sudo apparmor_parser -r /etc/apparmor.d/fa-code-executor
+```
+
+The enforcing profile has not yet been qualified on a live host. The opt-outs
+go in `deploy/.env.production`:
+
+- `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`: load
+  `deploy/apparmor/fa-code-executor-relaxed` the same way first;
+- `CODE_EXECUTOR_APPARMOR_PROFILE=unconfined`;
+- `CODE_EXECUTOR_SECCOMP_PROFILE=unconfined`.
+
+[`seccomp/README.md`](seccomp/README.md) lists what each profile allows and
+why.
+
 Verify:
 
 ```bash
@@ -423,6 +490,97 @@ docker compose ps
 curl -fsS http://localhost:3000/ > /dev/null && echo "frontend ok"
 curl -fsS http://localhost:8000/health/ > /dev/null && echo "backend ok"
 ```
+
+## Omega Hub
+
+The Omega Hub is the registry of agents, tools and skills that people publish
+and install with `omega hub add`. It runs in the backend; the `hub-checker`
+service checks every upload, and a maintainer approves it before anyone else
+can see it. Each upload's keyless test and demo run with the network off in a
+container of the runner image on a **dedicated runner host**: a VM of its own
+whose Docker runs containers on gVisor and accepts only mutual-TLS clients
+([deploy/hub-runner](hub-runner/README.md)). The checker holds only its token
+and that host's client certificate: no database, storage or provider
+credential, and never this host's Docker.
+
+**To run the Hub in production, set `COMPOSE_PROFILES=hub` in
+`deploy/.env.production`** (a new file from `deploy/setup.sh` already has it).
+That turns the Hub on in the backend and selects the Hub's production file,
+`deploy/docker-compose.production.hub.yml`, with its settings and the checker:
+it goes right after `deploy/docker-compose.production.yml`, and `deploy/setup.sh`
+and `bin/update --production` add it themselves. With that file Compose refuses
+to start without the Hub's settings. Without `COMPOSE_PROFILES=hub` the Hub is
+off: no Hub service runs, and uploads are refused even when the file holds a
+checker token. No runner daemon runs on the app host either way.
+
+What a web upload goes through: **received** (the backend stores it and queues
+a check) → **checking** (the checker claimed it) → **in review** (it passed;
+only its publisher and the maintainers can see it) or **checks failed** →
+**approved** by a maintainer → listed and installable.
+
+### 1. The runner host
+
+Set it up with [deploy/hub-runner/README.md](hub-runner/README.md): its own VM,
+gVisor as the only runtime, inbound TCP 2376 from this host only, outbound only
+to your registry. Put its client certificate (`ca.pem`, `cert.pem`, `key.pem`)
+in a directory on this host readable by the checker only, and load or push the
+runner image (the release manifest's `runtimes.hubRunner`) there. Then set:
+
+| Variable                                        | Value                                                                                   |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `COMPOSE_PROFILES`                              | `hub` (add other profiles after a comma, e.g. `hub,full`); without it the Hub is off    |
+| `OMEGA_HUB_CHECKER_TOKEN`                       | 32+ random bytes (`deploy/setup.sh` generates it); the backend and the checker share it |
+| `OMEGA_HUB_CHECKER_VERSION`                     | the reviewed `futureagi/omega-hub-checker` release                                      |
+| `OMEGA_HUB_RUNNER_IMAGE`                        | the runner image by digest, `<repository>@sha256:<digest>`                              |
+| `OMEGA_HUB_RUNNER_DOCKER_HOST`                  | `tcp://<runner host>:2376`                                                              |
+| `OMEGA_HUB_RUNNER_TLS_DIR`                      | the directory with the client certificate                                               |
+| `OMEGA_HUB_APP_URL`, `OMEGA_HUB_PUBLIC_API_URL` | `<FRONTEND_URL>/dashboard/hub`, `<VITE_HOST_API>/omega-hub/v1`                          |
+
+The checker's entrypoint refuses to start (and `up --wait` fails) unless that
+daemon answers over TLS, its default runtime is gVisor, a container of the
+runner image really sees gVisor's kernel, and the image is there or can be
+pulled.
+
+### 2. The maintainers
+
+Nothing is listed until a maintainer approves it, and only Admins and Owners of
+one organisation can be maintainers:
+
+```bash
+COMPOSE="docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  -f deploy/docker-compose.production.hub.yml"
+# 1. Each maintainer signs up in the UI; one of them creates the maintainers'
+#    organisation and invites the other as Admin.
+# 2. Its id goes into deploy/.env.production as OMEGA_HUB_MAINTAINER_ORG_ID,
+#    and the backend and workers restart with it:
+$COMPOSE up -d --no-build backend worker
+# 3. Grant each one; the audit log records who granted it (--by, an existing user).
+#    It prints "is a maintainer now = True" once they are Admin or Owner there:
+$COMPOSE exec backend python manage.py omega_hub_maintainer grant \
+  --email maintainer-a@example.com --by maintainer-a@example.com
+$COMPOSE exec backend python manage.py omega_hub_maintainer grant \
+  --email maintainer-b@example.com --by maintainer-a@example.com
+```
+
+Behind a reverse proxy, also set `OMEGA_HUB_TRUSTED_PROXY_DEPTH=1` (or
+`OMEGA_HUB_CLIENT_IP_HEADER`), so the Hub's throttles see each client.
+
+### 3. Turning it on
+
+The Hub is one of the Omega products under controlled rollout. Set
+`VITE_OMEGA_CONSOLE=1` on the frontend, then admit organisations; every change
+names a staff operator holding `omega_rollout.operate_rollout`:
+
+```bash
+$COMPOSE exec backend python manage.py omega_rollout stage hub S0 --actor ops@example.com --reason "first install"
+$COMPOSE exec backend python manage.py omega_rollout allow hub --org <organisation id> --cohort staff \
+  --actor ops@example.com --reason "first publishers"
+$COMPOSE exec backend python manage.py omega_rollout status
+```
+
+A product no organisation is admitted to stays hidden, and `kill hub` pauses
+it (submissions, reviews and the checker's claims stop; browsing keeps working).
 
 ## Deployment topologies
 
@@ -448,6 +606,10 @@ TLS proxy (Caddy/nginx)
 ```
 
 Set `VITE_HOST_API=/api` for the browser and `BASE_URL=https://app.example.com/api` for the backend. The backend needs the full public address, not just the path. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
+
+In both shapes, the backend's port 8000 listens on `127.0.0.1` only (`BACKEND_BIND`, default `127.0.0.1`): run the TLS proxy on the Docker host, or set `BACKEND_BIND` to the host address a proxy elsewhere connects to. `BACKEND_BIND=0.0.0.0` publishes the API, around the proxy, to everyone who can reach the host.
+
+In both shapes, passkeys belong to the UI's public address. With `WEBAUTHN_RP_ID` and `WEBAUTHN_ORIGIN` unset, the backend takes them from `FRONTEND_URL` (else `APP_URL`): for `https://app.example.com` the passkey domain is `app.example.com` and the expected origin `https://app.example.com`, never the API's address. Set those two variables only to override that. Write `FRONTEND_URL` as a full `https://` URL. A missing or `localhost` URL keeps the local defaults (`localhost`, `http://localhost:3031`). Passkeys added while the UI was on `localhost` do not work on the public address; register them again there.
 
 On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
 
@@ -619,6 +781,31 @@ server {
 }
 ```
 
+### Omega gateway
+
+This overlay runs no Omega gateway, and nothing in it needs one. You need it
+only to use Omega EE through this install: set it up as
+[Omega gateway (optional)](../INSTALLATION.md#omega-gateway-optional) in
+INSTALLATION.md says (cloud mode on a server, with
+`OMEGA_GATEWAY_BASE_PATH=/omega/api`), then add a route for `/omega/api/*` to
+your proxy, ahead of the frontend, that keeps the path unchanged, does not
+buffer responses (event streams) and writes no query strings to its access log
+(terminal channel tokens travel in the URL). Caddy: the two `handle` blocks
+of the INSTALLATION.md example, with your gateway's address. nginx: a
+`location /omega/api/` with `proxy_buffering off` and an `access_log` whose
+format uses `$uri`, not `$request` (the default `combined` format logs the
+query string).
+
+Check the gateway directly, then through the proxy:
+
+```bash
+curl -sS http://<gateway host:port>/omega/api/healthz    # {"live":true}: the gateway runs
+curl -sS https://app.example.com/omega/api/healthz       # {"live":true}: the route reaches it
+```
+
+`{"live":false}` through the proxy is the frontend's own answer: the route is
+missing or comes after `/`.
+
 ## Backups
 
 ### Postgres
@@ -657,6 +844,23 @@ For internal MinIO, configure `mc mirror` to an off-host bucket, or replace the 
 > image bump: read [Upgrading an existing install: backfill before you cut over](#upgrading-an-existing-install-backfill-before-you-cut-over)
 > first, or every custom-attribute picker is empty for all history until you backfill.
 
+> Upgrading onto the release that stores API secrets as a keyed hash: add
+> `FI_API_SECRET_PEPPER` and, if it is empty, `INTEGRATION_ENCRYPTION_KEY` to
+> `deploy/.env.production` first ([1. Generate secrets](#1-generate-secrets)).
+> Upgrade fi-collector before the backend: a collector of the previous release
+> refuses every key the new backend has sealed. Afterwards,
+> `docker compose ... exec backend python manage.py api_secrets status` must exit 0
+> (no API secret left in plaintext).
+
+> **Temporal upgrade runbook (`temporalio==1.35.0`):** backend and worker images
+> pin `temporalio==1.35.0`, and Compose stacks run a single digest-pinned
+> `temporalio/auto-setup` release (>= `1.29.7`). Before upgrading across a
+> Temporal SDK or server bump, follow the
+> [Temporal upgrade runbook](../docs/ops/temporal-upgrade-runbook.md): verify
+> workflow replay, pause Temporal schedules (`register_temporal_schedules
+> --pause`), drain workers, back up Temporal persistence, bring up the target
+> Temporal server before workers, and unpause schedules after rollout.
+
 ### Upgrading a production install
 
 The overlay's bootstrap jobs only check the schema, so a release's
@@ -671,17 +875,20 @@ refuses to start the production overlay without it.
 ```bash
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+# With the Omega Hub on (COMPOSE_PROFILES lists hub), add
+# -f deploy/docker-compose.production.hub.yml at the end of COMPOSE.
 
 git fetch --tags && git checkout vX.Y.Z
 # bump the relevant version variable(s) in deploy/.env.production
 # (FUTURE_AGI_VERSION / FRONTEND_VERSION / FI_COLLECTOR_VERSION / AGENTCC_GATEWAY_VERSION /
-#  SERVING_VERSION / CODE_EXECUTOR_VERSION / SIMULATION_RUNNER_VERSION);
+#  SERVING_VERSION / CODE_EXECUTOR_VERSION / SIMULATION_RUNNER_VERSION /
+#  OMEGA_HUB_CHECKER_VERSION); review OMEGA_HUB_RUNNER_IMAGE separately by digest
 # AGENTCC_GATEWAY_VERSION first, then FUTURE_AGI_VERSION (see "2. Pin a release")
 $COMPOSE pull
 # run the release's initialization jobs: the commands of "Performing that
 # initialization" above that its release notes call for (every release with
-# database migrations needs step 1, and step 6 is a no-op unless
-# METRICS_ENABLED=1); `run --rm` starts nothing else
+# database migrations needs step 1); `run --rm` may also start required
+# dependencies, but not the application
 $COMPOSE up -d --no-build --wait --wait-timeout 1200
 ```
 
@@ -703,15 +910,29 @@ remain operator-run; Helm uses its [own upgrade flow](helm/futureagi/README.md#u
 For a production install, make sure `deploy/.env.production` sets `BASE_URL` to the
 public HTTPS address of the API before you upgrade; the production overlay requires it.
 
-`./bin/update --production` does the same upgrade with a signed release, in
-two steps around your initialization jobs. `apply --stage` runs your backup
-hook, writes only the seven version pins in `deploy/.env.production`, pulls the
-images and verifies each against the release's signed digest, and restarts
-nothing. You then run the release's initialization jobs exactly as above; they
-use the staged, verified images. `apply` then starts the stack with the same
-`--env-file`, compose files and `up -d --no-build --wait` as above, with the
-file authoritative over shell exports. Check out the release tag first:
-bin/update refuses to start new images with another release's compose files.
+`./bin/update --production` updates the seven managed version keys with a
+signed release, in two steps around your initialization jobs. `apply --stage`
+runs your backup hook, changes only those keys in `deploy/.env.production`,
+pulls the managed Future AGI images and verifies their digests against the
+release's signed manifest, and restarts nothing. Other service images are
+outside that digest check. You then run the release's initialization jobs
+exactly as above; they use the staged, verified images. `apply` then starts
+the stack with the same `--env-file`, compose files and
+`up -d --no-build --wait` as above, with the file authoritative over shell
+exports. With the Omega Hub on (`COMPOSE_PROFILES` lists `hub`) it adds
+`-f deploy/docker-compose.production.hub.yml` after the production overlay
+itself; Hub operators add it the same way to the Compose commands they run by
+hand. A Hub stack started before the Hub's settings moved to that file is
+refused until it has been started once with it: run the printed
+`... up -d --no-build --wait` with the hub file, or re-run `deploy/setup.sh`. Check out the release tag first: bin/update refuses to start new
+images with another release's compose files.
+
+The seven keys are `FUTURE_AGI_VERSION`, `FRONTEND_VERSION`,
+`FI_COLLECTOR_VERSION`, `AGENTCC_GATEWAY_VERSION`, `SERVING_VERSION`,
+`CODE_EXECUTOR_VERSION` and `SIMULATION_RUNNER_VERSION`. It does not update
+`OMEGA_HUB_CHECKER_VERSION` or `OMEGA_HUB_RUNNER_IMAGE`; review and update
+those separately when the release requires it, keeping the runner image
+pinned by digest.
 
 ```bash
 git fetch --tags && git checkout vX.Y.Z
@@ -722,7 +943,9 @@ git fetch --tags && git checkout vX.Y.Z
 ./bin/update --production apply
 ```
 
-A plain `--production apply` with nothing staged is refused before the backup.
+For a fresh production update whose manifest sets `migration.requires_bootstrap`,
+plain `apply` is refused before the backup; use `apply --stage` first.
+Without that flag, plain `apply` can proceed directly to rollout.
 `apply --stage` prints the Compose command to run the jobs with; use it rather
 than the `$COMPOSE` above when your env file is not `deploy/.env.production`.
 Run the jobs from a shell that does not export any key of the env file
@@ -756,6 +979,10 @@ docker volume rm futureagi_rabbitmq-data
 docker volume rm futureagi_property-catalog-sequencer-data
 ```
 
+With the Omega Hub on, add `-f deploy/docker-compose.production.hub.yml` after
+`-f deploy/docker-compose.production.yml` in the `up` command, or `--remove-orphans`
+removes the Hub's checker too.
+
 ## Resource sizing
 
 | Service         | RAM        | CPU           |
@@ -774,19 +1001,25 @@ docker volume rm futureagi_property-catalog-sequencer-data
 
 ## Pre-flight checklist
 
-- [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `AGENTCC_WEBHOOK_SECRET` are 32+ random bytes
-- [ ] `PG_PASSWORD`, `MINIO_ROOT_PASSWORD` set to non-default values; `INTEGRATION_ENCRYPTION_KEY` set before connecting integrations
+- [ ] `SECRET_KEY`, `FI_API_SECRET_PEPPER`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN` are 32+ random bytes
+- [ ] `INTEGRATION_ENCRYPTION_KEY` is a Fernet key (32 random bytes, URL-safe base64), kept from the original install on retained data
+- [ ] `PG_PASSWORD`, `MINIO_ROOT_PASSWORD` set to non-default values
 - [ ] Both catalog passwords match the provisioned identities; retained credentials were not rotated
 - [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
+- [ ] MCP shared-static revision rollout coordinated across gateway, Django and workers: reviewed `prism` migration 0063 complete, all gateway replicas upgraded before new Django pushes, active org configs refreshed with nonzero revisions, and each serving replica uses the revision-capable resolver plus the same Redis authority. Account for the temporary fail-closed mixed-version interval; never roll back one component alone or discard revision/pending state. See [W4 rollout and rollback requirements](../docs/gateway/release-notes.md#w4-shared-credential-rollout-gateway-and-django-together).
+- [ ] At that coordinated deploy, register `agentcc-mcp-shared-evictions-retry` (every minute, at most 20 slots / 3 per org / 60-second start budget, no-op without obligations); verify unsupported `501 revision_revocation_unsupported` responses retain pending obligations and a later capable purge clears them. Registration is unpaused; no feature/account is enabled by the retry. Hosted multi-replica revoke/disconnect acceptance is independently recorded.
 - [ ] Backend/workers/frontend and collector/consumer/backfill have matching source, registry digest and architecture receipts; `FI_COLLECTOR_VERSION` is explicit (not `local`/`latest`); remaining image versions are pinned
 - [ ] `FRONTEND_URL` matches the public URL behind your reverse proxy, and `APP_URL` is the same URL (invite and password-reset links; unset, they point at `localhost:3000`)
 - [ ] `BASE_URL` is the full public HTTPS address of the API; `VITE_HOST_API` matches it or uses `/api` if the proxy routes by path
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
-- [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`; it is on the `executor` network only, and any service your overrides add that calls it lists `networks: [default, executor]`
+- [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`
+- [ ] Where AppArmor is on, the Docker host has loaded `fa-code-executor` (`sudo grep fa-code-executor /sys/kernel/security/apparmor/profiles` prints `(enforce)`), or `.env.production` names a documented opt-out on purpose; `docker inspect` of `code-executor` shows `Privileged: false` and a seccomp profile in `SecurityOpt`
+- [ ] `hub-checker` is running: its log says the runner host's default runtime is `runsc` and a runner container sees gVisor; the runner host is its own VM, firewalled to this host on 2376 and to your registry outbound ([Omega Hub](#omega-hub))
+- [ ] `OMEGA_HUB_MAINTAINER_ORG_ID` is set and `omega_hub_maintainer grant` said `is a maintainer now = True` for each maintainer; `OMEGA_HUB_TRUSTED_PROXY_DEPTH` matches your proxies
 - [ ] Postgres, ClickHouse, MinIO data volumes are on persistent storage
 - [ ] Backup crons (Postgres + ClickHouse) scheduled and tested with restore dry-run
 - [ ] Docker daemon and host OS get security patches on a known cadence
 - [ ] The rest of the [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist) holds: `ENV_TYPE=production`, public URLs, locked-down origins, email or share-by-link invites
 - [ ] `OSS_RETURN_PASSWORD_RESET_LINK` is unset or `false`
-- [ ] Telemetry decided: left on, or `FUTURE_AGI_TELEMETRY_DISABLED=true` ([what is sent](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry))
+- [ ] Telemetry decided: left on, or `FUTURE_AGI_TELEMETRY_DISABLED=true` (sends no deployment telemetry to Future AGI; [what is sent](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry))

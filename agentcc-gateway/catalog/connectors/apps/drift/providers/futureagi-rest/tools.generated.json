@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://devdocs.drift.com/docs",
+    "sha256": "daa8dc5cd7704909119c5f0a40cdcadf2f08a3473a762b67a5fe42abef44b4b0"
+  },
+  "tools": [
+    {
+      "name": "list_drift_conversations",
+      "title": "List Drift drift conversations",
+      "description": "Retrieve a paginated list of drift conversations from Drift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drift conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drift_conversation",
+      "title": "Get Drift drift conversation",
+      "description": "Fetch full details for one Drift drift conversation by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Drift drift conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drift_conversation",
+      "title": "Create Drift drift conversation",
+      "description": "Create a new drift conversation record in Drift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Participant email"
+          },
+          "message_body": {
+            "type": "string",
+            "description": "Opening message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "email",
+          "message_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drift_conversation",
+      "title": "Update Drift drift conversation",
+      "description": "Update fields on an existing Drift drift conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Drift drift conversation identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Participant email"
+          },
+          "message_body": {
+            "type": "string",
+            "description": "Opening message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drift_playbooks",
+      "title": "List Drift drift playbooks",
+      "description": "Retrieve a paginated list of drift playbooks from Drift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drift playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drift_playbook",
+      "title": "Get Drift drift playbook",
+      "description": "Fetch full details for one Drift drift playbook by playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Drift drift playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drift_playbook",
+      "title": "Create Drift drift playbook",
+      "description": "Create a new drift playbook record in Drift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Chat playbook title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Bot or live routing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drift_playbook",
+      "title": "Update Drift drift playbook",
+      "description": "Update fields on an existing Drift drift playbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Drift drift playbook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Chat playbook title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Bot or live routing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drift_contacts",
+      "title": "List Drift drift contacts",
+      "description": "Retrieve a paginated list of drift contacts from Drift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drift contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drift_contact",
+      "title": "Get Drift drift contact",
+      "description": "Fetch full details for one Drift drift contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Drift drift contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drift_contact",
+      "title": "Create Drift drift contact",
+      "description": "Create a new drift contact record in Drift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Contact email"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Custom contact attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drift_contact",
+      "title": "Update Drift drift contact",
+      "description": "Update fields on an existing Drift drift contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Drift drift contact identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Contact email"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Custom contact attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drift_contact",
+      "title": "Delete Drift drift contact",
+      "description": "Permanently delete a drift contact from Drift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Drift drift contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drift_messages",
+      "title": "List Drift drift messages",
+      "description": "Retrieve a paginated list of drift messages from Drift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/conversations/{conversation_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Drift conversation id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drift messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drift_message",
+      "title": "Get Drift drift message",
+      "description": "Fetch full details for one Drift drift message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/conversations/{conversation_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Drift conversation id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Drift drift message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "conversation_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drift_message",
+      "title": "Create Drift drift message",
+      "description": "Create a new drift message record in Drift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/conversations/{conversation_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Drift conversation id parameter"
+          },
+          "type": {
+            "type": "string",
+            "description": "chat or private_note"
+          },
+          "body": {
+            "type": "string",
+            "description": "Message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "conversation_id",
+          "type",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drift_message",
+      "title": "Delete Drift drift message",
+      "description": "Permanently delete a drift message from Drift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/conversations/{conversation_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Drift conversation id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Drift drift message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "conversation_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drift_conversation_stats",
+      "title": "Get Drift conversation stats",
+      "description": "Fetch open, closed, and pending conversation counts across Drift inboxes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/conversations/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drift_contact_attrs",
+      "title": "Update Drift contact attributes",
+      "description": "Patch custom buyer or customer-tier attributes on a Drift contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "integer",
+            "description": "Contact ID"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Attributes object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://driftapi.com",
+        "required": [
+          "contact_id",
+          "attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

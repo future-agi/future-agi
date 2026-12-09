@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fireblocks"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fireblocks/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Fireblocks API key"
+      help: "API credential from your Fireblocks developer settings."
+      helpUrl: "https://developers.fireblocks.com/reference/getting-started"
+  verify:
+    tool: "list_fb_vault_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.fireblocks.com/reference/getting-started"
+    format: "openapi-3"
+    sha256: "4639dc9ce4c2b336e71af0e54bc86c9f34b2699e402f009f421e6992b05a3c1b"
+    licence: "Vendor API specification at fireblocks.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.fireblocks.com/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

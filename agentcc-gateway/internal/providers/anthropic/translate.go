@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // --- Anthropic native types ---
@@ -62,16 +64,14 @@ type imageSource struct {
 }
 
 type anthropicTool struct {
-	Name           string          `json:"name"`
-	Description    string          `json:"description,omitempty"`
-	InputSchema    json.RawMessage `json:"input_schema"`
-	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"input_schema"`
 }
 
 type anthropicToolChoice struct {
-	Type                   string `json:"type"`
-	Name                   string `json:"name,omitempty"`
-	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
+	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
 }
 
 type anthropicResponse struct {
@@ -81,13 +81,34 @@ type anthropicResponse struct {
 	Role       string                  `json:"role"`
 	Content    []anthropicContentBlock `json:"content"`
 	StopReason string                  `json:"stop_reason"`
-	Usage      anthropicUsage          `json:"usage"`
+	Usage      *anthropicUsage         `json:"usage"`
 }
 
 type anthropicUsage struct {
-	InputTokens   int                  `json:"input_tokens"`
-	OutputTokens  int                  `json:"output_tokens"`
-	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
+	// InputTokens counts only the input after the last cache breakpoint; the
+	// cache reads and writes are counted apart.
+	InputTokens              *int                 `json:"input_tokens"`
+	CacheReadInputTokens     int                  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int                  `json:"cache_creation_input_tokens,omitempty"`
+	OutputTokens             *int                 `json:"output_tokens"`
+	ServerToolUse            *anthropicServerTool `json:"server_tool_use,omitempty"`
+}
+
+// toUsage maps Anthropic's usage to the OpenAI shape: prompt tokens count
+// every input token, cache reads and writes included, as OpenAI's do, and
+// the reads and writes go in prompt_tokens_details as cached_tokens and
+// cache_write_tokens.
+func (u *anthropicUsage) toUsage() *models.Usage {
+	if u == nil {
+		return nil
+	}
+	prompt := models.AddTokenCount(u.InputTokens, u.CacheReadInputTokens+u.CacheCreationInputTokens)
+	usage := models.NewUsage(prompt, u.OutputTokens)
+	usage.ServerToolUse = serverToolUsage(u.ServerToolUse)
+	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
+	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	usage.MergeDetails()
+	return usage
 }
 
 type anthropicServerTool struct {
@@ -172,35 +193,18 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		ar.System = system
 	}
 
-	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
-	if err != nil {
-		return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
-	}
-	tools := req.Tools
-	if allowed != nil {
-		tools, err = allowed.Filter(tools)
-		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
-		}
-	}
-
 	// Translate tools.  A function tool is rebuilt in Anthropic's shape; a
 	// server tool — web_search_20250305 and its successors, code_execution,
 	// anything Anthropic runs itself — is forwarded byte for byte, because its
 	// fields (max_uses, allowed_domains, user_location, allowed_callers) have
 	// nowhere to live on the canonical struct.  Dropping it, which is what this
 	// did before, left the model with no tool and no error to explain why.
-	for _, t := range tools {
-		if t.AllowedCallers != nil && len(t.AllowedCallers) == 0 {
-			return nil, models.ErrBadRequest("invalid_tool_policy", "allowed_callers must not be empty")
-		}
-
+	for _, t := range req.Tools {
 		if t.Type == "function" {
 			encoded, err := json.Marshal(anthropicTool{
-				Name:           t.Function.Name,
-				Description:    t.Function.Description,
-				InputSchema:    t.Function.Parameters,
-				AllowedCallers: t.AllowedCallers,
+				Name:        t.Function.Name,
+				Description: t.Function.Description,
+				InputSchema: t.Function.Parameters,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -213,25 +217,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		}
 	}
 
-	// Restrict the declarations as well as the choice for allowed_tools.
-	if allowed != nil {
-		choiceType := "auto"
-		if allowed.Mode == "required" {
-			choiceType = "any"
-		}
-		ar.ToolChoice = &anthropicToolChoice{Type: choiceType}
-	} else if len(req.ToolChoice) > 0 {
+	// Translate tool_choice.
+	if len(req.ToolChoice) > 0 {
 		tc, err := translateToolChoice(req.ToolChoice)
-		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+		if err == nil && tc != nil {
+			ar.ToolChoice = tc
 		}
-		ar.ToolChoice = tc
-	}
-	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(ar.Tools) > 0 && (ar.ToolChoice == nil || ar.ToolChoice.Type != "none") {
-		if ar.ToolChoice == nil {
-			ar.ToolChoice = &anthropicToolChoice{Type: "auto"}
-		}
-		ar.ToolChoice.DisableParallelToolUse = true
 	}
 
 	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {
@@ -626,12 +617,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-			ServerToolUse:    serverToolUsage(resp.Usage.ServerToolUse),
-		},
+		Usage: resp.Usage.toUsage(),
 	}
 }
 
@@ -715,19 +701,30 @@ func mapStopReason(reason string) string {
 func parseAnthropicError(status int, body []byte) *models.APIError {
 	var errResp anthropicErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		// An answer with no error type (an OpenAI-shaped body, say) is
+		// coded by its HTTP status: "provider_" alone names nothing.
+		code := "provider_" + privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		if errResp.Error.Type == "" {
+			code = fmt.Sprintf("provider_%d", status)
+		}
 		return &models.APIError{
-			Status:  mapAnthropicStatus(status, errResp.Error.Type),
-			Type:    mapAnthropicErrorType(errResp.Error.Type),
-			Code:    "provider_" + errResp.Error.Type,
-			Message: errResp.Error.Message,
+			Status:         mapAnthropicStatus(status, errResp.Error.Type),
+			Type:           mapAnthropicErrorType(errResp.Error.Type),
+			Code:           code,
+			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			ProviderStatus: status,
 		}
 	}
 
-	msg := string(body)
+	// Redact before the cut: a cut inside a URL or token can leave part of a
+	// credential that no longer reads as one.
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	return e
 }
 
 func mapAnthropicStatus(httpStatus int, errorType string) int {

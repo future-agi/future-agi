@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "ordergroove"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ordergroove/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Ordergroove API key"
+      help: "API credential from your Ordergroove developer settings."
+      helpUrl: "https://developer.ordergroove.com/"
+  verify:
+    tool: "list_og_subscriptions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.ordergroove.com/"
+    format: "openapi-3"
+    sha256: "21ad0ec79403e2dee5c336b87d5b7351496976e960240ee6a76c3c3699e4679d"
+    licence: "Vendor API specification at ordergroove.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.ordergroove.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

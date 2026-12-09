@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "seven-bridges"
+version: "1.0.0"
+name: "Seven Bridges"
+description: "Execute CWL bioinformatics workflows and manage multi-omics datasets on Seven Bridges."
+vendor:
+  name: "Velsera"
+  domains:
+    - "sevenbridges.com"
+    - "sbgenomics.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "genomics"
+  - "bioinformatics"
+  - "cwl"
+tags:
+  - "velsera"
+  - "cwl"
+  - "cavatica"
+  - "biopharma"
+docsUrl: "https://docs.sevenbridges.com/docs/the-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sevenbridges.com/docs/the-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

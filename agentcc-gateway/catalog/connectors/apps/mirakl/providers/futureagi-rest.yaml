@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "mirakl"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mirakl/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Mirakl API key"
+      help: "API credential from your Mirakl developer settings."
+      helpUrl: "https://developer.mirakl.com/"
+  verify:
+    tool: "list_mirakl_offers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.mirakl.com/"
+    format: "openapi-3"
+    sha256: "aeb1f1a9c46ab5664a2003f481cc7aafd6836aa91b5e81ab62bae5354b82d0da"
+    licence: "Vendor API specification at mirakl.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.mirakl.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

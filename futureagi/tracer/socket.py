@@ -8,11 +8,13 @@ import numpy as np
 import structlog
 from channels.db import database_sync_to_async
 from dateutil.relativedelta import relativedelta
+from django.core.exceptions import ValidationError
 from django.db import connection
 
 from sockets.consumer import DataConsumer
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
+from tracer.services.eval_quality import pg_raw_scored_sql
 from tracer.utils.filters import FilterEngine
 from tracer.utils.workspace_scope import project_for_member
 
@@ -58,6 +60,8 @@ class GraphDataConsumer(DataConsumer):
         if self.scope.get("auth_scope") is not None:
             if not await self._authorize_saml_frame():
                 return
+        elif not await self._authorize_frame():
+            return
 
         # Every session, SAML or not, reads only a project it may open.
         if not await self._authorize_frame(eval_ids):
@@ -65,43 +69,54 @@ class GraphDataConsumer(DataConsumer):
 
         await self.send_metrics_data()
 
-    def _requested_eval_ids(self, content):
-        requested = content.get("evalIds")
-        values = requested if isinstance(requested, list) else [self.eval_id]
-        return [value for value in values if value]
-
-    async def _authorize_frame(self, eval_ids):
-        project = await self._member_project(_as_uuid(self.project_id))
-        if project is None:
-            await self._refuse_frame("project")
-            return False
-        wanted = {_as_uuid(eval_id) for eval_id in eval_ids}
-        if wanted and not await self._project_evals(project.id, wanted):
-            await self._refuse_frame("evaluation")
+    async def _authorize_frame(self):
+        """Send data when the project, and the evaluation if one is given,
+        belong to an organization the caller acts in (acts_in_organization):
+        one with an active membership, or the organization of an account older
+        than memberships. A member of several organizations gets data for each
+        of them. Otherwise, unknown ids included, close the socket with 4003
+        before a query runs."""
+        project = await self._callers_project(self.project_id)
+        if project is None or (
+            self.eval_id and not await self._project_eval(self.eval_id, project.id)
+        ):
+            await self.close(code=4003)
             return False
         self.project_id = str(project.id)
-        if self.eval_id:
-            self.eval_id = str(_as_uuid(self.eval_id))
         return True
 
     @database_sync_to_async
-    def _member_project(self, project_id):
-        return project_for_member(self.user, self.organization_id, project_id)
+    def _callers_project(self, project_id):
+        from tfc.utils.tenant_scope import acts_in_organization, has_membership_rows
+
+        try:
+            project = (
+                Project.no_workspace_objects.filter(id=project_id, deleted=False)
+                .select_related("workspace")
+                .first()
+            )
+        except (ValueError, TypeError, ValidationError):
+            return None
+        if project is None or not acts_in_organization(
+            self.user, project.organization_id
+        ):
+            return None
+        if (
+            project.workspace_id is not None
+            and has_membership_rows(self.user)
+            and not self.user.can_access_workspace(project.workspace)
+        ):
+            return None
+        return project
 
     @database_sync_to_async
-    def _project_evals(self, project_id, eval_ids):
-        found = CustomEvalConfig.no_workspace_objects.filter(
-            id__in=eval_ids, project_id=project_id, deleted=False
-        ).values_list("id", flat=True)
-        return set(found) == set(eval_ids)
-
-    async def _refuse_frame(self, requested_resource):
-        logger.warning(
-            "graph_frame_refused",
-            requested_resource=requested_resource,
-            transport="websocket",
-        )
-        await self.close(code=4003)
+    def _project_eval(self, eval_id, project_id):
+        try:
+            return CustomEvalConfig.no_workspace_objects.filter(
+                id=eval_id, project_id=project_id, deleted=False
+            ).exists()
+        except (ValueError, TypeError, ValidationError):
+            return False
 
     async def _authorize_saml_frame(self):
         bound_org = self.scope["auth_scope"].org_id
@@ -368,6 +383,7 @@ class GraphDataConsumer(DataConsumer):
                 WHERE project_id = %s
             )
             AND (output_str IS NULL OR output_str != 'ERROR')
+            AND {pg_raw_scored_sql("tracer_eval_logger")}
             GROUP BY observation_span_id, custom_eval_config_id
         ),
         distinct_str_values AS (
@@ -395,6 +411,7 @@ class GraphDataConsumer(DataConsumer):
             JOIN tracer_observation_span os ON el.observation_span_id = os.id
             JOIN distinct_str_values dsv ON el.output_str_list @> jsonb_build_array(dsv.value)
             WHERE os.project_id = %s
+            AND {pg_raw_scored_sql("el")}
             GROUP BY el.observation_span_id, el.custom_eval_config_id, dsv.value
         ),
         str_list_scores AS (
@@ -431,21 +448,20 @@ class GraphDataConsumer(DataConsumer):
         WHERE os.project_id = %s
         """
 
-        query, system_params = (
-            FilterEngine.get_sql_filter_conditions_for_system_metrics(
-                self.filters, query
-            )
+        # Frame filter values go into params, never into the SQL text.
+        params = [self.project_id for _ in range(5)]
+        query = FilterEngine.get_sql_filter_conditions_for_system_metrics(
+            self.filters, query, params
         )
-        query, eval_params, having, having_params = (
-            FilterEngine.get_sql_filter_conditions_for_eval_metrics(self.filters, query)
+        query, having, having_params = (
+            FilterEngine.get_sql_filter_conditions_for_eval_metrics(
+                self.filters, query, params
+            )
         )
         query += f"""
         GROUP BY timestamp, config_id, tcec.name{", id_trace" if self.graph == "trace" else ""}{", id_span" if self.graph == "span" else ""}{";" if not having else " " + having}"""
+        params.extend(having_params)
 
-        # Parameters follow placeholder order in the SQL text: the five
-        # project ids, then WHERE filter values, then HAVING values.
-        params = [self.project_id for _ in range(5)]
-        params += system_params + eval_params + having_params
         rows = await self.fetch_raw_data(query, params)
 
         if self.eval_id:

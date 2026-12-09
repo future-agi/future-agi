@@ -1,0 +1,26 @@
+command: E2E_STACK=standalone DOCKER_CONTEXT=default E2E_WALK_MOCKS=1 E2E_WALK_MOCK_SERVICES="mcp-mock k2-mock otlp-sink siem-sink" bin/e2e test flows/evals/task-usage-trace-drawer.spec.ts --project=parallel 
+checkout head: a439f7fd602c8114986bcb840f05e793fc35d527
+spec sha256: 3e9e13290e894c477d6a33321a6db164d94edff8ff9b5f5a92d39f8db455a762
+product image: sha256:d1741dffd7de32884a0ef0b748d6ac63c1b6d11eb221f1d6b52e8e215192326b
+started: Sat Nov 28 17:45:53 UTC 2026
+exit: 0  finished: Sat Nov 28 17:46:23 UTC 2026
+--- first 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/evals/task-usage-trace-drawer.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/evals/task-usage-trace-drawer.spec.ts:45:1 › EVAL-E2E-006: a task run opens its trace in a drawer from the Usage tab @flow (26.3s)
+
+  1 passed (28.5s)
+Done in 29.35s.
+--- last 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/evals/task-usage-trace-drawer.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/evals/task-usage-trace-drawer.spec.ts:45:1 › EVAL-E2E-006: a task run opens its trace in a drawer from the Usage tab @flow (26.3s)
+
+  1 passed (28.5s)
+Done in 29.35s.

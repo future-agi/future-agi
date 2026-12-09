@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ably"
+version: "1.0.0"
+name: "Ably"
+description: "Low-latency serverless WebSocket and pub/sub messaging API with guaranteed ordering and presence."
+vendor:
+  name: "Ably Real-time"
+  domains:
+    - "ably.com"
+    - "ably.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "realtime-messaging"
+  - "pubsub"
+  - "event-streaming"
+tags:
+  - "pubsub"
+  - "channels"
+  - "push"
+  - "websockets"
+docsUrl: "https://ably.com/docs/api/rest-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ably.com/docs/api/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

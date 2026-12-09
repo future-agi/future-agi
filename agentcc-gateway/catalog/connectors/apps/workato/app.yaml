@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "workato"
+version: "1.0.0"
+name: "Workato"
+description: "Enterprise iPaaS managing recipes, app connections, jobs, and lookup tables."
+vendor:
+  name: "Workato"
+  domains:
+    - "workato.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ipaas"
+  - "workflow-automation"
+  - "enterprise-integration"
+tags:
+  - "workato"
+  - "recipes"
+  - "ipaas"
+  - "lookup-tables"
+docsUrl: "https://docs.workato.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.workato.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

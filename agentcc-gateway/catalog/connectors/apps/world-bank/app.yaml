@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "world-bank"
+version: "1.0.0"
+name: "World Bank Open Data"
+description: "Query 16,000+ global World Development Indicators, sovereign debt, climate, and country metrics."
+vendor:
+  name: "The World Bank"
+  domains:
+    - "worldbank.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "global-economics"
+  - "development"
+tags:
+  - "worldbank"
+  - "wdi"
+  - "gdp"
+  - "sovereign"
+docsUrl: "https://datahelpdesk.worldbank.org/knowledgebase/topics/125589"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://datahelpdesk.worldbank.org/knowledgebase/topics/125589"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

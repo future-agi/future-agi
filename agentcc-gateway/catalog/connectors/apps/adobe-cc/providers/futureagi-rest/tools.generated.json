@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.adobe.com/creative-cloud-libraries/",
+    "sha256": "cca265d977def399ec6e0dd84610f51fc3e9a52909de6d50dff17f4b0125b7df"
+  },
+  "tools": [
+    {
+      "name": "list_cc_libraries",
+      "title": "List Adobe Creative Cloud cc libraries",
+      "description": "Retrieve a paginated list of cc libraries from Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_urn": {
+            "type": "string",
+            "description": "Filter by Adobe owner URN"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc libraries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_library",
+      "title": "Get Adobe Creative Cloud cc library",
+      "description": "Fetch full details for one Adobe Creative Cloud cc library by library_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries/{library_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_urn": {
+            "type": "string",
+            "description": "Filter by Adobe owner URN"
+          },
+          "library_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud cc library identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_library",
+      "title": "Create Adobe Creative Cloud cc library",
+      "description": "Create a new cc library record in Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_urn": {
+            "type": "string",
+            "description": "Filter by Adobe owner URN"
+          },
+          "name": {
+            "type": "string",
+            "description": "Creative Cloud library display name"
+          },
+          "scope": {
+            "type": "string",
+            "description": "Library visibility scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cc_library",
+      "title": "Update Adobe Creative Cloud cc library",
+      "description": "Update fields on an existing Adobe Creative Cloud cc library.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/libraries/{library_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_urn": {
+            "type": "string",
+            "description": "Filter by Adobe owner URN"
+          },
+          "library_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud cc library identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Creative Cloud library display name"
+          },
+          "scope": {
+            "type": "string",
+            "description": "Library visibility scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_library",
+      "title": "Delete Adobe Creative Cloud cc library",
+      "description": "Permanently delete a cc library from Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/libraries/{library_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_urn": {
+            "type": "string",
+            "description": "Filter by Adobe owner URN"
+          },
+          "library_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud cc library identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_library_elements",
+      "title": "List Adobe Creative Cloud library elements",
+      "description": "Retrieve a paginated list of library elements from Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries/{library_id}/elements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Parent Creative Cloud library ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum library elements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_library_element",
+      "title": "Get Adobe Creative Cloud library element",
+      "description": "Fetch full details for one Adobe Creative Cloud library element by element_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries/{library_id}/elements/{element_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Parent Creative Cloud library ID"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud library element identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_library_element",
+      "title": "Create Adobe Creative Cloud library element",
+      "description": "Create a new library element record in Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/libraries/{library_id}/elements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Parent Creative Cloud library ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Graphic element title"
+          },
+          "element_type": {
+            "type": "string",
+            "description": "Adobe element MIME type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id",
+          "name",
+          "element_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_library_element",
+      "title": "Delete Adobe Creative Cloud library element",
+      "description": "Permanently delete a library element from Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/libraries/{library_id}/elements/{element_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Parent Creative Cloud library ID"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud library element identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_color_swatches",
+      "title": "List Adobe Creative Cloud color swatches",
+      "description": "Retrieve a paginated list of color swatches from Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries/{library_id}/swatches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Target library ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum color swatches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_color_swatch",
+      "title": "Get Adobe Creative Cloud color swatch",
+      "description": "Fetch full details for one Adobe Creative Cloud color swatch by swatch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries/{library_id}/swatches/{swatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Target library ID"
+          },
+          "swatch_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud color swatch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id",
+          "swatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_color_swatch",
+      "title": "Create Adobe Creative Cloud color swatch",
+      "description": "Create a new color swatch record in Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/libraries/{library_id}/swatches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Target library ID"
+          },
+          "hex_code": {
+            "type": "string",
+            "description": "Color swatch hex value"
+          },
+          "color_space": {
+            "type": "string",
+            "description": "RGB or CMYK color mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id",
+          "hex_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_color_swatch",
+      "title": "Update Adobe Creative Cloud color swatch",
+      "description": "Update fields on an existing Adobe Creative Cloud color swatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/libraries/{library_id}/swatches/{swatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Target library ID"
+          },
+          "swatch_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud color swatch identifier"
+          },
+          "hex_code": {
+            "type": "string",
+            "description": "Color swatch hex value"
+          },
+          "color_space": {
+            "type": "string",
+            "description": "RGB or CMYK color mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id",
+          "swatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_renditions",
+      "title": "List Adobe Creative Cloud cc renditions",
+      "description": "Retrieve a paginated list of cc renditions from Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renditions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc renditions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_rendition",
+      "title": "Get Adobe Creative Cloud cc rendition",
+      "description": "Fetch full details for one Adobe Creative Cloud cc rendition by rendition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renditions/{rendition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rendition_id": {
+            "type": "string",
+            "description": "Adobe Creative Cloud cc rendition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "rendition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_rendition",
+      "title": "Create Adobe Creative Cloud cc rendition",
+      "description": "Create a new cc rendition record in Adobe Creative Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/renditions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "element_id": {
+            "type": "string",
+            "description": "Source element identifier"
+          },
+          "format": {
+            "type": "string",
+            "description": "Output format PNG or SVG"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "element_id",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_cc_library",
+      "title": "Sync Creative Cloud library",
+      "description": "Trigger cross-app synchronization for a Creative Cloud library.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/libraries/{library_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Library ID to synchronize"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_brand_kit_tokens",
+      "title": "Export Creative Cloud design tokens",
+      "description": "Export typography and swatch tokens as W3C design tokens JSON.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries/{library_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Library ID to export"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cc-api.adobe.io",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

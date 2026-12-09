@@ -19,13 +19,20 @@ from typing import Any
 
 import structlog
 
-from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
+from evaluations.charge_boundary import run_evaluator
+from evaluations.constants import (
+    FUTUREAGI_EVAL_TYPES,
+    PARAMS_AS_RUN_KWARGS_EVAL_TYPES,
+)
 from evaluations.engine.formatting import extract_raw_result, format_eval_value
-from evaluations.engine.instance import create_eval_instance
+from evaluations.engine.instance import create_eval_instance, resolve_choice_scores
 from evaluations.engine.params import prepare_run_params
 from evaluations.engine.registry import get_eval_class
 
 logger = structlog.get_logger(__name__)
+
+_UNSET = object()
 
 
 @dataclass
@@ -50,6 +57,10 @@ class EvalRequest:
         False  # If True, inputs are passed directly as run_params
     )
     criteria_override: str | None = None  # Override criteria text
+
+    # Omitted preserves workspace_id; explicit None disables feedback examples.
+    # This in-process scope does not change provider or billing attribution.
+    feedback_workspace_id: str | None | object = _UNSET
 
     # Internal caller context, not input data or template configuration.
     # sdk.utils.evaluations._run_protect (SDK v1 / gateway guardrails) opts in.
@@ -93,6 +104,24 @@ class EvalResult:
     evaluator: Any = field(default=None, repr=False, compare=False)
 
 
+def _run_protect_runtime(evaluator, params):
+    """run_evaluator's charge boundary around AgentEvaluator's Protect entry.
+
+    Mirrors evaluations.charge_boundary.run_evaluator, but calls the explicit
+    run_protect_runtime(params) entry (dict, positional) instead of run(**params).
+    """
+    if getattr(type(evaluator), "paid_call_started", None) is False:
+        evaluator.paid_call_started = False
+    try:
+        result = evaluator.run_protect_runtime(params)
+    except BaseException:
+        if getattr(evaluator, "paid_call_started", True) is not False:
+            mark_paid_dispatch()
+        raise
+    mark_paid_dispatch()
+    return result
+
+
 def run_eval(request: EvalRequest) -> EvalResult:
     """
     Run a single evaluation.
@@ -119,26 +148,13 @@ def run_eval(request: EvalRequest) -> EvalResult:
     )
 
     eval_template = request.eval_template
-    resolved_version_kwargs: dict[str, Any] = {}
-    if (
-        build_from_version_enabled()
-        and not request.use_working_copy
-        and not is_template_version_copy(eval_template)
-    ):
-        org = None
-        if request.organization_id:
-            from accounts.models.organization import Organization
-
-            org = Organization.objects.filter(id=request.organization_id).first()
-        elif getattr(eval_template, "organization", None):
-            org = eval_template.organization
-        resolved_version = instance_module.resolve_version(
-            eval_template, request.version_number, org
+    if getattr(eval_template, "eval_type", None) == "external":
+        # External metrics (SRV-5) are scored by the caller; never run them.
+        raise ValueError(
+            f"EvalTemplate '{eval_template.name}' is an external metric: it is "
+            "scored by the caller and is never executed by the server."
         )
-        eval_template = template_as_of_version(eval_template, resolved_version)
-        resolved_version_kwargs["resolved_version"] = resolved_version
-
-    eval_type_id = (eval_template.config or {}).get("eval_type_id")
+    eval_type_id = eval_template.config.get("eval_type_id")
 
     if not eval_type_id:
         raise ValueError(
@@ -186,7 +202,11 @@ def run_eval(request: EvalRequest) -> EvalResult:
             is_futureagi=is_futureagi,
             criteria=criteria,
             organization_id=request.organization_id,
-            workspace_id=request.workspace_id,
+            workspace_id=(
+                request.workspace_id
+                if request.feedback_workspace_id is _UNSET
+                else request.feedback_workspace_id
+            ),
         )
 
     # Ensure eval_name is available for protect calls.
@@ -196,7 +216,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         if "max_tokens" in request.inputs:
             run_params.setdefault("max_tokens", request.inputs["max_tokens"])
 
-    if eval_type_id == "CustomCodeEval" and request.runtime_config:
+    if eval_type_id in PARAMS_AS_RUN_KWARGS_EVAL_TYPES and request.runtime_config:
         _runtime_params = (request.runtime_config or {}).get("params") or {}
         if isinstance(_runtime_params, dict):
             for _k, _v in _runtime_params.items():
@@ -211,9 +231,9 @@ def run_eval(request: EvalRequest) -> EvalResult:
     # becomes a mapped input or an override on a reusable evaluator instance.
     start_time = time.time()
     if eval_type_id == "AgentEvaluator" and request.protect_runtime:
-        raw_result = eval_instance.run_protect_runtime(run_params)
+        raw_result = _run_protect_runtime(eval_instance, run_params)
     else:
-        raw_result = eval_instance.run(**run_params)
+        raw_result = run_evaluator(eval_instance, run_params)
     end_time = time.time()
 
     # 5. Extract and format
@@ -226,7 +246,11 @@ def run_eval(request: EvalRequest) -> EvalResult:
     value = (
         formatter(response, eval_template)
         if callable(formatter)
-        else format_eval_value(response, eval_template)
+        else format_eval_value(
+            response,
+            eval_template,
+            choice_scores=resolve_choice_scores(eval_template, request.runtime_config),
+        )
     )
 
     logger.info(

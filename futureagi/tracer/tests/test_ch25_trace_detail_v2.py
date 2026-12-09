@@ -1147,17 +1147,29 @@ class TestV2EvalScoreRendering:
         row.update(overrides)
         return row
 
-    def _scores_for(self, eval_row):
+    @staticmethod
+    def _judge_config(model, *, eval_type="llm", template_type="single"):
+        return SimpleNamespace(
+            id="C1",
+            name="quality",
+            model=model,
+            eval_template=SimpleNamespace(
+                name="judge",
+                eval_type=eval_type,
+                template_type=template_type,
+                choices=[],
+                config={},
+            ),
+        )
+
+    def _scores_for(self, eval_row, config=None):
         analytics = _FakeAnalytics(
             project_rows=[{"project_id": "P1"}],
             span_rows=[_root_span_row()],
             eval_rows=[eval_row],
         )
-        config = SimpleNamespace(
-            id="C1",
-            name="quality",
-            eval_template=None,
-        )
+        if config is None:
+            config = SimpleNamespace(id="C1", name="quality", eval_template=None)
         with ExitStack() as stack:
             _patch_v2_pg(
                 stack,
@@ -1167,6 +1179,23 @@ class TestV2EvalScoreRendering:
             )
             result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
         return result["observation_spans"][0]["eval_scores"]
+
+    def _query_count(self, eval_row):
+        analytics = _FakeAnalytics(
+            project_rows=[{"project_id": "P1"}],
+            span_rows=[_root_span_row()],
+            eval_rows=[eval_row],
+        )
+        config = SimpleNamespace(id="C1", name="quality", eval_template=None)
+        with ExitStack() as stack:
+            _patch_v2_pg(
+                stack,
+                project_accessible=True,
+                pg_trace=None,
+                eval_configs=[config],
+            )
+            retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        return len(analytics.queries)
 
     def test_zero_float_score_is_kept(self):
         # regression: truthiness check previously dropped this to None
@@ -1181,6 +1210,91 @@ class TestV2EvalScoreRendering:
 
     def test_no_score_when_both_null(self):
         assert self._scores_for(self._eval_row())[0]["score"] is None
+
+    def test_run_time_is_the_row_write_time_in_utc(self):
+        # ClickHouse returns naive UTC datetimes; the drawer needs a zone.
+        written = datetime(2026, 3, 4, 5, 6, 7, 890000)
+        score = self._scores_for(self._eval_row(created_at=written))[0]
+        assert score["created_at"] == "2026-03-04T05:06:07.890000+00:00"
+
+    def test_run_time_keeps_an_aware_write_time(self):
+        written = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
+        score = self._scores_for(self._eval_row(created_at=written))[0]
+        assert score["created_at"] == "2026-03-04T05:06:07+00:00"
+
+    def test_run_time_is_null_without_a_write_time(self):
+        assert self._scores_for(self._eval_row())[0]["created_at"] is None
+
+    def test_run_time_reads_no_extra_query(self):
+        baseline = self._query_count(self._eval_row())
+        analytics = _FakeAnalytics(
+            project_rows=[{"project_id": "P1"}],
+            span_rows=[_root_span_row()],
+            eval_rows=[self._eval_row(created_at=datetime(2026, 3, 4, 5, 6, 7))],
+        )
+        config = SimpleNamespace(id="C1", name="quality", eval_template=None)
+        with ExitStack() as stack:
+            _patch_v2_pg(
+                stack,
+                project_accessible=True,
+                pg_trace=None,
+                eval_configs=[config],
+            )
+            retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        # The time comes from the eval query the detail already runs.
+        eval_queries = [q for q in analytics.queries if "latest_trace_evals" in q]
+        assert len(eval_queries) == 1
+        assert "AS created_at" in eval_queries[0]
+        assert len(analytics.queries) == baseline
+
+    @pytest.mark.parametrize("eval_type", ["llm", "agent"])
+    def test_judge_model_comes_from_the_eval_config(self, eval_type):
+        config = self._judge_config(" mock-judge-1 ", eval_type=eval_type)
+        score = self._scores_for(self._eval_row(), config)[0]
+        assert score["judge_model"] == "mock-judge-1"
+
+    @pytest.mark.parametrize("model", [None, "", " \t "])
+    def test_judge_model_is_null_when_unset_or_blank(self, model):
+        config = self._judge_config(model)
+        assert self._scores_for(self._eval_row(), config)[0]["judge_model"] is None
+
+    def test_judge_model_is_null_for_a_code_eval(self):
+        config = self._judge_config("mock-judge-1", eval_type="code")
+        assert self._scores_for(self._eval_row(), config)[0]["judge_model"] is None
+
+    def test_judge_model_is_null_for_a_composite_eval(self):
+        config = self._judge_config("mock-judge-1", template_type="composite")
+        assert self._scores_for(self._eval_row(), config)[0]["judge_model"] is None
+
+    def test_judge_model_is_null_without_a_template(self):
+        config = self._judge_config("mock-judge-1")
+        config.eval_template = None
+        assert self._scores_for(self._eval_row(), config)[0]["judge_model"] is None
+
+    def test_judge_model_reads_no_extra_query(self):
+        row = self._eval_row()
+        baseline = self._query_count(row)
+        analytics = _FakeAnalytics(
+            project_rows=[{"project_id": "P1"}],
+            span_rows=[_root_span_row()],
+            eval_rows=[row],
+        )
+        with ExitStack() as stack:
+            config_mgr = _patch_v2_pg(
+                stack,
+                project_accessible=True,
+                pg_trace=None,
+                eval_configs=[self._judge_config("mock-judge-1")],
+            )
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        config_mgr.filter.assert_called_once_with(project_id="P1", deleted=False)
+        config_mgr.filter.return_value.select_related.assert_called_once_with(
+            "eval_template"
+        )
+        assert len(analytics.queries) == baseline
+        score = result["observation_spans"][0]["eval_scores"][0]
+        assert score["judge_model"] == "mock-judge-1"
 
     def test_project_scopes_configs_and_omits_foreign_collision(self):
         own_config = SimpleNamespace(

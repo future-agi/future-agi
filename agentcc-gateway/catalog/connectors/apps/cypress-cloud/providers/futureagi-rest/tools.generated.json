@@ -1,0 +1,601 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cypress.io/cloud/integrations/data-extract-api",
+    "sha256": "68e7ee931a517361c22b952dc073916167930324610e7506e4afa24d54a311f3"
+  },
+  "tools": [
+    {
+      "name": "list_cyp_projects",
+      "title": "List Cypress Cloud cyp projects",
+      "description": "Retrieve a paginated list of cyp projects from Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyp projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cyp_project",
+      "title": "Get Cypress Cloud cyp project",
+      "description": "Fetch full details for one Cypress Cloud cyp project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress Cloud cyp project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cyp_project",
+      "title": "Create Cypress Cloud cyp project",
+      "description": "Create a new cyp project record in Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cypress project name"
+          },
+          "orgId": {
+            "type": "string",
+            "description": "Organization UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "name",
+          "orgId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cyp_project",
+      "title": "Update Cypress Cloud cyp project",
+      "description": "Update fields on an existing Cypress Cloud cyp project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress Cloud cyp project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cypress project name"
+          },
+          "orgId": {
+            "type": "string",
+            "description": "Organization UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cyp_project",
+      "title": "Delete Cypress Cloud cyp project",
+      "description": "Permanently delete a cyp project from Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress Cloud cyp project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cyp_runs",
+      "title": "List Cypress Cloud cyp runs",
+      "description": "Retrieve a paginated list of cyp runs from Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyp runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cyp_run",
+      "title": "Get Cypress Cloud cyp run",
+      "description": "Fetch full details for one Cypress Cloud cyp run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Cypress Cloud cyp run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cyp_run",
+      "title": "Delete Cypress Cloud cyp run",
+      "description": "Permanently delete a cyp run from Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Cypress Cloud cyp run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cyp_specs",
+      "title": "List Cypress Cloud cyp specs",
+      "description": "Retrieve a paginated list of cyp specs from Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/specs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyp specs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cyp_spec",
+      "title": "Get Cypress Cloud cyp spec",
+      "description": "Fetch full details for one Cypress Cloud cyp spec by spec_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/specs/{spec_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "spec_id": {
+            "type": "string",
+            "description": "Cypress Cloud cyp spec identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id",
+          "spec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cyp_record_keys",
+      "title": "List Cypress Cloud cyp record keys",
+      "description": "Retrieve a paginated list of cyp record keys from Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyp record keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cyp_record_key",
+      "title": "Create Cypress Cloud cyp record key",
+      "description": "Create a new cyp record key record in Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "CI record key label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cyp_record_key",
+      "title": "Delete Cypress Cloud cyp record key",
+      "description": "Permanently delete a cyp record key from Cypress Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cypress project ID"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "Cypress Cloud cyp record key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cyp_flaky_tests",
+      "title": "Fetch Cypress Cloud flaky tests",
+      "description": "Retrieve highest-flake E2E test cases and flake rate trends.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/analytics/flaky-tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "windowDays": {
+            "type": "integer",
+            "description": "Lookback window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_cyp_run",
+      "title": "Cancel Cypress Cloud test run",
+      "description": "Abort an in-progress parallelized Cypress Cloud CI run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/runs/{run_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Run UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cyp_run_duration",
+      "title": "Fetch Cypress run duration metrics",
+      "description": "Retrieve spec execution percentiles and parallel machine balance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/analytics/run-duration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.cypress.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

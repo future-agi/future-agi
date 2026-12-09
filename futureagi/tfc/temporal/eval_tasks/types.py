@@ -197,6 +197,9 @@ class FinalizeOutput:
     task_id: str
     finalized: bool
     status: str
+    # Seconds until the earliest waiting entry is due, when every undrained
+    # entry is a pending entry waiting on its upstream; otherwise None.
+    wait_seconds: float | None = None
 
 
 @dataclass

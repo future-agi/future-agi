@@ -37,6 +37,7 @@ import math
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Optional
 
 
@@ -114,9 +115,80 @@ class CHSpanRow:
     eval_status: str = ""
 
     semconv_source: str = ""
+    # Hot dimensions (schema 028); see derive_environment / derive_release.
+    environment: str = "default"
+    release: str = ""
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     is_deleted: int = 0
+
+
+# ─── Environment / release ────────────────────────────────────────────────────
+# Byte-exact mirror of fi-collector's deriveEnvironment / deriveRelease
+# (exporter/clickhouse25exporter/converter.go): walk the key chain over the
+# span attributes first, then the resource attributes; first non-empty wins.
+ENVIRONMENT_ATTR_KEYS: tuple[str, ...] = (
+    "langfuse.environment",
+    "deployment.environment.name",
+    "deployment.environment",
+)
+RELEASE_ATTR_KEYS: tuple[str, ...] = ("langfuse.release", "service.version")
+DEFAULT_ENVIRONMENT = "default"
+# Cap on an environment / release value, in characters (code points). The
+# collector cuts at the same number of runes (maxDimensionLen).
+MAX_DIMENSION_LEN = 256
+
+
+def _format_float(value: float) -> str:
+    """Go ``strconv.FormatFloat(v, 'f', -1, 64)``: shortest round-trip digits,
+    never an exponent, no trailing ``.0`` (2.0 -> "2", 1e16 ->
+    "10000000000000000", 1e-07 -> "0.0000001")."""
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "+Inf" if value > 0 else "-Inf"
+    text = format(Decimal(repr(value)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def dimension_value(value: Any) -> str:
+    """Render a scalar attribute as an environment / release value.
+
+    Mirrors the collector's dimensionAttr: maps and lists are not dimensions
+    (""), bools are "true"/"false", floats use Go's shortest non-exponent form.
+    The result is capped at ``MAX_DIMENSION_LEN`` characters.
+    """
+    if value is None or isinstance(value, (dict, list, tuple)):
+        return ""
+    if isinstance(value, bool):
+        text = "true" if value else "false"
+    elif isinstance(value, float):
+        text = _format_float(value)
+    else:
+        text = str(value)
+    return text[:MAX_DIMENSION_LEN]
+
+
+def _first_attr(keys: tuple[str, ...], *maps: dict) -> str:
+    for attrs in maps:
+        for key in keys:
+            text = dimension_value(attrs.get(key))
+            if text:
+                return text
+    return ""
+
+
+def derive_environment(span_attributes: dict, resource_attributes: dict) -> str:
+    return (
+        _first_attr(ENVIRONMENT_ATTR_KEYS, span_attributes, resource_attributes)
+        or DEFAULT_ENVIRONMENT
+    )
+
+
+def derive_release(span_attributes: dict, resource_attributes: dict) -> str:
+    return _first_attr(RELEASE_ATTR_KEYS, span_attributes, resource_attributes)
 
 
 # ─── Public errors ────────────────────────────────────────────────────────────
@@ -144,6 +216,12 @@ def split_attributes(
     extra: dict[str, Any] = {}
 
     for k, v in attrs.items():
+        if k == "fi.sampling.ratio":
+            # Reject bools (int subclasses), strings and nonfinite/out-of-range
+            # probabilities instead of retaining them in another attribute tier.
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 1:
+                n[k] = float(v)
+            continue
         if not isinstance(k, str):
             # PG JSON object keys are always strings; defensive.
             extra[str(k)] = v
@@ -567,6 +645,8 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
         span_events=_to_json_text(pg_row.get("span_events") or []),
         eval_status=_as_str(pg_row.get("eval_status"), ""),
         semconv_source=_as_str(pg_row.get("semconv_source"), ""),
+        environment=derive_environment(span_attributes, resource_attrs),
+        release=derive_release(span_attributes, resource_attrs),
         created_at=_ensure_dt_utc(pg_row.get("created_at") or start_time),
         updated_at=_ensure_dt_utc(
             pg_row.get("updated_at") or pg_row.get("created_at") or start_time
@@ -624,6 +704,8 @@ CH_INSERT_COLUMNS: tuple[str, ...] = (
     "created_at",
     "updated_at",
     "is_deleted",
+    "environment",
+    "release",
 )
 
 
@@ -675,4 +757,6 @@ def row_to_tuple(r: CHSpanRow) -> tuple:
         r.created_at,
         r.updated_at,
         r.is_deleted,
+        r.environment,
+        r.release,
     )

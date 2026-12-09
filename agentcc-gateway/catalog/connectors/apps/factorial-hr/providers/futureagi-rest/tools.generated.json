@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidoc.factorialhr.com",
+    "sha256": "40520886215501581740aac0eae929bc4bc3a1d72c5e3236381f5236f71ed562"
+  },
+  "tools": [
+    {
+      "name": "list_fact_employees",
+      "title": "List Factorial fact employees",
+      "description": "Retrieve a paginated list of fact employees from Factorial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/employees/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fact employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fact_employee",
+      "title": "Get Factorial fact employee",
+      "description": "Fetch full details for one Factorial fact employee by fact_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/employees/employees/{fact_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_employee_id": {
+            "type": "string",
+            "description": "Factorial fact employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fact_employee",
+      "title": "Create Factorial fact employee",
+      "description": "Create a new fact employee record in Factorial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2025-01-01/resources/employees/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fact_employee",
+      "title": "Update Factorial fact employee",
+      "description": "Update fields on an existing Factorial fact employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2025-01-01/resources/employees/employees/{fact_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_employee_id": {
+            "type": "string",
+            "description": "Factorial fact employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fact_employee",
+      "title": "Delete Factorial fact employee",
+      "description": "Permanently delete a fact employee from Factorial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2025-01-01/resources/employees/employees/{fact_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_employee_id": {
+            "type": "string",
+            "description": "Factorial fact employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fact_leaves",
+      "title": "List Factorial fact leaves",
+      "description": "Retrieve a paginated list of fact leaves from Factorial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/timeoff/leaves"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fact leaves per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fact_leave",
+      "title": "Get Factorial fact leave",
+      "description": "Fetch full details for one Factorial fact leave by fact_leave_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/timeoff/leaves/{fact_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_leave_id": {
+            "type": "string",
+            "description": "Factorial fact leave identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fact_leave",
+      "title": "Create Factorial fact leave",
+      "description": "Create a new fact leave record in Factorial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2025-01-01/resources/timeoff/leaves"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "start_on": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "finish_on": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "leave_type_id": {
+            "type": "integer",
+            "description": "Leave type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "employee_id",
+          "start_on",
+          "finish_on",
+          "leave_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fact_leave",
+      "title": "Update Factorial fact leave",
+      "description": "Update fields on an existing Factorial fact leave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2025-01-01/resources/timeoff/leaves/{fact_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_leave_id": {
+            "type": "string",
+            "description": "Factorial fact leave identifier"
+          },
+          "employee_id": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "start_on": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "finish_on": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "leave_type_id": {
+            "type": "integer",
+            "description": "Leave type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fact_shifts",
+      "title": "List Factorial fact shifts",
+      "description": "Retrieve a paginated list of fact shifts from Factorial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/attendance/shifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fact shifts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fact_shift",
+      "title": "Get Factorial fact shift",
+      "description": "Fetch full details for one Factorial fact shift by fact_shift_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/attendance/shifts/{fact_shift_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_shift_id": {
+            "type": "string",
+            "description": "Factorial fact shift identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_shift_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fact_shift",
+      "title": "Create Factorial fact shift",
+      "description": "Create a new fact shift record in Factorial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2025-01-01/resources/attendance/shifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "clock_in": {
+            "type": "string",
+            "description": "Clock-in ISO timestamp"
+          },
+          "clock_out": {
+            "type": "string",
+            "description": "Clock-out ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "employee_id",
+          "clock_in"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fact_shift",
+      "title": "Update Factorial fact shift",
+      "description": "Update fields on an existing Factorial fact shift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2025-01-01/resources/attendance/shifts/{fact_shift_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_shift_id": {
+            "type": "string",
+            "description": "Factorial fact shift identifier"
+          },
+          "employee_id": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "clock_in": {
+            "type": "string",
+            "description": "Clock-in ISO timestamp"
+          },
+          "clock_out": {
+            "type": "string",
+            "description": "Clock-out ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_shift_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fact_contracts",
+      "title": "List Factorial fact contracts",
+      "description": "Retrieve a paginated list of fact contracts from Factorial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/contracts/contract_versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fact contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fact_contract",
+      "title": "Get Factorial fact contract",
+      "description": "Fetch full details for one Factorial fact contract by fact_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2025-01-01/resources/contracts/contract_versions/{fact_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fact_contract_id": {
+            "type": "string",
+            "description": "Factorial fact contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "fact_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fact_contract",
+      "title": "Create Factorial fact contract",
+      "description": "Create a new fact contract record in Factorial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2025-01-01/resources/contracts/contract_versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "effective_on": {
+            "type": "string",
+            "description": "Effective date"
+          },
+          "salary_amount": {
+            "type": "number",
+            "description": "Annual gross salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "employee_id",
+          "effective_on",
+          "salary_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_fact_leave",
+      "title": "Approve Factorial leave request",
+      "description": "Approve a pending employee vacation or sick leave request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2025-01-01/resources/timeoff/leaves/{leave_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leave_id": {
+            "type": "integer",
+            "description": "Leave request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clock_in_factorial",
+      "title": "Clock in Factorial employee",
+      "description": "Open an active attendance shift for an employee right now.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2025-01-01/resources/attendance/shifts/clock_in"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "now": {
+            "type": "string",
+            "description": "Current ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.factorialhr.com",
+        "required": [
+          "employee_id",
+          "now"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

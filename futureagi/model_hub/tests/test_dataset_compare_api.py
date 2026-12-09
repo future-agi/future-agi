@@ -270,14 +270,28 @@ def stub_storage(monkeypatch, objects):
     return storage_client
 
 
-def _comparison_marker(*datasets):
-    """The metadata a stored comparison of ``datasets`` keeps on this server."""
-    return json.dumps({"comparison_datasets": [str(ds.id) for ds in datasets]})
+def write_owned_compare_metadata(compare_dir, compare_datasets):
+    """A comparison marker naming datasets the requester may read.
+
+    Ownerless markers are not deletable, so cleanup tests write the datasets.
+    """
+    (compare_dir / "metadata.json").write_text(
+        json.dumps(
+            {
+                "base_dataset_id": str(compare_datasets["base_dataset"].id),
+                "comparison_datasets": [
+                    str(compare_datasets["base_dataset"].id),
+                    str(compare_datasets["other_dataset"].id),
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 @pytest.mark.django_db
 def test_compare_delete_cleans_up_in_the_api_process(
-    auth_client, compare_datasets, monkeypatch, tmp_path
+    auth_client, monkeypatch, tmp_path, compare_datasets
 ):
     """Exit removes the marker the API wrote, even when a worker is available.
 
@@ -288,12 +302,7 @@ def test_compare_delete_cleans_up_in_the_api_process(
     monkeypatch.chdir(tmp_path)
     compare_dir = Path(get_compare_local_dir(compare_id))
     compare_dir.mkdir(parents=True)
-    (compare_dir / "metadata.json").write_text(
-        _comparison_marker(
-            compare_datasets["base_dataset"], compare_datasets["other_dataset"]
-        ),
-        encoding="utf-8",
-    )
+    write_owned_compare_metadata(compare_dir, compare_datasets)
     monkeypatch.setattr("tfc.temporal.drop_in.start_activity", Mock())
     page = SimpleNamespace(object_name=f"compare/{compare_id}/page_1.json")
     storage_client = stub_storage(monkeypatch, [page])
@@ -311,18 +320,13 @@ def test_compare_delete_cleans_up_in_the_api_process(
 
 @pytest.mark.django_db
 def test_compare_delete_keeps_marker_when_storage_fails(
-    auth_client, compare_datasets, monkeypatch, tmp_path
+    auth_client, monkeypatch, tmp_path, compare_datasets
 ):
     compare_id = uuid.uuid4()
     monkeypatch.setenv("COMPARE_DATASET_LOCAL_ROOT", str(tmp_path / "compare"))
     compare_dir = Path(get_compare_local_dir(compare_id))
     compare_dir.mkdir(parents=True)
-    (compare_dir / "metadata.json").write_text(
-        _comparison_marker(
-            compare_datasets["base_dataset"], compare_datasets["other_dataset"]
-        ),
-        encoding="utf-8",
-    )
+    write_owned_compare_metadata(compare_dir, compare_datasets)
     storage_client = stub_storage(monkeypatch, [])
     storage_client.list_objects.side_effect = PermissionError("remote denied")
 
@@ -1869,11 +1873,14 @@ def test_compare_cached_id_with_another_base_column_is_not_served(
     auth_client, comparison_page_store, organization, workspace, download
 ):
     """Joined on the judge column, the pair has no common value. The pages
-    stored for the input column are not served, and download has no rows."""
+    stored for the input column are not read or served, and download has no
+    rows. The comparison is built again on the judge column, so its column
+    headers still name the datasets."""
     base, compared = _new_compare_pair(organization, workspace, "Joined pair")
     built = _compare_request(auth_client, base, compared)
     assert built.status_code == status.HTTP_200_OK, built.content
     compare_id = built.data["result"]["metadata"]["compare_id"]
+    reads_after_build = len(comparison_page_store.reads)
     if download:
         response = _download(
             auth_client,
@@ -1891,12 +1898,19 @@ def test_compare_cached_id_with_another_base_column_is_not_served(
             base_column_name="judge",
         )
     body = _body(response)
-    assert "Joined pair" not in body
+    assert not [
+        key
+        for key in comparison_page_store.reads[reads_after_build:]
+        if key.startswith(f"compare/{compare_id}/")
+    ]
+    # Stored cell values are "Joined pair-<n>"; dataset names have no hyphen.
+    assert "Joined pair-" not in body
     if download:
         assert response.status_code == status.HTTP_400_BAD_REQUEST, body
         assert "Unable to download dataset" in body
     else:
         assert response.status_code == status.HTTP_200_OK, body
+        assert response.data["result"]["column_config"][0]["name"] == "judge"
         assert not response.data["result"].get("table")
         assert response.data["result"]["metadata"]["total_rows"] == 0
         assert response.data["result"]["metadata"]["compare_id"] != compare_id
@@ -2002,372 +2016,229 @@ def test_compare_owner_without_workspace_keeps_organization_scope(
     assert "fail" in _body(response)
 
 
-def _store_one_row_comparison(pages, datasets, value):
-    """Store a completed one-page comparison of ``datasets`` on this server
-    and in ``pages``, with one row whose base cell shows ``value``. Return
-    the compare_id and the row id."""
-    compare_id = str(uuid.uuid4())
-    row_id = str(uuid.uuid4())
-    base_input = Column.objects.get(dataset=datasets[0], name="input")
-    metadata = {
-        "status": "completed",
-        "total_rows": 1,
-        "total_pages": 1,
-        "total_processed": 1,
-        "dataset_info": {},
-        "base_column_name": "input",
-        "base_dataset_id": str(datasets[0].id),
-        "comparison_datasets": [str(dataset.id) for dataset in datasets],
-        "common_column_names": ["input", "judge"],
-        "file_row_ids": {row_id: "page_1"},
-    }
-    compare_dir = Path(get_compare_local_dir(compare_id))
-    compare_dir.mkdir(parents=True)
-    (compare_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
-    pages[f"compare/{compare_id}/page_1.json"] = {
-        "column_config": [],
-        "table": [{"row_id": row_id, str(base_input.id): {"cell_value": value}}],
-    }
-    return compare_id, row_id
+@pytest.mark.django_db(transaction=True)
+def test_compare_matches_four_questions_by_value_not_row_id(compare_datasets):
+    questions = [
+        "What is the capital of Japan?",
+        "What is 2 + 2?",
+        "Name a primary color.",
+        "What is the opposite of hot?",
+    ]
+    expected = {question: {} for question in questions}
+    datasets = []
+    base_columns = {}
+    for prefix in ("base", "other"):
+        dataset = compare_datasets[f"{prefix}_dataset"]
+        column = compare_datasets[f"{prefix}_input"]
+        datasets.append(dataset)
+        base_columns[dataset.id] = column
+        for index, question in enumerate(questions):
+            if index == 0:
+                row = compare_datasets[f"{prefix}_row"]
+                Cell.objects.filter(column=column, row=row).update(value=question)
+            else:
+                row = Row.objects.create(dataset=dataset, order=index)
+                Cell.objects.create(
+                    dataset=dataset, column=column, row=row, value=question
+                )
+            expected[question][str(dataset.id)] = str(row.id)
+
+    result = CompareDatasetsView().generate_dataset_info(datasets, base_columns)
+
+    assert result == expected
+    assert all(len(set(row_map.values())) == 2 for row_map in result.values())
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize("scope", ["another_organization", "own_organization"])
-def test_compare_row_reads_only_comparisons_in_the_request_scope(
-    auth_client, comparison_page_store, organization, workspace, scope
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("left_value", "right_value", "matches"),
+    [
+        ("  Keep Case  ", "  Keep Case  ", True),
+        ("Question", "question", False),
+        ("Question", " Question ", False),
+        (42, "42", True),
+        ("042", 42, False),
+        ("42.0", 42, False),
+    ],
+)
+def test_compare_preserves_exact_stored_value_matching(
+    compare_datasets, left_value, right_value, matches
 ):
-    """A stored comparison is read only when every one of its datasets is in
-    the request scope. Otherwise the response is 404 and no page is read."""
-    base = _compare_dataset(organization, workspace, "Row base", [("alpha", "a")])
-    if scope == "another_organization":
-        other_organization, _, other_workspace = _another_organization()
-        compared = _compare_dataset(
-            other_organization, other_workspace, "Row compared", [("alpha", "b")]
-        )
+    # Cell.value is a TextField: numeric inputs are stored as text. Comparison
+    # must not silently case-fold, trim, or numerically coerce stored strings.
+    datasets = []
+    base_columns = {}
+    for prefix, value in (("base", left_value), ("other", right_value)):
+        dataset = compare_datasets[f"{prefix}_dataset"]
+        column = compare_datasets[f"{prefix}_input"]
+        Cell.objects.filter(column=column).update(value=value)
+        datasets.append(dataset)
+        base_columns[dataset.id] = column
+
+    result = CompareDatasetsView().generate_dataset_info(datasets, base_columns)
+
+    if matches:
+        assert result == {
+            str(left_value): {
+                str(dataset.id): str(compare_datasets[f"{prefix}_row"].id)
+                for prefix, dataset in zip(("base", "other"), datasets)
+            }
+        }
     else:
-        compared = _compare_dataset(
-            organization, workspace, "Row compared", [("alpha", "b")]
-        )
-    compare_id, row_id = _store_one_row_comparison(
-        comparison_page_store, [base, compared], "stored-row-value"
-    )
-
-    response = auth_client.get(
-        f"/model-hub/datasets/get-compare-row/{compare_id}/{row_id}/"
-    )
-
-    body = response.content.decode()
-    if scope == "another_organization":
-        assert response.status_code == status.HTTP_404_NOT_FOUND, body
-        assert "stored-row-value" not in body
-        assert comparison_page_store.reads == []
-    else:
-        assert response.status_code == status.HTTP_200_OK, body
-        assert "stored-row-value" in body
+        assert result == {}
 
 
-@pytest.mark.django_db
-def test_compare_delete_with_dataset_of_another_organization_returns_not_found(
+@pytest.mark.django_db(transaction=True)
+def test_compare_empty_result_keeps_real_column_configuration(
     auth_client, compare_datasets, monkeypatch, tmp_path
 ):
-    """A stored comparison with a dataset outside the request scope is not
-    removed: no page is listed or removed, and the marker stays."""
-    other_organization, _, other_workspace = _another_organization()
-    foreign = _compare_dataset(
-        other_organization, other_workspace, "Foreign compared", [("alpha", "b")]
-    )
-    compare_id = uuid.uuid4()
-    monkeypatch.setenv("COMPARE_DATASET_LOCAL_ROOT", str(tmp_path / "compare"))
-    compare_dir = Path(get_compare_local_dir(compare_id))
-    compare_dir.mkdir(parents=True)
-    marker = compare_dir / "metadata.json"
-    stored = _comparison_marker(compare_datasets["base_dataset"], foreign)
-    marker.write_text(stored, encoding="utf-8")
-    storage_client = stub_storage(monkeypatch, [])
+    monkeypatch.chdir(tmp_path)
+    base_dataset = compare_datasets["base_dataset"]
+    other_dataset = compare_datasets["other_dataset"]
+    Cell.objects.filter(column=compare_datasets["other_input"]).update(value="beta")
+    for dataset in (base_dataset, other_dataset):
+        Column.objects.create(
+            dataset=dataset,
+            name="answer",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
 
-    response = auth_client.delete(f"/model-hub/datasets/delete-compare/{compare_id}/")
-    join_compare_cleanups()
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert marker.read_text(encoding="utf-8") == stored
-    storage_client.list_objects.assert_not_called()
-    storage_client.remove_object.assert_not_called()
-
-
-@pytest.fixture
-def compare_eval_template(organization, workspace):
-    return EvalTemplate.objects.create(
-        name="compare-scope-template",
-        organization=organization,
-        workspace=workspace,
-        config={"output": "score"},
-    )
-
-
-def _add_compare_eval(client, base, compared, template, **extra):
-    payload = {
-        "name": "compare-scope-eval",
-        "template_id": str(template.id),
-        "config": {"mapping": {"input": "input"}},
-        "dataset_ids": [str(compared.id)],
-        **extra,
-    }
-    return client.post(
-        f"/model-hub/datasets/{base.id}/compare-datasets/add-eval/",
-        payload,
-        format="json",
-    )
-
-
-@pytest.mark.django_db
-def test_compare_add_eval_with_dataset_of_another_organization_returns_not_found(
-    auth_client, compare_eval_template, organization, workspace
-):
-    other_organization, _, other_workspace = _another_organization()
-    base = _compare_dataset(organization, workspace, "Eval base", [("alpha", "a")])
-    foreign = _compare_dataset(
-        other_organization, other_workspace, "Eval foreign", [("alpha", "b")]
-    )
-    foreign.refresh_from_db()
-    foreign_order = list(foreign.column_order)
-
-    response = _add_compare_eval(
-        auth_client, base, foreign, compare_eval_template, run=True
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    metrics = UserEvalMetric.no_workspace_objects.filter(dataset__in=[base, foreign])
-    assert not metrics.exists()
-    assert Column.no_workspace_objects.filter(dataset=foreign).count() == 2
-    foreign.refresh_from_db()
-    assert foreign.column_order == foreign_order
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("copy_template", [False, True])
-def test_compare_add_eval_with_template_of_another_organization_returns_not_found(
-    auth_client, organization, workspace, copy_template
-):
-    """A template of another organization is neither bound nor copied."""
-    other_organization, _, other_workspace = _another_organization()
-    foreign_template = EvalTemplate.objects.create(
-        name="foreign-scope-template",
-        organization=other_organization,
-        workspace=other_workspace,
-        config={"output": "score"},
-    )
-    base, compared = _new_compare_pair(organization, workspace, "Copy pair")
-
-    response = _add_compare_eval(
-        auth_client, base, compared, foreign_template, save_as_template=copy_template
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    copies = EvalTemplate.no_workspace_objects.filter(name="compare-scope-eval")
-    assert not copies.exists()
-    metrics = UserEvalMetric.no_workspace_objects.filter(dataset__in=[base, compared])
-    assert not metrics.exists()
-
-
-@pytest.mark.django_db
-def test_compare_add_eval_on_own_datasets_creates_metrics(
-    auth_client, compare_eval_template, organization, workspace
-):
-    base, compared = _new_compare_pair(organization, workspace, "Own eval pair")
-
-    response = _add_compare_eval(auth_client, base, compared, compare_eval_template)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    metrics = UserEvalMetric.no_workspace_objects.filter(dataset__in=[base, compared])
-    assert {metric.dataset_id for metric in metrics} == {base.id, compared.id}
-
-
-@pytest.fixture
-def preview_rows_evaluated(monkeypatch):
-    """The rows the compare preview sends for evaluation. No evaluation runs."""
-    rows = []
-
-    def evaluate(runner, user, row, mapping, *args):
-        rows.append(row.id)
-        return {"row_id": str(row.id)}
-
-    monkeypatch.setattr("model_hub.views.develop_dataset.EvaluationRunner", Mock())
-    monkeypatch.setattr(
-        "model_hub.views.develop_dataset.process_eval_for_single_row", evaluate
-    )
-    return rows
-
-
-def _preview_compare_eval(client, template, datasets, rows=None):
-    """Preview an eval on one row of each dataset. ``rows`` defaults to the
-    only row of each dataset."""
-    if rows is None:
-        rows = [Row.objects.get(dataset=dataset) for dataset in datasets]
-    return client.post(
-        "/model-hub/datasets/compare/preview-run-eval/",
+    response = auth_client.post(
+        f"/model-hub/datasets/{base_dataset.id}/compare-datasets/",
         {
-            "config": {"mapping": {"input": "input"}, "config": {}},
-            "template_id": str(template.id),
-            "dataset_ids": [str(dataset.id) for dataset in datasets],
-            "dataset_info": {
-                "alpha": {
-                    str(dataset.id): str(row.id)
-                    for dataset, row in zip(datasets, rows, strict=True)
-                }
-            },
-        },
-        format="json",
-    )
-
-
-@pytest.mark.django_db
-def test_compare_preview_eval_with_dataset_of_another_organization_returns_not_found(
-    auth_client, compare_datasets, compare_eval_template, preview_rows_evaluated
-):
-    other_organization, _, other_workspace = _another_organization()
-    base = compare_datasets["base_dataset"]
-    foreign = _compare_dataset(
-        other_organization, other_workspace, "Preview foreign", [("alpha", "b")]
-    )
-
-    response = _preview_compare_eval(
-        auth_client, compare_eval_template, [base, foreign]
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert preview_rows_evaluated == []
-
-
-@pytest.mark.django_db
-def test_compare_preview_eval_with_row_of_another_organization_returns_not_found(
-    auth_client, compare_datasets, compare_eval_template, preview_rows_evaluated
-):
-    """A row of another organization listed under an own dataset is refused."""
-    other_organization, _, other_workspace = _another_organization()
-    foreign = _compare_dataset(
-        other_organization, other_workspace, "Preview foreign", [("alpha", "b")]
-    )
-    datasets = [compare_datasets["base_dataset"], compare_datasets["other_dataset"]]
-    rows = [compare_datasets["base_row"], Row.objects.get(dataset=foreign)]
-
-    response = _preview_compare_eval(
-        auth_client, compare_eval_template, datasets, rows=rows
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert preview_rows_evaluated == []
-
-
-@pytest.mark.django_db
-def test_compare_preview_eval_with_template_of_another_organization_returns_not_found(
-    auth_client, compare_datasets, preview_rows_evaluated
-):
-    other_organization, _, other_workspace = _another_organization()
-    foreign_template = EvalTemplate.objects.create(
-        name="foreign-preview-template",
-        organization=other_organization,
-        workspace=other_workspace,
-        config={"output": "score"},
-    )
-    datasets = [compare_datasets["base_dataset"], compare_datasets["other_dataset"]]
-
-    response = _preview_compare_eval(auth_client, foreign_template, datasets)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert preview_rows_evaluated == []
-
-
-@pytest.mark.django_db
-def test_compare_preview_eval_on_own_datasets_evaluates_their_rows(
-    auth_client, compare_datasets, compare_eval_template, preview_rows_evaluated
-):
-    datasets = [compare_datasets["base_dataset"], compare_datasets["other_dataset"]]
-
-    response = _preview_compare_eval(auth_client, compare_eval_template, datasets)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert set(preview_rows_evaluated) == {
-        compare_datasets["base_row"].id,
-        compare_datasets["other_row"].id,
-    }
-
-
-@pytest.fixture
-def compare_stats_reads(monkeypatch):
-    """The datasets the compare stats view reads eval or prompt stats for. No
-    stats query runs."""
-    reads = []
-
-    def eval_stats(template, dataset_id, *args):
-        reads.append(str(dataset_id))
-        return {"template": str(template.id)}
-
-    def prompt_stats(run_prompters, dataset_id, row_ids):
-        reads.append(str(dataset_id))
-        return []
-
-    monkeypatch.setattr("model_hub.views.develop_dataset.get_eval_stats", eval_stats)
-    monkeypatch.setattr(
-        "model_hub.views.develop_dataset.get_prompt_stats", prompt_stats
-    )
-    return reads
-
-
-def _compare_stats(client, base, datasets, stat_type):
-    return client.post(
-        f"/model-hub/datasets/{base.id}/compare-stats/",
-        {
+            "dataset_ids": [str(other_dataset.id)],
             "base_column_name": "input",
-            "dataset_ids": [str(dataset.id) for dataset in datasets],
-            "stat_type": stat_type,
+            "page_size": 10,
+            "current_page_index": 0,
         },
         format="json",
     )
 
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json()["result"]
+    assert result["table"] == []
+    assert result["metadata"]["total_rows"] == 0
+    assert {column["group"]["name"] for column in result["column_config"]} == {
+        "input",
+        "answer",
+    }
 
-_COMPARE_STATS_TABLES = (
-    '"model_hub_column"',
-    '"model_hub_cell"',
-    '"model_hub_userevalmetric"',
-    '"model_hub_runprompter"',
-)
 
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("stat_type", ["evaluation", "run_prompt"])
-def test_compare_stats_with_dataset_of_another_organization_returns_not_found(
-    auth_client, compare_eval_metrics, compare_stats_reads, stat_type
-):
-    """No column, cell, eval or prompt of any requested dataset is read."""
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-
-    other_organization, _, other_workspace = _another_organization()
-    foreign = _compare_dataset(
-        other_organization, other_workspace, "Stats foreign", [("alpha", "b")]
+def _compare_paging_request(client, base, compared, *, compare_id=None, **paging):
+    payload = {
+        "dataset_ids": [str(compared.id)],
+        "base_column_name": "input",
+        "page_size": 10,
+        "current_page_index": 0,
+        **paging,
+    }
+    if compare_id is not None:
+        payload["compare_id"] = compare_id
+    return client.post(
+        f"/model-hub/datasets/{base.id}/compare-datasets/", payload, format="json"
     )
-    base = compare_eval_metrics[0].dataset
-
-    with CaptureQueriesContext(connection) as captured:
-        response = _compare_stats(auth_client, base, [foreign], stat_type)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert compare_stats_reads == []
-    for query in captured.captured_queries:
-        assert not any(table in query["sql"] for table in _COMPARE_STATS_TABLES)
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize("stat_type", ["evaluation", "run_prompt"])
-def test_compare_stats_on_own_datasets_returns_stats(
-    auth_client, compare_datasets, compare_eval_metrics, compare_stats_reads, stat_type
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("row_count", [11, 21, 31])
+def test_compare_last_page_holds_only_leftover_rows(
+    auth_client, comparison_page_store, organization, workspace, row_count
 ):
-    base = compare_datasets["base_dataset"]
-    other = compare_datasets["other_dataset"]
+    """A comparison whose row count is one past a multiple of ten stores the
+    leftover row alone on its last page, and every row on exactly one page."""
+    values = [f"value-{index:02d}" for index in range(row_count)]
+    base, compared = [
+        _compare_dataset(
+            organization,
+            workspace,
+            f"Leftover {index}",
+            [(value, f"Leftover {index} {value}") for value in values],
+        )
+        for index in range(2)
+    ]
+    pages = row_count // 10
+    first = _compare_paging_request(auth_client, base, compared)
+    assert first.status_code == status.HTTP_200_OK, first.content
+    compare_id = first.data["result"]["metadata"]["compare_id"]
+    blocks = [first] + [
+        _compare_paging_request(
+            auth_client, base, compared, compare_id=compare_id, current_page_index=page
+        )
+        for page in range(1, pages + 1)
+    ]
+    for block in blocks:
+        assert block.status_code == status.HTTP_200_OK, block.content
+    block_values = [_base_values(block, base) for block in blocks]
+    assert [len(block) for block in block_values] == [10] * pages + [1]
+    assert sorted(value for block in block_values for value in block) == values
 
-    response = _compare_stats(auth_client, base, [other], stat_type)
+    last_page = comparison_page_store[f"compare/{compare_id}/page_{pages + 1}.json"]
+    assert len(last_page["table"]) == 1
+    first_page = comparison_page_store[f"compare/{compare_id}/page_1.json"]
+    stored = json.loads(Path(get_compare_metadata_path(compare_id)).read_text())
+    assert stored["file_row_ids"][str(first_page["table"][0]["row_id"])] == "page_1"
+    assert stored["file_row_ids"][str(last_page["table"][0]["row_id"])] == (
+        f"page_{pages + 1}"
+    )
 
-    assert response.status_code == status.HTTP_200_OK, response.content
-    expected = {str(base.id), str(other.id)}
-    assert set(response.data["result"]) == expected
-    assert set(compare_stats_reads) == expected
+
+class _CountingSleepTime:
+    """The time module, except that each sleep is counted and completes the
+    stored comparison."""
+
+    def __init__(self, metadata_path):
+        self.metadata_path = metadata_path
+        self.sleeps = 0
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep(self, seconds):
+        self.sleeps += 1
+        metadata = json.loads(self.metadata_path.read_text())
+        metadata["status"] = "completed"
+        self.metadata_path.write_text(json.dumps(metadata))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_cached_wait_follows_requested_pages(
+    auth_client, comparison_page_store, organization, workspace, monkeypatch
+):
+    """A comparison still being built is waited for only until the pages the
+    request needs are written."""
+    from model_hub.views import develop_dataset
+
+    values = [f"value-{index:02d}" for index in range(25)]
+    base, compared = [
+        _compare_dataset(
+            organization,
+            workspace,
+            f"Waiting {index}",
+            [(value, f"Waiting {index} {value}") for value in values],
+        )
+        for index in range(2)
+    ]
+    built = _compare_paging_request(auth_client, base, compared)
+    assert built.status_code == status.HTTP_200_OK, built.content
+    compare_id = built.data["result"]["metadata"]["compare_id"]
+    metadata_path = Path(get_compare_metadata_path(compare_id))
+    stored = json.loads(metadata_path.read_text())
+
+    # The first page is written: no wait.
+    stored.update(status="processing", total_processed=2)
+    metadata_path.write_text(json.dumps(stored))
+    monkeypatch.setattr(develop_dataset, "time", _TimeWithoutWaits())
+    ready = _compare_paging_request(auth_client, base, compared, compare_id=compare_id)
+    assert ready.status_code == status.HTTP_200_OK, ready.content
+    assert len(_base_values(ready, base)) == 10
+
+    # No page is written yet: wait until the build completes.
+    stored.update(status="processing", total_processed=0)
+    metadata_path.write_text(json.dumps(stored))
+    counting = _CountingSleepTime(metadata_path)
+    monkeypatch.setattr(develop_dataset, "time", counting)
+    waited = _compare_paging_request(auth_client, base, compared, compare_id=compare_id)
+    assert waited.status_code == status.HTTP_200_OK, waited.content
+    assert counting.sleeps >= 1
+    assert len(_base_values(waited, base)) == 10

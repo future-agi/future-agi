@@ -9,14 +9,15 @@ describe("KeyExpiryStatus", () => {
     expect(screen.getByText("Never")).toBeInTheDocument();
   });
 
-  it("shows the expiry date", () => {
+  it("shows the expiry date in the app's date format", () => {
     render(
       <KeyExpiryStatus
         row={{ expires_at: "2099-01-15T12:00:00Z", is_expired: false }}
       />,
     );
 
-    expect(screen.getByText("01-15-2099")).toBeInTheDocument();
+    expect(screen.getByText("15 Jan 2099")).toBeInTheDocument();
+    expect(screen.queryByText("01-15-2099")).not.toBeInTheDocument();
   });
 });
 
@@ -25,14 +26,14 @@ describe("KeyStatusChip", () => {
     vi.useRealTimers();
   });
 
-  it("shows nothing for an enabled key that has not expired", () => {
-    const { container } = render(
+  it("shows Active for an enabled key that has not expired", () => {
+    render(
       <KeyStatusChip
         row={{ enabled: true, expires_at: null, is_expired: false }}
       />,
     );
 
-    expect(container).toBeEmptyDOMElement();
+    expect(screen.getByText("Active")).toBeVisible();
   });
 
   it("shows Disabled for a key an admin switched off", () => {

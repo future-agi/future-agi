@@ -1,0 +1,23 @@
+Total cases (terminal PASS/FAIL results): 151
+BASE: 93 LEAK / 151 cases
+F9: 37 LEAK / 151 cases
+R5: 37 LEAK / 151 cases
+TIP: 37 LEAK / 151 cases
+Build failures: 0
+Panics: 0
+NEW leaks (OK at F9 or R5, LEAK at TIP): 0
+OK at R5 and LEAK at TIP: 0
+R5 -> TIP status changes: 0
+
+Archive comparison: 148 shared IDs out of 208 archived rows.
+BASE vs. archived BASE_39234347: 148/148 shared case statuses match.
+F9 vs. archived R4_f9cbb8b6: 148/148 shared case statuses match.
+R5 vs. archived FINAL_0c7f99bc: 148/148 shared case statuses match.
+A full row-for-row comparison is not possible using PASS/FAIL lines alone.
+The 56 verify/verify-cut/verify-cutscan rows and 3 server rows produce two top-level PASS results, not individual status lines.
+One additional archive row has no terminal status line:
+TestLens_depth_Multi/cut-text(nonsubtest)
+Rerun-only IDs:
+TestLensStreamErrorEvents
+TestLensVerify
+TestLens_depth_Perf

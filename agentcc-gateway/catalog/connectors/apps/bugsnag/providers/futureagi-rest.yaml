@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bugsnag"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bugsnag/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "token "
+      secret: true
+      label: "SmartBear BugSnag API key"
+      help: "API credential from your SmartBear BugSnag developer settings."
+      helpUrl: "https://bugsnagapiv2.docs.apiary.io/"
+  verify:
+    tool: "list_bugsnag_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://bugsnagapiv2.docs.apiary.io/"
+    format: "openapi-3"
+    sha256: "755d3d6c15227ce3ef27527c682178527a0b91206289a6a8ea6796cba6e7ed8c"
+    licence: "Vendor API specification at bugsnag.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://bugsnagapiv2.docs.apiary.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

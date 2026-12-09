@@ -6,6 +6,7 @@ Tests cover:
 - TestExecutionRerunView: POST /simulate/run-tests/<uuid>/rerun-test-executions/
 """
 
+import json
 import uuid
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -24,6 +25,7 @@ from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     AgentDefinition,
     HostedHarnessJob,
+    SandboxHarnessJob,
     Scenarios,
     SimulateEvalConfig,
 )
@@ -35,7 +37,31 @@ from simulate.models.test_execution import (
     EvalExplanationSummaryStatus,
     TestExecution,
 )
+from simulate.serializers.test_execution import CallExecutionSerializer
 from simulate.services.harness_run_evals import queue_eval_for_finished_calls
+from simulate.tests.test_harness_provider import _v1_payload
+from simulate.views.run_results_v3 import build_call_execution_detail
+
+
+def _submit_owned_sandbox_job(client, run_test, job_id):
+    """Establish ownership via create, not a hosted row or execution metadata."""
+    document = {"job": {"job_id": str(job_id)}, "status": {"stage": "queued"}}
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value=document,
+    ) as submit:
+        created = client.post(
+            "/simulate/api/harness-jobs/",
+            _v1_payload(),
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(run_test.workspace_id),
+        )
+    assert created.status_code == status.HTTP_202_ACCEPTED, created.content
+    submit.assert_called_once()
+    binding = SandboxHarnessJob.objects.get(job_id=str(job_id))
+    assert binding.organization_id == run_test.organization_id
+    assert binding.workspace_id == run_test.workspace_id
+
 
 # ============================================================================
 # Fixtures
@@ -519,8 +545,10 @@ class TestCallExecutionRerunView:
             run_test=test_execution.run_test,
             test_execution=test_execution,
         )
+        _submit_owned_sandbox_job(auth_client, test_execution.run_test, job_id)
         rerun_saved_job.return_value = {
-            "status": {"stage": "queued", "detail": "waiting to restart"}
+            "job": {"job_id": str(job_id)},
+            "status": {"stage": "queued", "detail": "waiting to restart"},
         }
         original_metadata = dict(call_execution.call_metadata)
 
@@ -658,7 +686,11 @@ class TestRepositoryRunAgainView:
         test_execution.execution_metadata = {"harness_job_id": str(job_id)}
         test_execution.scenario_ids = [str(scenario.id)]
         test_execution.save(update_fields=["execution_metadata", "scenario_ids"])
-        rerun_saved_job.return_value = {"status": {"stage": "queued"}}
+        _submit_owned_sandbox_job(auth_client, run_test, job_id)
+        rerun_saved_job.return_value = {
+            "job": {"job_id": str(job_id)},
+            "status": {"stage": "queued"},
+        }
         execution_count = TestExecution.objects.count()
 
         response = auth_client.post(
@@ -839,7 +871,11 @@ class TestTestExecutionRerunView:
         run_test.agent_definition.save(update_fields=["agent_type"])
         test_execution.execution_metadata = {"harness_job_id": str(job_id)}
         test_execution.save(update_fields=["execution_metadata"])
-        rerun_saved_job.return_value = {"status": {"stage": "queued"}}
+        _submit_owned_sandbox_job(auth_client, run_test, job_id)
+        rerun_saved_job.return_value = {
+            "job": {"job_id": str(job_id)},
+            "status": {"stage": "queued"},
+        }
         original_metadata = dict(call_execution.call_metadata)
 
         response = auth_client.post(
@@ -3197,3 +3233,83 @@ class TestOptimiserAnalysisRefreshView:
 
 
 # ============================================================================
+
+
+# Made-up error text, worded as a workflow client error might be.
+DISPATCH_ERROR_TEXT = (
+    "connect to https://workflows.example.test:7233 failed for key sk-example-0000"
+)
+DISPATCH_ERROR_PARTS = ("workflows.example.test", "https://", "sk-example")
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestRerunDispatchFailureReason:
+    """A call whose rerun could not be handed to the workers shows one fixed
+    sentence as the reason it ended, on the call, in the call list and on the
+    call's detail page."""
+
+    URL_TEMPLATE = "/simulate/test-executions/{}/rerun-calls/"
+
+    @pytest.mark.requires_ee
+    @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
+    @patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=TimeoutError(DISPATCH_ERROR_TEXT),
+    )
+    def test_a_rerun_that_was_not_dispatched_shows_only_its_fixed_reason(
+        self,
+        mock_rerun,
+        _native_execution,
+        auth_client,
+        test_execution,
+        call_execution,
+        workspace,
+    ):
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {
+                "rerun_type": "call_and_eval",
+                "call_execution_ids": [str(call_execution.id)],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.ended_reason == "Rerun dispatch failed. Re-run it."
+        listed = CallExecutionSerializer(call_execution).data
+        detail = build_call_execution_detail(call_execution, workspace=workspace)
+        for answer in (listed, detail):
+            assert answer["ended_reason"] == "Rerun dispatch failed. Re-run it."
+            text = json.dumps(answer, default=str)
+            for part in DISPATCH_ERROR_PARTS:
+                assert part not in text
+
+    @patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=TimeoutError(DISPATCH_ERROR_TEXT),
+    )
+    def test_an_eval_rerun_that_was_not_dispatched_shows_the_fixed_reason(
+        self, mock_rerun, auth_client, test_execution, call_execution
+    ):
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {
+                "rerun_type": "eval_only",
+                "call_execution_ids": [str(call_execution.id)],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        assert (
+            call_execution.call_metadata["rerun_dispatch_failed"]
+            == "Rerun dispatch failed. Re-run it."
+        )
+        listed = CallExecutionSerializer(call_execution).data
+        text = json.dumps(listed, default=str)
+        for part in DISPATCH_ERROR_PARTS:
+            assert part not in text

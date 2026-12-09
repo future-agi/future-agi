@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clinicaltrials-gov"
+version: "1.0.0"
+name: "ClinicalTrials.gov"
+description: "Search clinical trial protocols, recruiting sites, eligibility, and results on ClinicalTrials.gov."
+vendor:
+  name: "National Library of Medicine"
+  domains:
+    - "clinicaltrials.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "clinical-trials"
+  - "biomedical"
+  - "public-data"
+tags:
+  - "nct"
+  - "trials"
+  - "eligibility"
+  - "protocols"
+docsUrl: "https://clinicaltrials.gov/data-api/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://clinicaltrials.gov/data-api/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

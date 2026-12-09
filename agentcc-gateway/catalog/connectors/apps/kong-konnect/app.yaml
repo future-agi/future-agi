@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kong-konnect"
+version: "1.0.0"
+name: "Kong Konnect"
+description: "Manage Kong Konnect API gateway control planes, services, routes, consumers, and rate-limit plugins."
+vendor:
+  name: "Kong"
+  domains:
+    - "konghq.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-gateway"
+  - "service-mesh"
+  - "devops"
+tags:
+  - "kong"
+  - "konnect"
+  - "control-planes"
+  - "plugins"
+docsUrl: "https://docs.konghq.com/konnect/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.konghq.com/konnect/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "returngo"
+version: "1.0.0"
+name: "ReturnGO"
+description: "AI-powered ecommerce returns and exchanges portal automating RMAs, store credit, and rules."
+vendor:
+  name: "ReturnGO"
+  domains:
+    - "returngo.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "returns-management"
+  - "exchanges"
+  - "ecommerce"
+tags:
+  - "rma"
+  - "exchanges"
+  - "store-credit"
+  - "post-purchase"
+docsUrl: "https://docs.returngo.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.returngo.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

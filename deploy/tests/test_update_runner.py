@@ -1083,7 +1083,7 @@ class RealLayoutTests(unittest.TestCase):
                 self.assert_restored(stack,context)
                 self.assertFalse(any(e==['up','v1.52.0'] for e in context.daemon.events))
                 self.assertIsNone(context.runner.engine_state.read_journal())
-                self.assertEqual((stack.root/'.env').read_text(),'FUTURE_AGI_VERSION=v1.51.0\nSECRET=unchanged\n')
+                self.assertEqual((stack.root/'.env').read_bytes(), stack.source_env)
 
     def test_slow_progress_publication_cannot_authorize_late_backup(self):
         def slow(runner,snapshot):

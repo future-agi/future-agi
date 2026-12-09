@@ -37,6 +37,7 @@ from tracer.services.clickhouse.graph_metric_statistic import with_metric_statis
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.eval_quality import pg_scored_q
 
 logger = structlog.get_logger(__name__)
 
@@ -204,8 +205,10 @@ def _aggregate_for_standard_view(
     """
     Aggregate evaluation data for standard view (single metric).
 
-    Uses database-level aggregation for optimal performance.
+    Uses database-level aggregation for optimal performance. Not-assessed
+    evals (late span, or persisted late skip) are left out of every series.
     """
+    queryset = queryset.filter(pg_scored_q("observation_span__"))
     trunc_func = get_truncate_function(interval)
     # Determine aggregation field and calculation based on output type
     if eval_output_type == EvalOutputType.SCORE:

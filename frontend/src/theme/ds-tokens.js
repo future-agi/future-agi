@@ -93,7 +93,7 @@ const palettes = {
       "tertiary": "#71717A",
       "subtitle": "#71717A",
       "muted": "#52525B",
-      "disabled": "#A1A1AA",
+      "disabled": "#71717A",
       "link": "#573FCC"
     },
     "background": {
@@ -280,10 +280,10 @@ const palettes = {
     "text": {
       "primary": "#EFEFF1",
       "secondary": "#A1A1AA",
-      "tertiary": "#8B8B94",
-      "subtitle": "#8B8B94",
+      "tertiary": "#A1A1AA",
+      "subtitle": "#A1A1AA",
       "muted": "#A1A1AA",
-      "disabled": "#52525B",
+      "disabled": "#A1A1AA",
       "link": "#B8AFFF"
     },
     "background": {

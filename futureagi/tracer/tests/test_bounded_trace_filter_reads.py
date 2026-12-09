@@ -5106,6 +5106,7 @@ def test_observe_trace_list_uses_v2_builder_when_routing_is_disabled() -> None:
     analytics.execute_ch_query.assert_not_called()
 
 
+@pytest.mark.django_db  # the list now reads the PG trace bookmark overlay
 @override_settings(
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"},
 )
@@ -5363,6 +5364,7 @@ def _check_page_enrichments(
     )
 
 
+@pytest.mark.django_db  # the list now reads the PG trace bookmark overlay
 @override_settings(
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"},
 )
@@ -5642,6 +5644,7 @@ def test_trace_cursor_order_is_backward_compatible_only_in_single_project() -> N
     assert org_replayed_as_single.value.code == "invalid_cursor"
 
 
+@pytest.mark.django_db  # the list now reads the PG trace bookmark overlay
 @override_settings(
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"},
 )
@@ -9042,6 +9045,7 @@ def test_observe_trace_terminal_cursor_uses_global_seen_total() -> None:
     assert resumed_metadata["next_cursor"] is None
 
 
+@pytest.mark.django_db  # the list now reads the PG trace bookmark overlay
 @pytest.mark.parametrize(
     ("query_params", "validated_allow_sampled"),
     [

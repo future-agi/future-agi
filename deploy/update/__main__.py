@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .apply import JOURNAL_NOTE  # noqa: F401  (part of this module's interface)
-from .apply import (FINISHED_STATUSES, Blocked, Interrupted, InterruptedRun, UpdateError, Updater, finished_run,
+from .apply import (FINISHED_STATUSES, Blocked, Interrupted, InterruptedRun, PostApplyRemedyStopped, UpdateError,
+                    Updater, finished_run,
                     preview_recovery, recover_elsewhere, signals_as_interrupt, validate_journal_header,
                     validate_recovery)
 from .enrollment import SETUP_POLICY_OPTIONS
@@ -842,6 +843,26 @@ def _enroll(store, context, settings, *, status_overlay=False):
     _retry_busy(lambda: store.register(registration))
 
 
+def setup_refusal_lines(reason, not_covered=()):
+    """What setup prints when it refuses: fixed text, never exception text, paths or env values.
+
+    not_covered holds service names from the fixed layout file only."""
+    lines = ['Setup incomplete: ' + reason + '. Unattended work was not activated by this action.']
+    if not_covered:
+        lines.append('Automatic updates are not available for this install in this release: it runs '
+                     + ', '.join(not_covered)
+                     + ', which automatic updates do not cover (every default Standalone install runs code-executor; '
+                     'the hub profile runs hub-checker and hub-runner). Update it by hand instead: ./bin/update '
+                     '(check, then apply) for a signed release, or git pull and ./bin/install (add --from-source '
+                     'if you built from source). The install and its .env were not changed.')
+        return lines
+    lines.append('Check host Python 3.9+, Compose v2, host cosign v3+, signed current image/digest, fixed state probes, '
+                 'local Docker storage and private backup destination. Extra mounts/status overlays, source builds '
+                 'and unsupported profiles require manual updates. Keep all private evidence; retry the same setup '
+                 'after resolving the prerequisite. No packages or host permissions were changed.')
+    return lines
+
+
 def _setup(args, store):
     from .enrollment import setup_automation, setup_summary
     from .standalone_backup import BackupError
@@ -868,11 +889,8 @@ def _setup(args, store):
             VerificationError, DiscoveryError, BackupError, CommitError, OSError, ValueError) as exc:
         reason = getattr(exc, 'reason_code', 'setup_prerequisite_unavailable')
         reason = reason.value if isinstance(reason, ReasonCode) else str(reason)
-        print('Setup incomplete: ' + reason + '. Unattended work was not activated by this action.')
-        print('Check host Python 3.9+, Compose v2, host cosign v3+, signed current image/digest, fixed state probes, '
-              'local Docker storage and private backup destination. Extra mounts/status overlays, source builds '
-              'and unsupported profiles require manual updates. Keep all private evidence; retry the same setup '
-              'after resolving the prerequisite. No packages or host permissions were changed.')
+        for line in setup_refusal_lines(reason, getattr(exc, 'not_covered', ())):
+            print(line)
         return 3
     print('Setup ' + result.state + '; scheduler=' + result.scheduler + '; policy=' + result.policy_state + '.')
     if result.reason:
@@ -927,6 +945,10 @@ def _automation(args, root, env_file):
             'transaction_started': result.transaction_started, 'rollout_started': result.rollout_started,
             'forward_result': result.forward_result, 'fallback_result': result.fallback_result,
             'warnings': list(dict.fromkeys(r.value for r in warnings))}, sort_keys=True))
+        remedy_line = getattr(result, 'post_apply_remedy', None)
+        if remedy_line:
+            # The same fixed line as the scheduler's event record; it names its own source.
+            print(remedy_line, file=sys.stderr)
         return result.code
     settings = load_settings(root, environ={}, verify=False)
     if args.command == 'schedule':
@@ -1063,7 +1085,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     discovered = downloaded = receipt = None
     busy = False
 
-    def fail(message: str, code: int) -> int:
+    def fail(message: str, code: int, *, prefix: str = "bin/update: ") -> int:
         nonlocal result_code
         result_code = code
         # What went to stdout so far comes first, even when both streams go to one file.
@@ -1071,7 +1093,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             sys.stdout.flush()
         except (OSError, ValueError):
             pass
-        out.write(f"bin/update: {message}\n")
+        out.write(f"{prefix}{message}\n")
         return code
 
     workdir = None
@@ -1262,6 +1284,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return result_code
     except (StoreError, ProcessError) as exc:
         return fail(exc.reason_code.value, 2)
+    except PostApplyRemedyStopped as exc:
+        # One line that names its own source, the same text an automatic run records.
+        return fail(str(exc), exc.exit_code, prefix="")
     except (Blocked, InterruptedRun, UpdateError) as exc:
         return fail(str(exc), exc.exit_code)
     except (KeyboardInterrupt, Interrupted):

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "grafana-mimir"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/grafana-mimir/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Grafana Mimir API key"
+      help: "API credential from your Grafana Mimir developer settings."
+      helpUrl: "https://grafana.com/docs/mimir/latest/references/http-api/"
+  verify:
+    tool: "list_mimir_rule_groups"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://grafana.com/docs/mimir/latest/references/http-api/"
+    format: "openapi-3"
+    sha256: "aa8e6a173f7590c6035522592e7052dbab0f320625b49b8f2cdbc3960b14eee2"
+    licence: "Vendor API specification at grafana.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://grafana.com/docs/mimir/latest/references/http-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

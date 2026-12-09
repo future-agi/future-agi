@@ -1,0 +1,40 @@
+import sys
+
+import django
+
+django.setup()
+
+from accounts.models import Organization
+from agentcc.models.mcp_upstream_oauth import AgentccMCPUpstreamClient
+from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
+
+expected = sys.argv[1]
+assert expected in ('blocked', 'cascaded')
+assert not any(f.name == 'app_organization' for f in AgentccMCPUpstreamClient._meta.fields)
+org_id = '01801080-0000-4000-8000-000000000002'
+
+def counts():
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT (SELECT count(*) FROM accounts_organization WHERE id=%s), '
+                       '(SELECT count(*) FROM agentcc_mcp_upstream_client WHERE app_organization_id=%s)',
+                       (org_id, org_id))
+        return cursor.fetchone()
+
+before = counts()
+assert before == (1, 1), before
+with CaptureQueriesContext(connection) as queries:
+    try:
+        with transaction.atomic():
+            Organization.objects.filter(pk=org_id).delete()
+    except IntegrityError as error:
+        outcome = 'blocked'
+        assert getattr(error.__cause__, 'sqlstate', None) == '23503'
+        print('Commit violated FK:', error.__cause__.diag.constraint_name)
+    else:
+        outcome = 'cascaded'
+org_delete = any(q['sql'].startswith('DELETE FROM "accounts_organization"') for q in queries)
+assert org_delete and outcome == expected, (org_delete, outcome)
+after = counts()
+assert after == ((1, 1) if outcome == 'blocked' else (0, 0)), after
+print('Old ORM organization delete issued parent DELETE; outcome:', outcome, 'before:', before, 'after:', after)

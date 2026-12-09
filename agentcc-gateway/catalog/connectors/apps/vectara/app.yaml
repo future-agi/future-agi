@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "vectara"
+version: "1.0.0"
+name: "Vectara"
+description: "Hallucination-resistant enterprise RAG platform with HHEM factual scoring."
+vendor:
+  name: "Vectara"
+  domains:
+    - "vectara.com"
+    - "vectara.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "enterprise-rag"
+  - "semantic-search"
+  - "hallucination-eval"
+tags:
+  - "vectara"
+  - "corpora"
+  - "rag"
+  - "hhem"
+docsUrl: "https://docs.vectara.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vectara.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

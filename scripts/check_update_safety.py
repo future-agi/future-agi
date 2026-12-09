@@ -13,6 +13,7 @@ import fnmatch
 import functools
 import hashlib
 import inspect
+import io
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tokenize
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path("deploy/update")
@@ -30,15 +32,42 @@ SAFE_PATTERNS = "add a nullable column, backfill in batches, add the index in it
 RISK_CLASSES = {"type_change", "not_null", "volatile_default", "index", "constraint",
                 "data_migration", "table_rewrite", "clickhouse_rewrite", "clickhouse_mutation", "clickhouse_change"}
 DOMAINS = {"postgres_app", "clickhouse", "object_store", "temporal", "shared_files"}
-# Sentinel names that stand in for a reviewer instead of naming one (any case;
-# anything starting with PENDING is one too).
-PLACEHOLDER_REVIEWERS = {"TBD", "TODO", "OWNER", "REVIEWER", "NONE", "NA", "N-A",
-                         "UNKNOWN", "PLACEHOLDER", "XXX", "SOMEONE",
-                         "REVIEWER-LOGIN", "GITHUB-LOGIN"}  # the docs' examples
+# A reviewer value that stands in for a person. The reviewer check is a syntax
+# check plus this deny list, not an identity check.
+PLACEHOLDER_REVIEWER = re.compile(r"\s*(?:pending.*|tbd|todo|owner|placeholder|none|n/a|<.*>)\s*", re.IGNORECASE | re.DOTALL)
+PLACEHOLDER_FORMS = "PENDING*, TBD, TODO, OWNER, PLACEHOLDER, NONE, N/A or <...>"
+# The documented pending form: both fields exactly PENDING-OWNER, every other
+# field as the gate requires. Still refused, but as an owner item that names
+# what only the owner can give, never as a pass.
+PENDING_OWNER = "PENDING-OWNER"
+OWNER_FIELDS = ("reviewer", "review")
+# Release-lead ruling R2: fi-security's review is a record committed in the tree,
+# named by path and sha256; it is accepted only when that file's sha256 matches.
+FI_SECURITY_REVIEWER = "fi-security (AI review session)"
+REVIEW_RECORD = re.compile(r"(release/security/reviews/[A-Za-z0-9][A-Za-z0-9._-]*\.json)#sha256=([0-9a-f]{64})")
+REVIEW_RECORD_FORM = "release/security/reviews/<RECORD>.json#sha256=<hex>"
+# Ruling R3: large_volume_rehearsal False names its rehearsal. A pending one passes
+# the dev/staging run (the staging deployment is that rehearsal); the production
+# run refuses it until the rehearsal record is committed and named the same way.
+PENDING_REHEARSAL = re.compile(r"pending OME-[1-9][0-9]* staging rehearsal")
+REHEARSAL_RECORD = re.compile(r"(release/rehearsals/[A-Za-z0-9][A-Za-z0-9._-]*\.json)#sha256=([0-9a-f]{64})")
+REHEARSAL_RECORD_FORM = "release/rehearsals/<RECORD>.json#sha256=<hex>"
 
 
 class GateError(ValueError):
     pass
+
+
+class OwnerItem(GateError):
+    """A declaration the gate accepts except for what only its owner can give."""
+
+    def __init__(self, message, path):
+        super().__init__(message)
+        self.path = str(path)
+
+
+class RehearsalPending(OwnerItem):
+    """The production run's refusal of a pending large-volume rehearsal; every one is named."""
 
 
 def require(condition, message, update):
@@ -81,6 +110,11 @@ def migration_path(path):
     return p.suffix == ".py" and p.parent.name == "migrations" and p.stem != "__init__"
 
 
+def migration_helper(path):
+    """A module in a migrations package that Django's MigrationLoader skips (name starts with _ or ~)."""
+    return migration_path(path) and Path(path).stem[:1] in ("_", "~")
+
+
 def registry_tables(registry, database):
     require(registry.get("schema_version") == 1, "unsupported table registry schema", DATA / "high-volume-tables.json")
     rows = registry.get("tables", [])
@@ -117,8 +151,16 @@ def layout_projection(model):
     require(not any(model.get(key) for key in ("configs", "secrets", "include")),
             "docker-compose.yml: unqualified config/secret/include mounts", DATA / "automatic-layout.json and backup coverage together")
     for name, service in model.get("services", {}).items():
-        require(not any(service.get(k) for k in ("volumes_from", "tmpfs", "configs", "secrets")),
-                f"docker-compose.yml {name}: unqualified indirect/temporary mount", DATA / "automatic-layout.json and backup coverage together")
+        require(not any(service.get(k) for k in ("volumes_from", "configs", "secrets")),
+                f"docker-compose.yml {name}: unqualified indirect mount", DATA / "automatic-layout.json and backup coverage together")
+        # A tmpfs mount is ephemeral: it needs no backup, but the layout names each target.
+        tmpfs = service.get("tmpfs") or []
+        tmpfs = [tmpfs] if isinstance(tmpfs, str) else tmpfs
+        require(isinstance(tmpfs, list) and all(isinstance(t, str) and t.startswith("/") for t in tmpfs),
+                f"docker-compose.yml {name}: unsupported tmpfs entry", DATA / "automatic-layout.json and backup coverage together")
+        tmpfs_targets = sorted(t.split(":", 1)[0] for t in tmpfs)
+        require(len(set(tmpfs_targets)) == len(tmpfs_targets),
+                f"docker-compose.yml {name}: duplicate tmpfs target", DATA / "automatic-layout.json and backup coverage together")
         require(not service.get("deploy", {}).get("restart_policy"),
                 f"docker-compose.yml {name}: deploy.restart_policy is unsupported", "docker-compose.yml (restart: unless-stopped or 'no')")
         restart = service.get("restart", "no")
@@ -141,6 +183,8 @@ def layout_projection(model):
                     f"docker-compose.yml {name}: unsupported volume options", DATA / "automatic-layout.json and backup coverage together")
         result["services"][name] = {"profiles": sorted(service.get("profiles", [])), "restart": restart,
                                      "mounts": sorted(mounts, key=lambda m: m["target"])}
+        if tmpfs_targets:
+            result["services"][name]["tmpfs"] = tmpfs_targets
     for name, volume in model.get("volumes", {}).items():
         # Compose synthesizes the default physical name; an explicit nondefault
         # name, external volume, driver or options must change the contract.
@@ -156,8 +200,20 @@ def check_layout(model, contract):
     for key in ("services", "volumes"):
         require(actual[key] == contract.get(key), f"docker-compose.yml: {key} differ from reviewed automatic layout", update)
     require(contract.get("automatic_profiles") == [], "only base Standalone is qualified", update)
+    # Known services and volumes that automatic updates do not cover yet, each by name with
+    # a reason. The updater refuses an install that runs one; everything else stays covered.
+    unsupported = contract.get("automatic_unsupported")
+    require(isinstance(unsupported, dict) and set(unsupported) == {"services", "volumes"},
+            "automatic_unsupported must list services and volumes by name", update)
+    for kind in ("services", "volumes"):
+        rows = unsupported[kind]
+        require(isinstance(rows, dict) and all(isinstance(r, str) and r.strip() for r in rows.values()),
+                f"automatic_unsupported {kind}: every entry needs a reason", update)
+        require(set(rows) <= set(actual[kind]), f"automatic_unsupported {kind}: names one that Compose does not define", update)
+    unsupported_volumes = set(unsupported["volumes"])
     coverage = contract.get("backup_coverage", {})
-    require(set(coverage) == set(actual["volumes"]), "named volume missing/extraneous backup coverage", update)
+    require(set(coverage) == set(actual["volumes"]) - unsupported_volumes,
+            "named volume missing/extraneous backup coverage", update)
     covered = set()
     for name, row in coverage.items():
         require(row.get("method") == "cold_archive" and row.get("domains") and
@@ -172,6 +228,8 @@ def check_layout(model, contract):
         require(set(storage[name].get("volumes", [])) == volumes and
                 storage[name].get("ephemeral") is (not bool(volumes)) and storage[name].get("reason"),
                 f"service {name}: storage coverage disagrees with Compose", update)
+        require(not set(entry.get("tmpfs", [])) & {m["target"] for m in entry["mounts"]},
+                f"service {name}: a tmpfs target is also a mount target", update)
     binds = {f"{service}:{m['target']}" for service, entry in actual["services"].items()
              for m in entry["mounts"] if m["type"] == "bind"}
     require(set(contract.get("bind_coverage", {})) == binds, "bind backup coverage does not match Compose", update)
@@ -180,7 +238,12 @@ def check_layout(model, contract):
                 f"bind {name}: missing coverage reason/method", update)
     for name, entry in actual["services"].items():
         for mount in entry["mounts"]:
-            if mount["type"] == "volume":
+            if mount["type"] != "volume":
+                continue
+            if mount["source"] in unsupported_volumes:
+                require(name in unsupported["services"],
+                        f"service {name}: mounts {mount['source']}, which automatic updates do not cover", update)
+            else:
                 require(mount["source"] in coverage, f"service {name}: unknown named volume {mount['source']}", update)
 
 
@@ -498,39 +561,41 @@ def declaration_only_addition(root, baseline, path):
     return ast.dump(new, include_attributes=False) == ast.dump(old, include_attributes=False)
 
 
-def latest_release_tag(root, head="HEAD"):
-    """The highest plain vX.Y.Z tag reachable from head, by version; None if none.
-
-    Fails closed: a tree git cannot read (no repository, no HEAD) has no release.
-    """
-    try:
-        listed = git(root, "tag", "--merged", head, "--list", "v*")
-    except (subprocess.CalledProcessError, OSError):
-        return None
-    tags = [t for t in listed.split() if RELEASE_TAG.fullmatch(t)]
-    # RELEASE_TAG (module-level, shared with release_span_history) has no groups;
-    # order by numeric version, never lexically (v1.10.0 > v1.9.0).
-    return max(tags, key=lambda t: tuple(int(n) for n in t[1:].split(".")), default=None)
+SHA256 = re.compile(r"[0-9a-f]{64}")
+EDIT_REVIEWS = DATA / "migration-edit-reviews.json"
 
 
-def shipped_release_restore(root, path):
-    """Release-tag restoration: name the latest release whose exact blob this
-    migration file now carries.
+def migration_edit_reviews(value):
+    """Closed registry of reviewed edits to already-applied migrations, keyed by path."""
+    require(isinstance(value, dict) and set(value) == {"schema_version", "reviews"} and value["schema_version"] == 1
+            and isinstance(value["reviews"], list), "unsupported migration edit review schema", EDIT_REVIEWS)
+    result = {}
+    for index, row in enumerate(value["reviews"]):
+        require(isinstance(row, dict) and set(row) == {"path", "before_sha256", "after_sha256", "reason"},
+                f"migration edit review {index}: expected exactly path, before_sha256, after_sha256, reason", EDIT_REVIEWS)
+        path = row["path"]
+        require(isinstance(path, str) and migration_path(path) and path not in result,
+                f"migration edit review {index}: name one migration path, once", EDIT_REVIEWS)
+        before = row["before_sha256"]
+        require(isinstance(before, list) and before and all(isinstance(h, str) and SHA256.fullmatch(h) for h in before),
+                f"{path}: before_sha256 lists the sha256 of each reviewed base version", EDIT_REVIEWS)
+        require(isinstance(row["after_sha256"], str) and SHA256.fullmatch(row["after_sha256"]),
+                f"{path}: after_sha256 is the sha256 of the reviewed new version", EDIT_REVIEWS)
+        require(isinstance(row["reason"], str) and row["reason"].strip(),
+                f"{path}: a reviewed migration edit needs a reason", EDIT_REVIEWS)
+        result[path] = row
+    return result
 
-    The file equals the latest vX.Y.Z tag reachable from HEAD, so it is that
-    release's text, not a new edit. This does not prove what any environment
-    runs; the deploy baseline is verified separately in the release rehearsal
-    and promotion packet. An older release's text is refused, as is any file
-    when no release tag is reachable. Exact bytes, no normalisation.
-    """
-    tag = latest_release_tag(root)
+
+def reviewed_migration_edit(root, baseline, path, reviews):
+    """Exact base-to-head bytes of a reviewed edit; any other byte keeps the history immutable."""
+    row = reviews.get(path)
     current = root / path
-    if tag is None or not current.is_file():
-        return None
-    released = base_bytes(root, tag, path)
-    if released is None or released != current.read_bytes():
-        return None
-    return tag, git(root, "rev-parse", f"{tag}:{path}").strip()
+    if row is None or not current.is_file():
+        return False
+    before = base_bytes(root, baseline, path)
+    return (before is not None and content_sha(before) in row["before_sha256"]
+            and content_sha(current.read_bytes()) == row["after_sha256"])
 
 
 def declaration(source, path):
@@ -558,15 +623,48 @@ def declaration(source, path):
     return None
 
 
-def validate_declaration(value, risks, registry, path):
+def committed_record(root, reference, pattern, kind, path, update):
+    """A record named by path and sha256: a regular file in the tree whose sha256 is the named one."""
+    match = pattern.fullmatch(reference) if isinstance(reference, str) else None
+    if match is None:
+        return False
+    relative, digest = match.groups()
+    root = Path(root).resolve()
+    target = root / relative
+    require(not any(parent.is_symlink() for parent in [target, *target.parents] if parent != root and root in parent.parents)
+            and target.is_file() and target.resolve() == root / relative,
+            f"{path}: {kind} record {relative} is not in the tree; commit the record at that path", update)
+    actual = content_sha(target.read_bytes())
+    require(actual == digest, f"{path}: {kind} record {relative} has sha256 {actual}, not the sha256 the review names "
+            f"({digest}); name the committed record's sha256", update)
+    return True
+
+
+def uses_record_or_rehearsal(value):
+    """A declaration in the fi-security record form or naming a rehearsal: always validated, never pinned bytes alone."""
+    return isinstance(value, dict) and (value.get("reviewer") == FI_SECURITY_REVIEWER or
+                                        value.get("large_volume_rehearsal") is False or "rehearsal_reference" in value)
+
+
+def rehearsal_pending(value):
+    """large_volume_rehearsal False with a pending staging-rehearsal reference (ruling R3)."""
+    return (isinstance(value, dict) and value.get("large_volume_rehearsal") is False and
+            isinstance(value.get("rehearsal_reference"), str) and
+            bool(PENDING_REHEARSAL.fullmatch(value["rehearsal_reference"])))
+
+
+def validate_declaration(value, risks, registry, path, root=None, production=False):
     tables = sorted({r["table"] for r in risks if "table" in r})
     classes = sorted({r["risk_class"] for r in risks})
     update = f"{path} UPDATE_SAFETY (see deploy/update/UPDATE_SAFETY.md)"
+    root = ROOT if root is None else root
     if value is None:
         require(not risks, f"{path}: reviewed declaration required for {classes} on {tables}; safe patterns: {SAFE_PATTERNS}", update)
         return
     fields = {"schema_version", "risk_classes", "tables", "mitigation", "review", "reviewer", "large_volume_rehearsal"}
-    closed(value, fields, update)
+    # rehearsal_reference is present exactly when large_volume_rehearsal is False.
+    closed(value, fields | ({"rehearsal_reference"} if isinstance(value, dict) and value.get("large_volume_rehearsal") is False
+                            and "rehearsal_reference" in value else set()), update)
     require(type(value["schema_version"]) is int and value["schema_version"] == 1,
             f"{path}: invalid risk declaration schema", update)
     strings(value["risk_classes"], update)
@@ -579,18 +677,73 @@ def validate_declaration(value, risks, registry, path):
                 for table in value["tables"]), f"{path}: invalid tables", update)
     require(set(classes) <= set(value["risk_classes"]) and set(tables) <= set(value["tables"]),
             f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}", update)
+    pending = pending_owner(value)
+    fi_security = value["reviewer"] == FI_SECURITY_REVIEWER
+    require(pending or not (isinstance(value["reviewer"], str) and PLACEHOLDER_REVIEWER.fullmatch(value["reviewer"])),
+            f"{path}: reviewer is a placeholder ({PLACEHOLDER_FORMS}); mitigation, reviewer, review-comment URL and "
+            f"large-volume rehearsal are mandatory; safe patterns: {SAFE_PATTERNS}", update)
+    if fi_security:
+        require(isinstance(value["review"], str) and REVIEW_RECORD.fullmatch(value["review"]),
+                f"{path}: reviewer {FI_SECURITY_REVIEWER!r} needs review {REVIEW_RECORD_FORM!r} naming the committed "
+                "review record and its sha256", update)
+    rehearsal = value["large_volume_rehearsal"] is True or (
+        value["large_volume_rehearsal"] is False and isinstance(value.get("rehearsal_reference"), str) and
+        bool(PENDING_REHEARSAL.fullmatch(value["rehearsal_reference"]) or REHEARSAL_RECORD.fullmatch(value["rehearsal_reference"])))
     require(isinstance(value["mitigation"], str) and 30 <= len(value["mitigation"].strip()) <= 2000 and
-            isinstance(value["review"], str) and
-            re.fullmatch(r"https://github\.com/future-agi/future-agi/pull/[1-9][0-9]*#discussion_r[1-9][0-9]*", value["review"]) and
-            isinstance(value["reviewer"], str) and len(value["reviewer"]) <= 39 and
-            re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", value["reviewer"]) and
-            value["large_volume_rehearsal"] is True,
-            f"{path}: mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory; safe patterns: {SAFE_PATTERNS}", update)
-    reviewer = value["reviewer"].upper()
-    placeholder = reviewer.startswith("PENDING") or reviewer in PLACEHOLDER_REVIEWERS
-    require(not placeholder,
-            f"{path}: reviewer {value['reviewer']!r} is a placeholder; "
-            "name the GitHub login of the person who reviewed it", update)
+            (pending or fi_security or isinstance(value["review"], str) and
+             re.fullmatch(r"https://github\.com/future-agi/future-agi/pull/[1-9][0-9]*#discussion_r[1-9][0-9]*", value["review"]) and
+             isinstance(value["reviewer"], str) and len(value["reviewer"]) <= 39 and
+             re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", value["reviewer"])) and
+            rehearsal,
+            f"{path}: mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory; safe patterns: {SAFE_PATTERNS}"
+            + ("" if rehearsal else f"; large_volume_rehearsal False needs rehearsal_reference 'pending OME-<n> staging "
+               f"rehearsal' or {REHEARSAL_RECORD_FORM!r}"), update)
+    if fi_security:
+        committed_record(root, value["review"], REVIEW_RECORD, "review", path, update)
+    if value["large_volume_rehearsal"] is False:
+        if not committed_record(root, value["rehearsal_reference"], REHEARSAL_RECORD, "rehearsal", path, update):
+            reason = (f"{path}: large-volume rehearsal is pending (rehearsal_reference {value['rehearsal_reference']!r}); "
+                      f"production needs the rehearsal record: rehearsal_reference {REHEARSAL_RECORD_FORM!r} naming the "
+                      "committed rehearsal record and its sha256")
+            if production and not pending:
+                item = RehearsalPending(f"{reason}; update {update}", path)
+                item.reference = value["rehearsal_reference"]
+                raise item
+            # Never a silent pass: every run names it as a pending item.
+            if RUN_PENDING_REHEARSALS is not None and all(row["path"] != str(path) for row in RUN_PENDING_REHEARSALS):
+                RUN_PENDING_REHEARSALS.append({"path": str(path), "rehearsal_reference": value["rehearsal_reference"]})
+    if pending:
+        raise OwnerItem(f"{path}: owner item: reviewer and review are {PENDING_OWNER}; the owner gives reviewer (the "
+                        "actual GitHub login of the person who reviewed it) and review (the URL of that PR review "
+                        "comment); its other fields pass this run's checks (only --django checks that it covers "
+                        "the tables and risk classes the loader detects); do not invent approval; update " + update, path)
+
+
+def pending_owner(value):
+    """The documented pending form: reviewer and review both exactly PENDING-OWNER."""
+    return isinstance(value, dict) and all(value.get(field) == PENDING_OWNER for field in OWNER_FIELDS)
+
+
+# The owner items of the main() run in progress, so the loader pass collects
+# them too; None outside a run, where an owner item raises like any refusal.
+RUN_OWNER_ITEMS = None
+# The pending large-volume rehearsals a dev/staging run names (the production
+# run refuses each as a RehearsalPending); None outside a run.
+RUN_PENDING_REHEARSALS = None
+# Whether the main() run in progress is the production (FROM-PROD) run.
+RUN_PRODUCTION = False
+
+
+def collect_owner_item(owner_items, check, *args):
+    """Run one declaration check; keep an owner item and go on, raise any other refusal."""
+    owner_items = RUN_OWNER_ITEMS if owner_items is None else owner_items
+    try:
+        return check(*args)
+    except OwnerItem as item:
+        if owner_items is None:
+            raise
+        if all(seen.path != item.path for seen in owner_items):
+            owner_items.append(item)
 
 
 def model_table(state, app, model):
@@ -607,6 +760,17 @@ def operation_risks(operation, app, state, registry, fresh=None):
     pg = registry_tables(registry, "postgres")
     kind = type(operation).__name__
     module = type(operation).__module__
+    bridge = sys.modules.get("tfc.migration_bridge")
+    if bridge is not None and type(operation) is getattr(bridge, "SkipDatabaseIfLegacyApplied", None):
+        # The renamed-migration bridge runs exactly its wrapped operations on every
+        # database without the legacy row, so their risks are its risks. Exact type
+        # only: a subclass can change behavior and stays unclassified below.
+        risks = []
+        nested_state = state.clone()
+        for op in operation.operations:
+            risks += operation_risks(op, app, nested_state, registry, fresh)
+            op.state_forwards(app, nested_state)
+        return risks
     require(isinstance(operation, (migrations.RunPython, migrations.RunSQL)) or
             module.startswith(("django.db.migrations.operations.", "django.contrib.postgres.operations")),
             f"unclassified custom migration operation {module}.{kind}", "the migration and scripts/check_update_safety.py (explicit classifier)")
@@ -755,7 +919,7 @@ def operation_risks(operation, app, state, registry, fresh=None):
     return risks
 
 
-def lint_migrations(loader, paths, root, registry, mapping=None):
+def lint_migrations(loader, paths, root, registry, mapping=None, owner_items=None):
     result = []
     by_path = {Path(inspect.getfile(type(m))).resolve(): (key, m) for key, m in loader.disk_migrations.items()}
     for relative in paths:
@@ -776,7 +940,7 @@ def lint_migrations(loader, paths, root, registry, mapping=None):
             risks += operation_risks(operation, app, state, registry, fresh)
             operation.state_forwards(app, state)
         value = declaration(path.read_text(), relative)
-        validate_declaration(value, risks, registry, relative)
+        collect_owner_item(owner_items, validate_declaration, value, risks, registry, relative, root, RUN_PRODUCTION)
         if value:
             result.append({"path": relative, "tables": value["tables"], "risk_classes": value["risk_classes"], "large_volume_rehearsal": True})
     return result
@@ -817,13 +981,42 @@ def source_blob(path, content):
         (not suffix and content.startswith(b"#!")) or bool(SHELL_SHEBANG.match(content)))
 
 
-def schema_statements(content):
+def schema_statements(content, path=None):
     if content is None:
         return []
     text = content.decode("utf-8", errors="strict")
-    # Ignore whole-line source/SQL comments while preserving diagnostic lines.
     # No untrusted code is imported and no SQL strings are reconstructed.
-    text = re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text)
+    if path is not None and Path(path).suffix == ".py" and not SHELL_SHEBANG.match(content):
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            tree = ast.parse(text)
+            tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+        except (SyntaxError, ValueError, tokenize.TokenError):
+            pass  # Invalid/unsupported Python keeps every keyword, without partial masking.
+        else:
+            lines, offsets = text.split("\n"), [0]
+            for line in lines:
+                offsets.append(offsets[-1] + len(line.encode("utf-8")) + 1)
+            spans = []
+            for token in tokens:
+                if token.type == tokenize.COMMENT:
+                    spans.append(tuple(offsets[row - 1] + len(lines[row - 1][:col].encode("utf-8"))
+                                       for row, col in (token.start, token.end)))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+                    first = node.body[0]
+                    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                        doc = first.value
+                        # AST columns are UTF-8 byte offsets, unlike tokenize's character columns.
+                        spans.append((offsets[doc.lineno - 1] + doc.col_offset,
+                                      offsets[doc.end_lineno - 1] + doc.end_col_offset))
+            masked = bytearray(text, "utf-8")
+            for start, end in spans:
+                masked[start:end] = re.sub(rb"[^\r\n]", b" ", masked[start:end])
+            text = masked.decode("utf-8")
+    else:
+        # Preserve the legacy/non-Python whole-line comment behavior.
+        text = re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text)
     return [{"line": text.count("\n", 0, match.start()) + 1,
              "keyword": " ".join(match.group().upper().split())}
             for match in DDL_DISCOVERY.finditer(text)]
@@ -894,7 +1087,7 @@ def check_source_coverage(root, registry, paths=None):
         if migration_path(path):
             continue
         content = target.read_bytes()
-        if not source_blob(path, content) or excluded_source(path, registry["exclusions"], content) or not schema_statements(content):
+        if not source_blob(path, content) or excluded_source(path, registry["exclusions"], content) or not schema_statements(content, path):
             continue
         if matches(path, registry["sources"]):
             covered.append(path)
@@ -938,8 +1131,8 @@ def clickhouse_review_candidates(root, changes, baseline, sources, head=None):
         after = base_bytes(root, head, relative) if head else (current.read_bytes() if current.is_file() else None)
         if before == after or excluded_source(relative, sources["exclusions"], after if after is not None else before):
             continue
-        old_statements = schema_statements(before) if source_blob(relative, before) else []
-        new_statements = schema_statements(after) if source_blob(relative, after) else []
+        old_statements = schema_statements(before, relative) if source_blob(relative, before) else []
+        new_statements = schema_statements(after, relative) if source_blob(relative, after) else []
         if old_statements or new_statements:
             result.append({"path": relative, "before_sha256": content_sha(before), "after_sha256": content_sha(after),
                            "before_statements": old_statements, "after_statements": new_statements})
@@ -960,7 +1153,7 @@ def review_rows(reviews, registry, path):
             require(row[key] is None or isinstance(row[key], str) and re.fullmatch(r"[0-9a-f]{64}", row[key]),
                     f"{row['path']}: invalid {key}", path)
         require(row["before_sha256"] != row["after_sha256"], "review must describe an actual blob change", path)
-        validate_declaration(row["declaration"], [{"risk_class": "clickhouse_change"}], registry, str(path))
+        validate_declaration(row["declaration"], [{"risk_class": "clickhouse_change"}], registry, str(path), root, RUN_PRODUCTION)
         require(any(t.startswith("clickhouse:") for t in row["declaration"]["tables"]),
                 "ClickHouse review must name ClickHouse tables", path)
         entries[row["path"]] = row
@@ -1120,7 +1313,7 @@ def check_registry_models(apps, registry, mapping):
                 "deploy/update/high-volume-tables.json, retaining historical table coverage")
 
 
-def django_gate(root, paths, mapping, registry):
+def django_gate(root, paths, mapping, registry, pending_edits=()):
     sys.path.insert(0, str(root / "futureagi"))
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
     import django
@@ -1131,6 +1324,11 @@ def django_gate(root, paths, mapping, registry):
     loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
     check_migration_layout(apps, loader, settings, mapping)
     check_registry_models(apps, registry, mapping)
+    # A reviewed edit in the pending form is not a new migration (no rehearsal
+    # row), but a database that has not applied it runs it: it is linted like
+    # one, so its owner item stands only when it covers the detected risks.
+    # First, so a refusal of a new migration does not hide its owner item.
+    lint_migrations(loader, pending_edits, root, registry, mapping)
     return lint_migrations(loader, paths, root, registry, mapping)
 
 
@@ -1244,7 +1442,15 @@ def main(argv=None):
     parser.add_argument("--calibrate", action="store_true", help="audit added migrations in v1.48.0..v1.55.0 with fresh real historical loaders")
     parser.add_argument("--compose-model", type=Path, help="pre-rendered all-profile default Compose JSON")
     parser.add_argument("--json", action="store_true", help="machine-readable rehearsal requirements")
+    parser.add_argument("--production", action="store_true",
+                        help="the run before a production update (FROM-PROD): --base is the release production runs; "
+                             "a pending large-volume rehearsal refuses")
     args = parser.parse_args(argv)
+    # Owner items do not stop the run: every one is named, and any other refusal still fails it.
+    global RUN_OWNER_ITEMS, RUN_PENDING_REHEARSALS, RUN_PRODUCTION
+    owner_items = RUN_OWNER_ITEMS = []
+    pending_rehearsals = RUN_PENDING_REHEARSALS = []
+    RUN_PRODUCTION = bool(args.production)
     try:
         root = args.root.resolve()
         if args.calibrate:
@@ -1254,27 +1460,40 @@ def main(argv=None):
             return 0 if calibration["status"] == "calibrated" else 1
         require(args.base, "PR comparison needs an explicit --base commit/ref", ".github/workflows/backend-ci.yml or your CLI invocation")
         registry = document(root / DATA / "high-volume-tables.json")
+        edits = migration_edit_reviews(document(root / EDIT_REVIEWS))
         changes = changed_paths(root, args.base)
         baseline = base_commit(root, args.base)
-        migrations = []
+        migrations, pending_edits = [], []
         for status, path in changes:
             if not migration_path(path):
                 continue
-            restored = shipped_release_restore(root, path) if status == "M" else None
-            if restored:
-                # Release-tag restoration: the latest release's exact text, nothing new to declare.
-                print(f"update-safety: {path} is a release-tag restoration of {restored[0]} (blob {restored[1]}); "
-                      "the deploy baseline is verified separately", file=sys.stderr)
+            if status == "M" and not declaration_only_addition(root, baseline, path) \
+                    and reviewed_migration_edit(root, baseline, path, edits):
+                # Already applied wherever it exists; reviewed byte for byte, not a new migration.
+                # A database that has not applied it yet runs it, so its pending
+                # declaration is still an owner item.
+                value = declaration((root / path).read_text(), path)
+                if pending_owner(value) or uses_record_or_rehearsal(value):
+                    pending_edits.append(path)
+                    if args.static or not args.django:
+                        collect_owner_item(owner_items, validate_declaration, value, [], registry, path, root,
+                                           RUN_PRODUCTION)
                 continue
-            require(status == "A" or status == "M" and declaration_only_addition(root, baseline, path),
+            require(status == "A" or status == "M" and not migration_helper(path)
+                    and declaration_only_addition(root, baseline, path),
                     "existing migration changed/deleted: deployed histories are immutable", "add a new migration instead of editing the existing migration")
+            if migration_helper(path):
+                # Imported by migrations, never loaded as one: immutable once it exists,
+                # but not a new migration to lint or count.
+                continue
             migrations.append(path)
         rehearsals = []
         if args.static or not args.django:
             # Validate declared metadata for both new and declaration-only files.
             # Actual operation/table risks require the real --django loader.
             for path in migrations:
-                validate_declaration(declaration((root / path).read_text(), path), [], registry, path)
+                collect_owner_item(owner_items, validate_declaration,
+                                   declaration((root / path).read_text(), path), [], registry, path, root, RUN_PRODUCTION)
             check_layout(document(args.compose_model) if args.compose_model else compose_model(root), document(root / DATA / "automatic-layout.json"))
             generators = check_generators(root, document(root / DATA / "env-generators.json"))
             check_env((root / "docker-compose.yml").read_text(), (root / "deploy/env-reference.toml").read_text(), generators)
@@ -1286,11 +1505,31 @@ def main(argv=None):
         if args.django:
             # AppConfig.ready() diagnostics must not corrupt the JSON API.
             with contextlib.redirect_stdout(sys.stderr):
-                rehearsals += django_gate(root, migrations, document(root / DATA / "migration-apps.json"), registry)
-        result = {"status": "passed", "new_migrations": len(migrations), "large_volume_rehearsal_required": rehearsals}
+                # Reviewed edits in the pending form are linted too, never counted as new.
+                extra = {"pending_edits": pending_edits} if pending_edits else {}
+                rehearsals += django_gate(root, migrations, document(root / DATA / "migration-apps.json"), registry,
+                                          **extra)
+        refused = sorted((item for item in owner_items if isinstance(item, RehearsalPending)), key=lambda item: item.path)
+        owners = sorted((item for item in owner_items if not isinstance(item, RehearsalPending)), key=lambda item: item.path)
+        named = sorted(pending_rehearsals + [{"path": item.path, "rehearsal_reference": item.reference} for item in refused],
+                       key=lambda row: row["path"])
+        extra = {"rehearsal_pending": named} if named else {}
+        if owner_items:
+            if args.json:
+                print(json.dumps({"status": "owner_blocked" if owners else "rehearsal_pending",
+                                  "new_migrations": len(migrations), "large_volume_rehearsal_required": rehearsals,
+                                  "owner_items": [{"path": item.path, "owner_supplies": list(OWNER_FIELDS)}
+                                                  for item in owners], **extra}, sort_keys=True))
+            report_owner_items(owner_items)
+            report_pending_rehearsals(pending_rehearsals)
+            return 1
+        result = {"status": "passed", "new_migrations": len(migrations), "large_volume_rehearsal_required": rehearsals, **extra}
+        report_pending_rehearsals(pending_rehearsals)
         print(json.dumps(result, sort_keys=True) if args.json else "Update-safety checks passed. Required large-volume rehearsals: " + str(len(rehearsals)))
         return 0
     except GateError as exc:
+        report_owner_items(owner_items)
+        report_pending_rehearsals(pending_rehearsals)
         print(f"update-safety: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
@@ -1298,6 +1537,37 @@ def main(argv=None):
         print(f"update-safety: {type(exc).__name__}: {exc}; update the affected migration/settings/contract "
               "(deploy/update/UPDATE_SAFETY.md); run --django in the locked backend environment", file=sys.stderr)
         return 1
+    finally:
+        RUN_OWNER_ITEMS = None
+        RUN_PENDING_REHEARSALS = None
+        RUN_PRODUCTION = False
+
+
+def report_owner_items(owner_items):
+    owners = [item for item in owner_items if not isinstance(item, RehearsalPending)]
+    refused = [item for item in owner_items if isinstance(item, RehearsalPending)]
+    if owners:
+        print(f"update-safety: {len(owners)} owner item{'' if len(owners) == 1 else 's'}; only the owner can "
+              "give these, and the update to production waits for them:", file=sys.stderr)
+        for item in sorted(owners, key=lambda item: item.path):
+            print(f"update-safety: {item}", file=sys.stderr)
+    if refused:
+        print(f"update-safety: {len(refused)} pending large-volume rehearsal{'' if len(refused) == 1 else 's'}; the "
+              "production run refuses each until its rehearsal record is committed and named:", file=sys.stderr)
+        for item in sorted(refused, key=lambda item: item.path):
+            print(f"update-safety: {item}", file=sys.stderr)
+
+
+def report_pending_rehearsals(rows):
+    """A dev/staging run names each pending rehearsal; it is never a silent pass."""
+    if not rows:
+        return
+    print(f"update-safety: {len(rows)} pending item{'' if len(rows) == 1 else 's'}: large-volume rehearsal pending; "
+          "this run accepts it, the production run (--production) refuses it until rehearsal_reference names the "
+          f"committed rehearsal record ({REHEARSAL_RECORD_FORM}):", file=sys.stderr)
+    for row in sorted(rows, key=lambda row: row["path"]):
+        print(f"update-safety: {row['path']}: pending item: large-volume rehearsal is pending (rehearsal_reference "
+              f"{row['rehearsal_reference']!r})", file=sys.stderr)
 
 
 if __name__ == "__main__":

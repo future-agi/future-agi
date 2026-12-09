@@ -21,7 +21,7 @@ anthropic==0.76.0
     # via
     #   core-backend
     #   traceai-anthropic
-anyio==4.16.0
+anyio==4.15.1
     # via
     #   anthropic
     #   google-genai
@@ -80,7 +80,7 @@ celery==5.6.2
     #   core-backend
     #   django-celery-beat
     #   django-celery-results
-certifi==2026.10.23
+certifi==2026.10.19
     # via
     #   clickhouse-connect
     #   httpcore
@@ -216,7 +216,9 @@ fi-instrumentation-otel==0.1.16
     #   traceai-litellm
     #   traceai-openai
 filelock==3.20.3
-    # via huggingface-hub
+    # via
+    #   huggingface-hub
+    #   tldextract
 filetype==1.2.0
     # via core-backend
 frozenlist==1.8.0
@@ -260,6 +262,8 @@ google-genai==1.58.0
     # via
     #   core-backend
     #   traceai-google-genai
+google-re2==1.1.20251105
+    # via core-backend
 google-resumable-media==2.8.0
     # via google-cloud-storage
 googleapis-common-protos==1.72.0
@@ -325,6 +329,7 @@ idna==3.11
     #   django-anymail
     #   httpx
     #   requests
+    #   tldextract
     #   yarl
 importlib-metadata==8.7.1
     # via
@@ -409,7 +414,7 @@ multidict==6.7.0
     #   aiohttp
     #   core-backend
     #   yarl
-nexus-rpc==1.5.0
+nexus-rpc==1.4.0
     # via temporalio
 nltk==3.10.4
     # via
@@ -763,9 +768,13 @@ requests==2.32.5
     #   opentelemetry-exporter-otlp-proto-http
     #   posthog
     #   pysaml2
+    #   requests-file
     #   requests-toolbelt
     #   stripe
     #   tiktoken
+    #   tldextract
+requests-file==3.0.1
+    # via tldextract
 requests-toolbelt==1.0.0
     # via langsmith
 restrictedpython==8.5
@@ -827,7 +836,7 @@ structlog==25.5.0
     # via
     #   core-backend
     #   django-structlog
-temporalio==1.36.1
+temporalio==1.35.0
     # via core-backend
 tenacity==9.1.2
     # via
@@ -838,6 +847,8 @@ threadpoolctl==3.6.0
     # via scikit-learn
 tiktoken==0.12.0
     # via litellm
+tldextract==5.3.1
+    # via core-backend
 tokenizers==0.22.2
     # via litellm
 tqdm==4.67.1

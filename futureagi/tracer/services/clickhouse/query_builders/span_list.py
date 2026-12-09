@@ -24,6 +24,7 @@ from typing import Any
 from django.conf import settings
 
 from tracer.services.clickhouse.eval_logger_table import (
+    EVAL_COMPLETED_PREDICATE,
     count_mode_choice_array,
     eval_logger_live_state_columns,
     eval_logger_source,
@@ -54,6 +55,10 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 from tracer.services.clickhouse.v2.id_remap_sql import (
     remap_left_join,
     resolved_id_expr,
+)
+from tracer.services.eval_quality import (
+    ch_eval_late_skip_expr,
+    ch_eval_not_assessed_expr,
 )
 
 _INDEXED_SPAN_ANCHOR_COLUMNS = frozenset(
@@ -113,6 +118,56 @@ _NORMAL_SPAN_PRESENTATION_COLUMNS_SQL = (
     "end_time, latency_ms, cost, total_tokens, prompt_tokens, "
     "completion_tokens, model, provider, end_user_id, created_at, is_deleted"
 )
+
+
+NOT_ASSESSED_COLUMN = "nk_not_assessed"
+_EVAL_SOURCE_ALIAS = "ev_src"
+
+
+def late_not_assessed_layer(
+    builder: Any,
+    collapsed_sql: str,
+    eval_table: str,
+    window_where: str,
+) -> tuple[str, dict[str, Any]]:
+    """Wrap *collapsed_sql* so every eval row carries ``nk_not_assessed``.
+
+    ``collapsed_sql`` is the parenthesised per-id collapse that projects
+    ``trace_id``, ``observation_span_id``, ``target_type``, ``status`` and
+    ``skipped_reason`` (the v2 table projects constant lifecycle columns, so the
+    status branch is inert there and only the late-span branch applies).
+    ``window_where`` is the exact eval-row filter the caller scans, so the
+    late-span lookup is bounded by the eval rows in scope and scoped to the
+    builder's own projects (single project, or the org's project list). A
+    builder with no project scope reads no spans: only the persisted
+    late-skip branch applies there, never an unscoped spans scan.
+    """
+
+    window_sql = (
+        "SELECT toString(trace_id), ifNull(observation_span_id, '') "
+        f"FROM {eval_table} WHERE {window_where}"
+    )
+    if builder.project_ids is not None:
+        expr, params = ch_eval_not_assessed_expr(
+            _EVAL_SOURCE_ALIAS, window_sql, project_ids_param="project_ids"
+        )
+        params = {**params, "project_ids": tuple(builder.project_ids)}
+    elif builder.project_id is not None:
+        expr, params = ch_eval_not_assessed_expr(
+            _EVAL_SOURCE_ALIAS, window_sql, project_param="project_id"
+        )
+        params = {**params, "project_id": str(builder.project_id)}
+    else:
+        expr, params = ch_eval_late_skip_expr(_EVAL_SOURCE_ALIAS)
+    layer = (
+        f"(SELECT *, {expr} AS {NOT_ASSESSED_COLUMN} "
+        f"FROM {collapsed_sql} AS {_EVAL_SOURCE_ALIAS})"
+    )
+    return layer, params
+
+
+def late_aware_completed_predicate() -> str:
+    return f"{EVAL_COMPLETED_PREDICATE} AND NOT {NOT_ASSESSED_COLUMN}"
 
 
 class SpanListQueryBuilder(BaseQueryBuilder):
@@ -2393,7 +2448,6 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             )
 
         trace_select = ""
-        trace_inner_select = ""
         trace_group = ""
         entity_fragment = ""
         if entities is not None:
@@ -2402,7 +2456,6 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             )
             params["eval_span_entities"] = entities
             trace_select = "toString(trace_id) AS trace_id,"
-            trace_inner_select = "trace_id,"
             trace_group = "trace_id,"
             entity_fragment = """
               AND NOT isNull(trace_id)
@@ -2459,21 +2512,21 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             # non-Observe list continues to use its percentage pivot below.
             count_projection = """
             , countIf(
-                if(isNull(output_bool), output_float >= 0.5, output_bool = 1) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                if(isNull(output_bool), output_float >= 0.5, output_bool = 1) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored') AND NOT nk_not_assessed
             ) AS pass_count
             , countIf(
-                if(isNull(output_bool), output_float < 0.5, output_bool = 0) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                if(isNull(output_bool), output_float < 0.5, output_bool = 0) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored') AND NOT nk_not_assessed
             ) AS fail_count
             , argMax(target_type, created_at) AS target_type
             """
             count_inner_projection = (
-                ",\n                id,\n                created_at,"
-                "\n                target_type"
+                ",\n                id,\n                created_at"
             )
 
         collapsed = f"""(
             SELECT
-                {trace_inner_select}
+                trace_id,
+                target_type,
                 observation_span_id,
                 custom_eval_config_id,
                 output_float,
@@ -2492,16 +2545,28 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             ORDER BY {eval_version_col} DESC
             LIMIT 1 BY id
         )"""
+        # Not-assessed (late-span) rows are excluded from every score and count
+        # below and surfaced only through ``not_assessed_count``. The late-span
+        # lookup is bounded by exactly the eval rows this query scans.
+        window_where = f"""observation_span_id IN %(span_ids)s
+              {entity_fragment}
+              AND custom_eval_config_id IN %(eval_config_ids)s
+              {created_fragment}"""
+        flagged, late_params = late_not_assessed_layer(
+            self, collapsed, eval_table, window_where
+        )
+        params.update(late_params)
         if count_mode:
             # A tile shows the span's newest completed result, the row the
             # trace-detail rollup shows for that span.
             eval_source = latest_completed_eval_rows(
-                collapsed,
+                flagged,
                 live_predicate,
                 f"{trace_group}observation_span_id, custom_eval_config_id",
+                completed_predicate=late_aware_completed_predicate(),
             )
         else:
-            eval_source = f"""{collapsed}
+            eval_source = f"""{flagged}
         WHERE {live_predicate}"""
 
         query = f"""
@@ -2514,25 +2579,30 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             ifNotFinite(avgIf(
                 output_float,
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ), NULL) AS avg_score,
             ifNotFinite(avgIf(
                 CASE WHEN output_bool = 1 THEN 100.0 ELSE 0.0 END,
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ), NULL) AS pass_rate,
             countIf(
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ) AS success_count,
             countIf(
-                error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored'
+                (error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored') AND NOT nk_not_assessed
             ) AS error_count,
-            countIf(status = 'skipped') AS skipped_count,
-            countIf(status = 'running') AS running_count,
-            countIf(status = 'pending') AS pending_count,
-            anyIf(skipped_reason, status = 'skipped') AS skipped_reason,
-            count() AS eval_count,
+            countIf(status = 'skipped' AND NOT nk_not_assessed) AS skipped_count,
+            countIf(status = 'running' AND NOT nk_not_assessed) AS running_count,
+            countIf(status = 'pending' AND NOT nk_not_assessed) AS pending_count,
+            anyIf(skipped_reason, status = 'skipped' AND NOT nk_not_assessed) AS skipped_reason,
+            countIf(NOT nk_not_assessed) AS eval_count,
+            countIf(nk_not_assessed) AS not_assessed_count,
             groupArrayIf(
                 {count_mode_choice_array() if count_mode else "output_str_list"},
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ) AS str_lists
             {count_projection}
         -- Candidate-scoped latest replay. Live/tombstone predicates are

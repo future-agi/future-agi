@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gooddata"
+version: "1.0.0"
+name: "GoodData"
+description: "Composable headless BI and multi-tenant embedded analytics via MAQL metrics."
+vendor:
+  name: "GoodData"
+  domains:
+    - "gooddata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "headless-bi"
+  - "embedded-bi"
+  - "semantic-layer"
+tags:
+  - "gooddata"
+  - "maql"
+  - "headless-bi"
+  - "analytics"
+docsUrl: "https://www.gooddata.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.gooddata.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

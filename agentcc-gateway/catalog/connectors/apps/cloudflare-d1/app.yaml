@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-d1"
+version: "1.0.0"
+name: "Cloudflare D1"
+description: "Provision Cloudflare D1 serverless SQLite databases, run SQL queries, and use Time Travel recovery."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "sqlite"
+  - "edge-db"
+  - "databases"
+tags:
+  - "cloudflare"
+  - "d1"
+  - "sqlite"
+  - "time-travel"
+docsUrl: "https://developers.cloudflare.com/api/resources/d1/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/api/resources/d1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

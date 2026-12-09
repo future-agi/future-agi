@@ -2,6 +2,8 @@ from typing import Optional
 
 from django.db import connection
 
+from tracer.services.eval_quality import pg_raw_not_assessed_sql, pg_raw_scored_sql
+
 
 class SQL_query_handler:
     @classmethod
@@ -18,30 +20,58 @@ class SQL_query_handler:
 
     @classmethod
     def evals_insight_query(cls, project_version_id):
-        """Returns evaluation insights data for a project version."""
-        query = """
-        WITH base AS (
-            SELECT
-                logger.custom_eval_config_id,
-                config.name,
-                MIN(template.choices::text)::jsonb AS choices,
-                COUNT(logger.id) AS total_count,
-                AVG(logger.output_float) AS avg_float_score,
-                AVG(CASE WHEN NOT logger.output_bool THEN 1 ELSE NULL END) AS avg_bool_fail_score,
-                AVG(CASE WHEN logger.output_bool THEN 1 ELSE NULL END) AS avg_bool_pass_score
-            FROM tracer_eval_logger logger
-            LEFT JOIN tracer_custom_eval_config config ON logger.custom_eval_config_id = config.id
-            LEFT JOIN model_hub_evaltemplate template ON config.eval_template_id = template.id
-            WHERE NOT logger.deleted
-                AND logger.trace_id IN (
+        """Returns evaluation insights data for a project version.
+
+        Not-assessed evals (a late span's eval, or a persisted late-input
+        skip) are left out of every score, count and error through the
+        eval-quality projection, and counted per config in the trailing
+        ``not_assessed_count`` column (distinct targets, not retry rows).
+        """
+        not_assessed = pg_raw_not_assessed_sql("flag_scan")
+        scored_logger = pg_raw_scored_sql("logger")
+        scored_total = pg_raw_scored_sql("total_scan")
+        query = f"""
+        WITH flagged AS (
+            SELECT flag_scan.*, {not_assessed} AS not_assessed
+            FROM tracer_eval_logger flag_scan
+            WHERE NOT flag_scan.deleted
+                AND flag_scan.trace_id IN (
                     SELECT id
                     FROM tracer_trace
                     WHERE NOT deleted
                         AND project_version_id = %s
                 )
+        ),
+
+        base AS (
+            SELECT
+                logger.custom_eval_config_id,
+                config.name,
+                MIN(template.choices::text)::jsonb AS choices,
+                COUNT(logger.id) FILTER (WHERE NOT logger.not_assessed) AS total_count,
+                AVG(logger.output_float) FILTER (WHERE NOT logger.not_assessed)
+                    AS avg_float_score,
+                AVG(CASE WHEN NOT logger.output_bool THEN 1 ELSE NULL END)
+                    FILTER (WHERE NOT logger.not_assessed) AS avg_bool_fail_score,
+                AVG(CASE WHEN logger.output_bool THEN 1 ELSE NULL END)
+                    FILTER (WHERE NOT logger.not_assessed) AS avg_bool_pass_score
+            FROM flagged logger
+            LEFT JOIN tracer_custom_eval_config config ON logger.custom_eval_config_id = config.id
+            LEFT JOIN model_hub_evaltemplate template ON config.eval_template_id = template.id
             GROUP BY
                 logger.custom_eval_config_id,
                 config.name
+        ),
+
+        not_assessed_counts AS (
+            SELECT
+                custom_eval_config_id,
+                COUNT(DISTINCT COALESCE(
+                    observation_span_id, trace_id::text, trace_session_id::text
+                )) AS not_assessed_count
+            FROM flagged
+            WHERE not_assessed
+            GROUP BY custom_eval_config_id
         ),
 
         str_list_scores AS (
@@ -55,17 +85,19 @@ class SQL_query_handler:
             LEFT JOIN LATERAL jsonb_array_elements_text(template.choices) AS choice(value) ON TRUE
             JOIN (
                 SELECT
-                    custom_eval_config_id,
+                    total_scan.custom_eval_config_id,
                     COUNT(*) AS total_count
-                FROM tracer_eval_logger
-                WHERE NOT deleted AND (error IS NULL OR error = FALSE)
-                  AND trace_id IN (
+                FROM tracer_eval_logger total_scan
+                WHERE NOT total_scan.deleted
+                  AND (total_scan.error IS NULL OR total_scan.error = FALSE)
+                  AND total_scan.trace_id IN (
                       SELECT id
                       FROM tracer_trace
                       WHERE NOT deleted
                         AND project_version_id = %s
                   )
-                GROUP BY custom_eval_config_id
+                  AND {scored_total}
+                GROUP BY total_scan.custom_eval_config_id
             ) total ON total.custom_eval_config_id = logger.custom_eval_config_id
             WHERE NOT logger.deleted
                 AND logger.output_str_list ? choice.value
@@ -75,6 +107,7 @@ class SQL_query_handler:
                     WHERE NOT deleted
                         AND project_version_id = %s
                 )
+                AND {scored_logger}
             GROUP BY
                 logger.custom_eval_config_id,
                 choice.value,
@@ -103,6 +136,7 @@ class SQL_query_handler:
                     WHERE NOT deleted
                         AND project_version_id = %s
                 )
+                AND {scored_logger}
             GROUP BY logger.custom_eval_config_id
         )
 
@@ -110,10 +144,13 @@ class SQL_query_handler:
             base.*,
             aggregated.str_list_score::jsonb,
             COALESCE(errors.total_errors_count, 0) AS total_errors_count,
-            COALESCE(errors.failed_trace_ids, '[]'::jsonb) AS failed_trace_ids
+            COALESCE(errors.failed_trace_ids, '[]'::jsonb) AS failed_trace_ids,
+            COALESCE(not_assessed_counts.not_assessed_count, 0) AS not_assessed_count
         FROM base
         LEFT JOIN aggregated ON base.custom_eval_config_id = aggregated.custom_eval_config_id
         LEFT JOIN errors ON base.custom_eval_config_id = errors.custom_eval_config_id
+        LEFT JOIN not_assessed_counts
+            ON base.custom_eval_config_id = not_assessed_counts.custom_eval_config_id
         """
 
         return cls.execute_query(

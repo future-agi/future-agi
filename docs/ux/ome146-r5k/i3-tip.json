@@ -1,0 +1,362 @@
+[
+  {
+    "viewport": {
+      "width": 360,
+      "height": 780
+    },
+    "toolbar": {
+      "rect": {
+        "x": 25,
+        "y": 187,
+        "width": 311,
+        "height": 218,
+        "top": 187,
+        "right": 336,
+        "bottom": 405,
+        "left": 25
+      },
+      "clientWidth": 311,
+      "scrollWidth": 311
+    },
+    "selector": {
+      "rect": {
+        "x": 25,
+        "y": 203,
+        "width": 311,
+        "height": 94,
+        "top": 203,
+        "right": 336,
+        "bottom": 297,
+        "left": 25
+      },
+      "insideToolbar": true,
+      "minWidth": "0px",
+      "flexBasis": "100%"
+    },
+    "label": {
+      "text": "Dataset *",
+      "rect": {
+        "x": 25,
+        "y": 203,
+        "width": 311,
+        "height": 18,
+        "top": 203,
+        "right": 336,
+        "bottom": 221,
+        "left": 25
+      },
+      "insideToolbar": true
+    },
+    "value": {
+      "text": "Quarterly Support Conversation QA — Multilingual and Escalation Review",
+      "rect": {
+        "x": 25,
+        "y": 227,
+        "width": 297,
+        "height": 48,
+        "top": 227,
+        "right": 322,
+        "bottom": 275,
+        "left": 25
+      },
+      "lines": [
+        {
+          "x": 35,
+          "y": 234,
+          "width": 216,
+          "height": 15,
+          "top": 234,
+          "right": 251,
+          "bottom": 249,
+          "left": 35
+        },
+        {
+          "x": 35,
+          "y": 252,
+          "width": 195,
+          "height": 15,
+          "top": 252,
+          "right": 230,
+          "bottom": 267,
+          "left": 35
+        }
+      ],
+      "textInsideToolbar": true,
+      "textInsideValue": true,
+      "whiteSpace": "normal"
+    },
+    "searchBelowSelector": true,
+    "network": [
+      "/model-hub/annotation-queues/8551df40-61ef-47b6-8641-d0c96354c600/",
+      "/model-hub/develops/get-datasets-names/",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=30",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=10"
+    ],
+    "screenshot": "i3-tip-360-dataset.png"
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "toolbar": {
+      "rect": {
+        "x": 25,
+        "y": 143,
+        "width": 341,
+        "height": 174,
+        "top": 143,
+        "right": 366,
+        "bottom": 317,
+        "left": 25
+      },
+      "clientWidth": 341,
+      "scrollWidth": 341
+    },
+    "selector": {
+      "rect": {
+        "x": 25,
+        "y": 159,
+        "width": 341,
+        "height": 94,
+        "top": 159,
+        "right": 366,
+        "bottom": 253,
+        "left": 25
+      },
+      "insideToolbar": true,
+      "minWidth": "0px",
+      "flexBasis": "100%"
+    },
+    "label": {
+      "text": "Dataset *",
+      "rect": {
+        "x": 25,
+        "y": 159,
+        "width": 341,
+        "height": 18,
+        "top": 159,
+        "right": 366,
+        "bottom": 177,
+        "left": 25
+      },
+      "insideToolbar": true
+    },
+    "value": {
+      "text": "Quarterly Support Conversation QA — Multilingual and Escalation Review",
+      "rect": {
+        "x": 25,
+        "y": 183,
+        "width": 327,
+        "height": 48,
+        "top": 183,
+        "right": 352,
+        "bottom": 231,
+        "left": 25
+      },
+      "lines": [
+        {
+          "x": 35,
+          "y": 190,
+          "width": 284,
+          "height": 15,
+          "top": 190,
+          "right": 319,
+          "bottom": 205,
+          "left": 35
+        },
+        {
+          "x": 35,
+          "y": 208,
+          "width": 127,
+          "height": 15,
+          "top": 208,
+          "right": 162,
+          "bottom": 223,
+          "left": 35
+        }
+      ],
+      "textInsideToolbar": true,
+      "textInsideValue": true,
+      "whiteSpace": "normal"
+    },
+    "searchBelowSelector": true,
+    "network": [
+      "/model-hub/annotation-queues/8551df40-61ef-47b6-8641-d0c96354c600/",
+      "/model-hub/develops/get-datasets-names/",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=30",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=10"
+    ],
+    "screenshot": "i3-tip-390-dataset.png"
+  },
+  {
+    "viewport": {
+      "width": 768,
+      "height": 1024
+    },
+    "toolbar": {
+      "rect": {
+        "x": 25,
+        "y": 133,
+        "width": 719,
+        "height": 158,
+        "top": 133,
+        "right": 744,
+        "bottom": 291,
+        "left": 25
+      },
+      "clientWidth": 719,
+      "scrollWidth": 719
+    },
+    "selector": {
+      "rect": {
+        "x": 25,
+        "y": 149,
+        "width": 540,
+        "height": 78,
+        "top": 149,
+        "right": 565,
+        "bottom": 227,
+        "left": 25
+      },
+      "insideToolbar": true,
+      "minWidth": "540px",
+      "flexBasis": "280px"
+    },
+    "label": {
+      "text": "Dataset *",
+      "rect": {
+        "x": 25,
+        "y": 149,
+        "width": 540,
+        "height": 18,
+        "top": 149,
+        "right": 565,
+        "bottom": 167,
+        "left": 25
+      },
+      "insideToolbar": true
+    },
+    "value": {
+      "text": "Quarterly Support Conversation QA — Multilingual and Escalation Review",
+      "rect": {
+        "x": 25,
+        "y": 174,
+        "width": 526,
+        "height": 30,
+        "top": 174,
+        "right": 551,
+        "bottom": 204,
+        "left": 25
+      },
+      "lines": [
+        {
+          "x": 35,
+          "y": 181,
+          "width": 414,
+          "height": 15,
+          "top": 181,
+          "right": 449,
+          "bottom": 196,
+          "left": 35
+        }
+      ],
+      "textInsideToolbar": true,
+      "textInsideValue": true,
+      "whiteSpace": "nowrap"
+    },
+    "searchBelowSelector": true,
+    "network": [
+      "/model-hub/annotation-queues/8551df40-61ef-47b6-8641-d0c96354c600/",
+      "/model-hub/develops/get-datasets-names/",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=30",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=10"
+    ],
+    "screenshot": "i3-tip-768-dataset.png"
+  },
+  {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "toolbar": {
+      "rect": {
+        "x": 203,
+        "y": 133,
+        "width": 1213,
+        "height": 110,
+        "top": 133,
+        "right": 1416,
+        "bottom": 243,
+        "left": 203
+      },
+      "clientWidth": 1213,
+      "scrollWidth": 1213
+    },
+    "selector": {
+      "rect": {
+        "x": 203,
+        "y": 149,
+        "width": 540,
+        "height": 78,
+        "top": 149,
+        "right": 743,
+        "bottom": 227,
+        "left": 203
+      },
+      "insideToolbar": true,
+      "minWidth": "540px",
+      "flexBasis": "280px"
+    },
+    "label": {
+      "text": "Dataset *",
+      "rect": {
+        "x": 203,
+        "y": 149,
+        "width": 540,
+        "height": 18,
+        "top": 149,
+        "right": 743,
+        "bottom": 167,
+        "left": 203
+      },
+      "insideToolbar": true
+    },
+    "value": {
+      "text": "Quarterly Support Conversation QA — Multilingual and Escalation Review",
+      "rect": {
+        "x": 203,
+        "y": 174,
+        "width": 526,
+        "height": 30,
+        "top": 174,
+        "right": 729,
+        "bottom": 204,
+        "left": 203
+      },
+      "lines": [
+        {
+          "x": 213,
+          "y": 181,
+          "width": 414,
+          "height": 15,
+          "top": 181,
+          "right": 627,
+          "bottom": 196,
+          "left": 213
+        }
+      ],
+      "textInsideToolbar": true,
+      "textInsideValue": true,
+      "whiteSpace": "nowrap"
+    },
+    "searchBelowSelector": false,
+    "network": [
+      "/model-hub/annotation-queues/8551df40-61ef-47b6-8641-d0c96354c600/",
+      "/model-hub/develops/get-datasets-names/",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=30",
+      "/model-hub/develops/b961c960-b066-4dee-bf69-b24e7a5cd5cc/get-dataset-table/?current_page_index=0&filters=[]&sort=[]&page_size=10"
+    ],
+    "screenshot": "i3-tip-1440-dataset.png"
+  }
+]

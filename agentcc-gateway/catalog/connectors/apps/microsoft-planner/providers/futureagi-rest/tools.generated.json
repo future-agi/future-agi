@@ -1,0 +1,209 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/graph/api/resources/planner-overview",
+    "sha256": "adb288a28a2d0df3ef7b97b509d3d2719998c66b48848a936dd1a0a4cff69f08"
+  },
+  "tools": [
+    {
+      "name": "list_my_tasks",
+      "title": "List my Microsoft Planner tasks",
+      "description": "List Planner tasks assigned to the signed-in Microsoft 365 user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Tasks.ReadWrite",
+        "Group.Read.All"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/me/planner/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_plan",
+      "title": "Get Microsoft Planner plan",
+      "description": "Retrieve title and owner metadata of a Planner plan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Tasks.ReadWrite",
+        "Group.Read.All"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/planner/plans/{planId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string",
+            "description": "Planner plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "planId"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_plan_tasks",
+      "title": "List Microsoft Planner plan tasks",
+      "description": "List all tasks inside a Microsoft Planner plan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Tasks.ReadWrite",
+        "Group.Read.All"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/planner/plans/{planId}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string",
+            "description": "Planner plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "planId"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_task",
+      "title": "Create Microsoft Planner task",
+      "description": "Create a new task inside a Microsoft Planner plan and bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "Tasks.ReadWrite",
+        "Group.Read.All"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/planner/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string",
+            "description": "Plan ID"
+          },
+          "bucketId": {
+            "type": "string",
+            "description": "Bucket ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "dueDateTime": {
+            "type": "string",
+            "description": "ISO-8601 due date"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "planId",
+          "title"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_task",
+      "title": "Update Microsoft Planner task",
+      "description": "Update percentComplete, title, or dueDateTime on a Planner task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "Tasks.ReadWrite",
+        "Group.Read.All"
+      ],
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/planner/tasks/{taskId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "Planner task ID"
+          },
+          "percentComplete": {
+            "type": "integer",
+            "description": "Completion 0-100",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "title": {
+            "type": "string",
+            "description": "Updated title"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "taskId"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

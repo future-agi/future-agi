@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "geckoboard"
+version: "1.0.0"
+name: "Geckoboard"
+description: "Live TV KPI dashboards powered by structured Geckoboard Datasets push API."
+vendor:
+  name: "Geckoboard"
+  domains:
+    - "geckoboard.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "kpi-dashboards"
+  - "live-tv"
+  - "metrics"
+tags:
+  - "geckoboard"
+  - "datasets"
+  - "tv-dashboards"
+  - "kpi"
+docsUrl: "https://developer.geckoboard.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.geckoboard.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

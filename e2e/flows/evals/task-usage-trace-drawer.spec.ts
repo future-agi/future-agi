@@ -328,7 +328,7 @@ test(
           .click();
         await expect(drawer).toHaveCount(1, { timeout: UI_READY });
         await expect(
-          drawer.getByText("Trace ID :", { exact: true }),
+          drawer.getByText("Trace ID:", { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
         await expect(
           drawer.getByText(seeded.traceId, { exact: true }),

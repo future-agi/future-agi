@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "judge-me"
+version: "1.0.0"
+name: "Judge.me"
+description: "High-volume ecommerce product review platform with verified buyer badges and review widgets."
+vendor:
+  name: "Judge.me"
+  domains:
+    - "judge.me"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-reviews"
+  - "social-proof"
+  - "dtc"
+tags:
+  - "reviews"
+  - "shopify"
+  - "widgets"
+  - "syndication"
+docsUrl: "https://judge.me/api/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://judge.me/api/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

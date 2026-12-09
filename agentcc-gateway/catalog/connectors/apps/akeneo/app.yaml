@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "akeneo"
+version: "1.0.0"
+name: "Akeneo PIM"
+description: "Product Information Management (PIM) centralizing omnichannel product attributes and locales."
+vendor:
+  name: "Akeneo"
+  domains:
+    - "akeneo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "pim"
+  - "product-catalog"
+  - "ecommerce"
+tags:
+  - "pim"
+  - "catalog-enrichment"
+  - "families"
+  - "attributes"
+docsUrl: "https://api.akeneo.com/api-reference-index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.akeneo.com/api-reference-index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "local-loki-mcp"
+version: "1.0.0"
+name: "Grafana Loki Local MCP"
+description: "Local stdio MCP server for running LogQL log queries and label discovery against Grafana Loki."
+vendor:
+  name: "Grafana Labs"
+  domains:
+    - "grafana.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "observability"
+  - "mcp"
+tags:
+  - "loki"
+  - "logql"
+  - "logs"
+  - "stdio"
+docsUrl: "https://grafana.com/docs/loki/latest/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://grafana.com/docs/loki/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

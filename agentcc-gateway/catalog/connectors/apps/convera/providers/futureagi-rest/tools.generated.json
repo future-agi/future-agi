@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.convera.com/",
+    "sha256": "831d8b4a29a9e59cdb9a45f54955a7b6822e7d4ea134c7e093dc9743128a72dc"
+  },
+  "tools": [
+    {
+      "name": "list_convera_quotes",
+      "title": "List Convera FX convera quotes",
+      "description": "Retrieve a paginated list of convera quotes from Convera FX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fx/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/EXPIRED/BOOKED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convera quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_convera_quote",
+      "title": "Get Convera FX convera quote",
+      "description": "Fetch full details for one Convera FX convera quote by convera_quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fx/quotes/{convera_quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/EXPIRED/BOOKED"
+          },
+          "convera_quote_id": {
+            "type": "string",
+            "description": "Convera FX convera quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "convera_quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_convera_quote",
+      "title": "Create Convera FX convera quote",
+      "description": "Create a new convera quote record in Convera FX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/fx/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/EXPIRED/BOOKED"
+          },
+          "source_currency": {
+            "type": "string",
+            "description": "Funding currency"
+          },
+          "target_currency": {
+            "type": "string",
+            "description": "Beneficiary currency"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "source_currency",
+          "target_currency",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_convera_quote",
+      "title": "Update Convera FX convera quote",
+      "description": "Update fields on an existing Convera FX convera quote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/fx/quotes/{convera_quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/EXPIRED/BOOKED"
+          },
+          "convera_quote_id": {
+            "type": "string",
+            "description": "Convera FX convera quote identifier"
+          },
+          "source_currency": {
+            "type": "string",
+            "description": "Funding currency"
+          },
+          "target_currency": {
+            "type": "string",
+            "description": "Beneficiary currency"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "convera_quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_convera_payments",
+      "title": "List Convera FX convera payments",
+      "description": "Retrieve a paginated list of convera payments from Convera FX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/SETTLED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convera payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_convera_payment",
+      "title": "Get Convera FX convera payment",
+      "description": "Fetch full details for one Convera FX convera payment by convera_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{convera_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/SETTLED/CANCELLED"
+          },
+          "convera_payment_id": {
+            "type": "string",
+            "description": "Convera FX convera payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "convera_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_convera_payment",
+      "title": "Create Convera FX convera payment",
+      "description": "Create a new convera payment record in Convera FX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/SETTLED/CANCELLED"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Locked FX quote UUID"
+          },
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Beneficiary UUID"
+          },
+          "purpose_code": {
+            "type": "string",
+            "description": "Regulatory payment purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "quote_id",
+          "beneficiary_id",
+          "purpose_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_convera_payment",
+      "title": "Update Convera FX convera payment",
+      "description": "Update fields on an existing Convera FX convera payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{convera_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/SETTLED/CANCELLED"
+          },
+          "convera_payment_id": {
+            "type": "string",
+            "description": "Convera FX convera payment identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Locked FX quote UUID"
+          },
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Beneficiary UUID"
+          },
+          "purpose_code": {
+            "type": "string",
+            "description": "Regulatory payment purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "convera_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_convera_beneficiaries",
+      "title": "List Convera FX convera beneficiaries",
+      "description": "Retrieve a paginated list of convera beneficiaries from Convera FX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convera beneficiaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_convera_beneficiary",
+      "title": "Get Convera FX convera beneficiary",
+      "description": "Fetch full details for one Convera FX convera beneficiary by convera_beneficiary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/beneficiaries/{convera_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "convera_beneficiary_id": {
+            "type": "string",
+            "description": "Convera FX convera beneficiary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "convera_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_convera_beneficiary",
+      "title": "Create Convera FX convera beneficiary",
+      "description": "Create a new convera beneficiary record in Convera FX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_name": {
+            "type": "string",
+            "description": "Recipient legal name"
+          },
+          "bank_country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "IBAN or local account"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "legal_name",
+          "bank_country",
+          "account_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_convera_beneficiary",
+      "title": "Delete Convera FX convera beneficiary",
+      "description": "Permanently delete a convera beneficiary from Convera FX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/beneficiaries/{convera_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "convera_beneficiary_id": {
+            "type": "string",
+            "description": "Convera FX convera beneficiary identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "convera_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_convera_forwards",
+      "title": "List Convera FX convera forwards",
+      "description": "Retrieve a paginated list of convera forwards from Convera FX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fx/forwards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/UTILIZED/MATURED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convera forwards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_convera_forward",
+      "title": "Get Convera FX convera forward",
+      "description": "Fetch full details for one Convera FX convera forward by convera_forward_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fx/forwards/{convera_forward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/UTILIZED/MATURED"
+          },
+          "convera_forward_id": {
+            "type": "string",
+            "description": "Convera FX convera forward identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "convera_forward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_convera_forwards",
+      "title": "Search Convera FX convera forwards",
+      "description": "Search and filter Convera FX convera forwards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fx/forwards/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/UTILIZED/MATURED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for convera forwards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_convera_bank",
+      "title": "Validate Convera Beneficiary Bank",
+      "description": "Validate SWIFT BIC, IBAN, and local clearing code rules by country.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/bank-directory/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "swift_bic": {
+            "type": "string",
+            "description": "SWIFT BIC code"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "Account/IBAN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "country_code",
+          "swift_bic",
+          "account_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "recall_convera_payment",
+      "title": "Request Convera Wire Recall",
+      "description": "Initiate a SWIFT recall trace on a released cross-border wire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/recall"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Convera payment UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Recall justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convera.com",
+        "required": [
+          "payment_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

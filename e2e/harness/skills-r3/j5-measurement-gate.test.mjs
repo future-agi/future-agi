@@ -14,7 +14,7 @@ const commit = 'b'.repeat(40);
 const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: commit, product_head: commit, product_tree: commit, sdk_commit: commit,
   fixture_hash: hash, runtime_digest: hash, package_hashes: [hash], lockfile_hashes: [hash], dirty: false,
-  environment: 'gcp', project: 'fagi-omega-staging' };
+  environment: 'gcp', project: process.env.CTXHUB_GCP_PROJECT || 'ctxhub-gcp-staging' };
 function sample(check) {
   if (check.kind === 'manifest') return { expected: [{ path: 'AGENTS.md', sha256: sha256('synthetic'), size_bytes: 9 }], value: [{ path: 'AGENTS.md', content: 'synthetic' }] };
   if (check.kind === 'exact_set') return { expected: ['one', 'two'], value: ['two', 'one'] };

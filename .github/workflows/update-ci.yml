@@ -53,6 +53,7 @@ on:
       - "docker-compose.yml"
       - "docker-compose.distributed.yml"
       - "deploy/docker-compose.production.yml"
+      - "deploy/docker-compose.production.hub.yml"
       - "deploy/docker-compose.host-status.standalone.yml"
       - "deploy/docker-compose.host-status.distributed.yml"
       - "bin/install"
@@ -74,6 +75,8 @@ on:
       # deploy/update/deployment-files.txt: a release hashes these, and its
       # generator refuses a git-tracked file the digest of a directory skips.
       - "agentcc-gateway/config.example.yaml"
+      - "deploy/seccomp/fa-code-executor.json"
+      - "deploy/code-executor-image.json"
       - "deploy/clickhouse/users.d/**"
       - "deploy/standalone/clickhouse/**"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
@@ -107,6 +110,7 @@ on:
       - "docker-compose.yml"
       - "docker-compose.distributed.yml"
       - "deploy/docker-compose.production.yml"
+      - "deploy/docker-compose.production.hub.yml"
       - "deploy/docker-compose.host-status.standalone.yml"
       - "deploy/docker-compose.host-status.distributed.yml"
       - "bin/install"
@@ -128,6 +132,8 @@ on:
       # deploy/update/deployment-files.txt: a release hashes these, and its
       # generator refuses a git-tracked file the digest of a directory skips.
       - "agentcc-gateway/config.example.yaml"
+      - "deploy/seccomp/fa-code-executor.json"
+      - "deploy/code-executor-image.json"
       - "deploy/clickhouse/users.d/**"
       - "deploy/standalone/clickhouse/**"
       - "futureagi/.ci/clickhouse-storage-policy.xml"

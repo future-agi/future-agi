@@ -1,0 +1,636 @@
+file	suite	base_status	base_total	base_passed	base_failed	base_skipped	tip_status	tip_total	tip_passed	tip_failed	tip_skipped
+frontend/src/components/snackbar/__tests__/snackbar-provider.test.jsx	conflict folders	PASS	5	5	0	0	PASS	6	6	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.r6b.test.jsx	conflict folders	PASS	8	8	0	0	PASS	19	19	0	0
+frontend/src/layouts/dashboard/__tests__/nav-baseline.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/layouts/dashboard/__tests__/workspace-search-keyboard.r7.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/layouts/dashboard/__tests__/workspace-switcher-keyboard.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/phone-pending-bar.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/RelfupAdminGatingOwned.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/budgets/BudgetEnforcementCard.w2.test.jsx	conflict folders	PASS	6	6	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/budgets/BudgetRBACSection.R7Budget.test.jsx	conflict folders	PASS	18	18	0	0	PASS	20	20	0	0
+frontend/src/sections/gateway/budgets/BudgetRBACSection.r6b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.g24cWords.test.jsx	conflict folders	PASS	3	3	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/budgets/admission/Admission.r5b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionPanelCopy.test.jsx	conflict folders	PASS	9	9	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionPolicySummary.r9.test.jsx	conflict folders	PASS	8	8	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.browse.test.jsx	conflict folders	PASS	39	39	0	0	PASS	39	39	0	0
+frontend/src/sections/gateway/guardrails/catalog/__tests__/catalog.test.js	conflict folders	PASS	19	19	0	0	PASS	19	19	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RuleCells.g24cWords.test.jsx	conflict folders	PASS	1	1	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/storedShapes.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/CreateKeyDialog.g24cWords.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/keys/CreateKeyDialog.g24d.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/EditKeyDialog.expiry.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/keys/EditKeyDialog.r5g2.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/keys/EditKeyDialog.r5g2b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/EditKeyDialog.r6b.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/keys/EditKeyDialog.r9.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/keys/EditKeyDialog.unnamed.r6b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/KeyDetailDrawer.g24cWords.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/__tests__/KeyManagementSection.test.jsx	conflict folders	PASS	67	67	0	0	PASS	68	68	0	0
+frontend/src/sections/gateway/keys/__tests__/rotation-reveal.test.jsx	conflict folders	PASS	12	12	0	0	PASS	15	15	0	0
+frontend/src/sections/gateway/keys/useKeyAccessOptions.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/logs/RequestDetailDrawer.ids.test.jsx	conflict folders	PASS	10	10	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/logs/RequestDetailDrawer.timeline.test.jsx	conflict folders	PASS	9	9	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/logs/RequestDetailDrawer.v2.test.jsx	conflict folders	PASS	12	12	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.phone.test.jsx	conflict folders	PASS	3	3	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/logs/RequestTable.gateway.test.jsx	conflict folders	PASS	5	5	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/logs/RequestTable.r8.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/logs/RequestTable.r9.test.jsx	conflict folders	PASS	1	1	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RequestTable.test.jsx	conflict folders	PASS	15	15	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/mcp/MCPDeploymentRemedy.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.clients-switch.test.jsx	conflict folders	PASS	25	25	0	0	PASS	25	25	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.siem-off-controls.test.jsx	conflict folders	FAIL	8	0	8	0	FAIL	8	0	8	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.g24cWords.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/approvals/approvalBindings.test.jsx	conflict folders	PASS	3	3	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.httpError.r7.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.test.jsx	conflict folders	PASS	123	123	0	0	PASS	123	123	0	0
+frontend/src/sections/gateway/runs/RunsSection.agent.r6b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/runs/__tests__/RunCards.copyReference.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/runs/__tests__/RunDetail.g24dLayout.test.jsx	conflict folders	PASS	3	3	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/sessions/SessionExplorerSection.r6b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/webhooks/WebhookEventLog.g24cWords.test.jsx	webhooks/**	PASS	3	3	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/webhooks/WebhookEventLog.g4b.test.jsx	webhooks/**	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/webhooks/WebhookEventLog.r6b.test.jsx	webhooks/**	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g24dLayout.test.jsx	webhooks/**	PASS	2	2	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.test.jsx	webhooks/**	PASS	55	55	0	0	PASS	68	68	0	0
+frontend/src/sections/gateway/webhooks/WebhookEventLog.g2.test.jsx	webhooks/**	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/webhooks/WebhookEventLog.r5g2.test.jsx	webhooks/**	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/webhooks/WebhookEventLog.test.jsx	webhooks/**	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/webhooks/WebhookManagementSection.r6b.test.jsx	webhooks/**	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/webhooks/WebhookManagementSection.r9.test.jsx	webhooks/**	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhookCreateNoReply.test.jsx	webhooks/**	ABSENT					PASS	9	9	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhookDialog.test.jsx	webhooks/**	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g2.test.jsx	webhooks/**	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g24cWords.test.jsx	webhooks/**	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g2c.test.jsx	webhooks/**	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g4.test.jsx	webhooks/**	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g4a.test.jsx	webhooks/**	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.r5g2.test.jsx	webhooks/**	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.r5g2b.test.jsx	webhooks/**	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx	webhooks/**	ABSENT					PASS	11	11	0	0
+frontend/src/sections/gateway/webhooks/__tests__/ownerOrAdminWrites.test.jsx	webhooks/**	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/webhooks/__tests__/useWebhooks.test.jsx	webhooks/**	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/webhooks/__tests__/webhookEvents.test.js	webhooks/**	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/webhooks/__tests__/webhookHttpWarning.test.jsx	webhooks/**	PASS	22	22	0	0	PASS	22	22	0	0
+frontend/src/sections/gateway/webhooks/__tests__/webhooksTableFit.test.jsx	webhooks/**	PASS	17	17	0	0	PASS	17	17	0	0
+frontend/src/sections/gateway/AuditRelease.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/GatewayOverviewSection.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/R7fAdminGatingBatchBudgets.test.jsx	conflict folders	PASS	15	15	0	0	PASS	15	15	0	0
+frontend/src/sections/gateway/RelfupAdminGating.test.jsx	conflict folders	PASS	19	19	0	0	PASS	19	19	0	0
+frontend/src/sections/gateway/budgets/BudgetCapDeepLink.r5.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/budgets/BudgetCapDeepLink.r6b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/budgets/BudgetCapDeepLink.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/budgets/BudgetCapForm.r5b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/budgets/BudgetCapForm.r6b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/budgets/BudgetEnforcementCard.caps.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/BudgetEnforcementCard.r8.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/budgets/BudgetEnforcementCard.r9.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/BudgetRBACSection.g2.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/budgets/BudgetRBACSection.g2c.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/budgets/BudgetRBACSection.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/budgets/BudgetsEmpty.g24d.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/budgets/BudgetsReview.R7Budget.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/budgets/CapActivation.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/EventTimes.g2b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.R7Budget.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.g24d.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.pending.test.jsx	conflict folders	ABSENT					PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.r11.test.jsx	conflict folders	ABSENT					PASS	7	7	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.r5.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.receipt.r12.test.jsx	conflict folders	ABSENT					PASS	1	1	0	0
+frontend/src/sections/gateway/budgets/SetBudgetDialog.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionBindingsCopy.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionBindingsEditor.r5.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.r11.test.jsx	conflict folders	ABSENT					PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.r6b.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.r8.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.reload.test.jsx	conflict folders	ABSENT					PASS	4	4	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionCaps.r5.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionCapsUnavailable.test.jsx	conflict folders	PASS	15	15	0	0	PASS	15	15	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionLedgerGuard.w11.test.jsx	conflict folders	PASS	19	19	0	0	PASS	19	19	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionPanelEmpty.r10.test.jsx	conflict folders	ABSENT					PASS	14	14	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionPanelEmpty.r11.test.jsx	conflict folders	ABSENT					PASS	5	5	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionPanelLoaded.r10.test.jsx	conflict folders	ABSENT					PASS	16	16	0	0
+frontend/src/sections/gateway/budgets/admission/AdmissionPanelLoaded.r10b.test.jsx	conflict folders	ABSENT					PASS	3	3	0	0
+frontend/src/sections/gateway/budgets/admission/CapsWordingRuled.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/budgets/admission/admissionPolicy.aliases.test.js	conflict folders	PASS	25	25	0	0	PASS	25	25	0	0
+frontend/src/sections/gateway/budgets/admission/admissionPolicy.bindings.test.js	conflict folders	PASS	22	22	0	0	PASS	22	22	0	0
+frontend/src/sections/gateway/budgets/admission/admissionPolicy.usd.test.js	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/budgets/budgetCapTargets.test.js	conflict folders	PASS	25	25	0	0	PASS	25	25	0	0
+frontend/src/sections/gateway/budgets/budgetLevels.R7Budget.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/connectors/__tests__/AccessControl.approval.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/connectors/__tests__/AccessControl.empty-tools.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/connectors/__tests__/AccessControl.key-access.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/connectors/__tests__/AccessControl.posture-heading.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/connectors/__tests__/AccessControl.served.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/connectors/__tests__/AccessControl.stored-access.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/connectors/__tests__/AccessControl.w07-restore.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/connectors/__tests__/AppLogo.bundled.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.catalog-repairs.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.connect.test.jsx	conflict folders	PASS	26	26	0	0	PASS	26	26	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.grid-ux.test.jsx	conflict folders	PASS	26	26	0	0	PASS	26	26	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.k2-registration.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-off.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.mcp-turn-on.test.jsx	conflict folders	PASS	29	29	0	0	PASS	29	29	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.my-connections.test.jsx	conflict folders	PASS	28	28	0	0	PASS	28	28	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-config.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.oauth-help.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.own-app.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.r11.test.jsx	conflict folders	ABSENT					PASS	13	13	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.readable-1024.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.safe-oauth-setup.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.sign-in.test.jsx	conflict folders	PASS	22	22	0	0	PASS	22	22	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.state-r2.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.stored-access.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.turn-on-refresh.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.ux-r2.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.v2.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-restore.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/connectors/__tests__/IntegrationsSection.w07-switches.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/connectors/__tests__/MCPOAuthApp.manual-preselect.test.jsx	conflict folders	PASS	26	26	0	0	PASS	26	26	0	0
+frontend/src/sections/gateway/connectors/__tests__/catalog-model.coming-soon.test.js	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/connectors/__tests__/catalog-model.test.js	conflict folders	PASS	22	22	0	0	PASS	22	22	0	0
+frontend/src/sections/gateway/connectors/__tests__/connect-request.test.js	conflict folders	PASS	18	18	0	0	PASS	18	18	0	0
+frontend/src/sections/gateway/connectors/__tests__/connectors-findable.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/connectors/__tests__/mcp-disconnect-contract.test.js	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/connectors/__tests__/my-connections-fixture.test.js	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/connectors/__tests__/own-app-redirect.test.js	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/connectors/__tests__/registration-copy.test.js	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/connectors/__tests__/sign-in-model.test.js	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/connectors/__tests__/signin-stale-client.test.js	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/connectors/__tests__/subfeature-flags.test.js	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/connectors/__tests__/tool-form.test.js	conflict folders	PASS	15	15	0	0	PASS	15	15	0	0
+frontend/src/sections/gateway/connectors/__tests__/useConnectorCatalog.inventories.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/connectors/components/AppLogo.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/connectors/components/MyConnections.microsoft.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/connectors/components/TryTool.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/custom-properties/CreateEditPropertyDialog.R7ConsoleB.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/custom-properties/CreateEditPropertyDialog.r8.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/custom-properties/CreateEditPropertyDialog.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/custom-properties/CustomProperty.g24cWords.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/custom-properties/CustomPropertySection.g2.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/custom-properties/CustomPropertySection.g24c.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/custom-properties/CustomPropertySection.g24dLayout.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/custom-properties/CustomPropertySection.r5g2.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/custom-properties/CustomPropertySection.r6b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/custom-properties/CustomPropertySection.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/custom-properties/TestMetadataDialog.test.jsx	conflict folders	PASS	19	19	0	0	PASS	19	19	0	0
+frontend/src/sections/gateway/guardrails/FeedbackSummaryCard.g24d.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/guardrails/FeedbackSummaryCard.r6b.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/guardrails/FeedbackSummaryCard.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/FeedbackWidget.R7ConsoleB.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/guardrails/FeedbackWidget.readFailure.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/guardrails/GuardrailAnalyticsTab.r11.test.jsx	conflict folders	ABSENT					PASS	1	1	0	0
+frontend/src/sections/gateway/guardrails/GuardrailAnalyticsTab.r6b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/GuardrailAnalyticsTab.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/guardrails/GuardrailKpis.r7.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/guardrails/GuardrailManagementSection.R7ConsoleA.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/guardrails/GuardrailManagementSection.save.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/guardrails/GuardrailManagementSection.test.jsx	conflict folders	PASS	49	49	0	0	PASS	49	49	0	0
+frontend/src/sections/gateway/guardrails/GuardrailOverviewChecksMap.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/guardrails/GuardrailOverviewStoredEnabled.test.jsx	conflict folders	PASS	57	57	0	0	PASS	57	57	0	0
+frontend/src/sections/gateway/guardrails/GuardrailOverviewStoredOnly.test.jsx	conflict folders	PASS	42	42	0	0	PASS	42	42	0	0
+frontend/src/sections/gateway/guardrails/GuardrailsPhone.g24dLayout.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/RetryWording.r6b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/guardrails/catalog/__tests__/policyMode.test.js	conflict folders	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/guardrails/catalog/__tests__/selectDomains.test.js	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/guardrails/catalog/__tests__/stored-policy.test.js	conflict folders	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/guardrails/catalog/__tests__/storedFormRelease.test.js	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/guardrails/catalog/__tests__/storedSettings.test.js	conflict folders	PASS	19	19	0	0	PASS	19	19	0	0
+frontend/src/sections/gateway/guardrails/checkActions.test.jsx	conflict folders	PASS	103	103	0	0	PASS	103	103	0	0
+frontend/src/sections/gateway/guardrails/guardrails.r5.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/RuleIdentity.test.jsx	conflict folders	ABSENT					PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.g2.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.g24c.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.g24d.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.g2b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.r11.test.jsx	conflict folders	ABSENT					PASS	13	13	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.r6b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/TriggeredRequestsTab.r7.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/logs/__tests__/matchReason.test.js	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/requestRoutes.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/rules/PipelineSettings.r11.test.jsx	conflict folders	ABSENT					PASS	1	1	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RuleCards.g24d.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RuleCards.r10.test.jsx	conflict folders	ABSENT					PASS	2	2	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RuleDrawer.r5b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RulesView.empty.r10.test.jsx	conflict folders	ABSENT					PASS	1	1	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RulesView.g2.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RulesView.g24c.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RulesView.noTraffic.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RulesView.r10.test.jsx	conflict folders	ABSENT					PASS	8	8	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/RulesView.test.jsx	conflict folders	PASS	33	33	0	0	PASS	33	33	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/StatStrip.text.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/StoredRuleDrawer.r10.test.jsx	conflict folders	ABSENT					PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/answerOptions.test.jsx	conflict folders	PASS	16	16	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/composedPolicyHelp.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/providerSelect.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/ruleColumnsFit.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/stage-per-type.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/storedPolicy.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/storedSettings.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/guardrails/rules/__tests__/untouchedSave.test.jsx	conflict folders	PASS	33	33	0	0	PASS	33	33	0	0
+frontend/src/sections/gateway/keys/AllowedProvidersField.draft.test.jsx	conflict folders	ABSENT					PASS	1	1	0	0
+frontend/src/sections/gateway/keys/AllowedProvidersField.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/KeyDetailDrawer.g2.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/KeyDetailDrawer.r5g2.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/KeyDetailDrawer.r5g2b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/KeyDetailDrawer.test.jsx	conflict folders	PASS	24	24	0	0	PASS	24	24	0	0
+frontend/src/sections/gateway/keys/KeyDetailDrawer.unnamed.r6b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.cardMenu.r9.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.g2.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.g24cWords.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.g2c.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.g4.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.g4a.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.r11.test.jsx	conflict folders	ABSENT					PASS	3	3	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.r5g2b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.r6b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.r8.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.r9.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.test.jsx	conflict folders	PASS	16	16	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/keys/KeyManagementSection.unnamed.r6b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/KeyRevokeCopy.g24d.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/keys/OneTimeKeyReveal.placeholder.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/OneTimeKeyReveal.r11.test.jsx	conflict folders	ABSENT					PASS	2	2	0	0
+frontend/src/sections/gateway/keys/OneTimeKeyReveal.r5g2.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/OneTimeKeyReveal.r5g2b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/keys/OneTimeKeyReveal.r6b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/OneTimeKeyReveal.r8.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/__tests__/CreateKeyDialog.layout.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/__tests__/EditKeyDialog.layout.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/keys/__tests__/KeyAdminGating.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/keys/__tests__/KeyDetailDrawer.enterprise.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/__tests__/KeyList.enterprise.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/keys/__tests__/create-pending.test.jsx	conflict folders	ABSENT					PASS	6	6	0	0
+frontend/src/sections/gateway/keys/__tests__/create-workspace-required.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/__tests__/gateway-auth-remedy.test.jsx	conflict folders	PASS	20	20	0	0	PASS	20	20	0	0
+frontend/src/sections/gateway/keys/__tests__/key-format.g2b.test.js	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/keys/__tests__/key-format.test.js	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/__tests__/key-save-ownership.test.jsx	conflict folders	ABSENT					PASS	13	13	0	0
+frontend/src/sections/gateway/keys/__tests__/provisioning-revoke.test.jsx	conflict folders	PASS	20	20	0	0	PASS	20	20	0	0
+frontend/src/sections/gateway/keys/__tests__/reveal-no-own-provider.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/keys/__tests__/rotate.test.js	conflict folders	PASS	17	17	0	0	PASS	17	17	0	0
+frontend/src/sections/gateway/keys/__tests__/rotation-approved-notes.test.js	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/keys/__tests__/rotation-copy.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/keys/__tests__/rotation-ownership.test.jsx	conflict folders	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/keys/keyProviderOptions.test.js	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/logs/CustomRangeDialog.r9.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/logs/FilterPanel.R7ConsoleB.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/logs/FilterPanel.agentBilling.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/logs/FilterPanel.datePicker.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/logs/FilterPanel.designSystem.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/FilterPanel.provider.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/logs/FilterPanel.r9.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/logs/FilterPanel.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/logs/RequestDetailDrawer.controls.g2b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/logs/RequestDetailDrawer.g2b.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/logs/RequestDetailDrawer.refetch.test.jsx	conflict folders	ABSENT					PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RequestDetailDrawer.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.R7ConsoleB.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.controls.g2b.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.export.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.g2.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.g24dLayout.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.managed.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.r6b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.r8.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.r9.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/logs/RequestExplorerSection.test.jsx	conflict folders	PASS	42	42	0	0	PASS	44	44	0	0
+frontend/src/sections/gateway/logs/RequestRoutingDetails.billing.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/logs/RequestRoutingDetails.r6b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RequestRoutingDetails.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/logs/RequestTable.eventTime.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/logs/RequestTable.g2.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/logs/RequestTable.g4.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/logs/RequestTable.g4a.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RequestTable.r11.test.jsx	conflict folders	ABSENT					PASS	13	13	0	0
+frontend/src/sections/gateway/logs/RunLink.label.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RunLink.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/RunLink.title.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/SessionExplorer.g2b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/SessionExplorer.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/logs/TimeRangeTooltip.g24d.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/logs/explorerFilters.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/logs/filterChips.g24cWords.test.js	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/logs/filterChips.ids.test.js	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/logs/filterChips.r6b.test.js	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/logs/filterPanelAdapter.test.js	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/logs/logCost.noise.test.js	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/logs/logsErrorStates.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/logs/savedViews.test.js	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/mcp/AddMCPServerDialog.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/mcp/MCPConfigTab.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.calls-switch.test.jsx	conflict folders	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.dev.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.g2.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.g24dLayout.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.installs-switch.test.jsx	conflict folders	PASS	17	17	0	0	PASS	17	17	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.layout.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.layout1024.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.mcpoff1009.test.jsx	conflict folders	PASS	26	26	0	0	PASS	26	26	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.siem-switch.test.jsx	conflict folders	PASS	40	40	0	0	PASS	40	40	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.tabs-visible798.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.test.jsx	conflict folders	PASS	87	87	0	0	PASS	87	87	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.trust-switch.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.turn-off.test.jsx	conflict folders	PASS	34	34	0	0	PASS	34	34	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.w07-restore.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/mcp/MCPManagementSection.w07-switches.test.jsx	conflict folders	PASS	21	21	0	0	PASS	21	21	0	0
+frontend/src/sections/gateway/mcp/MCPOffState.test.jsx	conflict folders	PASS	21	21	0	0	PASS	23	23	0	0
+frontend/src/sections/gateway/mcp/MCPPlaygroundSession.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/mcp/MCPRefreshFailure.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/mcp/MCPRetainedOffAction.test.jsx	conflict folders	PASS	18	18	0	0	PASS	18	18	0	0
+frontend/src/sections/gateway/mcp/MCPSemanticFailure.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/mcp/MCPStatusBanner.test.jsx	conflict folders	PASS	26	26	0	0	PASS	26	26	0	0
+frontend/src/sections/gateway/mcp/MCPStatusCompatibility.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/mcp/MCPStatusRecovery.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/MCPWriteHold.w07-restore.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/mcp/OffInventory.layout.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/OffInventory.layout1024.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/OffInventory.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/TurnOffMCPDialog.r6b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.d4.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx	conflict folders	ABSENT					PASS	12	12	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.g2.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.layout1024.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.r11.test.jsx	conflict folders	ABSENT					PASS	25	25	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.r6b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.r8.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.redis.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/mcp/approvals/approvalRecovery.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/mcp/approvals/approvalRoutes.integration.test.js	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/calls/SiemDestinationForm.r6b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/calls/SiemExportDrawer.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/mcp/calls/SiemHec.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallCards.r10.test.jsx	conflict folders	ABSENT					PASS	2	2	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallDrawer.rawValues.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallDrawer.w07-restore.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallSwitches.test.jsx	conflict folders	PASS	42	42	0	0	PASS	42	42	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallTrace.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsExplorer.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.g24d.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.g24dLayout.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.g4b.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.gated.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.layout1024.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.r5g1.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.r6b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.r7.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTab.test.jsx	conflict folders	PASS	18	18	0	0	PASS	18	18	0	0
+frontend/src/sections/gateway/mcp/calls/ToolCallsTimeWindow.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/mcp/calls/callTimes.g2b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/mcp/calls/priceReconciliation.toolCallDrawer.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/mcp/emptyCreateControls.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/mcp/mcpWords.r6b.test.js	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/mcp/utils.test.js	conflict folders	PASS	36	36	0	0	PASS	36	36	0	0
+frontend/src/sections/gateway/models/detail/ModelApi.baseUrl.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/models/detail/ModelApiEmptyState.test.jsx	conflict folders	PASS	48	48	0	0	PASS	48	48	0	0
+frontend/src/sections/gateway/models/detail/ModelDetailPage.test.jsx	conflict folders	PASS	65	65	0	0	PASS	65	65	0	0
+frontend/src/sections/gateway/models/detail/ModelHealth.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/models/detail/ModelOverview.r6b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.continuity.test.jsx	conflict folders	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.copyReference.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.failureAdvice.r10.test.jsx	conflict folders	ABSENT					PASS	10	10	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.managedRefusals.test.jsx	conflict folders	PASS	343	343	0	0	PASS	343	343	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.promptsModel.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.refusalR4.test.jsx	conflict folders	PASS	51	51	0	0	PASS	51	51	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.refusalR5.test.jsx	conflict folders	PASS	44	44	0	0	PASS	44	44	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.refusalR6.test.jsx	conflict folders	PASS	22	22	0	0	PASS	22	22	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.refusalR7.test.jsx	conflict folders	PASS	24	24	0	0	PASS	24	24	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/models/detail/ModelTryIt.unavailable.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/models/detail/modelFacts.test.js	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/models/detail/modelPricing.test.js	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/models/detail/routeHealth.test.js	conflict folders	PASS	35	35	0	0	PASS	35	35	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.discoveryOff.test.jsx	conflict folders	PASS	26	26	0	0	PASS	26	26	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.g24d.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.heldBack.discoveryOn.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.heldBack.test.jsx	conflict folders	PASS	3	3	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.httpSafety.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.modelSafety.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.providerEdit.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.r10.test.jsx	conflict folders	ABSENT					PASS	2	2	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.r5.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.r6b.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.r8.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/providers/AddProviderDialog.r9.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/providers/CacheStatusView.R7i.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/providers/CacheStatusView.r8.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/providers/CacheStatusView.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/providers/ProviderConfigView.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/providers/RoutingConfigView.layout.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/providers/RoutingConfigView.r5.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/providers/RoutingConfigView.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/providers/byok-presets.test.js	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/providers/modelCompatibility.test.js	conflict folders	PASS	17	17	0	0	PASS	17	17	0	0
+frontend/src/sections/gateway/providers/provider-rows.r5.test.js	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/providers/r7RoutingConfigView.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/runs/RunCards.r6b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/runs/RunsSection.r6b.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/runs/__tests__/RunsPages.g24c.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/runs/__tests__/RunsPages.g24cWords.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/runs/__tests__/RunsPages.g24d.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/runs/__tests__/RunsPages.g2b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/runs/__tests__/RunsPages.test.jsx	conflict folders	PASS	26	26	0	0	PASS	26	26	0	0
+frontend/src/sections/gateway/runs/__tests__/runModel.test.js	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/runs/runModel.g24cWords.test.js	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/sessions/SessionDetailDrawer.test.jsx	conflict folders	PASS	24	24	0	0	PASS	24	24	0	0
+frontend/src/sections/gateway/sessions/SessionExplorerSection.r7.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/sessions/queryState.test.js	conflict folders	PASS	16	16	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/settings/AlertingConfigTab.R7Monitor.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/settings/AlertingConfigTab.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/settings/BudgetsConfigTab.R7Budget.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/settings/BudgetsConfigTab.r10.test.jsx	conflict folders	ABSENT					PASS	3	3	0	0
+frontend/src/sections/gateway/settings/BudgetsConfigTab.r11.test.jsx	conflict folders	ABSENT					PASS	11	11	0	0
+frontend/src/sections/gateway/settings/ConfigAccessibility.ux330.test.jsx	conflict folders	PASS	17	17	0	0	PASS	17	17	0	0
+frontend/src/sections/gateway/settings/ConfigDiffView.test.jsx	conflict folders	PASS	14	14	0	0	PASS	14	14	0	0
+frontend/src/sections/gateway/settings/ConfigHistoryDrawer.caps.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/settings/ConfigHistoryDrawer.r6b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/settings/ConfigHistoryDrawer.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/settings/ConfigRemovalConfirmations.UiTruth.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/settings/DraftRemovalConfirmations.UiTruth.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/settings/EmailAlertDialog.R7Alerts.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/settings/EmailAlertDialog.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/settings/EventTimes.g2b.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/settings/GatewaySettingsHealthCheck.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/settings/GatewaySettingsHealthReason.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/settings/GatewaySettingsSection.R7ConsoleA.test.jsx	conflict folders	PASS	16	16	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/settings/GatewaySettingsSection.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/settings/GuardrailCheckDialog.test.jsx	conflict folders	PASS	40	40	0	0	PASS	40	40	0	0
+frontend/src/sections/gateway/settings/GuardrailConfigTab.R7i.test.jsx	conflict folders	PASS	21	21	0	0	PASS	21	21	0	0
+frontend/src/sections/gateway/settings/GuardrailConfigTab.StoredOnly.test.jsx	conflict folders	PASS	40	40	0	0	PASS	40	40	0	0
+frontend/src/sections/gateway/settings/GuardrailConfigTab.r6b.test.jsx	conflict folders	PASS	30	30	0	0	PASS	30	30	0	0
+frontend/src/sections/gateway/settings/GuardrailConfigTab.test.jsx	conflict folders	PASS	11	11	0	0	PASS	11	11	0	0
+frontend/src/sections/gateway/settings/GuardrailPipelineSettings.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/settings/GuardrailStoredEnabled.test.jsx	conflict folders	PASS	74	74	0	0	PASS	74	74	0	0
+frontend/src/sections/gateway/settings/GuardrailStoredSummary.test.jsx	conflict folders	PASS	41	41	0	0	PASS	41	41	0	0
+frontend/src/sections/gateway/settings/GuardrailStoredThreshold.test.jsx	conflict folders	PASS	30	30	0	0	PASS	30	30	0	0
+frontend/src/sections/gateway/settings/ModelDatabaseConfigTab.r7-orgmodels.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/settings/ModelMapConfigTab.providers.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.R7ConsoleB.test.jsx	conflict folders	PASS	44	44	0	0	PASS	44	44	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.R7iTrustedProxy.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.admission-budgets.w8.test.jsx	conflict folders	PASS	16	16	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.admission-latedata.w8.test.jsx	conflict folders	PASS	19	19	0	0	PASS	19	19	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.admission-newest.w8.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.admission-panelread.w8.test.jsx	conflict folders	PASS	16	16	0	0	PASS	16	16	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.admission-unavailable.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.admission.bindings.test.jsx	conflict folders	PASS	21	21	0	0	PASS	21	21	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.admission.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.budgets.r10.test.jsx	conflict folders	ABSENT					PASS	5	5	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.fallbacks.test.jsx	conflict folders	PASS	18	18	0	0	PASS	18	18	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.managed.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.r11.test.jsx	conflict folders	ABSENT					PASS	12	12	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.r12.test.jsx	conflict folders	ABSENT					PASS	5	5	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.r8.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.tabs-visible798.test.jsx	conflict folders	PASS	15	15	0	0	PASS	15	15	0	0
+frontend/src/sections/gateway/settings/OrgConfigEditor.test.jsx	conflict folders	PASS	39	39	0	0	PASS	39	39	0	0
+frontend/src/sections/gateway/settings/OrgConfigRelease.test.jsx	conflict folders	PASS	6	6	0	0	PASS	6	6	0	0
+frontend/src/sections/gateway/settings/OrgConfigSection.R7ConsoleB.test.jsx	conflict folders	PASS	7	7	0	0	PASS	7	7	0	0
+frontend/src/sections/gateway/settings/OrgConfigSection.r6b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/settings/OrgConfigSection.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/sections/gateway/settings/OrgConfigTabs.R7i.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/settings/OrgConfigTabs.r8.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/settings/ProviderConfigTab.R7ConsoleA.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/settings/ProviderConfigTab.r6b.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/settings/RateLimitingConfigTab.R7Limits.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/settings/ReaderControlsRelease.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/settings/RoutingConfigTab.UnsupportedKeys.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/settings/RoutingConfigTab.sections.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/sections/gateway/settings/RoutingConfigTab.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/settings/SecurityConfigTab.capture.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/settings/SecurityRemovalRelease.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/sections/gateway/settings/SettingsR5G1.test.jsx	conflict folders	PASS	13	13	0	0	PASS	13	13	0	0
+frontend/src/sections/gateway/settings/SettingsSentenceCase.g24d.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/settings/configChangeSentences.test.js	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/sections/gateway/settings/orgConfigManagedWording.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/settings/r7RoutingConfigTab.test.jsx	conflict folders	PASS	10	10	0	0	PASS	10	10	0	0
+frontend/src/sections/gateway/utils/eventTime.test.js	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/sections/gateway/utils/formatters.g24cWords.test.js	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/utils/formatters.test.js	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/sections/gateway/utils/guardrailPipeline.test.js	conflict folders	PASS	4	4	0	0	PASS	5	5	0	0
+frontend/src/sections/gateway/utils/orgConfig.test.js	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/sections/gateway/utils/snippetBaseUrl.test.js	conflict folders	PASS	50	50	0	0	PASS	50	50	0	0
+frontend/src/components/snackbar/__tests__/phoneToastPlacement.test.js	conflict folders	ABSENT					PASS	5	5	0	0
+frontend/src/components/snackbar/__tests__/snackbar-provider.no-room.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/components/snackbar/__tests__/snackbar-provider.phone.test.jsx	conflict folders	ABSENT					PASS	7	7	0	0
+frontend/src/components/snackbar/__tests__/toastPlacement.test.js	conflict folders	PASS	56	56	0	0	PASS	56	56	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/SelectOrganization.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/SelectWorkspace.test.jsx	conflict folders	ABSENT					PASS	3	3	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/SwitcherSubmenu.gutter.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.g24c.test.jsx	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.g4b.test.jsx	conflict folders	PASS	15	15	0	0	PASS	15	15	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.org-settings.test.jsx	conflict folders	PASS	24	24	0	0	PASS	24	24	0	0
+frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.r5g4.test.jsx	conflict folders	PASS	5	5	0	0	PASS	5	5	0	0
+frontend/src/layouts/dashboard/__tests__/RouteSkeleton.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/layouts/dashboard/__tests__/compact-settings-shell.test.jsx	conflict folders	PASS	9	9	0	0	PASS	9	9	0	0
+frontend/src/layouts/dashboard/__tests__/config-navigation.test.jsx	conflict folders	PASS	20	20	0	0	PASS	20	20	0	0
+frontend/src/layouts/dashboard/__tests__/dashboard-layout-omega.test.jsx	conflict folders	PASS	12	12	0	0	PASS	12	12	0	0
+frontend/src/layouts/dashboard/__tests__/document-title.test.jsx	conflict folders	PASS	1	1	0	0	PASS	1	1	0	0
+frontend/src/layouts/dashboard/__tests__/fa-mobile-bar.g4b.test.jsx	conflict folders	PASS	4	4	0	0	PASS	4	4	0	0
+frontend/src/layouts/dashboard/__tests__/falcon-launcher-placement.test.jsx	conflict folders	PASS	25	25	0	0	PASS	25	25	0	0
+frontend/src/layouts/dashboard/__tests__/falcon-nav-item.test.jsx	conflict folders	PASS	40	40	0	0	PASS	40	40	0	0
+frontend/src/layouts/dashboard/__tests__/falcon-selection-action.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/layouts/dashboard/__tests__/narrow-routes.test.js	conflict folders	PASS	2	2	0	0	PASS	2	2	0	0
+frontend/src/layouts/dashboard/__tests__/nav-distinct-icons.test.jsx	conflict folders	PASS	3	3	0	0	PASS	3	3	0	0
+frontend/src/layouts/dashboard/__tests__/nav-gateway-catalog.test.jsx	conflict folders	PASS	15	15	0	0	PASS	15	15	0	0
+frontend/src/layouts/dashboard/__tests__/nav-gateway-integrations-restore.test.jsx	conflict folders	PASS	8	8	0	0	PASS	8	8	0	0
+frontend/src/layouts/dashboard/__tests__/nav-gateway.g4.test.jsx	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/nav-gateway.test.jsx	conflict folders	PASS	25	25	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/nav-omega-gateway-probe.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/nav-omega-off-current.test.jsx	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/nav-omega.test.jsx	conflict folders	FAIL	8	7	1	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/nav-settings-early-access.test.jsx	conflict folders	PASS	9	9	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/phone-drawer-tap-targets.test.jsx	conflict folders	PASS	8	8	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/responsive-navigation.test.jsx	conflict folders	PASS	8	8	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/search-commands-button.test.jsx	conflict folders	FAIL	12	11	1	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/settings-nav-api-keys.test.jsx	conflict folders	PASS	14	14	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/settings-nav-falcon-connectors.test.jsx	conflict folders	PASS	9	9	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/settings-nav-hosted-sandboxes.test.jsx	conflict folders	FAIL	43	42	1	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/settings-nav-integrations.test.jsx	conflict folders	PASS	6	6	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/settings-nav-sentence-case.test.jsx	conflict folders	PASS	8	8	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/settings-panel-switcher-overlap.test.jsx	conflict folders	PASS	23	23	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/shortcut-sheet-command-key.test.jsx	conflict folders	FAIL	2	1	1	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/simulate-hosted-sandboxes-off.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/layouts/dashboard/__tests__/workspace-switch.pending.test.jsx	conflict folders	ABSENT					NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/as-of-link-live-rows.test.jsx	conflict folders	PASS	9	9	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/as-of-link-processing-refresh.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/blank-row-undo-g8.test.js	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/brand-focus.test.jsx	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/cell-before-after.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/changeLabels.test.js	conflict folders	PASS	15	15	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/changeSetEnvironment.test.js	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/changeSetStore.test.js	conflict folders	PASS	12	12	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/discard-loss-text.test.js	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/environmentRegistry.test.jsx	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/evalCoverage.test.js	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/experiment-rows-url-g8.test.js	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/l1-classic-writes.test.js	conflict folders	PASS	8	8	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/l1-rowfields-layout.test.js	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/l5-g3-unsaved-door.test.js	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/m12-restore-version-emptied.test.jsx	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/number-cell-edit-g8.test.js	conflict folders	PASS	6	6	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/pending-bar-dark-toast.test.jsx	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/pending-discard-confirm.test.jsx	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/pending-discard-no-version.test.jsx	conflict folders	PASS	1	1	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/pendingRepaint.test.js	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/pendingRows.test.js	conflict folders	PASS	7	7	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/phone-edited-columns.test.jsx	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/r3EvalAutoMap.test.js	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/restore-version-readiness.test.jsx	conflict folders	PASS	10	10	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/retestEvals.test.js	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/save-version-inline-errors.test.jsx	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/save-version-phone.test.jsx	conflict folders	PASS	10	10	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/selection-copies-g8.test.js	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/tag-rows-picker.test.jsx	conflict folders	PASS	1	1	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/unsaved-selection-launch-gating.test.jsx	conflict folders	PASS	13	13	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/unsavedSelection.test.js	conflict folders	PASS	10	10	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/version-history-read-state.test.jsx	conflict folders	PASS	6	6	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/version-note-g8.test.js	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/version-source-unavailable.test.js	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/versionChipMenu.test.js	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/versionText.test.js	conflict folders	PASS	17	17	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/versionTextR3.test.js	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/versionedCellEdit.test.js	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/Versions/__tests__/versionedSource.test.js	conflict folders	PASS	12	12	0	0	NOT RUN				
+frontend/src/sections/develop-detail/DataTab/dataset_point_read.test.js	conflict folders	PASS	10	10	0	0	NOT RUN				
+frontend/src/sections/develop-detail/RunPrompt/PromptTemplatesSection.test.jsx	conflict folders	PASS	1	1	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalCreatePage.draft-retry.test.jsx	conflict folders	PASS	16	16	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalCreatePage.name.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalCreatePage.phone-split.test.jsx	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalCreatePage.remote-off.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalCreatePage.typed-name.test.jsx	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalDetailPage.composite-version.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalDetailPage.phone-split.test.jsx	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalFilterPanel.error-state.test.js	conflict folders	PASS	1	1	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalFilterPanel.labels.test.jsx	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalPages.dev-parity.test.jsx	conflict folders	PASS	14	14	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalsListView.created-by-filter.test.jsx	conflict folders	PASS	6	6	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalsListView.created-by-sort.test.jsx	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalsListView.pending.test.jsx	conflict folders	PASS	1	1	0	0	NOT RUN				
+frontend/src/sections/evals/components/EvalsListView.read-failed.test.jsx	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/evals/components/SimulationTestMode.mapping-row-phone.test.jsx	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/evals/components/SimulationTestMode.pagination.test.jsx	conflict folders	PASS	6	6	0	0	NOT RUN				
+frontend/src/sections/evals/components/TracingTestMode.exact-attribute.test.jsx	conflict folders	PASS	80	80	0	0	NOT RUN				
+frontend/src/sections/evals/components/TracingTestMode.mapping-row-long-name.test.jsx	conflict folders	PASS	6	6	0	0	NOT RUN				
+frontend/src/sections/evals/components/TracingTestMode.test.jsx	conflict folders	PASS	3	3	0	0	NOT RUN				
+frontend/src/sections/evals/components/columnTree.test.js	conflict folders	PASS	6	6	0	0	NOT RUN				
+frontend/src/sections/evals/components/datasetCellValue.test.js	conflict folders	PASS	8	8	0	0	NOT RUN				
+frontend/src/sections/evals/components/evalFilterAdapter.labels.test.js	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/evals/components/evalFilterAdapter.test.js	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/evals/components/ground_truth_dataset_pagination.test.js	conflict folders	PASS	10	10	0	0	NOT RUN				
+frontend/src/sections/evals/components/useExactEvalAttributeFields.test.jsx	conflict folders	PASS	19	19	0	0	NOT RUN				
+frontend/src/sections/evals/components/virtualOutputModel.test.js	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/tasks/components/SamplingAuditPanel.test.jsx	conflict folders	PASS	11	11	0	0	NOT RUN				
+frontend/src/sections/tasks/components/SamplingPolicyEditor.liveCustomIdLimit.test.jsx	conflict folders	PASS	2	2	0	0	NOT RUN				
+frontend/src/sections/tasks/components/SamplingPolicyEditor.test.jsx	conflict folders	PASS	41	41	0	0	NOT RUN				
+frontend/src/sections/tasks/components/compactSamplingLabel.test.js	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/tasks/components/sampling_field_picker.test.jsx	conflict folders	PASS	12	12	0	0	NOT RUN				
+frontend/src/sections/tasks/components/sampling_polish.test.jsx	conflict folders	PASS	4	4	0	0	NOT RUN				
+frontend/src/sections/tasks/components/sampling_polish_v3.test.jsx	conflict folders	PASS	22	22	0	0	NOT RUN				
+frontend/src/sections/tasks/components/sampling_preview_words.test.jsx	conflict folders	PASS	13	13	0	0	NOT RUN				
+frontend/src/sections/tasks/components/sampling_selection_summary.test.jsx	conflict folders	PASS	10	10	0	0	NOT RUN				
+frontend/src/sections/tasks/components/sampling_zero_reason.test.jsx	conflict folders	PASS	5	5	0	0	NOT RUN				
+frontend/src/sections/tasks/components/simpleSamplingPolicy.test.js	conflict folders	PASS	11	11	0	0	NOT RUN				
+frontend/src/sections/tasks/components/task_panels.test.jsx	conflict folders	PASS	1	1	0	0	NOT RUN				
+frontend/src/sections/tasks/components/task_sampling_section.test.jsx	conflict folders	PASS	58	58	0	0	NOT RUN				

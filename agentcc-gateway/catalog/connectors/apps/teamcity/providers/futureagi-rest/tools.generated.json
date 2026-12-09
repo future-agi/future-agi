@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.jetbrains.com/help/teamcity/rest-api.html",
+    "sha256": "5c8ef25b71503237ff6e01ac3b1fabcfa3fef9870f74d5fd8640cfb7434edfae"
+  },
+  "tools": [
+    {
+      "name": "list_tc_build_types",
+      "title": "List JetBrains TeamCity tc build types",
+      "description": "Retrieve a paginated list of tc build types from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/buildTypes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tc build types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tc_build_type",
+      "title": "Get JetBrains TeamCity tc build type",
+      "description": "Fetch full details for one JetBrains TeamCity tc build type by build_type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/buildTypes/{build_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_type_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc build type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "build_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tc_build_type",
+      "title": "Create JetBrains TeamCity tc build type",
+      "description": "Create a new tc build type record in JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/rest/buildTypes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Build configuration name"
+          },
+          "projectId": {
+            "type": "string",
+            "description": "Parent project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "name",
+          "projectId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tc_build_type",
+      "title": "Update JetBrains TeamCity tc build type",
+      "description": "Update fields on an existing JetBrains TeamCity tc build type.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/app/rest/buildTypes/{build_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_type_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc build type identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Build configuration name"
+          },
+          "projectId": {
+            "type": "string",
+            "description": "Parent project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "build_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tc_build_type",
+      "title": "Delete JetBrains TeamCity tc build type",
+      "description": "Permanently delete a tc build type from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/app/rest/buildTypes/{build_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_type_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc build type identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "build_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tc_builds",
+      "title": "List JetBrains TeamCity tc builds",
+      "description": "Retrieve a paginated list of tc builds from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locator": {
+            "type": "string",
+            "description": "TeamCity build locator string"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tc builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tc_build",
+      "title": "Get JetBrains TeamCity tc build",
+      "description": "Fetch full details for one JetBrains TeamCity tc build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locator": {
+            "type": "string",
+            "description": "TeamCity build locator string"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tc_build",
+      "title": "Delete JetBrains TeamCity tc build",
+      "description": "Permanently delete a tc build from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/app/rest/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locator": {
+            "type": "string",
+            "description": "TeamCity build locator string"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc build identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tc_agents",
+      "title": "List JetBrains TeamCity tc agents",
+      "description": "Retrieve a paginated list of tc agents from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tc agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tc_agent",
+      "title": "Get JetBrains TeamCity tc agent",
+      "description": "Fetch full details for one JetBrains TeamCity tc agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tc_agent",
+      "title": "Update JetBrains TeamCity tc agent",
+      "description": "Update fields on an existing JetBrains TeamCity tc agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/app/rest/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc agent identifier"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Agent enabled flag"
+          },
+          "authorized": {
+            "type": "boolean",
+            "description": "Agent authorization state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tc_agent",
+      "title": "Delete JetBrains TeamCity tc agent",
+      "description": "Permanently delete a tc agent from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/app/rest/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tc_vcs_roots",
+      "title": "List JetBrains TeamCity tc vcs roots",
+      "description": "Retrieve a paginated list of tc vcs roots from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/vcs-roots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tc vcs roots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tc_vcs_root",
+      "title": "Get JetBrains TeamCity tc vcs root",
+      "description": "Fetch full details for one JetBrains TeamCity tc vcs root by vcs_root_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/rest/vcs-roots/{vcs_root_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vcs_root_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc vcs root identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "vcs_root_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tc_vcs_root",
+      "title": "Create JetBrains TeamCity tc vcs root",
+      "description": "Create a new tc vcs root record in JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/rest/vcs-roots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "VCS root label"
+          },
+          "vcsName": {
+            "type": "string",
+            "description": "jetbrains.git"
+          },
+          "project": {
+            "type": "object",
+            "description": "Owning project ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "name",
+          "vcsName",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tc_vcs_root",
+      "title": "Delete JetBrains TeamCity tc vcs root",
+      "description": "Permanently delete a tc vcs root from JetBrains TeamCity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/app/rest/vcs-roots/{vcs_root_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vcs_root_id": {
+            "type": "string",
+            "description": "JetBrains TeamCity tc vcs root identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "vcs_root_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "queue_tc_build",
+      "title": "Queue TeamCity build run",
+      "description": "Add a TeamCity build configuration run to the execution queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/rest/buildQueue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "buildTypeId": {
+            "type": "string",
+            "description": "Build configuration ID"
+          },
+          "branchName": {
+            "type": "string",
+            "description": "Git branch ref"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Custom build parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "buildTypeId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pin_tc_build",
+      "title": "Pin TeamCity build artifacts",
+      "description": "Pin a TeamCity build so cleanup policies retain its artifacts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/app/rest/builds/{build_id}/pinInfo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          },
+          "status": {
+            "type": "boolean",
+            "description": "Pinned state"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Pin rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamcity.jetbrains.com",
+        "required": [
+          "build_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

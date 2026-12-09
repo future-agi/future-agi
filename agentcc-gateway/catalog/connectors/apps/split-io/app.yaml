@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "split-io"
+version: "1.0.0"
+name: "Harness Split"
+description: "Automate Harness Split feature flags, targeting treatments, segments, and emergency kill switches."
+vendor:
+  name: "Harness"
+  domains:
+    - "split.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "experimentation"
+  - "devops"
+tags:
+  - "split"
+  - "treatments"
+  - "rollouts"
+  - "kill-switch"
+docsUrl: "https://docs.split.io/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.split.io/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

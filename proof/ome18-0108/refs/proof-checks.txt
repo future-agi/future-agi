@@ -1,0 +1,15 @@
++ bash -n Git/build/history/records/targeted proof runners
+ok /srv/fleet/work/w1/proof/ome18-0108/refs/board-corroboration.sh
+ok /srv/fleet/work/w1/proof/ome18-0108/refs/build-proof.sh
+ok /srv/fleet/work/w1/proof/ome18-0108/refs/git-proof.sh
+ok /srv/fleet/work/w1/proof/ome18-0108/refs/history-proof.sh
+ok /srv/fleet/work/w1/proof/ome18-0108/refs/records-proof.sh
+ok /srv/fleet/work/w1/proof/ome18-0108/refs/targeted-proof.sh
+
+For evidence file context, read-only: /srv/fleet/inputs/o18decl/MIG0108-OLDCODE-SAFETY-ROW.md
++ grep adjudication lines (the full file was read separately)
+3:- **Migration:** commit 431d16ebee2d1fdc7f443c7d99668d1c05e64362 (gwaudit-repo.git; r8 head a2f1e67e). Author "Future AGI <oss@futureagi.com>", not nik13: flag at the fold gate.
+4:- **Old code:** FINAL+1 b8117ee6. Every cited old file is byte-identical at re-cut integration 0dbf4f3a.
+47:## Forward bug found in r8 (independent of rollback)
+49:- phase_targets then raises "Hosted phase contract does not match this image's prism graph", so hosted deploys cannot run schema, backfill or check with r8.
+53:- **AS WRITTEN: r8 is NOT image-rollback-clean.** The FK hazard, plus the RELEASE_BOUNDARY forward bug, keep it OUT under RL's rule.

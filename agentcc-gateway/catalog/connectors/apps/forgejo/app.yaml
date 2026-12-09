@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "forgejo"
+version: "1.0.0"
+name: "Forgejo"
+description: "Automate Forgejo community Git forge repositories, pull requests, milestones, and deploy keys."
+vendor:
+  name: "Codeberg"
+  domains:
+    - "forgejo.org"
+    - "codeberg.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "git-hosting"
+  - "scm"
+  - "open-source"
+tags:
+  - "forgejo"
+  - "codeberg"
+  - "git"
+  - "releases"
+docsUrl: "https://forgejo.org/docs/latest/user/api-usage/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://forgejo.org/docs/latest/user/api-usage/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

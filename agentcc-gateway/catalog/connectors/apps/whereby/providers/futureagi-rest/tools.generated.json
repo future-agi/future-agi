@@ -1,0 +1,611 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.whereby.com/reference/rest-api",
+    "sha256": "df65ac1e60f8c20d5a0e5e6f828dfbcf04601f1980bde25f3c3af5a529732143"
+  },
+  "tools": [
+    {
+      "name": "list_wb_meetings",
+      "title": "List Whereby Embedded wb meetings",
+      "description": "Retrieve a paginated list of wb meetings from Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb meetings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_meeting",
+      "title": "Get Whereby Embedded wb meeting",
+      "description": "Fetch full details for one Whereby Embedded wb meeting by meeting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Whereby Embedded wb meeting identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wb_meeting",
+      "title": "Create Whereby Embedded wb meeting",
+      "description": "Create a new wb meeting record in Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "end_date": {
+            "type": "string",
+            "description": "Room expiration ISO timestamp"
+          },
+          "room_mode": {
+            "type": "string",
+            "description": "normal or group"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Include hostRoomUrl",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wb_meeting",
+      "title": "Delete Whereby Embedded wb meeting",
+      "description": "Permanently delete a wb meeting from Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Whereby Embedded wb meeting identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wb_recordings",
+      "title": "List Whereby Embedded wb recordings",
+      "description": "Retrieve a paginated list of wb recordings from Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_recording",
+      "title": "Get Whereby Embedded wb recording",
+      "description": "Fetch full details for one Whereby Embedded wb recording by recording_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Whereby Embedded wb recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wb_recordings",
+      "title": "Search Whereby Embedded wb recordings",
+      "description": "Search and filter Whereby Embedded wb recordings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wb recordings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wb_recording",
+      "title": "Delete Whereby Embedded wb recording",
+      "description": "Permanently delete a wb recording from Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Whereby Embedded wb recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wb_transcriptions",
+      "title": "List Whereby Embedded wb transcriptions",
+      "description": "Retrieve a paginated list of wb transcriptions from Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transcriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb transcriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_transcription",
+      "title": "Get Whereby Embedded wb transcription",
+      "description": "Fetch full details for one Whereby Embedded wb transcription by transcription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transcriptions/{transcription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transcription_id": {
+            "type": "string",
+            "description": "Whereby Embedded wb transcription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "transcription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wb_transcription",
+      "title": "Create Whereby Embedded wb transcription",
+      "description": "Create a new wb transcription record in Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transcriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Recording ID to transcribe"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wb_transcription",
+      "title": "Delete Whereby Embedded wb transcription",
+      "description": "Permanently delete a wb transcription from Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/transcriptions/{transcription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transcription_id": {
+            "type": "string",
+            "description": "Whereby Embedded wb transcription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "transcription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wb_insights",
+      "title": "List Whereby Embedded wb insights",
+      "description": "Retrieve a paginated list of wb insights from Whereby Embedded.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insights/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb insights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_insight_room",
+      "title": "Get Whereby Embedded wb insight room",
+      "description": "Fetch full details for one Whereby Embedded wb insight room by room_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insights/rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Whereby Embedded wb insight room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wb_insights",
+      "title": "Search Whereby Embedded wb insights",
+      "description": "Search and filter Whereby Embedded wb insights by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insights/rooms/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wb insights"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wb_insight_room",
+      "title": "Update Whereby Embedded wb insight room",
+      "description": "Update fields on an existing Whereby Embedded wb insight room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/insights/rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Whereby Embedded wb insight room identifier"
+          },
+          "from": {
+            "type": "string",
+            "description": "Start ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_whereby_recording_url",
+      "title": "Get Whereby recording download link",
+      "description": "Retrieve an expiring signed S3 URL to download a recorded Whereby video call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/{recording_id}/access-link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Recording ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_whereby_session_stats",
+      "title": "Get Whereby participant insights",
+      "description": "Fetch join durations and participant counts for completed video sessions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insights/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Room name filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.whereby.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

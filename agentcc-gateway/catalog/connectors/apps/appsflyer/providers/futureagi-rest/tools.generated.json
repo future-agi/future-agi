@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.appsflyer.com",
+    "sha256": "5e7d78957dab65992e61985a4d27687d8fe83f08211de1183069512153f98319"
+  },
+  "tools": [
+    {
+      "name": "list_onelink_templates",
+      "title": "List AppsFlyer onelink templates",
+      "description": "Retrieve a paginated list of onelink templates from AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/onelink/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum onelink templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onelink_template",
+      "title": "Get AppsFlyer onelink template",
+      "description": "Fetch full details for one AppsFlyer onelink template by onelink_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/onelink/templates/{onelink_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "onelink_template_id": {
+            "type": "string",
+            "description": "AppsFlyer onelink template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "onelink_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_onelink_template",
+      "title": "Create AppsFlyer onelink template",
+      "description": "Create a new onelink template record in AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/onelink/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "OneLink template name"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App store ID"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Branded link domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "name",
+          "app_id",
+          "subdomain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_onelink_template",
+      "title": "Update AppsFlyer onelink template",
+      "description": "Update fields on an existing AppsFlyer onelink template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/onelink/templates/{onelink_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "onelink_template_id": {
+            "type": "string",
+            "description": "AppsFlyer onelink template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "OneLink template name"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App store ID"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Branded link domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "onelink_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_onelink_template",
+      "title": "Delete AppsFlyer onelink template",
+      "description": "Permanently delete a onelink template from AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/onelink/templates/{onelink_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "onelink_template_id": {
+            "type": "string",
+            "description": "AppsFlyer onelink template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "onelink_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_af_audiences",
+      "title": "List AppsFlyer af audiences",
+      "description": "Retrieve a paginated list of af audiences from AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum af audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_af_audience",
+      "title": "Get AppsFlyer af audience",
+      "description": "Fetch full details for one AppsFlyer af audience by af_audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/audiences/{af_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "af_audience_id": {
+            "type": "string",
+            "description": "AppsFlyer af audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "af_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_af_audience",
+      "title": "Create AppsFlyer af audience",
+      "description": "Create a new af audience record in AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Retargeting audience name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "ios or android"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "name",
+          "platform"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_af_audience",
+      "title": "Update AppsFlyer af audience",
+      "description": "Update fields on an existing AppsFlyer af audience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/audiences/{af_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "af_audience_id": {
+            "type": "string",
+            "description": "AppsFlyer af audience identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retargeting audience name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "ios or android"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "af_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skan_schemas",
+      "title": "List AppsFlyer skan schemas",
+      "description": "Retrieve a paginated list of skan schemas from AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/skadnetwork/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skan schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skan_schema",
+      "title": "Get AppsFlyer skan schema",
+      "description": "Fetch full details for one AppsFlyer skan schema by skan_schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/skadnetwork/schemas/{skan_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skan_schema_id": {
+            "type": "string",
+            "description": "AppsFlyer skan schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "skan_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skan_schema",
+      "title": "Create AppsFlyer skan schema",
+      "description": "Create a new skan schema record in AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/skadnetwork/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "iOS App ID"
+          },
+          "conversion_values": {
+            "type": "array",
+            "description": "Conversion value mapping",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "app_id",
+          "conversion_values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skan_schema",
+      "title": "Update AppsFlyer skan schema",
+      "description": "Update fields on an existing AppsFlyer skan schema.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/skadnetwork/schemas/{skan_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skan_schema_id": {
+            "type": "string",
+            "description": "AppsFlyer skan schema identifier"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "iOS App ID"
+          },
+          "conversion_values": {
+            "type": "array",
+            "description": "Conversion value mapping",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "skan_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pull_reports",
+      "title": "List AppsFlyer pull reports",
+      "description": "Retrieve a paginated list of pull reports from AppsFlyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/export/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pull reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pull_report",
+      "title": "Get AppsFlyer pull report",
+      "description": "Fetch full details for one AppsFlyer pull report by pull_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/export/reports/{pull_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "pull_report_id": {
+            "type": "string",
+            "description": "AppsFlyer pull report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "app_id",
+          "pull_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pull_reports",
+      "title": "Search AppsFlyer pull reports",
+      "description": "Search and filter AppsFlyer pull reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/export/reports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pull reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "app_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cohort_ltv",
+      "title": "Fetch AppsFlyer cohort LTV",
+      "description": "Query aggregate mobile install cohorts, retention, and ROAS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/cohort/v1/data/app/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "from_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "app_id",
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_s2s_mobile_event",
+      "title": "Send AppsFlyer S2S event",
+      "description": "Transmit a server-to-server in-app purchase or milestone event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/inappevent/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "appsflyer_id": {
+            "type": "string",
+            "description": "Device AppsFlyer ID"
+          },
+          "event_name": {
+            "type": "string",
+            "description": "Event name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hq1.appsflyer.com",
+        "required": [
+          "app_id",
+          "appsflyer_id",
+          "event_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

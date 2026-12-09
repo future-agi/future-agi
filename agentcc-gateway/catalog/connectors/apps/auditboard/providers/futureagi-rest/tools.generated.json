@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.auditboard.com/",
+    "sha256": "fdeba5d68a056e6cbbae2715fd8b50b6d4ecc7fd7fa6802e4b630c7e97239779"
+  },
+  "tools": [
+    {
+      "name": "list_ab_controls",
+      "title": "List AuditBoard ab controls",
+      "description": "Retrieve a paginated list of ab controls from AuditBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frequency": {
+            "type": "string",
+            "description": "Daily/Monthly/Quarterly/Annual"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ab controls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ab_control",
+      "title": "Get AuditBoard ab control",
+      "description": "Fetch full details for one AuditBoard ab control by ab_control_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/controls/{ab_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frequency": {
+            "type": "string",
+            "description": "Daily/Monthly/Quarterly/Annual"
+          },
+          "ab_control_id": {
+            "type": "string",
+            "description": "AuditBoard ab control identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ab_control",
+      "title": "Create AuditBoard ab control",
+      "description": "Create a new ab control record in AuditBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frequency": {
+            "type": "string",
+            "description": "Daily/Monthly/Quarterly/Annual"
+          },
+          "control_id_code": {
+            "type": "string",
+            "description": "SOX control code e.g. ITGC-01"
+          },
+          "title": {
+            "type": "string",
+            "description": "Control description"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Control owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "control_id_code",
+          "title",
+          "owner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ab_control",
+      "title": "Update AuditBoard ab control",
+      "description": "Update fields on an existing AuditBoard ab control.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/controls/{ab_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frequency": {
+            "type": "string",
+            "description": "Daily/Monthly/Quarterly/Annual"
+          },
+          "ab_control_id": {
+            "type": "string",
+            "description": "AuditBoard ab control identifier"
+          },
+          "control_id_code": {
+            "type": "string",
+            "description": "SOX control code e.g. ITGC-01"
+          },
+          "title": {
+            "type": "string",
+            "description": "Control description"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Control owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ab_audit_issues",
+      "title": "List AuditBoard ab audit issues",
+      "description": "Retrieve a paginated list of ab audit issues from AuditBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InRemediation/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ab audit issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ab_audit_issue",
+      "title": "Get AuditBoard ab audit issue",
+      "description": "Fetch full details for one AuditBoard ab audit issue by ab_audit_issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/issues/{ab_audit_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InRemediation/Closed"
+          },
+          "ab_audit_issue_id": {
+            "type": "string",
+            "description": "AuditBoard ab audit issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_audit_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ab_audit_issue",
+      "title": "Create AuditBoard ab audit issue",
+      "description": "Create a new ab audit issue record in AuditBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InRemediation/Closed"
+          },
+          "title": {
+            "type": "string",
+            "description": "Audit finding title"
+          },
+          "severity": {
+            "type": "string",
+            "description": "MaterialWeakness/SignificantDeficiency/ControlDeficiency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "title",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ab_audit_issue",
+      "title": "Delete AuditBoard ab audit issue",
+      "description": "Permanently delete a ab audit issue from AuditBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/issues/{ab_audit_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InRemediation/Closed"
+          },
+          "ab_audit_issue_id": {
+            "type": "string",
+            "description": "AuditBoard ab audit issue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_audit_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ab_pbc_requests",
+      "title": "List AuditBoard ab pbc requests",
+      "description": "Retrieve a paginated list of ab pbc requests from AuditBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Submitted/Accepted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ab pbc requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ab_pbc_request",
+      "title": "Get AuditBoard ab pbc request",
+      "description": "Fetch full details for one AuditBoard ab pbc request by ab_pbc_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/requests/{ab_pbc_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Submitted/Accepted"
+          },
+          "ab_pbc_request_id": {
+            "type": "string",
+            "description": "AuditBoard ab pbc request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_pbc_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ab_pbc_request",
+      "title": "Create AuditBoard ab pbc request",
+      "description": "Create a new ab pbc request record in AuditBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Submitted/Accepted"
+          },
+          "title": {
+            "type": "string",
+            "description": "PBC evidence request"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Evidence due YYYY-MM-DD"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Provider user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "title",
+          "due_date",
+          "assignee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ab_pbc_request",
+      "title": "Update AuditBoard ab pbc request",
+      "description": "Update fields on an existing AuditBoard ab pbc request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/requests/{ab_pbc_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Submitted/Accepted"
+          },
+          "ab_pbc_request_id": {
+            "type": "string",
+            "description": "AuditBoard ab pbc request identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "PBC evidence request"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Evidence due YYYY-MM-DD"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Provider user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_pbc_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ab_risks",
+      "title": "List AuditBoard ab risks",
+      "description": "Retrieve a paginated list of ab risks from AuditBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/risks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Financial/Operational/Cyber/Compliance"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ab risks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ab_risk",
+      "title": "Get AuditBoard ab risk",
+      "description": "Fetch full details for one AuditBoard ab risk by ab_risk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/risks/{ab_risk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Financial/Operational/Cyber/Compliance"
+          },
+          "ab_risk_id": {
+            "type": "string",
+            "description": "AuditBoard ab risk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_risk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ab_risk",
+      "title": "Create AuditBoard ab risk",
+      "description": "Create a new ab risk record in AuditBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/risks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Financial/Operational/Cyber/Compliance"
+          },
+          "title": {
+            "type": "string",
+            "description": "Enterprise risk title"
+          },
+          "inherent_score": {
+            "type": "integer",
+            "description": "Risk score 1-25"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "title",
+          "inherent_score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ab_risk",
+      "title": "Delete AuditBoard ab risk",
+      "description": "Permanently delete a ab risk from AuditBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/risks/{ab_risk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Financial/Operational/Cyber/Compliance"
+          },
+          "ab_risk_id": {
+            "type": "string",
+            "description": "AuditBoard ab risk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "ab_risk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_ab_test_result",
+      "title": "Record AuditBoard Control Test",
+      "description": "Log SOX walkthrough or operating effectiveness test conclusion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/controls/{control_id}/test-results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "control_id": {
+            "type": "string",
+            "description": "AuditBoard control ID"
+          },
+          "result": {
+            "type": "string",
+            "description": "Pass/Fail/NotApplicable"
+          },
+          "period": {
+            "type": "string",
+            "description": "Audit quarter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "control_id",
+          "result",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ab_sox_dashboard",
+      "title": "Fetch AuditBoard SOX Readiness",
+      "description": "Retrieve SOX 404 testing completion and open deficiency rollups.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/sox-readiness"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.auditboard.com",
+        "required": [
+          "fiscal_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

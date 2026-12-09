@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.travis-ci.com/api/",
+    "sha256": "b3a94305ba37d1c8728d6a559d9462fba97045d53da0c8d5931976d0f0b2f7f0"
+  },
+  "tools": [
+    {
+      "name": "list_travis_builds",
+      "title": "List Travis CI travis builds",
+      "description": "Retrieve a paginated list of travis builds from Travis CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/repo/{repo_slug}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travis builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travis_build",
+      "title": "Get Travis CI travis build",
+      "description": "Fetch full details for one Travis CI travis build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/repo/{repo_slug}/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "Travis CI travis build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travis_env_vars",
+      "title": "List Travis CI travis env vars",
+      "description": "Retrieve a paginated list of travis env vars from Travis CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/repo/{repo_slug}/env_vars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travis env vars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travis_env_var",
+      "title": "Get Travis CI travis env var",
+      "description": "Fetch full details for one Travis CI travis env var by env_var_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/repo/{repo_slug}/env_vars/{env_var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "env_var_id": {
+            "type": "string",
+            "description": "Travis CI travis env var identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "env_var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_travis_env_var",
+      "title": "Create Travis CI travis env var",
+      "description": "Create a new travis env var record in Travis CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/repo/{repo_slug}/env_vars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "env_var.name": {
+            "type": "string",
+            "description": "Variable name"
+          },
+          "env_var.value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "env_var.public": {
+            "type": "boolean",
+            "description": "Display in logs flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "env_var.name",
+          "env_var.value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_travis_env_var",
+      "title": "Update Travis CI travis env var",
+      "description": "Update fields on an existing Travis CI travis env var.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/repo/{repo_slug}/env_vars/{env_var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "env_var_id": {
+            "type": "string",
+            "description": "Travis CI travis env var identifier"
+          },
+          "env_var.name": {
+            "type": "string",
+            "description": "Variable name"
+          },
+          "env_var.value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "env_var.public": {
+            "type": "boolean",
+            "description": "Display in logs flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "env_var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_travis_env_var",
+      "title": "Delete Travis CI travis env var",
+      "description": "Permanently delete a travis env var from Travis CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/repo/{repo_slug}/env_vars/{env_var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "env_var_id": {
+            "type": "string",
+            "description": "Travis CI travis env var identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "env_var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travis_crons",
+      "title": "List Travis CI travis crons",
+      "description": "Retrieve a paginated list of travis crons from Travis CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/repo/{repo_slug}/crons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travis crons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travis_cron",
+      "title": "Get Travis CI travis cron",
+      "description": "Fetch full details for one Travis CI travis cron by cron_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/repo/{repo_slug}/crons/{cron_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "cron_id": {
+            "type": "string",
+            "description": "Travis CI travis cron identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "cron_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_travis_cron",
+      "title": "Create Travis CI travis cron",
+      "description": "Create a new travis cron record in Travis CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/repo/{repo_slug}/crons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Target branch name"
+          },
+          "cron.interval": {
+            "type": "string",
+            "description": "daily, weekly, or monthly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "branch",
+          "cron.interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_travis_cron",
+      "title": "Delete Travis CI travis cron",
+      "description": "Permanently delete a travis cron from Travis CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/repo/{repo_slug}/crons/{cron_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "cron_id": {
+            "type": "string",
+            "description": "Travis CI travis cron identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "cron_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travis_caches",
+      "title": "List Travis CI travis caches",
+      "description": "Retrieve a paginated list of travis caches from Travis CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/repo/{repo_slug}/caches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travis caches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_travis_cache",
+      "title": "Delete Travis CI travis cache",
+      "description": "Permanently delete a travis cache from Travis CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/repo/{repo_slug}/caches/{cache_branch}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "cache_branch": {
+            "type": "string",
+            "description": "Travis CI travis cache identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "cache_branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_travis_request",
+      "title": "Trigger Travis CI custom build",
+      "description": "Start a custom branch build on Travis CI with optional .travis.yml merge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/repo/{repo_slug}/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "URL-encoded owner/repo"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          },
+          "message": {
+            "type": "string",
+            "description": "Custom commit message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "repo_slug",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_travis_build",
+      "title": "Restart Travis CI build",
+      "description": "Re-run all matrix jobs for an existing Travis CI build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build/{build_id}/restart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "integer",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_travis_build",
+      "title": "Cancel Travis CI build",
+      "description": "Abort all running jobs in an active Travis CI build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/build/{build_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "integer",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_travis_job_log",
+      "title": "Fetch Travis CI job log",
+      "description": "Retrieve plain-text terminal output for a Travis CI matrix job.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/job/{job_id}/log.txt"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "description": "Job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.travis-ci.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

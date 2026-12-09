@@ -1,6 +1,7 @@
 import React, { useRef } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Divider, Stack, Typography } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import {
   DndContext,
   closestCenter,
@@ -17,6 +18,9 @@ import { CSS } from "@dnd-kit/utilities";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+
+// Shown on a control this release keeps visible but cannot run.
+const NOT_IN_RELEASE = "Not available in this release";
 
 // Shared 24px bordered pill button
 export const ToolbarPill = React.forwardRef(
@@ -195,6 +199,7 @@ const DrawerToolbar = ({
   onTabChange,
   onCloseTab,
   onCreateTab,
+  createTabPending = false,
   onCreateImagineTab,
   onReorderTabs,
   onFilterOpen,
@@ -211,6 +216,8 @@ const DrawerToolbar = ({
   );
   const displayRef = useRef(null);
   const { isOSS } = useDeploymentMode();
+  const theme = useTheme();
+  const phone = theme.breakpoints.down("sm");
 
   const effectiveTabs = tabs?.length
     ? tabs
@@ -251,6 +258,9 @@ const DrawerToolbar = ({
         borderColor: "divider",
         flexShrink: 0,
         minHeight: 36,
+        // On a phone the actions drop below the tabs when both do not fit,
+        // instead of covering them.
+        [phone]: { flexWrap: "wrap" },
       }}
     >
       {/* Left: Tabs */}
@@ -261,6 +271,9 @@ const DrawerToolbar = ({
           gap: 0,
           flex: 1,
           minWidth: 0,
+          // Sized to its tabs, so the row can tell they do not fit beside
+          // the actions; on its own line it shrinks and the tabs scroll.
+          [phone]: { flex: "1 1 auto", maxWidth: "100%" },
         }}
       >
         {/* Default tabs — pinned, not draggable */}
@@ -346,8 +359,41 @@ const DrawerToolbar = ({
           )}
         </Box>
 
-        {/* "+" create view button — hidden in read-only mode */}
-        {!readOnly && (
+        {/* "+" create view button — works only when the drawer can create a
+            view it shows as a tab; otherwise shown disabled with a reason and
+            no click path; hidden in read-only mode */}
+        {!readOnly && !onCreateTab && (
+          <CustomTooltip
+            show
+            describeChild
+            title={NOT_IN_RELEASE}
+            placement="bottom"
+            arrow
+            size="small"
+          >
+            <ButtonBase
+              aria-label="Create new view"
+              aria-disabled
+              disableRipple
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                height: 20,
+                width: 20,
+                borderRadius: "4px",
+                ml: 0.5,
+                flexShrink: 0,
+                color: "text.disabled",
+                opacity: 0.5,
+                cursor: "not-allowed",
+              }}
+            >
+              <Iconify icon="solar:add-linear" width={14} />
+            </ButtonBase>
+          </CustomTooltip>
+        )}
+        {!readOnly && onCreateTab && (
           <CustomTooltip
             show
             title="Create new view"
@@ -356,7 +402,11 @@ const DrawerToolbar = ({
             size="small"
           >
             <ButtonBase
-              onClick={(e) => onCreateTab?.(e)}
+              aria-label="Create new view"
+              aria-disabled={createTabPending || undefined}
+              onClick={(e) => {
+                if (!createTabPending) onCreateTab(e);
+              }}
               sx={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -495,6 +545,7 @@ DrawerToolbar.propTypes = {
   onTabChange: PropTypes.func,
   onCloseTab: PropTypes.func,
   onCreateTab: PropTypes.func,
+  createTabPending: PropTypes.bool,
   onCreateImagineTab: PropTypes.func,
   onReorderTabs: PropTypes.func,
   onFilterOpen: PropTypes.func,

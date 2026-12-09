@@ -1,16 +1,24 @@
+import json
 import uuid
+from contextlib import nullcontext
+from dataclasses import dataclass
+from datetime import datetime
 
 import structlog
 from django.conf import settings
+from django.db import DatabaseError, transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from simulate.models import (  # SimulatorAgent
     CallExecution,
+    RunTest,
     TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.models.chat_simulator import SDKPromptChatSend
 from simulate.pydantic_schemas.chat import (
     ChatMessage,
     ChatRole,
@@ -18,34 +26,67 @@ from simulate.pydantic_schemas.chat import (
 )
 from simulate.services.chat_initial_message import get_chat_initial_message
 from simulate.services.chat_service_manager import ChatServiceManager
-from simulate.services.test_executor import (
-    TestExecutor,
+from simulate.services.sdk_prompt_chat_send import (
+    SDK_PROMPT_CHAT_LAST_SEND_KEY,
+    SDKPromptChatSendConflict,
+    complete_send,
+    reserve_send,
 )
-from simulate.services.types.chat import ChatProviderChoices
+from simulate.services.test_executor import (
+    PROMPT_CHAT_CLAIM_KEY,
+    PROMPT_CHAT_RECEIPTS_KEY,
+    PROMPT_CHAT_TERMINAL_KEY,
+    PROMPT_CHAT_USAGE_RUN_KEY,
+    PromptChatUsage,
+    PromptChatUsagePersistenceError,
+    PromptChatUsagePublishError,
+    TestExecutor,
+    flush_prompt_chat_receipts,
+)
+from simulate.services.types.chat import ChatProviderChoices, SendMessageResult
+from simulate.utils.ended_reason import EndedReasonSource, set_ended_reason
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
 from simulate.utils.websocket_notifications import notify_simulation_update
 
 logger = structlog.get_logger(__name__)
 
 
-class ChatStartClaimLost(Exception):
-    """Another initiate took over this call's start claim."""
+class ChatUsageRefused(ValueError):
+    """The usage check did not allow a chat to start: a limit, a budget pause,
+    unpaid invoices, an empty or frozen balance, or a check that failed.
+    Callers answer with their own sentence for this case."""
 
 
-def _write_call_fields(call_execution: CallExecution, fence, **fields) -> None:
-    """Write ``fields`` to the call. With a ``fence`` (the start this initiate
-    holds), the write lands only while the row still holds that start, and
-    ChatStartClaimLost is raised if another initiate took the claim. Without
-    one, a plain save of those fields."""
-    if fence is not None:
-        if not CallExecution.objects.filter(
-            id=call_execution.id, started_at=fence
-        ).update(**fields):
-            raise ChatStartClaimLost()
-    for name, value in fields.items():
-        setattr(call_execution, name, value)
-    if fence is None:
-        call_execution.save(update_fields=list(fields))
+# What a failed chat's call shows as the reason it ended. The error itself
+# goes to the server log.
+CHAT_COULD_NOT_START = "The chat could not start because of an error. Re-run it."
+CHAT_STOPPED = "The chat stopped because of an error. Re-run it."
+# The chat service's own fixed reasons for refusing a message
+# (services/futureagi_chat/service.py). A call keeps these as written.
+SEND_REFUSAL_REASONS = frozenset(
+    {
+        "Session not found",
+        "Chat has already ended",
+        "Simulator returned an empty message twice",
+    }
+)
+
+
+class ChatSendRefused(Exception):
+    """The chat service refused a message with one of its own fixed reasons."""
+
+    def __init__(self, reason: str):
+        super().__init__(f"Failed to send message: {reason}")
+        self.reason = reason
+
+
+def _stopped_reason(error: BaseException) -> str:
+    """The reason a stopped chat's call shows: the chat service's own fixed
+    refusal when that is what stopped it, otherwise CHAT_STOPPED."""
+    for cause in (error, error.__cause__):
+        if isinstance(cause, ChatSendRefused):
+            return cause.reason
+    return CHAT_STOPPED
 
 
 def _get_chat_service(
@@ -119,24 +160,98 @@ def _get_session_id_from_metadata(call_execution: CallExecution) -> str:
     return session_id
 
 
+def _metadata_session_id(metadata: dict) -> str | None:
+    return metadata.get("chat_session_id") or metadata.get("vapi_chat_session_id")
+
+
+def _prompt_chat_attempt(call_execution: CallExecution) -> PromptChatUsage | None:
+    metadata = call_execution.call_metadata or {}
+    if (
+        PROMPT_CHAT_CLAIM_KEY in metadata
+        or PROMPT_CHAT_USAGE_RUN_KEY in metadata
+        or call_execution.test_execution.run_test.source_type == RunTest.SourceTypes.PROMPT
+    ):
+        return PromptChatUsage.from_call(call_execution)
+    return None
+
+
+def prompt_chat_write_is_current(
+    current: CallExecution,
+    attempt: PromptChatUsage,
+    *,
+    allowed_statuses: tuple[str, ...],
+    session_id: str | None,
+) -> bool:
+    """Check the attempt's ownership on the locked row before writing it."""
+    metadata = current.call_metadata or {}
+    if metadata.get(PROMPT_CHAT_CLAIM_KEY) != attempt.claim_token:
+        reason = "claim_superseded"
+    elif current.deleted or current.status not in allowed_statuses:
+        reason = "status_closed"
+    elif metadata.get(PROMPT_CHAT_USAGE_RUN_KEY) != attempt.run_id:
+        reason = "run_mismatch"
+    elif _metadata_session_id(metadata) != session_id:
+        reason = "session_mismatch"
+    else:
+        return True
+
+    logger.info(
+        "prompt_chat_stale_write_refused",
+        reason=reason,
+        call_execution_id=str(current.id),
+    )
+    return False
+
+
+def _mark_chat_failed(
+    call_execution: CallExecution,
+    reason: str,
+    source: EndedReasonSource,
+    *,
+    attempt: PromptChatUsage | None,
+    session_id: str | None,
+) -> None:
+    with transaction.atomic() if attempt is not None else nullcontext():
+        current = call_execution
+        if attempt is not None:
+            current = CallExecution.all_objects.select_for_update().get(
+                pk=call_execution.pk
+            )
+            # Commit observed provider work even if the failure no longer owns
+            # the row. An already committed terminal handoff must also survive.
+            attempt.freeze_recorded_receipt(current, session_id=session_id)
+            if not prompt_chat_write_is_current(
+                current,
+                attempt,
+                allowed_statuses=(CallExecution.CallStatus.ONGOING,),
+                session_id=session_id,
+            ):
+                return
+        current.status = CallExecution.CallStatus.FAILED
+        if source == EndedReasonSource.USAGE:
+            set_ended_reason(current, reason, EndedReasonSource.USAGE)
+        else:
+            set_ended_reason(current, reason, EndedReasonSource.FIXED)
+        current.ended_at = timezone.now()
+        current.save(
+            update_fields=["status", "ended_reason", "call_metadata", "ended_at"]
+        )
+
+
 def initiate_chat(
     call_execution: CallExecution,
     organization: Organization,
     workspace: Workspace,
-    claimed_at=None,
+    *,
+    prompt_usage: PromptChatUsage | None = None,
 ) -> list[ChatMessage] | None:
-    """
-    Initiate a chat
-
-    ``claimed_at`` is the start claim the caller holds on the call. When
-    given, every write here is fenced on the start this initiate holds, so
-    an initiate whose claim was taken over writes nothing and raises
-    ChatStartClaimLost.
-    """
-    fence = claimed_at
+    """Initiate a chat; a stale prompt attempt cannot install its session."""
+    attempt = prompt_usage or _prompt_chat_attempt(call_execution)
+    prior_session_id = _metadata_session_id(call_execution.call_metadata or {})
     try:
-        # Step 1 : Check if balance is there to initiate the chat
-        test_executor = TestExecutor()
+        # Step 1 : Check if balance is there to initiate the chat. A chat never
+        # reaches a voice provider, so it builds no voice services.
+        test_executor = TestExecutor(initialize_voice_service=False)
         (
             has_sufficient_balance,
             current_balance,
@@ -147,15 +262,14 @@ def initiate_chat(
         )
 
         if not has_sufficient_balance:
-            _write_call_fields(
+            _mark_chat_failed(
                 call_execution,
-                fence,
-                status=CallExecution.CallStatus.FAILED,
-                ended_reason=balance_error,
-                ended_at=timezone.now(),
+                balance_error,
+                EndedReasonSource.USAGE,
+                attempt=attempt,
+                session_id=prior_session_id,
             )
-
-            raise ValueError(
+            raise ChatUsageRefused(
                 f"Insufficient balance for call {call_execution.id}: {balance_error}"
             )
 
@@ -235,25 +349,6 @@ def initiate_chat(
 
         chat_session_id = session_result.session_id
 
-        # Step 4: Update call execution
-        started_at = timezone.now()
-        _write_call_fields(
-            call_execution,
-            fence,
-            assistant_id=simulation_assistant_id,
-            call_metadata={
-                **(call_execution.call_metadata or {}),
-                "chat_session_id": chat_session_id,
-                "simulation_assistant_id": simulation_assistant_id,
-                "chat_provider": chat_service.provider.value,
-            },
-            status=CallExecution.CallStatus.ONGOING,
-            started_at=started_at,
-            simulation_call_type="text",  # Set to TEXT for chat simulations
-        )
-        if fence is not None:
-            fence = started_at
-
         message = ChatMessage(role=ChatRole.USER, content=initial_message)
 
         # Calculate tokens for the initial message
@@ -278,22 +373,77 @@ def initiate_chat(
                         exc_info=True,
                     )
 
-        ChatMessageModel.objects.create(
-            id=uuid.uuid4(),
-            role=ChatRole.USER,
-            call_execution=call_execution,
-            messages=(
-                [initial_message]
-                if isinstance(initial_message, str)
-                else initial_message
-            ),
-            content=[message.model_dump(exclude_none=True)],
-            session_id=chat_session_id,
-            created_at=timezone.now(),
-            organization=organization,
-            workspace=workspace,
-            tokens=initial_tokens,
-        )
+        if prompt_usage is not None:
+            if prompt_usage.record_turn(call_execution, 0, initial_tokens, complete=True) is False:
+                return None
+
+        # The session and its opening message belong to the same claim. Commit
+        # them together so a rerun cannot clear one and then receive the other.
+        with transaction.atomic():
+            current = CallExecution.all_objects.select_for_update().get(
+                pk=call_execution.pk
+            )
+            startable = (CallExecution.CallStatus.ONGOING,)
+            if attempt is None:
+                # An SDK chat starts from PENDING; the prompt dispatcher has
+                # already moved its own claims to ONGOING before init runs.
+                startable += (
+                    CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
+                )
+            if not prompt_chat_write_is_current(
+                current,
+                attempt or PromptChatUsage(run_id=None),
+                allowed_statuses=startable,
+                session_id=prior_session_id,
+            ):
+                if prompt_usage is not None:
+                    prompt_usage.freeze_recorded_receipt(
+                        current, session_id=prior_session_id
+                    )
+                return None
+
+            current.assistant_id = simulation_assistant_id
+            current.call_metadata = {
+                **(current.call_metadata or {}),
+                "chat_session_id": chat_session_id,
+                "simulation_assistant_id": simulation_assistant_id,
+                "chat_provider": chat_service.provider.value,
+            }
+            current.started_at = timezone.now()
+            current.simulation_call_type = CallExecution.SimulationCallType.TEXT
+            update_fields = [
+                "assistant_id",
+                "call_metadata",
+                "started_at",
+                "simulation_call_type",
+            ]
+            if current.status != CallExecution.CallStatus.ONGOING:
+                current.status = CallExecution.CallStatus.ONGOING
+                update_fields.append("status")
+            current.save(update_fields=update_fields)
+
+            ChatMessageModel.objects.create(
+                id=uuid.uuid4(),
+                role=ChatRole.USER,
+                call_execution=current,
+                messages=(
+                    [initial_message]
+                    if isinstance(initial_message, str)
+                    else initial_message
+                ),
+                content=[message.model_dump(exclude_none=True)],
+                session_id=chat_session_id,
+                created_at=timezone.now(),
+                organization=organization,
+                workspace=workspace,
+                tokens=initial_tokens,
+            )
+
+        # Keep the caller's instance in sync without reading a newer claim.
+        for field in update_fields:
+            setattr(call_execution, field, getattr(current, field))
+        prior_session_id = chat_session_id
 
         ##check if test execution is pending
         if (
@@ -312,29 +462,29 @@ def initiate_chat(
 
         return [message]
 
-    except ChatStartClaimLost:
+    except PromptChatUsagePersistenceError:
         raise
-
-    except ValueError as e:
-        _write_call_fields(
-            call_execution,
-            fence,
-            status=CallExecution.CallStatus.FAILED,
-            ended_reason=str(e),
-            ended_at=timezone.now(),
-        )
-        raise ValueError(f"Error initiating chat: {str(e)}") from e
+    except ChatUsageRefused as e:
+        # The usage check's reason was already recorded under the row lock.
+        raise ValueError(f"Error initiating chat: {e}") from e
 
     except Exception as e:
-        _write_call_fields(
+        _mark_chat_failed(
             call_execution,
-            fence,
-            status=CallExecution.CallStatus.FAILED,
-            ended_reason=str(e),
-            ended_at=timezone.now(),
+            CHAT_COULD_NOT_START,
+            EndedReasonSource.FIXED,
+            attempt=attempt,
+            session_id=prior_session_id,
         )
-        logger.exception(f"Error initiating chat: {str(e)}")
-        raise Exception(f"Error initiating chat: {str(e)}") from e
+        if isinstance(e, ValueError):
+            logger.warning(
+                "chat_start_failed",
+                call_execution_id=str(call_execution.id),
+                error=str(e),
+            )
+            raise ValueError(f"Error initiating chat: {e}") from e
+        logger.exception("chat_start_failed", call_execution_id=str(call_execution.id))
+        raise Exception(f"Error initiating chat: {e}") from e
 
 
 def run_prompt_based_conversation(
@@ -342,6 +492,8 @@ def run_prompt_based_conversation(
     organization: Organization,
     workspace: Workspace,
     max_turns: int = 10,
+    *,
+    prompt_usage: PromptChatUsage | None = None,
 ) -> bool:
     """
     Run a full conversation for prompt-based simulations.
@@ -355,18 +507,20 @@ def run_prompt_based_conversation(
         organization: The organization
         workspace: The workspace
         max_turns: Maximum number of conversation turns (default 10)
+        prompt_usage: Tracks event settlement in the synchronous finalizer
 
     Returns:
         True if conversation completed successfully, False otherwise
     """
     from simulate.pydantic_schemas.chat import ChatMessage, ChatRole
     from simulate.services.prompt_based_agent_adapter import (
-        create_adapter_from_run_test,
+        create_adapter_from_call_execution,
     )
 
+    prompt_usage = prompt_usage or _prompt_chat_attempt(call_execution)
+    session_id = _metadata_session_id(call_execution.call_metadata or {})
+    reserved_turn = None
     try:
-        run_test = call_execution.test_execution.run_test
-
         # Create the prompt-based agent adapter
         # Get variable values from scenario row data if available
         variable_values = {}
@@ -374,8 +528,8 @@ def run_prompt_based_conversation(
             row_data = call_execution.call_metadata.get("row_data", {})
             variable_values.update(row_data)
 
-        adapter = create_adapter_from_run_test(
-            run_test,
+        adapter = create_adapter_from_call_execution(
+            call_execution,
             organization_id=organization.id,
             workspace_id=workspace.id if workspace else None,
             variable_values=variable_values,
@@ -387,7 +541,16 @@ def run_prompt_based_conversation(
             call_execution=call_execution
         ).order_by("created_at")
 
+        # Each committed turn writes one assistant row. Resume at the next
+        # logical turn, including replay of a provider turn whose transcript
+        # never committed. Re-opening the session does not advance this index.
+        turn = 0
         for msg in existing_messages:
+            if (
+                prompt_usage is not None
+                and msg.role == ChatMessageModel.RoleChoices.ASSISTANT
+            ):
+                turn += 1
             for content_item in msg.content or []:
                 if isinstance(content_item, dict):
                     raw_content = content_item.get("content", "")
@@ -411,6 +574,11 @@ def run_prompt_based_conversation(
                         }
                     )
 
+        if prompt_usage is not None:
+            # Older transcripts may lack a stored index; count their rows as a
+            # fallback. A recorded index also accounts for previous gaps.
+            turn = max(turn, prompt_usage.stored_through(call_execution))
+
         logger.info(
             "prompt_based_conversation_starting",
             call_execution_id=str(call_execution.id),
@@ -418,7 +586,6 @@ def run_prompt_based_conversation(
             initial_history_length=len(conversation_history),
         )
 
-        turn = 0
         while turn < max_turns:
             turn += 1
 
@@ -430,10 +597,18 @@ def run_prompt_based_conversation(
                 history_length=len(conversation_history),
             )
 
+            if prompt_usage is not None:
+                if not prompt_usage.reserve_turn(call_execution, turn, session_id=session_id):
+                    return False
+                reserved_turn = turn
+
             agent_response = adapter.generate_response(conversation_history)
             agent_content = agent_response.get("content", "")
 
             if not agent_content:
+                if prompt_usage is not None:
+                    prompt_usage.finish_unsuccessful_send(call_execution, turn)
+                    reserved_turn = None
                 logger.warning(
                     "prompt_based_agent_empty_response",
                     call_execution_id=str(call_execution.id),
@@ -469,8 +644,13 @@ def run_prompt_based_conversation(
                     "latency": agent_response.get("latency_ms"),
                 },
                 store_sync=True,
+                prompt_usage=prompt_usage,
+                prompt_turn=turn,
             )
+            reserved_turn = None
 
+            if chat_result is None:
+                return False
             if chat_result.get("chat_ended"):
                 logger.info(
                     "prompt_based_conversation_ended_by_simulator",
@@ -507,6 +687,13 @@ def run_prompt_based_conversation(
                     turn=turn,
                 )
                 return call_execution.status == CallExecution.CallStatus.COMPLETED
+            if prompt_usage is not None and not prompt_chat_write_is_current(
+                call_execution,
+                prompt_usage,
+                allowed_statuses=(CallExecution.CallStatus.ONGOING,),
+                session_id=session_id,
+            ):
+                return False
 
         # Max turns reached or agent returned empty content
         logger.info(
@@ -514,21 +701,322 @@ def run_prompt_based_conversation(
             call_execution_id=str(call_execution.id),
             turns_completed=turn,
         )
-        _finalize_prompt_conversation(call_execution)
+        return _finalize_prompt_conversation(call_execution, prompt_usage=prompt_usage)
 
-        return True
-
+    except (PromptChatUsagePersistenceError, PromptChatUsagePublishError):
+        raise
     except Exception as e:
+        if prompt_usage is not None and reserved_turn is not None:
+            prompt_usage.finish_unsuccessful_send(call_execution, reserved_turn)
         logger.exception(
             "prompt_based_conversation_error",
             call_execution_id=str(call_execution.id),
             error=str(e),
         )
-        call_execution.status = CallExecution.CallStatus.FAILED
-        call_execution.ended_reason = str(e)
-        call_execution.ended_at = timezone.now()
-        call_execution.save(update_fields=["status", "ended_reason", "ended_at"])
+        _mark_chat_failed(
+            call_execution,
+            _stopped_reason(e),
+            EndedReasonSource.FIXED,
+            attempt=prompt_usage,
+            session_id=session_id,
+        )
         return False
+
+
+_SDK_PROMPT_CHAT_RETRY_WINDOW_SECONDS = 900
+
+
+def _sdk_prompt_chat_send_fingerprint(
+    call_execution: CallExecution,
+    attempt: PromptChatUsage,
+    session_id: str,
+    request_messages: list[dict],
+    request_metrics: dict[str, float | int | None] | None,
+) -> str:
+    scope = json.dumps(
+        [
+            str(call_execution.pk),
+            attempt.run_id,
+            attempt.claim_token,
+            session_id,
+            request_messages,
+            request_metrics,
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return salted_hmac("sdk-prompt-chat-send:v3", scope, algorithm="sha256").hexdigest()
+
+
+def _sdk_prompt_chat_retry_receipt(
+    metadata: dict, fingerprint: str, now: float
+) -> str | None:
+    last_send = metadata.get(SDK_PROMPT_CHAT_LAST_SEND_KEY, {})
+    if (
+        last_send.get("fingerprint") == fingerprint
+        and last_send["expires_at"] > now
+        and last_send["receipt"] in metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {})
+    ):
+        return last_send["receipt"]
+    return None
+
+
+def _freeze_sdk_prompt_chat_receipt(
+    locked_call: CallExecution,
+    fingerprint: str | None,
+    amount: int,
+    *,
+    run_id: str | None,
+    advance_cursor: bool,
+    retry_receipt: str | None,
+    keyed_send: SDKPromptChatSend | None,
+    replay_response: dict | None,
+) -> str:
+    """Append a per-send receipt without settling the dispatch's turn journal."""
+    metadata = locked_call.call_metadata or {}
+    receipts = metadata.setdefault(PROMPT_CHAT_RECEIPTS_KEY, {})
+    if keyed_send is not None:
+        receipt_key = complete_send(keyed_send, replay_response)
+        # An explicitly identified send also advances the legacy cursor.
+        if advance_cursor:
+            metadata.pop(SDK_PROMPT_CHAT_LAST_SEND_KEY, None)
+    else:
+        if retry_receipt is not None and retry_receipt in receipts:
+            # An intervening turn may have advanced the cursor during provider work.
+            # Reuse the pinned receipt without rewinding the cursor.
+            return retry_receipt
+
+        now = timezone.now().timestamp()
+        concurrent_receipt = _sdk_prompt_chat_retry_receipt(metadata, fingerprint, now)
+        if concurrent_receipt is not None:
+            return concurrent_receipt
+
+        receipt_key = str(uuid.uuid4())
+        if advance_cursor:
+            metadata[SDK_PROMPT_CHAT_LAST_SEND_KEY] = {
+                "fingerprint": fingerprint,
+                "expires_at": now + _SDK_PROMPT_CHAT_RETRY_WINDOW_SECONDS,
+                "receipt": receipt_key,
+            }
+    receipts[receipt_key] = {
+        "run": run_id,
+        "amount": amount,
+        "turns": 1,
+        "state": "pending",
+    }
+    locked_call.call_metadata = metadata
+    return receipt_key
+
+
+def _sdk_prompt_outcome_is_atomic(chat_service: ChatServiceManager) -> bool:
+    return (
+        isinstance(chat_service, ChatServiceManager)
+        and chat_service.provider == ChatProviderChoices.FUTUREAGI
+    )
+
+
+def _reserve_keyed_sdk_prompt_send(
+    call_execution, attempt, session_id, send_key, messages, metrics, *, outcome_is_atomic
+):
+    with transaction.atomic():
+        current = (
+            CallExecution.all_objects.select_for_update(of=("self",))
+            .select_related("test_execution")
+            .get(pk=call_execution.pk)
+        )
+        if current.deleted or not attempt.matches(current, session_id=session_id):
+            return None
+        can_start = (
+            current.status == CallExecution.CallStatus.ONGOING
+            and current.test_execution.status
+            in (
+                TestExecution.ExecutionStatus.RUNNING,
+                TestExecution.ExecutionStatus.EVALUATING,
+            )
+        )
+        return reserve_send(
+            current,
+            attempt,
+            session_id,
+            send_key,
+            messages,
+            metrics,
+            can_start=can_start,
+            outcome_is_atomic=outcome_is_atomic,
+        )
+
+
+def _flush_sdk_prompt_chat_receipts(call_execution: CallExecution) -> None:
+    try:
+        flush_prompt_chat_receipts(call_execution)
+    except PromptChatUsagePublishError:
+        # The publisher logged publish_failed. Unconfirmed receipts stay pending
+        # for the scheduled sweep, without discarding the successful SDK response.
+        pass
+
+
+class _SDKPromptOutcomeStale(Exception):
+    """The provider outcome no longer belongs to the active chat."""
+
+
+def _chat_message_to_dict(message):
+    if hasattr(message, "model_dump"):
+        return message.model_dump(mode="json")
+    if hasattr(message, "dict"):
+        return message.dict()
+    return message
+
+
+@dataclass(frozen=True)
+class _PreparedChatSend:
+    result: SendMessageResult
+    history: list[ChatMessage]
+    input_messages: list[dict]
+    output_messages: list[dict]
+    metrics: dict[str, float | int | None] | None
+    timestamp: datetime
+    tokens: int
+
+    def response(self, *, serialize: bool = False) -> dict:
+        # The SDK uses this turn's full message history to rebuild its local
+        # context. Replaying from the current cursor would change that response.
+        history = [
+            *self.history,
+            *(self.result.input_messages or []),
+            *(self.result.output_messages or []),
+        ]
+        if serialize:
+            history = [_chat_message_to_dict(m) for m in history]
+        input_messages = self.result.input_messages
+        output_messages = self.result.output_messages
+        if serialize:
+            if input_messages is not None:
+                input_messages = self.input_messages
+            if output_messages is not None:
+                output_messages = self.output_messages
+        return {
+            "input_message": input_messages,
+            "output_message": output_messages,
+            "message_history": history,
+            "chat_ended": self.result.has_chat_ended,
+            "ended_reason": self.result.ended_reason,
+        }
+
+    def terminal_payload(self, receipt_key: str | None, session_id: str) -> dict:
+        return {
+            "receipt": receipt_key,
+            "session": session_id,
+            "turn": {
+                "input": self.input_messages,
+                "output": self.output_messages,
+                "timestamp": self.timestamp.isoformat(),
+                "metrics": self.metrics,
+            },
+        }
+
+
+def _prepare_chat_send(
+    result: SendMessageResult,
+    history: list[ChatMessage],
+    metrics: dict[str, float | int | None] | None,
+    *,
+    track_usage: bool,
+    sdk_send: bool,
+) -> _PreparedChatSend:
+    from simulate.tasks.chat_sim import _chat_message_tokens
+
+    provider_usage = getattr(result, "usage", None)
+    if metrics is None and provider_usage:
+        metrics = {
+            "input_tokens": provider_usage.input_tokens or 0,
+            "output_tokens": provider_usage.output_tokens or 0,
+            "total_tokens": provider_usage.total_tokens or 0,
+            "latency_ms": None,
+        }
+    # Queued storage round-trips through JSON; Pydantic models must not be
+    # passed to the queue (they would become strings, not message dictionaries).
+    input_messages = [_chat_message_to_dict(m) for m in (result.input_messages or [])]
+    output_messages = [_chat_message_to_dict(m) for m in (result.output_messages or [])]
+    tokens = 0
+    if track_usage:
+        # SDK-supplied metrics can describe the agent, not the simulator.
+        count = provider_usage if sdk_send else None
+        token_metrics = metrics or {}
+        tokens = _chat_message_tokens(
+            input_messages,
+            provider_tokens=getattr(
+                count, "input_tokens", token_metrics.get("input_tokens")
+            ),
+        ) + _chat_message_tokens(
+            output_messages,
+            provider_tokens=getattr(
+                count, "output_tokens", token_metrics.get("output_tokens")
+            ),
+        )
+    return _PreparedChatSend(
+        result, history, input_messages, output_messages, metrics, timezone.now(), tokens
+    )
+
+
+@transaction.atomic
+def _commit_sdk_prompt_outcome(
+    call_execution: CallExecution,
+    usage: PromptChatUsage,
+    session_id: str,
+    turn: _PreparedChatSend,
+    *,
+    workspace_id: str,
+    fingerprint: str | None,
+    retry_receipt: str | None,
+    keyed_send: SDKPromptChatSend | None,
+    remote_committed: bool,
+) -> bool:
+    current = CallExecution.all_objects.select_for_update().get(pk=call_execution.pk)
+    is_current = prompt_chat_write_is_current(
+        current,
+        usage,
+        allowed_statuses=(CallExecution.CallStatus.ONGOING,),
+        session_id=session_id,
+    )
+    if not is_current and not remote_committed:
+        # A native session write can still be rolled back with this transaction.
+        raise _SDKPromptOutcomeStale
+
+    replay_response = None
+    if keyed_send is not None:
+        # A fenced remote result completes the key without exposing a stale
+        # response or leaving the operation eligible for another provider send.
+        replay_response = turn.response(serialize=True) if is_current else {}
+    receipt_key = _freeze_sdk_prompt_chat_receipt(
+        current,
+        fingerprint,
+        turn.tokens,
+        run_id=usage.run_id,
+        advance_cursor=is_current,
+        retry_receipt=retry_receipt,
+        keyed_send=keyed_send,
+        replay_response=replay_response,
+    )
+    usage.receipt_key = receipt_key
+    fields = ["call_metadata"]
+    if is_current and turn.result.has_chat_ended:
+        current.status = CallExecution.CallStatus.ANALYZING
+        current.completed_at = turn.timestamp
+        current.call_metadata[PROMPT_CHAT_TERMINAL_KEY] = {
+            **turn.terminal_payload(receipt_key, session_id),
+            "sdk": True,
+            "workspace_id": workspace_id,
+        }
+        fields.extend(["status", "completed_at"])
+        if turn.result.ended_reason:
+            set_ended_reason(
+                current, turn.result.ended_reason, EndedReasonSource.SIMULATOR
+            )
+            fields.append("ended_reason")
+    current.save(update_fields=fields)
+    for field in fields:
+        setattr(call_execution, field, getattr(current, field))
+    return is_current
 
 
 def send_message_to_chat(
@@ -538,95 +1026,261 @@ def send_message_to_chat(
     messages: list[ChatMessage],
     metrics: dict[str, float | int | None] | None = None,
     store_sync: bool = False,
+    *,
+    prompt_usage: PromptChatUsage | None = None,
+    prompt_turn: int | None = None,
+    sdk_send_key: uuid.UUID | None = None,
 ):
+    # Capture the attempt that owns this session before accessing the provider.
+    delivery_usage = prompt_usage or _prompt_chat_attempt(call_execution)
+    sdk_usage = delivery_usage if prompt_usage is None else None
+    chat_session_id = _metadata_session_id(call_execution.call_metadata or {})
     try:
-        if call_execution.status != CallExecution.CallStatus.ONGOING:
+        # Lazy import to avoid circular dependency.
+        from simulate.tasks.chat_sim import _chat_message_tokens, store_chat_messages
+
+        # The prompt model has already returned these messages. Keep this
+        # part of the turn even if the simulator fails or the call was stopped.
+        if prompt_usage is not None and prompt_turn is not None:
+            agent_tokens = _chat_message_tokens(
+                [_chat_message_to_dict(m) for m in messages],
+                provider_tokens=(metrics or {}).get("input_tokens"),
+            )
+            if prompt_usage.record_turn(
+                call_execution, prompt_turn, agent_tokens, complete=False
+            ) is False:
+                return None
+
+        chat_service = keyed_send = None
+        if sdk_send_key is not None:
+            if sdk_usage is None:
+                raise SDKPromptChatSendConflict(
+                    "Idempotency-Key is only supported for prompt chats"
+                )
+            if not chat_session_id:
+                return None
+            chat_service = _get_chat_service(organization, workspace)
+            keyed_send = _reserve_keyed_sdk_prompt_send(
+                call_execution,
+                sdk_usage,
+                chat_session_id,
+                sdk_send_key,
+                [_chat_message_to_dict(message) for message in messages],
+                metrics,
+                outcome_is_atomic=_sdk_prompt_outcome_is_atomic(chat_service),
+            )
+            if keyed_send is None:
+                return None
+            if keyed_send.response is not None:
+                transaction.on_commit(
+                    lambda: _flush_sdk_prompt_chat_receipts(call_execution)
+                )
+                return keyed_send.response or None
+
+        if delivery_usage is not None:
+            if not prompt_chat_write_is_current(
+                call_execution,
+                delivery_usage,
+                allowed_statuses=(CallExecution.CallStatus.ONGOING,),
+                session_id=chat_session_id,
+            ):
+                if prompt_usage is not None and prompt_turn is not None:
+                    prompt_usage.finish_unsuccessful_send(call_execution, prompt_turn)
+                return None
+        elif call_execution.status != CallExecution.CallStatus.ONGOING:
             raise Exception("Call execution is not ongoing")
 
-        # Get chat service (provider is determined from metadata or env)
-        chat_service = _get_chat_service(organization, workspace)
-
-        # Get session ID (support both new and legacy keys)
         chat_session_id = _get_session_id_from_metadata(call_execution)
+        sdk_fingerprint = sdk_retry_receipt = None
+        if sdk_usage is not None and keyed_send is None:
+            sdk_fingerprint = _sdk_prompt_chat_send_fingerprint(
+                call_execution,
+                sdk_usage,
+                chat_session_id,
+                [_chat_message_to_dict(m) for m in messages],
+                metrics,
+            )
+            # Pin a matching receipt before provider work changes the session.
+            metadata = CallExecution.objects.values_list("call_metadata", flat=True).get(
+                pk=call_execution.pk
+            )
+            sdk_retry_receipt = _sdk_prompt_chat_retry_receipt(
+                metadata or {}, sdk_fingerprint, timezone.now().timestamp()
+            )
 
         # Get current session state
+        if chat_service is None:
+            chat_service = _get_chat_service(organization, workspace)
         session_result = chat_service.get_session(chat_session_id)
         if not session_result.success:
             raise Exception(f"Chat session not found: {session_result.error}")
 
         chat_session_messages = session_result.messages or []
 
-        # Send message using ChatServiceManager
-        send_result = chat_service.send_message(
-            session_id=chat_session_id,
-            messages=messages,
-        )
+        turn = None
+        turn_is_current = True
+
+        def persist_sdk_outcome(result, *, remote_committed=False):
+            nonlocal turn, turn_is_current
+            turn = _prepare_chat_send(
+                result, chat_session_messages, metrics, track_usage=True, sdk_send=True
+            )
+            try:
+                turn_is_current = _commit_sdk_prompt_outcome(
+                    call_execution,
+                    sdk_usage,
+                    chat_session_id,
+                    turn,
+                    workspace_id=str(workspace.id),
+                    fingerprint=sdk_fingerprint,
+                    retry_receipt=sdk_retry_receipt,
+                    keyed_send=keyed_send,
+                    remote_committed=remote_committed,
+                )
+            except DatabaseError as exc:
+                raise PromptChatUsagePersistenceError(
+                    "SDK prompt chat outcome could not be recorded"
+                ) from exc
+
+        if sdk_usage is not None and _sdk_prompt_outcome_is_atomic(chat_service):
+            # Native provider session changes and the receipt commit together.
+            send_result = chat_service.send_message(
+                session_id=chat_session_id,
+                messages=messages,
+                persist_outcome=persist_sdk_outcome,
+            )
+        else:
+            send_result = chat_service.send_message(
+                session_id=chat_session_id,
+                messages=messages,
+            )
 
         if not send_result.success:
+            if send_result.error in SEND_REFUSAL_REASONS:
+                raise ChatSendRefused(send_result.error)
             raise Exception(f"Failed to send message: {send_result.error}")
 
-        # Extract usage metrics from send_result if available
-        if metrics is None and send_result.usage:
-            usage = send_result.usage
-            metrics = {
-                "input_tokens": usage.input_tokens or 0,
-                "output_tokens": usage.output_tokens or 0,
-                "total_tokens": usage.total_tokens or 0,
-                "latency_ms": None,
-            }
+        if turn is None:
+            if sdk_usage is not None:
+                # The Vapi result is already committed remotely. Persist its
+                # receipt even if the conversation lost its write fence.
+                persist_sdk_outcome(
+                    send_result,
+                    remote_committed=(
+                        isinstance(chat_service, ChatServiceManager)
+                        and chat_service.provider == ChatProviderChoices.VAPI
+                    ),
+                )
+                if not turn_is_current:
+                    transaction.on_commit(
+                        lambda: _flush_sdk_prompt_chat_receipts(call_execution)
+                    )
+                    return None
+            else:
+                turn = _prepare_chat_send(
+                    send_result,
+                    chat_session_messages,
+                    metrics,
+                    track_usage=prompt_usage is not None,
+                    sdk_send=False,
+                )
+        if prompt_usage is not None and prompt_turn is not None:
+            if prompt_usage.record_turn(
+                call_execution, prompt_turn, turn.tokens, complete=True
+            ) is False:
+                return None
+            prompt_usage.terminal = send_result.has_chat_ended
 
-        # Lazy import to avoid circular dependency
-        from simulate.tasks.chat_sim import store_chat_messages
-
-        # Serialize Pydantic ChatMessage objects to plain dicts before dispatch.
-        # `apply_async` → Temporal round-trips args through
-        # `json.loads(json.dumps(..., default=str))` (see
-        # `tfc/temporal/drop_in/runner.py::_make_serializable`). `default=str`
-        # stringifies Pydantic models into `"role='user' content='...'"` — not
-        # valid JSON objects — so `store_chat_messages` then sees a list of
-        # strings and blows up at `msg.get("content")` with
-        # `'str' object has no attribute 'get'`, swallowing the exception and
-        # leaving the chat stuck in ANALYZING forever.
-        def _to_dict(msg):
-            if hasattr(msg, "model_dump"):
-                return msg.model_dump()
-            if hasattr(msg, "dict"):
-                return msg.dict()
-            return msg
-
-        input_messages_serialized = [
-            _to_dict(m) for m in (send_result.input_messages or [])
-        ]
-        output_messages_serialized = [
-            _to_dict(m) for m in (send_result.output_messages or [])
-        ]
-
-        # Store chat messages — synchronously when called from the prompt-based
-        # conversation loop so that all messages are in the DB before aggregation.
+        # Store synchronously in the prompt conversation loop so every message
+        # is available for aggregation before it advances to the next turn.
         store_args = (
             str(call_execution.id),
             str(organization.id),
             str(workspace.id),
-            input_messages_serialized,
-            output_messages_serialized,
+            turn.input_messages,
+            turn.output_messages,
             send_result.has_chat_ended,
             chat_session_id,
-            timezone.now(),
-            metrics,
+            turn.timestamp,
+            turn.metrics,
         )
-        # Set ANALYZING *before* persisting messages so that eval tasks
-        # dispatched inside store_chat_messages see the correct status.
-        if send_result.has_chat_ended:
-            call_execution.status = CallExecution.CallStatus.ANALYZING
-            call_execution.completed_at = timezone.now()
-            if send_result.ended_reason:
-                call_execution.ended_reason = send_result.ended_reason
-            call_execution.save(
-                update_fields=["status", "completed_at", "ended_reason"]
-            )
+        sdk_store_kwargs = {"flush_pending_usage": True} if sdk_usage is not None else {}
+        store_kwargs = dict(sdk_store_kwargs)
+        if prompt_turn is not None:
+            store_kwargs["prompt_turn"] = prompt_turn
+        if delivery_usage is not None:
+            store_kwargs["prompt_attempt"] = {
+                "claim_token": delivery_usage.claim_token,
+                "run_id": delivery_usage.run_id,
+                "legacy_dispatch": delivery_usage.legacy_dispatch,
+            }
+
+        if sdk_usage is not None:
+            store_kwargs["prompt_attempt"]["receipt_key"] = sdk_usage.receipt_key
+            transaction.on_commit(lambda: _flush_sdk_prompt_chat_receipts(call_execution))
+        elif send_result.has_chat_ended:
+            # Set ANALYZING before storage dispatch so it sees the right status.
+            with transaction.atomic():
+                current = call_execution
+                if prompt_usage is not None:
+                    current = CallExecution.all_objects.select_for_update().get(
+                        pk=call_execution.pk
+                    )
+                    if not prompt_chat_write_is_current(
+                        current,
+                        prompt_usage,
+                        allowed_statuses=(CallExecution.CallStatus.ONGOING,),
+                        session_id=chat_session_id,
+                    ):
+                        prompt_usage.freeze_recorded_receipt(
+                            current, session_id=chat_session_id
+                        )
+                        return None
+                current.status = CallExecution.CallStatus.ANALYZING
+                current.completed_at = timezone.now()
+                update_fields = ["status", "completed_at"]
+                if send_result.ended_reason:
+                    set_ended_reason(
+                        current, send_result.ended_reason, EndedReasonSource.SIMULATOR
+                    )
+                    update_fields.extend(["call_metadata", "ended_reason"])
+                if prompt_usage is not None:
+                    # Older prompt callers can lack a journal turn index.
+                    receipt_key = prompt_usage.freeze_receipt(
+                        current,
+                        unstored_usage=(turn.tokens, 1) if prompt_turn is None else (0, 0),
+                    )
+                    store_kwargs["prompt_attempt"]["receipt_key"] = receipt_key
+                    current.call_metadata[PROMPT_CHAT_TERMINAL_KEY] = turn.terminal_payload(
+                        receipt_key, chat_session_id
+                    )
+                    if "call_metadata" not in update_fields:
+                        update_fields.append("call_metadata")
+                current.save(update_fields=update_fields)
+
+            for field in update_fields:
+                setattr(call_execution, field, getattr(current, field))
+
+        def _store_inline(store):
+            try:
+                return store(
+                    *store_args,
+                    prompt_usage=delivery_usage,
+                    prompt_turn=prompt_turn,
+                    **sdk_store_kwargs,
+                )
+            except PromptChatUsagePublishError:
+                if sdk_usage is None:
+                    raise
+                # The accepted send still has a durable receipt to replay.
+                return True
 
         if store_sync:
-            result = store_chat_messages(*store_args)
+            result = _store_inline(store_chat_messages)
+            # An SDK send was accepted at the locked receipt write. Later
+            # storage may be fenced out without invalidating that response.
+            if result is False and sdk_usage is None:
+                return None
             if result is None:
                 logger.error(
                     "store_chat_messages_failed_sync",
@@ -634,7 +1288,9 @@ def send_message_to_chat(
                 )
         else:
             try:
-                store_chat_messages.apply_async(args=store_args)
+                store_chat_messages.apply_async(args=store_args, kwargs=store_kwargs)
+                if prompt_usage is not None and send_result.has_chat_ended:
+                    prompt_usage.settlement_deferred = True
             except Exception as dispatch_error:
                 logger.exception(
                     "store_chat_messages_dispatch_failed_falling_back_sync",
@@ -644,7 +1300,9 @@ def send_message_to_chat(
                 sync_store = getattr(
                     store_chat_messages, "_original_func", store_chat_messages
                 )
-                result = sync_store(*store_args)
+                result = _store_inline(sync_store)
+                if result is False and sdk_usage is None:
+                    return None
                 if result is None:
                     logger.error(
                         "store_chat_messages_failed_after_dispatch_fallback",
@@ -658,92 +1316,66 @@ def send_message_to_chat(
                 test_execution_id=str(call_execution.test_execution_id),
             )
 
-        # Build the full post-turn message history for the SDK.
-        # The SDK (cloud.py) rebuilds its local conversation_history from
-        # message_history after every turn.  We must include the full updated
-        # history (pre-send snapshot + agent input + new simulator output) so
-        # the SDK sees the complete conversation and doesn't loop on stale data.
-        full_message_history = list(chat_session_messages)
-        if send_result.input_messages:
-            full_message_history.extend(send_result.input_messages)
-        if send_result.output_messages:
-            full_message_history.extend(send_result.output_messages)
+        return turn.response()
 
-        return {
-            "input_message": send_result.input_messages,
-            "output_message": send_result.output_messages,
-            "message_history": full_message_history,
-            "chat_ended": send_result.has_chat_ended,
-            "ended_reason": send_result.ended_reason,
-        }
-
+    except _SDKPromptOutcomeStale:
+        return None
+    except (
+        PromptChatUsagePersistenceError,
+        PromptChatUsagePublishError,
+        SDKPromptChatSendConflict,
+    ):
+        raise
     except Exception as e:
+        if prompt_usage is not None and prompt_turn is not None:
+            prompt_usage.finish_unsuccessful_send(call_execution, prompt_turn)
         logger.exception(f"Error sending message to chat: {str(e)}")
-        call_execution.status = CallExecution.CallStatus.FAILED
-        call_execution.ended_reason = str(e)
-        call_execution.ended_at = timezone.now()
-        call_execution.save(update_fields=["status", "ended_reason", "ended_at"])
+        if delivery_usage is None:
+            call_execution.refresh_from_db(fields=["call_metadata"])
+        _mark_chat_failed(
+            call_execution,
+            _stopped_reason(e),
+            EndedReasonSource.FIXED,
+            attempt=delivery_usage,
+            session_id=chat_session_id,
+        )
         raise Exception(f"Error sending message to chat: {str(e)}") from e
 
 
-def finalize_chat_execution(call_execution: CallExecution):
-    """
-    Finalize a chat execution that ended without explicit endCall.
+def finalize_chat_execution(
+    call_execution: CallExecution, *, prompt_usage: PromptChatUsage | None = None
+) -> bool:
+    """Finalize a chat that reached its turn limit or ended without endCall."""
+    from simulate.tasks.chat_sim import resume_prompt_terminal
 
-    This can be used for:
-    - Prompt-based conversations that hit max turns
-    - SDK/test scripts that exit without calling endCall
-    - Timeout scenarios where chat is abandoned
+    attempt = prompt_usage or PromptChatUsage.from_call(call_execution)
+    attempt.terminal = True
+    session_id = _metadata_session_id(call_execution.call_metadata or {})
+    with transaction.atomic():
+        current = CallExecution.all_objects.select_for_update().get(pk=call_execution.pk)
+        if not prompt_chat_write_is_current(
+            current,
+            attempt,
+            allowed_statuses=(CallExecution.CallStatus.ONGOING,),
+            session_id=session_id,
+        ):
+            attempt.freeze_recorded_receipt(current, session_id=session_id)
+            return False
 
-    Sets status to ANALYZING, aggregates metrics, deducts cost, and dispatches evaluations.
-    """
-    from simulate.services.test_executor import _run_simulate_evaluations_task
-    from simulate.utils.chat_simulation import _aggregate_chat_metrics
+        current.status = CallExecution.CallStatus.ANALYZING
+        current.completed_at = timezone.now()
+        receipt_key = attempt.freeze_receipt(current)
+        current.call_metadata[PROMPT_CHAT_TERMINAL_KEY] = {
+            "receipt": receipt_key,
+            "session": session_id,
+        }
+        current.save(update_fields=["status", "completed_at", "call_metadata"])
 
-    call_execution.status = CallExecution.CallStatus.ANALYZING
-    call_execution.completed_at = timezone.now()
-    call_execution.ended_at = timezone.now()
-    if call_execution.started_at:
-        delta = call_execution.completed_at - call_execution.started_at
-        call_execution.duration_seconds = int(delta.total_seconds())
-    call_execution.save(
-        update_fields=["status", "completed_at", "ended_at", "duration_seconds"]
-    )
-
-    notify_simulation_update(
-        organization_id=str(call_execution.test_execution.run_test.organization_id),
-        run_test_id=str(call_execution.test_execution.run_test_id),
-        test_execution_id=str(call_execution.test_execution_id),
-    )
-
-    try:
-        _aggregate_chat_metrics(call_execution)
-        TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
-    except Exception:
-        logger.exception(
-            "finalize_chat_execution_metrics_error",
-            call_execution_id=str(call_execution.id),
-        )
-
-    if not call_execution.call_metadata:
-        call_execution.call_metadata = {}
-
-    if not call_execution.call_metadata.get("eval_started"):
-        call_execution.call_metadata["eval_started"] = True
-        _run_simulate_evaluations_task.apply_async(args=(str(call_execution.id),))
-
-    call_execution.save(
-        update_fields=[
-            "call_metadata",
-            "conversation_metrics_data",
-            "overall_score",
-        ]
-    )
+    return resume_prompt_terminal(current, attempt) is True
 
 
-def _finalize_prompt_conversation(call_execution: CallExecution):
-    """
-    Finalize a prompt-based conversation that exited via max turns or empty
-    agent response. Wrapper around finalize_chat_execution for backward compatibility.
-    """
-    finalize_chat_execution(call_execution)
+def _finalize_prompt_conversation(
+    call_execution: CallExecution, *, prompt_usage: PromptChatUsage | None = None
+) -> bool:
+    """Finalize a prompt-based conversation that hit its turn limit or returned empty."""
+    return finalize_chat_execution(call_execution, prompt_usage=prompt_usage)

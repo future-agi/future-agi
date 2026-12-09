@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sovos"
+version: "1.0.0"
+name: "Sovos Tax Compliance"
+description: "Global Continuous Transaction Controls (CTC), e-invoicing compliance, and 1099 reporting."
+vendor:
+  name: "Sovos"
+  domains:
+    - "sovos.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "tax-compliance"
+  - "e-invoicing"
+  - "enterprise"
+tags:
+  - "sovos"
+  - "ctc"
+  - "form-1099"
+  - "global-vat"
+docsUrl: "https://developer.sovos.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sovos.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

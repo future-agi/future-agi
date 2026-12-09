@@ -1,0 +1,987 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/sql/",
+    "sha256": "5ae842d71a52e62b3e59f671f54bcdfc0125a18eb72ced75cc5c18e559b61c1c"
+  },
+  "tools": [
+    {
+      "name": "list_azsql_servers",
+      "title": "List Azure SQL Database azsql servers",
+      "description": "Retrieve a paginated list of azsql servers from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azsql servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azsql_server",
+      "title": "Get Azure SQL Database azsql server",
+      "description": "Fetch full details for one Azure SQL Database azsql server by server_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azsql_server",
+      "title": "Create Azure SQL Database azsql server",
+      "description": "Create a new azsql server record in Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "administratorLogin": {
+            "type": "string",
+            "description": "Admin username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "location",
+          "administratorLogin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_azsql_server",
+      "title": "Update Azure SQL Database azsql server",
+      "description": "Update fields on an existing Azure SQL Database azsql server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql server identifier"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "administratorLogin": {
+            "type": "string",
+            "description": "Admin username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azsql_server",
+      "title": "Delete Azure SQL Database azsql server",
+      "description": "Permanently delete a azsql server from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azsql_databases",
+      "title": "List Azure SQL Database azsql databases",
+      "description": "Retrieve a paginated list of azsql databases from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azsql databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azsql_database",
+      "title": "Get Azure SQL Database azsql database",
+      "description": "Fetch full details for one Azure SQL Database azsql database by database_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/databases/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azsql_database",
+      "title": "Create Azure SQL Database azsql database",
+      "description": "Create a new azsql database record in Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "vCore or DTU tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "location",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_azsql_database",
+      "title": "Update Azure SQL Database azsql database",
+      "description": "Update fields on an existing Azure SQL Database azsql database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/databases/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql database identifier"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "vCore or DTU tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azsql_database",
+      "title": "Delete Azure SQL Database azsql database",
+      "description": "Permanently delete a azsql database from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/databases/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azsql_elastic_pools",
+      "title": "List Azure SQL Database azsql elastic pools",
+      "description": "Retrieve a paginated list of azsql elastic pools from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/elasticPools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azsql elastic pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azsql_elastic_pool",
+      "title": "Get Azure SQL Database azsql elastic pool",
+      "description": "Fetch full details for one Azure SQL Database azsql elastic pool by pool_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/elasticPools/{pool_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "pool_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql elastic pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "pool_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azsql_elastic_pool",
+      "title": "Create Azure SQL Database azsql elastic pool",
+      "description": "Create a new azsql elastic pool record in Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/elasticPools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "Pool compute SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "location",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azsql_elastic_pool",
+      "title": "Delete Azure SQL Database azsql elastic pool",
+      "description": "Permanently delete a azsql elastic pool from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/elasticPools/{pool_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "pool_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql elastic pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "pool_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azsql_failover_groups",
+      "title": "List Azure SQL Database azsql failover groups",
+      "description": "Retrieve a paginated list of azsql failover groups from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/failoverGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azsql failover groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azsql_failover_group",
+      "title": "Get Azure SQL Database azsql failover group",
+      "description": "Fetch full details for one Azure SQL Database azsql failover group by failover_group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/failoverGroups/{failover_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "failover_group_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql failover group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "failover_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azsql_failover_group",
+      "title": "Create Azure SQL Database azsql failover group",
+      "description": "Create a new azsql failover group record in Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/failoverGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "partnerServers": {
+            "type": "array",
+            "description": "Secondary SQL server IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "readWriteEndpoint": {
+            "type": "object",
+            "description": "Failover policy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "partnerServers",
+          "readWriteEndpoint"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azsql_failover_group",
+      "title": "Delete Azure SQL Database azsql failover group",
+      "description": "Permanently delete a azsql failover group from Azure SQL Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/failoverGroups/{failover_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "SQL server name"
+          },
+          "failover_group_name": {
+            "type": "string",
+            "description": "Azure SQL Database azsql failover group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "failover_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_azsql_database",
+      "title": "Pause Azure SQL database",
+      "description": "Pause serverless compute on an Azure SQL Database instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/databases/{database_name}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "Server name"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "failover_azsql_group",
+      "title": "Failover Azure SQL group",
+      "description": "Switch primary read-write traffic to a geo-secondary Azure SQL server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Sql/servers/{server_name}/failoverGroups/{failover_group_name}/failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "server_name": {
+            "type": "string",
+            "description": "Server name"
+          },
+          "failover_group_name": {
+            "type": "string",
+            "description": "Failover group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "server_name",
+          "failover_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

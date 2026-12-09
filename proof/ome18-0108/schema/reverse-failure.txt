@@ -1,0 +1,90 @@
+System check identified some issues:
+
+WARNINGS:
+?: (staticfiles.W004) The directory '/app/backend/staticfiles' in the STATICFILES_DIRS setting does not exist.
+model_hub.DatasetProperties.values: (fields.E010) ArrayField default should be a callable instead of an instance so that it's not shared between all field instances.
+	HINT: Use a callable instead, e.g., use `list` instead of `[]`.
+model_hub.OptimizeDataset.metrics: (fields.W340) null has no effect on ManyToManyField.
+tracer.EvalTask.evals: (fields.W340) null has no effect on ManyToManyField.
+usage.OrganizationBilling.organization: (fields.W342) Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.
+	HINT: ForeignKey(unique=True) is usually better served by a OneToOneField.
+usage.OrganizationSubscription.organization: (fields.W342) Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.
+	HINT: ForeignKey(unique=True) is usually better served by a OneToOneField.
+🧪 Test settings loaded successfully
+Operations to perform:
+  Target specific migration: 0107_mcp_registration_host, from prism
+Running migrations:
+  Rendering model states... DONE
+  Unapplying prism.0108_mcp_upstream_client_per_app...Traceback (most recent call last):
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 103, in _execute
+    return self.cursor.execute(sql)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UniqueViolation: could not create unique index "agentcc_mcp_upstream_client_one_per_issuer"
+DETAIL:  Key (issuer, redirect_uri)=(https://issuer-one.synthetic.example.test, https://connect.synthetic.example.test/connect/callback/) is duplicated.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/o18-schema-wt/futureagi/manage.py", line 25, in <module>
+    main()
+  File "/tmp/o18-schema-wt/futureagi/manage.py", line 21, in main
+    execute_from_command_line(sys.argv)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/core/management/__init__.py", line 442, in execute_from_command_line
+    utility.execute()
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/core/management/__init__.py", line 436, in execute
+    self.fetch_command(subcommand).run_from_argv(self.argv)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/core/management/base.py", line 413, in run_from_argv
+    self.execute(*args, **cmd_options)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/core/management/base.py", line 459, in execute
+    output = self.handle(*args, **options)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/core/management/base.py", line 107, in wrapper
+    res = handle_func(*args, **kwargs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/core/management/commands/migrate.py", line 357, in handle
+    post_migrate_state = executor.migrate(
+                         ^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/migrations/executor.py", line 141, in migrate
+    state = self._migrate_all_backwards(plan, full_plan, fake=fake)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/migrations/executor.py", line 219, in _migrate_all_backwards
+    self.unapply_migration(states[migration], migration, fake=fake)
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_migrations.py", line 51, in execute
+    return method(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/migrations/executor.py", line 282, in unapply_migration
+    state = migration.unapply(state, schema_editor)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/migrations/migration.py", line 193, in unapply
+    operation.database_backwards(
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/migrations/operations/models.py", line 1239, in database_backwards
+    schema_editor.add_constraint(model, constraint)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/base/schema.py", line 589, in add_constraint
+    self.execute(sql, params=None)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/postgresql/schema.py", line 45, in execute
+    return super().execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/base/schema.py", line 202, in execute
+    cursor.execute(sql, params)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 102, in guard_execute
+    return execute(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 103, in _execute
+    return self.cursor.execute(sql)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+django.db.utils.IntegrityError: could not create unique index "agentcc_mcp_upstream_client_one_per_issuer"
+DETAIL:  Key (issuer, redirect_uri)=(https://issuer-one.synthetic.example.test, https://connect.synthetic.example.test/connect/callback/) is duplicated.

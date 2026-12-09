@@ -14,24 +14,10 @@ on:
         required: true
         default: "main"
         type: string
-      request_id:
-        description: "Set by the deployment pipeline to find this run; leave empty"
-        required: false
-        default: ""
-        type: string
-      public_url:
-        description: "Public frontend URL to read back after the upload (https://<host>); empty skips the readback"
-        required: false
-        default: ""
-        type: string
-
-# One US frontend publish at a time; a second waits instead of interleaving uploads.
-concurrency:
-  group: frontend-deploy-us
-  cancel-in-progress: false
-
-permissions:
-  contents: read
+      runtime_config_only:
+        description: "Update public runtime config only (no rebuild or asset upload)"
+        type: boolean
+        default: false
 
 jobs:
   deploy-us2:
@@ -54,7 +40,8 @@ jobs:
           cache-dependency-path: frontend/yarn.lock
 
       - name: Install dependencies
-        run: yarn
+        if: inputs.runtime_config_only != true
+        run: yarn --frozen-lockfile
 
       # GitHub expressions compare strings case-insensitively, so refs are
       # checked in the shell. main and release tags build the production
@@ -76,9 +63,7 @@ jobs:
           printf 'flavor=%s\nga=%s\n' "$flavor" "$ga" >> "$GITHUB_OUTPUT"
 
       - name: Create .env file from secrets
-        env:
-          APP_GA_ID: ${{ steps.flavor.outputs.ga == 'true' && secrets.PROD_VITE_APP_GA_ID || '' }}
-          BUILD_FLAVOR: ${{ steps.flavor.outputs.flavor }}
+        if: inputs.runtime_config_only != true
         run: |
           cat <<EOF > .env
           VITE_ENVIRONMENT=${BUILD_FLAVOR}
@@ -102,22 +87,13 @@ jobs:
           EOF
 
       - name: Build project
+        if: inputs.runtime_config_only != true
         run: yarn build
 
-      # The entry bundle this build references; the readback compares the live
-      # index.html against it. release.json is public: tag, commit, bundle and
-      # run id only.
-      - name: Record the release
-        id: release
+      - name: Write public runtime configuration from repository variables
         env:
-          BUILD_REF: ${{ inputs.branch }}
-        run: |
-          bundle="$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)"
-          [[ -n "$bundle" ]] || { echo "::error::dist/index.html names no /assets/index-*.js bundle"; exit 1; }
-          sha="$(git rev-parse HEAD)"
-          jq -n --arg tag "$BUILD_REF" --arg sha "$sha" --arg bundle "$bundle" --arg run "$GITHUB_RUN_ID" \
-            '{tag: $tag, sha: $sha, index_bundle: $bundle, run_id: $run}' > "$RUNNER_TEMP/release.json"
-          printf 'bundle=%s\nsha=%s\n' "$bundle" "$sha" >> "$GITHUB_OUTPUT"
+          RUNTIME_CONFIG_VARIABLES_JSON: ${{ toJSON(vars) }}
+        run: node scripts/write-runtime-config.mjs --prefix US2_ --output dist/config.js
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -133,6 +109,7 @@ jobs:
       # cache forever. No -d: the previous release's chunks stay, so sessions
       # opened on it (and a rollback to it) do not 404 while this one rolls out.
       - name: Upload hashed assets with long-lived immutable cache
+        if: inputs.runtime_config_only != true
         run: |
           gsutil -m -h "Cache-Control:public, max-age=31536000, immutable" \
             rsync -R dist/assets/ gs://futureagi-frontend-us/assets/
@@ -140,16 +117,24 @@ jobs:
       # Non-hashed root files (index.html, config.js, favicons) must NOT be
       # cached. -x excludes the hashed assets and release.json from this pass.
       - name: Upload root files with no-cache
+        if: inputs.runtime_config_only != true
         run: |
           gsutil -m -h "Cache-Control:no-cache, must-revalidate" \
-            rsync -R -d -x '^(assets/|release\.json$)' dist/ gs://futureagi-frontend-us
+            rsync -R -d -x "^(assets/|config\\.js$)" dist/ gs://futureagi-frontend-us
 
-      - name: Publish release.json
+      - name: Upload runtime configuration with no-cache
         run: |
-          gsutil -h "Cache-Control:no-cache, must-revalidate" -h "Content-Type:application/json" \
-            cp "$RUNNER_TEMP/release.json" gs://futureagi-frontend-us/release.json
+          gsutil -h "Cache-Control:no-cache, no-store, must-revalidate" \
+            -h "Content-Type:application/javascript" cp dist/config.js gs://futureagi-frontend-us/config.js
+
+      - name: Invalidate runtime configuration
+        run: |
+          gcloud compute url-maps invalidate-cdn-cache futureagi-frontend-us-url-map \
+            --path "/config.js" \
+            --project=${{ secrets.GCP_PROJECT_ID }}
 
       - name: Invalidate Cloud CDN cache
+        if: inputs.runtime_config_only != true
         run: |
           gcloud compute url-maps invalidate-cdn-cache futureagi-frontend-us-url-map \
             --path "/*" \

@@ -4,6 +4,9 @@ from unittest.mock import MagicMock, call
 from uuid import uuid4
 
 import pytest
+from django.db import DatabaseError, connection, transaction
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory
 
 from model_hub.serializers.contracts import (
     DatasetRowDataRequestSerializer,
@@ -118,6 +121,64 @@ def test_interactive_deadline_applies_remaining_postgres_statement_timeout(
     ]
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "failure_sql",
+    ["SHOW statement_timeout", "SELECT set_config(%s, %s, true)"],
+    ids=["entry", "exit"],
+)
+def test_experiment_read_scope_database_errors_preserve_outer_transaction(
+    monkeypatch,
+    failure_sql,
+):
+    # Only timeout SQL is mocked; the scope and enclosing savepoints stay real.
+    db_cursor = MagicMock()
+    db_cursor.fetchone.return_value = ("37s",)
+    fake_connection = MagicMock(vendor="postgresql", needs_rollback=False)
+    fake_connection.cursor.return_value.__enter__.return_value = db_cursor
+    failed_statements = []
+
+    def fail_scope_statement(sql, params=None):
+        if sql == failure_sql:
+            failed_statements.append(sql)
+            raise DatabaseError("Read scope statement failed.")
+
+    db_cursor.execute.side_effect = fail_scope_statement
+    monkeypatch.setattr(bounded_read, "connection", fake_connection)
+    scoped_experiments = MagicMock(
+        side_effect=experiments_view.ExperimentsTable.DoesNotExist
+    )
+    monkeypatch.setattr(
+        experiments_view, "_scoped_experiment_queryset", scoped_experiments
+    )
+    experiment_id = uuid4()
+    request = Request(
+        APIRequestFactory().get(f"/model-hub/experiments/{experiment_id}/")
+    )
+
+    with transaction.atomic():
+        response = DatasetExperimentsView().get(request, experiment_id)
+
+        assert response.status_code == 503
+        assert response.data == {
+            "status": False,
+            "code": "dataset_read_unavailable",
+            "detail": (
+                "The experiment read could not finish within the server deadline."
+            ),
+        }
+        assert failed_statements == [failure_sql]
+        assert connection.needs_rollback is False
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            assert cursor.fetchone() == (1,)
+
+    if failure_sql == "SHOW statement_timeout":
+        scoped_experiments.assert_not_called()
+    else:
+        scoped_experiments.assert_called_once_with(request)
+
+
 def test_experiment_search_indices_are_page_local_and_overlap_compatible():
     metadata = DatasetExperimentsView()._search_cell_metadata("aaaa", "aa")
 
@@ -197,7 +258,14 @@ def test_row_data_source_scopes_dataset_and_breaks_equal_order_with_uuid():
     row_data = source[start:end]
 
     assert "_request_dataset_queryset(request)" in row_data
-    assert "requested_column_ids" in row_data
-    assert "unknown_column_ids" in row_data
+    assert "validate_read_columns(filters, sort_configs, columns_map)" in row_data
+    from rest_framework.exceptions import ValidationError
+
+    from model_hub.services.dataset_failed_filters import validate_read_columns
+
+    with pytest.raises(ValidationError, match="inaccessible"):
+        validate_read_columns([{"column_id": str(uuid4())}], [], {})
+    with pytest.raises(ValidationError, match="inaccessible"):
+        validate_read_columns([], [{"column_id": str(uuid4())}], {})
     assert "Q(order=current_row.order, id__gt=current_row.id)" in row_data
     assert '.order_by("order", "id")' in row_data

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "caldav-mcp"
+version: "1.0.0"
+name: "CalDAV Calendar MCP"
+description: "Standards-based stdio MCP server syncing events and tasks over CalDAV servers."
+vendor:
+  name: "CalDAV Community"
+  domains:
+    - "caldav.org"
+    - "sabre.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "calendars"
+  - "scheduling"
+  - "open-standards"
+tags:
+  - "caldav"
+  - "ics"
+  - "calendars"
+  - "events"
+docsUrl: "https://sabre.io/dav/building-a-caldav-client"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sabre.io/dav/building-a-caldav-client"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

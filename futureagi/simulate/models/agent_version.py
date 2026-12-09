@@ -355,64 +355,32 @@ class AgentVersion(BaseModel):
             version_bindings_map,
         )
 
-        version_runtime = (
-            HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_version_id=version.id
-            )
-            .defer("credential_blob", "diff")
-            .first()
-        )
-        has_skills_history = AgentVersionSkill.objects.filter(
-            agent_version__agent_definition_id=agent.id
-        ).exists()
-        if supports_library_skills(agent, version_runtime):
-            from simulate.services.harness_agent_versions import create_agent_version
+        skip = {
+            "id",
+            "created_at",
+            "updated_at",
+            "deleted",
+            "deleted_at",
+            "api_key",
+            "encrypted_api_key",
+            "api_secret",
+            "encrypted_api_secret",
+            "livekit_api_key",
+            "livekit_api_secret",
+            "credential_storage_version",
+            "credentials",
+            "credentials_legacy",
+        }
 
-            has_active = AgentVersion.no_workspace_objects.filter(
-                agent_definition=agent,
-                status=AgentVersion.StatusChoices.ACTIVE,
-                deleted=False,
-            ).exists()
-            if (
-                has_active
-                and version_runtime is not None
-                and version_runtime.preflight_status
-                not in (
-                    HarnessAgentVersionRuntime.PreflightStatus.PASSED,
-                    HarnessAgentVersionRuntime.PreflightStatus.LEGACY,
-                )
-            ):
-                raise ValueError(
-                    "Only a checked version can be restored while a production version is active."
-                )
-            agent.save()
-            restored_version = create_agent_version(
-                agent,
-                parent=version,
-                env=None,
-                trigger=HarnessAgentVersionRuntime.Trigger.SKILLS,
-                activate=True,
-                library_skills=version_bindings_map(version, exclude_deleted=True),
-                commit_message_override=f"Rolled back to v{version.version_number}",
-                force_new=True,
-                copy_parent_preflight=True,
-                raise_on_promotion_error=True,
-            )
-            self.configuration_snapshot = snapshot
-            self.agent_definition = agent
-            self._restored_version = restored_version
-        else:
-            agent.save()
-            self.configuration_snapshot = snapshot
-            self.agent_definition = agent
-            if has_skills_history:
-                restored_version = agent.create_version(
-                    description=version.description,
-                    commit_message=f"Rolled back to v{version.version_number}",
-                    status=AgentVersion.StatusChoices.DRAFT,
-                    organization_id=organization_id,
-                    workspace=requested_workspace,
-                )
-                copy_version_skills(version, restored_version)
-                self._restored_version = restored_version
-        return agent
+        restored_fields = []
+        for field, value in self.configuration_snapshot.items():
+            attr = _FK_REMAP.get(field, field)
+            if attr in skip:
+                continue
+            if hasattr(self.agent_definition, attr):
+                setattr(self.agent_definition, attr, value)
+                restored_fields.append(attr)
+
+        # Never rewrite a credential from a stale loaded agent during restore.
+        self.agent_definition.save(update_fields=[*restored_fields, "updated_at"])
+        return self.agent_definition

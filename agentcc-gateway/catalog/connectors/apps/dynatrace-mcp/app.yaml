@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dynatrace-mcp"
+version: "1.0.0"
+name: "Dynatrace Davis MCP"
+description: "Remote MCP server for Dynatrace Grail DQL queries, Davis AI problems, and Kubernetes health."
+vendor:
+  name: "Dynatrace"
+  domains:
+    - "dynatrace.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "apm"
+  - "observability"
+  - "mcp"
+tags:
+  - "dynatrace"
+  - "dql"
+  - "problems"
+  - "mcp"
+docsUrl: "https://docs.dynatrace.com/docs/dynatrace-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dynatrace.com/docs/dynatrace-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

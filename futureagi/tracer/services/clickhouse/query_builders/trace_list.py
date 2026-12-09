@@ -5,7 +5,7 @@ Replaces the ``list_traces()`` method in ``tracer.views.trace`` with a
 two-phase ClickHouse query strategy:
 
 Phase 1 -- Paginated trace IDs + root span data from the denormalized
-``spans`` table (``WHERE parent_span_id IS NULL``).
+``spans`` table (global roots by default; Observe opts into project-local roots).
 
 Phase 2 -- Eval scores from ``tracer_eval_logger FINAL`` for those
 trace IDs, grouped by ``(trace_id, custom_eval_config_id)``.
@@ -37,6 +37,10 @@ from tracer.services.clickhouse.query_builders.filters import (
     SkillEvidenceWindow,
     is_skill_filter,
     normalize_filter_op,
+)
+from tracer.services.clickhouse.query_builders.span_list import (
+    late_aware_completed_predicate,
+    late_not_assessed_layer,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     LatestFilterPredicate,
@@ -3463,8 +3467,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         This is not latest membership: stale live/root versions may produce
         false positives, which the unchanged classifier rejects. A completed
-        NULL proves only this interval empty. Never attach any-span attributes
-        or child timestamps, FINAL, sorting, per-trace sets, or sampling here.
+        NULL proves only this interval empty. Never attach any-span attributes,
+        FINAL, sorting, or sampling here. Observe's root hook may look up only
+        the parent keys referenced by this interval, under the same read caps.
         """
 
         request_start, request_end = self.parse_time_range(self.filters)
@@ -3492,7 +3497,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
               AND start_time >= fromUnixTimestamp64Micro(%(root_discovery_start_us)s)
               AND start_time < fromUnixTimestamp64Micro(%(root_discovery_end_us)s)
             WHERE is_deleted = 0
-              AND (parent_span_id IS NULL OR parent_span_id = '')
+              AND {self._trace_root_window_condition("root_discovery_start_us", "root_discovery_end_us")}
             """,
             params,
         )
@@ -3796,7 +3801,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
           {project_version_fragment}
           {trace_id_prewhere_fragment}
           {candidate_membership_fragment}
-          AND (parent_span_id IS NULL OR parent_span_id = '')
+          AND {self._trace_root_window_condition("filter_slice_start_us", "filter_slice_end_us")}
           AND start_time >= fromUnixTimestamp64Micro(%(filter_slice_start_us)s)
           AND start_time < fromUnixTimestamp64Micro(%(filter_slice_end_us)s)
         WHERE 1 = 1
@@ -4199,8 +4204,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             )
             deduplicated_root_fragment = (
                 ""
-                if any_span_plans or self.has_runtime_cohort()
-                else "AND (parent_span_id IS NULL OR parent_span_id = '')"
+                if any_span_plans
+                else "AND "
+                + self._trace_root_window_condition(
+                    "filter_slice_start_us", "filter_slice_end_us"
+                )
             )
             query = f"""
         SELECT project_id, trace_id, witness_start_time AS start_time
@@ -4242,7 +4250,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 if self.project_ids is not None
                 else "trace_id, id AS root_span_id, start_time"
             )
-            root_fragment = "AND (parent_span_id IS NULL OR parent_span_id = '')"
+            root_fragment = "AND " + self._trace_root_window_condition(
+                "filter_slice_start_us", "filter_slice_end_us"
+            )
             order_fragment = (
                 "ORDER BY start_time DESC, trace_id DESC, toString(project_id) DESC"
                 if self.project_ids is not None
@@ -4471,32 +4481,29 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if any(not alias for alias in root_aggregate_aliases):
             raise AssertionError("root latest-state aggregate requires an alias")
 
+        # Compute membership once per physical winner. Repeating a bounded
+        # parent lookup in every argMaxIf would duplicate the candidate sets
+        # for every presentation column and exceed the SQL parser budget.
+        root_membership = self._trace_root_condition(
+            "latest_parent_span_id",
+            span_scope=(
+                "(project_id, trace_id) IN %(candidate_trace_identities)s"
+                if org_scope
+                else "trace_id IN %(candidate_trace_ids)s"
+            ),
+            project_column=(
+                "grouped_project_id" if org_scope else "toUUID(%(project_id)s)"
+            ),
+            trace_column="grouped_trace_id",
+        )
         if scope_to_request_window:
             canonical_root_condition = f"""(
                     latest_start_time >= fromUnixTimestamp64Micro(%(candidate_start_date_us)s)
                     AND latest_start_time < fromUnixTimestamp64Micro(%(candidate_end_date_us)s){datetime_root_fragment}
-                    AND (
-                        latest_parent_span_id IS NULL
-                        OR latest_parent_span_id = ''
-                    )
+                    AND _is_trace_root
                 )"""
         else:
-            canonical_root_condition = """(
-                    latest_parent_span_id IS NULL
-                    OR latest_parent_span_id = ''
-                )"""
-        root_aggregate = "argMaxIf"
-        if self.has_runtime_cohort():
-            # Membership belongs to the load window. Prefer the earliest live
-            # root over every child even when it began before that window; if
-            # it has not arrived, retain an in-window span as a replay identity.
-            # This is presentation only: runtime counts/denominators stay in
-            # skill_runtime and never infer a successful request from a load.
-            assert request_start is not None and request_end is not None
-            canonical_root_condition = self._runtime_root_condition()
-            params["candidate_start_date_us"] = _unix_microseconds(request_start)
-            params["candidate_end_date_us"] = _unix_microseconds(request_end)
-            root_aggregate = "argMinIf"
+            canonical_root_condition = "_is_trace_root"
         if self.project_version_id and not self._filter_project_version_is_immutable():
             canonical_root_condition += (
                 " AND _latest_root_project_version = %(project_version_id)s"
@@ -4889,7 +4896,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                     {grouped_project_select_fragment}
                     id AS grouped_id,
                     trace_id AS grouped_trace_id,
-                    {latest_state_sql}
+                    {latest_state_sql},
+                    {root_membership} AS _is_trace_root
                 FROM {self.TABLE}
                 PREWHERE {self.project_filter_sql()}
                   {project_version_fragment}
@@ -5224,6 +5232,29 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             f"          AND {column} < %(end_date)s + INTERVAL 1 DAY"
         )
 
+    def _trace_root_condition(
+        self,
+        parent_column: str = "parent_span_id",
+        *,
+        span_scope: str,
+        project_column: str = "project_id",
+        trace_column: str = "trace_id",
+    ) -> str:
+        """Root membership; Observe can widen it within a bounded span scope.
+
+        Scope/column arguments are compiler-owned SQL, never request values.
+        Legacy, prototype, voice and task readers keep global-root semantics.
+        """
+        return f"({parent_column} IS NULL OR {parent_column} = '')"
+
+    def _trace_root_window_condition(self, start_param: str, end_param: str) -> str:
+        return self._trace_root_condition(
+            span_scope=(
+                f"start_time >= fromUnixTimestamp64Micro(%({start_param})s) "
+                f"AND start_time < fromUnixTimestamp64Micro(%({end_param})s)"
+            )
+        )
+
     # ------------------------------------------------------------------
     # Phase 1: Paginated trace list
     # ------------------------------------------------------------------
@@ -5373,7 +5404,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             {select_clause}
         FROM {self.TABLE}
         {self.project_where()}
-          AND (parent_span_id IS NULL OR parent_span_id = '')
+          AND {self._trace_root_condition(span_scope=f"{TIME_FILTER_COLUMN} >= %(start_date)s AND {TIME_FILTER_COLUMN} < %(end_date)s")}
           AND {TIME_FILTER_COLUMN} >= %(start_date)s
           AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
           {pv_fragment}
@@ -5472,7 +5503,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         SELECT trace_id
         FROM {self.TABLE}
         {self.project_where()}
-          AND (parent_span_id IS NULL OR parent_span_id = '')
+          AND {self._trace_root_condition(span_scope=time_where.removeprefix("AND "))}
           {time_where}{datetime_fragment}
           {pv_fragment}
           {search_fragment}
@@ -5719,7 +5750,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         SELECT {count_identity} AS total
         FROM {self.TABLE}
         {self.project_where()}
-          AND (parent_span_id IS NULL OR parent_span_id = '')
+          AND {self._trace_root_condition(span_scope=f"{TIME_FILTER_COLUMN} >= %(start_date)s AND {TIME_FILTER_COLUMN} < %(end_date)s")}
           AND {TIME_FILTER_COLUMN} >= %(start_date)s
           AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
           {pv_fragment}
@@ -5853,21 +5884,22 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # Keep this internal: no request parameter selects this branch.
             count_projection = """
             , countIf(
-                if(isNull(output_bool), output_float >= 0.5, output_bool = 1) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                if(isNull(output_bool), output_float >= 0.5, output_bool = 1) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored') AND NOT nk_not_assessed
             ) AS pass_count
             , countIf(
-                if(isNull(output_bool), output_float < 0.5, output_bool = 0) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                if(isNull(output_bool), output_float < 0.5, output_bool = 0) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored') AND NOT nk_not_assessed
             ) AS fail_count
             , argMax(target_type, created_at) AS target_type
             """
             count_inner_projection = (
-                ",\n                id,\n                observation_span_id,"
-                "\n                created_at,\n                target_type"
+                ",\n                id,\n                created_at"
             )
 
         collapsed = f"""(
             SELECT
                 trace_id,
+                observation_span_id,
+                target_type,
                 custom_eval_config_id,
                 output_float,
                 output_bool,
@@ -5883,16 +5915,26 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             ORDER BY {eval_version} DESC
             LIMIT 1 BY id
         )"""
+        # Not-assessed (late-span) rows are excluded from every score and count
+        # and surfaced only through ``not_assessed_count``; the late-span lookup
+        # is bounded by exactly the eval rows this query scans.
+        window_where = """trace_id IN %(trace_ids)s
+              AND custom_eval_config_id IN %(eval_config_ids)s"""
+        flagged, late_params = late_not_assessed_layer(
+            self, collapsed, eval_table, window_where
+        )
+        params.update(late_params)
         if count_mode:
             # A tile counts each span once: its newest completed result, the
             # row the trace-detail rollup shows for that span.
             eval_source = latest_completed_eval_rows(
-                collapsed,
+                flagged,
                 live_predicate,
                 "trace_id, custom_eval_config_id, observation_span_id",
+                completed_predicate=late_aware_completed_predicate(),
             )
         else:
-            eval_source = f"""{collapsed}
+            eval_source = f"""{flagged}
         WHERE {live_predicate}"""
 
         query = f"""
@@ -5904,26 +5946,31 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             ifNotFinite(avgIf(
                 output_float,
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ), NULL) AS avg_score,
             ifNotFinite(avgIf(
                 CASE WHEN output_bool = 1 THEN 100.0 ELSE 0.0 END,
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ), NULL) AS pass_rate,
             countIf(
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ) AS success_count,
             countIf(
-                error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored'
+                (error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored') AND NOT nk_not_assessed
             ) AS error_count,
-            count() AS eval_count,
+            countIf(NOT nk_not_assessed) AS eval_count,
             groupArrayIf(
                 {count_mode_choice_array() if count_mode else "output_str_list"},
                 error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                AND NOT nk_not_assessed
             ) AS str_lists,
-            countIf(status = 'skipped') AS skipped_count,
-            countIf(status = 'running') AS running_count,
-            countIf(status = 'pending') AS pending_count,
-            anyIf(skipped_reason, status = 'skipped') AS skipped_reason
+            countIf(status = 'skipped' AND NOT nk_not_assessed) AS skipped_count,
+            countIf(status = 'running' AND NOT nk_not_assessed) AS running_count,
+            countIf(status = 'pending' AND NOT nk_not_assessed) AS pending_count,
+            anyIf(skipped_reason, status = 'skipped' AND NOT nk_not_assessed) AS skipped_reason,
+            countIf(nk_not_assessed) AS not_assessed_count
             {count_projection}
         -- Candidate-scoped latest replay: live/tombstone predicates belong
         -- outside LIMIT 1 BY id. Applying them in the inner scan resurrects an

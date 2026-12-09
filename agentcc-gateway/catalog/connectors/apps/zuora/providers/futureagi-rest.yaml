@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zuora"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zuora/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Zuora API key"
+      help: "API credential from your Zuora developer settings."
+      helpUrl: "https://developer.zuora.com/v1-api-reference/introduction/"
+  verify:
+    tool: "list_zuora_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.zuora.com/v1-api-reference/introduction/"
+    format: "openapi-3"
+    sha256: "69a992673a3df70a0aaa3ccc2ba7a1df81ccdb0ce7970a0ff2c5f6940d6b7946"
+    licence: "Vendor API specification at zuora.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.zuora.com/v1-api-reference/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

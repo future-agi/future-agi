@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "signoz-cloud"
+version: "1.0.0"
+name: "SigNoz"
+description: "Operate SigNoz OpenTelemetry APM alerts, dashboards, saved views, and notification channels."
+vendor:
+  name: "SigNoz"
+  domains:
+    - "signoz.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "opentelemetry"
+  - "apm"
+  - "observability"
+tags:
+  - "signoz"
+  - "otel"
+  - "traces"
+  - "clickhouse"
+docsUrl: "https://signoz.io/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://signoz.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

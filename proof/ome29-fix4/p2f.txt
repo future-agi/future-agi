@@ -1,0 +1,57 @@
+Scope: ./internal/mcp/... (includes internal/mcp/egress, where RuntimeGuard lives) from run 1, and ./cmd/agentcc/... from run 2 (-timeout 45m; run 1 hit the 10m default timeout in cmd/agentcc at BOTH trees). go test -race -count=1 -json, ids are package+test (subtests included).
+base 0fd751d9 {'pass': 6138, 'skip': 180, 'fail': 240}
+tip {'pass': 6170, 'skip': 180, 'fail': 240}
+PASS_TO_FAIL 0
+FAIL_TO_PASS 0
+MISSING_AT_TIP 0
+NEW_AT_TIP 32 {'pass': 32}
+FAIL at both trees (pre-existing, top-level):
+  cmd/agentcc TestR7fBatchItemsAreJudgedByTheSubmittingAddress -> fail
+  internal/mcp TestCallCountsMCPFirstThenV6 -> fail
+  internal/mcp TestCallCountsUseV6Counter -> fail
+  internal/mcp TestW5bActiveRunKeepsPendingHold -> fail
+  internal/mcp TestW5bActiveRunKeepsPerToolCeiling -> fail
+  internal/mcp TestW5bActiveRunKeepsRESTSearchCeiling -> fail
+  internal/mcp TestW5bBudgetFinalizerSettlesOrVoids -> fail
+  internal/mcp TestW5bCallsShareCanonicalCounterAndChildScope -> fail
+  internal/mcp TestW5bConcurrentCountNeverOvershoots -> fail
+  internal/mcp TestW5bCountAcceptsCanonicalScopeIDs -> fail
+  internal/mcp TestW5bCountScopeCollisionResistance -> fail
+  internal/mcp TestW5bCountScopeOrgIsolation -> fail
+  internal/mcp TestW5bCountVoidAndPerToolCaps -> fail
+  internal/mcp TestW5bHTTPRefusalHasZeroUpstreamCalls -> fail
+  internal/mcp TestW5bKeyRateAcrossTools -> fail
+  internal/mcp TestW5bLimitsFailClosed -> fail
+  internal/mcp TestW5bRateRefusalsMatchContract -> fail
+  internal/mcp TestW5bSharedRateAndIsolation -> fail
+  internal/mcp TestW5bToolLimitKeysExpire -> fail
+  internal/mcp TestW5bUnmatchedToolHasNoFiniteRemaining -> fail
+  internal/mcp TestW5bZeroRateBlocksWithoutRetry -> fail
+  internal/mcp/vendors TestHeldConnectorToolInEveryNamingMode -> fail
+  internal/mcp/vendors TestHeldConnectorUnlistedToolGetsTheServersRefusal -> fail
+  internal/mcp/vendors TestHeldServerOfAnotherOrgStaysUnknown -> fail
+  internal/mcp/vendors TestK2HostedConstruction -> fail
+  internal/mcp/vendors TestK2HostedEachPersonOwnToken -> fail
+  internal/mcp/vendors TestK2HostedLeavesOtherServersUnchanged -> fail
+  internal/mcp/vendors TestK2HostedNeverActsForASharedKey -> fail
+  internal/mcp/vendors TestK2HostedRefusesAPilotServerOffTheRuntime -> fail
+  internal/mcp/vendors TestK2HostedRefusesAPilotVersionTheCatalogDoesNotHold -> fail
+  internal/mcp/vendors TestK2HostedRevokePurges -> fail
+  internal/mcp/vendors TestK2HostedRuntimeExecution -> fail
+  internal/mcp/vendors TestK2HostedWithoutRegistrationAsksToConnect -> fail
+  internal/mcp/vendors TestK2ServedSetTokenBoundary -> fail
+  internal/mcp/vendors TestSharedPrefixOfTwoMembersStaysUnknown -> fail
+  internal/mcp/vendors TestUnlistedToolOutsideAHeldServerStaysUnknown -> fail
+  internal/mcp/vendors TestW4bArcadeOAuthContract -> fail
+  internal/mcp/vendors TestW4bAuthRequiredStates -> fail
+  internal/mcp/vendors TestW4bBYOKZeroCharge -> fail
+  internal/mcp/vendors TestW4bCallerAuthorizationNeverForwarded -> fail
+  internal/mcp/vendors TestW4bCallerIdentity -> fail
+  internal/mcp/vendors TestW4bCatalogSwitchOffServesNoCatalogServer -> fail
+  internal/mcp/vendors TestW4bConnectBinding -> fail
+  internal/mcp/vendors TestW4bFailureNoFallback -> fail
+  internal/mcp/vendors TestW4bFixedToolsRequired -> fail
+  internal/mcp/vendors TestW4bInertByDefault -> fail
+  internal/mcp/vendors TestW4bPlatformContracts -> fail
+  internal/mcp/vendors TestW4bRevokePurge -> fail
+  internal/mcp/vendors TestW4bUserOrgIsolation -> fail

@@ -1,3 +1,4 @@
+import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -7,18 +8,17 @@ import {
   Button,
   Checkbox,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   MenuItem,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import {
   useCreateEmailAlert,
@@ -27,13 +27,81 @@ import {
 } from "./hooks/useEmailAlerts";
 
 const EVENT_OPTIONS = [
-  { value: "budget.exceeded", label: "Budget Exceeded" },
-  { value: "error.occurred", label: "Error Occurred" },
-  { value: "error.rate_spike", label: "Error Rate Spike" },
-  { value: "guardrail.triggered", label: "Guardrail Triggered" },
-  { value: "latency.spike", label: "Latency Spike" },
-  { value: "cost.threshold", label: "Cost Threshold" },
+  { value: "budget.exceeded", label: "Budget exceeded" },
+  { value: "error.occurred", label: "Error occurred" },
+  { value: "error.rate_spike", label: "Error rate spike" },
+  { value: "guardrail.triggered", label: "Guardrail triggered" },
+  { value: "latency.spike", label: "Latency spike" },
+  { value: "cost.threshold", label: "Cost threshold" },
 ];
+
+// Request events are sent when the gateway's request log arrives; threshold
+// events are evaluated every minute from the org's request logs (R7-ALERTS).
+const THRESHOLD_EVENTS = [
+  "error.rate_spike",
+  "latency.spike",
+  "cost.threshold",
+];
+
+// The backend's defaults (agentcc/services/alert_dispatcher.py DEFAULT_THRESHOLDS).
+const THRESHOLD_DEFAULTS = {
+  error_rate_percent: 5,
+  latency_ms: 5000,
+  cost_usd: 10,
+  window_minutes: 5,
+  min_requests: 5,
+};
+
+const THRESHOLD_FIELDS = [
+  {
+    key: "error_rate_percent",
+    label: "Error rate (%)",
+    events: ["error.rate_spike"],
+    helperText: "Share of failed requests in the window",
+    check: (v) => v > 0 && v <= 100,
+    error: "Error rate must be above 0 and at most 100.",
+  },
+  {
+    key: "latency_ms",
+    label: "p95 latency (ms)",
+    events: ["latency.spike"],
+    helperText: "95th percentile latency in the window",
+    check: (v) => Number.isInteger(v) && v >= 1,
+    error: "p95 latency must be a whole number of milliseconds, at least 1.",
+  },
+  {
+    key: "cost_usd",
+    label: "Spend (USD)",
+    events: ["cost.threshold"],
+    helperText: "Total spend in the window",
+    check: (v) => v > 0,
+    error: "Spend must be above 0.",
+  },
+  {
+    key: "window_minutes",
+    label: "Window (minutes)",
+    events: THRESHOLD_EVENTS,
+    helperText: "How far back each check looks (1 to 1440)",
+    check: (v) => Number.isInteger(v) && v >= 1 && v <= 1440,
+    error: "Window must be a whole number of minutes from 1 to 1440.",
+  },
+  {
+    key: "min_requests",
+    label: "Minimum requests",
+    events: ["error.rate_spike", "latency.spike"],
+    helperText:
+      "Rate and latency are checked only with at least this many requests",
+    check: (v) => Number.isInteger(v) && v >= 1,
+    error: "Minimum requests must be a whole number, at least 1.",
+  },
+];
+
+const thresholdState = (stored) => {
+  const values = { ...THRESHOLD_DEFAULTS, ...(stored || {}) };
+  return Object.fromEntries(
+    THRESHOLD_FIELDS.map((f) => [f.key, String(values[f.key])]),
+  );
+};
 
 const PROVIDER_OPTIONS = [
   { value: "sendgrid", label: "SendGrid" },
@@ -52,6 +120,9 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
     alert?.cooldownMinutes ?? alert?.cooldown_minutes ?? 5,
   );
   const [isActive, setIsActive] = useState(alert?.is_active !== false);
+  const [thresholds, setThresholds] = useState(() =>
+    thresholdState(alert?.thresholds),
+  );
 
   // Provider config
   const [apiKey, setApiKey] = useState("");
@@ -76,6 +147,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       setProvider(alert.provider || "sendgrid");
       setCooldownMinutes(alert.cooldownMinutes ?? alert.cooldown_minutes ?? 5);
       setIsActive(alert.is_active !== false);
+      setThresholds(thresholdState(alert.thresholds));
       // Provider config is masked, so we don't pre-fill sensitive fields
       const cfg = alert.providerConfig || alert.provider_config || {};
       setFromEmail(cfg.from_email || "");
@@ -91,6 +163,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       setProvider("sendgrid");
       setCooldownMinutes(5);
       setIsActive(true);
+      setThresholds(thresholdState());
       setApiKey("");
       setFromEmail("");
       setSmtpHost("");
@@ -101,6 +174,13 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
     setError(null);
     setTestResult(null);
   }, [alert, open]);
+
+  const shownThresholds = THRESHOLD_FIELDS.filter((field) =>
+    field.events.some((event) => events.includes(event)),
+  );
+
+  const setThreshold = (key, value) =>
+    setThresholds((prev) => ({ ...prev, [key]: value }));
 
   const buildProviderConfig = () => {
     if (provider === "sendgrid" || provider === "resend") {
@@ -137,10 +217,29 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       return;
     }
 
+    // Stored keys the dialog does not show are kept as they are, except a
+    // threshold value the backend would refuse (it is never evaluated).
+    const thresholdPayload = {};
+    for (const [key, value] of Object.entries(alert?.thresholds || {})) {
+      const field = THRESHOLD_FIELDS.find((f) => f.key === key);
+      if (!field || (typeof value === "number" && field.check(value))) {
+        thresholdPayload[key] = value;
+      }
+    }
+    for (const field of shownThresholds) {
+      const value = Number(thresholds[field.key]);
+      if (thresholds[field.key] === "" || !field.check(value)) {
+        setError(field.error);
+        return;
+      }
+      thresholdPayload[field.key] = value;
+    }
+
     const payload = {
       name: name.trim(),
       recipients,
       events,
+      thresholds: thresholdPayload,
       provider,
       provider_config: buildProviderConfig(),
       cooldown_minutes: cooldownMinutes,
@@ -151,7 +250,8 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       onSuccess: () => onClose(),
       onError: (err) => {
         setError(
-          err?.response?.data?.message ||
+          getGatewayAuthenticationErrorMessage(err) ||
+            err?.response?.data?.message ||
             err?.message ||
             "Failed to save alert.",
         );
@@ -181,7 +281,10 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
         onError: (err) => {
           setTestResult({
             severity: "error",
-            message: err?.response?.data?.message || "Test failed.",
+            message:
+              getGatewayAuthenticationErrorMessage(err) ||
+              err?.response?.data?.message ||
+              "Test failed.",
           });
         },
       },
@@ -197,7 +300,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -205,20 +308,15 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       fullWidth
     >
       <DialogTitle>
-        <Box display="flex" justifyContent="space-between" alignItems="center">
-          <Typography fontWeight={600}>
-            {isEdit ? "Edit Email Alert" : "New Email Alert"}
-          </Typography>
-          <IconButton onClick={onClose} size="small">
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
-        </Box>
+        <Typography fontWeight={600}>
+          {isEdit ? "Edit email alert" : "New email alert"}
+        </Typography>
       </DialogTitle>
 
       <DialogContent dividers>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
           <TextField
-            label="Alert Name"
+            label="Alert name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             size="small"
@@ -236,6 +334,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             renderTags={(value, getTagProps) =>
               value.map((option, index) => (
                 <Chip
+                  variant="outlined"
                   label={option}
                   size="small"
                   {...getTagProps({ index })}
@@ -263,7 +362,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                 color: "text.primary",
               }}
             >
-              Alert Events
+              Alert events
             </Typography>
             <Stack spacing={0.5}>
               {EVENT_OPTIONS.map((opt) => (
@@ -284,11 +383,53 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                 />
               ))}
             </Stack>
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+            >
+              Error occurred, Guardrail triggered and Budget exceeded are sent
+              when the gateway logs the request; Budget exceeded is sent once
+              per budget level per budget period, or, when the gateway does not
+              name the level, once per error code per UTC day.
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              Error rate spike, Latency spike and Cost threshold are checked
+              every minute against your gateway&apos;s request logs, and sent
+              again after each cooldown while the threshold is still crossed.
+            </Typography>
           </Box>
+
+          {shownThresholds.length > 0 && (
+            <Box>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontWeight: 500,
+                  mb: 1,
+                  color: "text.primary",
+                }}
+              >
+                Thresholds
+              </Typography>
+              <Stack spacing={2}>
+                {shownThresholds.map((field) => (
+                  <TextField
+                    key={field.key}
+                    label={field.label}
+                    value={thresholds[field.key]}
+                    onChange={(e) => setThreshold(field.key, e.target.value)}
+                    size="small"
+                    fullWidth
+                    type="number"
+                    helperText={field.helperText}
+                  />
+                ))}
+              </Stack>
+            </Box>
+          )}
 
           <TextField
             select
-            label="Email Provider"
+            label="Email provider"
             value={provider}
             onChange={(e) => setProvider(e.target.value)}
             size="small"
@@ -314,7 +455,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                 placeholder={isEdit ? "Leave empty to keep current" : ""}
               />
               <TextField
-                label="From Email"
+                label="From email"
                 value={fromEmail}
                 onChange={(e) => setFromEmail(e.target.value)}
                 size="small"
@@ -360,7 +501,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                 placeholder={isEdit ? "Leave empty to keep current" : ""}
               />
               <TextField
-                label="From Email"
+                label="From email"
                 value={fromEmail}
                 onChange={(e) => setFromEmail(e.target.value)}
                 size="small"
@@ -377,7 +518,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             size="small"
             fullWidth
             type="number"
-            helperText="Minimum time between repeated alerts"
+            helperText="At most one email per alert every cooldown period; events in between are sent together in the next email."
           />
 
           <FormControlLabel
@@ -410,7 +551,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             startIcon={<Iconify icon="solar:letter-linear" />}
             sx={{ mr: "auto" }}
           >
-            Send Test
+            Send test
           </LoadingButton>
         )}
         <Button variant="outlined" size="small" onClick={onClose}>
@@ -418,6 +559,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
         </Button>
         <LoadingButton
           variant="contained"
+          color="primary"
           size="small"
           loading={isCreating || isUpdating}
           onClick={handleSave}
@@ -425,7 +567,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           {isEdit ? "Update" : "Create"}
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

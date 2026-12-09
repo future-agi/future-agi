@@ -1,0 +1,12 @@
+: OPENROUTER PROCESSING
+
+data: {"id":"gen-1764000001-synthetic0002","provider":"Google","model":"google/gemini-2.5-flash","object":"chat.completion.chunk","created":1764000001,"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"Plan the answer."},"finish_reason":null,"native_finish_reason":null}]}
+
+data: {"id":"gen-1764000001-synthetic0002","provider":"Google","model":"google/gemini-2.5-flash","object":"chat.completion.chunk","created":1764000001,"choices":[{"index":0,"delta":{"role":"assistant","content":"It is 18 degrees "},"finish_reason":null,"native_finish_reason":null}]}
+
+data: {"id":"gen-1764000001-synthetic0002","provider":"Google","model":"google/gemini-2.5-flash","object":"chat.completion.chunk","created":1764000001,"choices":[{"index":0,"delta":{"role":"assistant","content":"Celsius in Paris."},"finish_reason":"stop","native_finish_reason":"STOP"}]}
+
+data: {"id":"gen-1764000001-synthetic0002","provider":"Google","model":"google/gemini-2.5-flash","object":"chat.completion.chunk","created":1764000001,"choices":[],"usage":{"prompt_tokens":312,"completion_tokens":48,"total_tokens":360,"cost":0.0002586,"is_byok":false,"prompt_tokens_details":{"cached_tokens":128},"cost_details":{"upstream_inference_cost":null,"upstream_inference_prompt_cost":0.0000936,"upstream_inference_completions_cost":0.000165},"completion_tokens_details":{"reasoning_tokens":30}}}
+
+data: [DONE]
+

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gainsight-cc"
+version: "1.0.0"
+name: "Gainsight Customer Communities"
+description: "Customer community platform (formerly inSided) for product Q&A, ideas, articles, and badges."
+vendor:
+  name: "Gainsight"
+  domains:
+    - "insided.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "customer-community"
+  - "forums"
+  - "ideation"
+tags:
+  - "insided"
+  - "community"
+  - "topics"
+  - "gamification"
+docsUrl: "https://api2-us-west-2.insided.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api2-us-west-2.insided.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.amplemarket.com/",
+    "sha256": "cd5c4880a5740de262caab10162d7a4097aecd2744fc97894da2dd473bbba4d0"
+  },
+  "tools": [
+    {
+      "name": "list_ample_sequences",
+      "title": "List Amplemarket ample sequences",
+      "description": "Retrieve a paginated list of ample sequences from Amplemarket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sequences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ample sequences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ample_sequence",
+      "title": "Get Amplemarket ample sequence",
+      "description": "Fetch full details for one Amplemarket ample sequence by sequence_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sequences/{sequence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "string",
+            "description": "Amplemarket ample sequence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "sequence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ample_sequence",
+      "title": "Create Amplemarket ample sequence",
+      "description": "Create a new ample sequence record in Amplemarket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sequences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sequence title"
+          },
+          "owner_email": {
+            "type": "string",
+            "description": "Owner email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ample_sequence",
+      "title": "Update Amplemarket ample sequence",
+      "description": "Update fields on an existing Amplemarket ample sequence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sequences/{sequence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "string",
+            "description": "Amplemarket ample sequence identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sequence title"
+          },
+          "owner_email": {
+            "type": "string",
+            "description": "Owner email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "sequence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lead_lists",
+      "title": "List Amplemarket lead lists",
+      "description": "Retrieve a paginated list of lead lists from Amplemarket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/lead-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lead lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lead_list",
+      "title": "Get Amplemarket lead list",
+      "description": "Fetch full details for one Amplemarket lead list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/lead-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Amplemarket lead list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lead_list",
+      "title": "Create Amplemarket lead list",
+      "description": "Create a new lead list record in Amplemarket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/lead-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lead list name"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Share with workspace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lead_list",
+      "title": "Update Amplemarket lead list",
+      "description": "Update fields on an existing Amplemarket lead list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/lead-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Amplemarket lead list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lead list name"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Share with workspace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lead_list",
+      "title": "Delete Amplemarket lead list",
+      "description": "Permanently delete a lead list from Amplemarket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/lead-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Amplemarket lead list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_buying_signals",
+      "title": "List Amplemarket buying signals",
+      "description": "Retrieve a paginated list of buying signals from Amplemarket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/signals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum buying signals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_buying_signal",
+      "title": "Get Amplemarket buying signal",
+      "description": "Fetch full details for one Amplemarket buying signal by signal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/signals/{signal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_id": {
+            "type": "string",
+            "description": "Amplemarket buying signal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "signal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_buying_signal",
+      "title": "Create Amplemarket buying signal",
+      "description": "Create a new buying signal record in Amplemarket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/signals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_type": {
+            "type": "string",
+            "description": "Job change or funding signal"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "signal_type",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_buying_signal",
+      "title": "Delete Amplemarket buying signal",
+      "description": "Permanently delete a buying signal from Amplemarket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/signals/{signal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_id": {
+            "type": "string",
+            "description": "Amplemarket buying signal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "signal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_call_dispositions",
+      "title": "List Amplemarket call dispositions",
+      "description": "Retrieve a paginated list of call dispositions from Amplemarket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum call dispositions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_call_disposition",
+      "title": "Get Amplemarket call disposition",
+      "description": "Fetch full details for one Amplemarket call disposition by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Amplemarket call disposition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_call_disposition",
+      "title": "Create Amplemarket call disposition",
+      "description": "Create a new call disposition record in Amplemarket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_email": {
+            "type": "string",
+            "description": "Called lead email"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Call outcome"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Call notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "lead_email",
+          "outcome"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_call_disposition",
+      "title": "Update Amplemarket call disposition",
+      "description": "Update fields on an existing Amplemarket call disposition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Amplemarket call disposition identifier"
+          },
+          "lead_email": {
+            "type": "string",
+            "description": "Called lead email"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Call outcome"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Call notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_ample_sequence_leads",
+      "title": "Add leads to Amplemarket sequence",
+      "description": "Enroll leads into an Amplemarket outbound sequence with custom variables.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sequences/{sequence_id}/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "string",
+            "description": "Sequence ID"
+          },
+          "leads": {
+            "type": "array",
+            "description": "Lead payload array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com",
+        "required": [
+          "sequence_id",
+          "leads"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_ample_person",
+      "title": "Enrich person in Amplemarket",
+      "description": "Look up verified email, title, and phone for a B2B prospect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/people/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "linkedin_url": {
+            "type": "string",
+            "description": "LinkedIn URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amplemarket.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

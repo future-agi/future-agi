@@ -79,7 +79,9 @@ def test_list_filter_default_is_all_attempts_and_observe_is_opt_in(builder_cls):
     assert default_params == false_params
     assert "completed_rank" not in default_sql
     assert "physical_eval" not in default_sql
-    assert "eval_scan.status" not in default_sql
+    # Only the not-assessed lifecycle projection reads status in default mode;
+    # the count-mode status column is still absent.
+    assert default_sql.count("eval_scan.status") == 1
     assert "LIMIT 1 BY eval_scan.id" in default_sql
     assert "output_bool IN" in default_sql
     sql, _ = observe.build_filter_match_query(ids)
@@ -137,7 +139,10 @@ def test_count_compiler_ranks_after_collapse_but_before_match(
     ).translate([_eval_filter(op, value)])
     assert "completed_rank" not in default_sql
     assert "physical_eval" not in default_sql
-    assert "status" not in default_sql
+    # Default history readers add no count-mode status column; only the
+    # not-assessed lifecycle projection (and its predicate) reads status.
+    assert "'completed' AS status" not in default_sql
+    assert "ifNull(physical_eval.status" not in default_sql
 
 
 @pytest.mark.parametrize("builder_cls", BUILDERS)
@@ -151,10 +156,15 @@ def test_percentage_projection_is_exactly_raw_json_and_count_fallback_is_guarded
     assert default_sql == false_sql
     assert default_params == false_params
     normalized = " ".join(default_sql.split())
+    # Span/trace list readers also exclude not-assessed (late-span) rows.
+    not_assessed = (
+        " AND NOT latest_not_assessed" if prefix else " AND NOT nk_not_assessed"
+    )
     expected = (
         f"groupArrayIf( {prefix}output_str_list, {prefix}error = 0 "
         f"AND ifNull({prefix}output_str, '') != 'ERROR' "
-        f"AND ifNull({prefix}status, '') NOT IN ('pending', 'running', 'skipped', 'errored') ) AS str_lists"
+        f"AND ifNull({prefix}status, '') NOT IN ('pending', 'running', 'skipped', 'errored')"
+        f"{not_assessed} ) AS str_lists"
     )
     assert expected in normalized
     assert "completed_rank" not in default_sql

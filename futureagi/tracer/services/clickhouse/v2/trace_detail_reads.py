@@ -26,6 +26,8 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.services.eval_quality import SKIP_REASON, is_not_assessed
 
 logger = structlog.get_logger(__name__)
 
@@ -626,6 +628,42 @@ def read_trace_detail(
         eval_unavailable = True
     if len(eval_rows) > _MAX_EVAL_ROWS:
         raise TraceDetailReadUnavailable("eval_limit_exceeded")
+
+    if eval_rows:
+        # Both replays resolved latest versions and tombstones before this
+        # projection. Content belongs to the selected project/trace and bare
+        # span IDs are unambiguous. Rehydrate on every read, never on stored logs.
+        attributes_by_span = {
+            str(row["id"]): merge_span_attributes(
+                row.get("attrs_string"),
+                row.get("attrs_number"),
+                row.get("attrs_bool"),
+                row.get("span_attributes"),
+            )
+            for row in content_rows
+        }
+        eval_rows = [
+            {
+                **row,
+                "span_attributes": attributes_by_span[str(row["span_id"])],
+            }
+            for row in eval_rows
+        ]
+        for row in eval_rows:
+            if is_not_assessed({"span_attributes": row["span_attributes"]}):
+                # Retain target/log identity and canonical attributes so callers
+                # can count omissions without reviving a stale score or error.
+                row.update(
+                    status="skipped",
+                    skipped_reason=SKIP_REASON,
+                    output_bool=None,
+                    output_float=None,
+                    output_str=None,
+                    output_str_list=[],
+                    eval_explanation=None,
+                    error=False,
+                    error_message=None,
+                )
 
     annotation_rows: list[dict[str, Any]] = []
     annotation_unavailable = False

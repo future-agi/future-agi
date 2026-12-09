@@ -35,6 +35,7 @@ from tracer.services.clickhouse.query_builders.user_list import (
 from tracer.services.clickhouse.read_budget import (
     ReadDeadline,
     ReadDeadlineExceeded,
+    WallCappedAnalytics,
     is_clickhouse_query_error,
     is_clickhouse_query_size_error,
     is_read_budget_error,
@@ -43,6 +44,7 @@ from tracer.services.clickhouse.v2.query_builders.user_list import (
     UserListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.eval_quality import scored_value
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.users_matching_walk import (
     USER_LIST_MATCHING_CURSOR_ORDER,
@@ -540,8 +542,14 @@ class UsersListManager:
         requested_columns: list[str] | None = None,
         attribute_keys: list[str] | None = None,
         project_names: dict[str, str] | None = None,
+        read_wall: ReadDeadline | None = None,
     ):
         self.organization_id = str(organization_id)
+        # One wall over every statement this manager sends: each asks the
+        # server to stop at what is left of it, and none is sent once it is
+        # spent (``ReadDeadlineExceeded``). ``None`` (the Observe Users view)
+        # sends statements exactly as before.
+        self.read_wall = read_wall
         self.project_id = str(project_id) if project_id else None
         self.search = search
         self.filters = filters or []
@@ -730,22 +738,43 @@ class UsersListManager:
             }
         )
 
-    def bind_current_facts(self, read: "CurrentFactsRead | None") -> None:
-        """Borrow BL01-Q's pin; this manager never issues source authority.
+    def _analytics(self) -> Any:
+        """The ClickHouse service for one statement, capped by ``read_wall``.
 
-        The owner must retain the pin across the entire request and validate
-        source/remap freshness through publication. Native exact remains default.
+        Every statement this manager sends goes through here. The
+        matching-activity walk (``users_matching_walk``) does not: it calls
+        ``V2AnalyticsQueryService`` itself, so it would run past a
+        ``read_wall``. The public users route accepts no filters and never
+        reaches it; a caller that passes a wall and filters must route the walk
+        through here first.
         """
-        from tracer.services.derived_metrics.base_list_current import CurrentFactsRead
 
-        if read is not None and not isinstance(read, CurrentFactsRead):
-            raise TypeError("expected a qualified current-fact read")
-        self._current_facts = read
+        analytics = V2AnalyticsQueryService()
+        read_wall = getattr(self, "read_wall", None)
+        if read_wall is None:
+            return analytics
+        return WallCappedAnalytics(
+            analytics,
+            read_wall,
+            floor_ms=int(settings.EXACT_GRAPH_MIN_REMAINING_MS),
+        )
 
-    def _bind_current_facts(self, builder: UserListQueryBuilderV2) -> None:
-        read = getattr(self, "_current_facts", None)
-        if read is not None:
-            builder.bind_current_facts(read)
+    def _page_wall_deadline(self) -> ReadDeadline:
+        """Start the cursor page's refill wall.
+
+        ``USER_LIST_PAGE_WALL_MS``; with a ``read_wall``, no later than what
+        is left of it less a reserve for the page's enrichment (the
+        enrichment phase hint, at most half the wall). So the refill stops
+        first and its proven rows go out as a degraded page, instead of the
+        enrichment after it finding the wall spent and failing the request.
+        """
+
+        read_wall = getattr(self, "read_wall", None)
+        if read_wall is None:
+            return ReadDeadline.start(USER_LIST_PAGE_WALL_MS)
+        reserve_ms = min(USER_LIST_ENRICHMENT_TIMEOUT_MS, read_wall.total_ms // 2)
+        left_ms = int(read_wall.total_ms - read_wall.elapsed_ms()) - reserve_ms
+        return ReadDeadline.start(max(1, min(USER_LIST_PAGE_WALL_MS, left_ms)))
 
     @staticmethod
     def _resolve_scope(
@@ -793,7 +822,7 @@ class UsersListManager:
         deadline: ReadDeadline | None,
         max_rows: int | None = None,
     ) -> tuple[list[dict], int, UserListQueryBuilderV2]:
-        analytics = V2AnalyticsQueryService()
+        analytics = self._analytics()
         builder = UserListQueryBuilderV2(
             organization_id=self.organization_id,
             project_ids=self.scoped_project_ids,
@@ -858,7 +887,7 @@ class UsersListManager:
         )
         if not queries:
             return {}
-        analytics = V2AnalyticsQueryService()
+        analytics = self._analytics()
         merged: dict[str, dict] = {}
         for query, params, _fields in queries:
             result = analytics.execute_ch_query(
@@ -920,7 +949,7 @@ class UsersListManager:
         end_user_ids = [r.get("end_user_id") for r in rows if r.get("end_user_id")]
         if not end_user_ids or not self.attribute_keys:
             return {}
-        analytics = V2AnalyticsQueryService()
+        analytics = self._analytics()
         # Keep every latest-per-span value for filter semantics.  Collapsing a
         # key to only the newest span makes an exact ``in``/``equals`` filter
         # miss users that have the requested value on another live span.  The
@@ -1198,7 +1227,7 @@ class UsersListManager:
         # deadline enforced on the server (the walk's certification sends one,
         # ``_native_certification_deadline``) also reaches it as its execution
         # cap.
-        result = V2AnalyticsQueryService().execute_ch_query(
+        result = self._analytics().execute_ch_query(
             query,
             params,
             **_statement_timeout(deadline, USER_LIST_ENRICHMENT_TIMEOUT_MS),
@@ -1276,7 +1305,7 @@ class UsersListManager:
         )
         if not eval_query:
             return {}
-        analytics = V2AnalyticsQueryService()
+        analytics = self._analytics()
         eval_result = analytics.execute_ch_query(
             eval_query,
             eval_params,
@@ -1324,7 +1353,7 @@ class UsersListManager:
         )
         if not query:
             return set()
-        result = V2AnalyticsQueryService().execute_ch_query(
+        result = self._analytics().execute_ch_query(
             query,
             params,
             **_statement_timeout(deadline, USER_LIST_ENRICHMENT_TIMEOUT_MS),
@@ -1340,12 +1369,18 @@ class UsersListManager:
         for entry in rows:
             end_user_id = str(entry.get("end_user_id", ""))
             eval_row = eval_map.get(end_user_id, {})
+            # build_eval_query leaves not-assessed (late-span) evals out of the
+            # scores and counts them; a user whose evals were all not assessed
+            # reads None, never a silent 0.
+            not_assessed = int(eval_row.get("not_assessed_count") or 0)
             for field in ("bool_eval_pass_rate", "avg_output_float"):
                 raw = eval_row.get(field, 0)
                 self._native_filter_values_by_user.setdefault(end_user_id, {})[
                     field
                 ] = raw
-                entry[field] = round(raw or 0, 2)
+                value = scored_value(raw, not_assessed)
+                entry[field] = None if value is None else round(value, 2)
+            entry["not_assessed_count"] = not_assessed
 
     def _enrich_rows(
         self,
@@ -1560,7 +1595,7 @@ class UsersListManager:
             candidate_scan_ids=tuple(alias_map),
         )
         try:
-            result = V2AnalyticsQueryService().execute_ch_query(
+            result = self._analytics().execute_ch_query(
                 query,
                 params,
                 timeout_ms=(
@@ -1621,7 +1656,7 @@ class UsersListManager:
             window_start=window_start,
             window_end=window_end,
         )
-        analytics = V2AnalyticsQueryService()
+        analytics = self._analytics()
         result = analytics.execute_ch_query(
             query,
             params,
@@ -1720,7 +1755,7 @@ class UsersListManager:
         )
         if candidate_rows is None:
             query, params = builder.build_candidate_page_query()
-            result = V2AnalyticsQueryService().execute_ch_query(
+            result = self._analytics().execute_ch_query(
                 query,
                 params,
                 **_statement_timeout(deadline, USER_LIST_QUERY_TIMEOUT_MS),
@@ -2362,9 +2397,7 @@ class UsersListManager:
         # candidate statements ask the server to stop there
         # (``_candidate_statement_timeout``); the first batch runs unbounded
         # as before.
-        page_wall_deadline = (
-            ReadDeadline.start(USER_LIST_PAGE_WALL_MS) if page_wall else None
-        )
+        page_wall_deadline = self._page_wall_deadline() if page_wall else None
         wall_stopped = False
         published: list[dict] = []
         checkpoint: tuple[Any, ...] | None = None

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "testingbot"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/testingbot/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "TestingBot API key"
+      help: "API credential from your TestingBot developer settings."
+      helpUrl: "https://testingbot.com/support/api"
+  verify:
+    tool: "list_tbot_tests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://testingbot.com/support/api"
+    format: "openapi-3"
+    sha256: "678f350862710344d59353875c364476e3869be9561fe91aa365baa9d72df007"
+    licence: "Vendor API specification at testingbot.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://testingbot.com/support/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,832 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.bird.com/api",
+    "sha256": "caf891caa1ccd3112e7317a8ed58396224c0bf620d5dcf0c354d2b030d8f7b90"
+  },
+  "tools": [
+    {
+      "name": "list_bird_messages",
+      "title": "List Bird (MessageBird) bird messages",
+      "description": "Retrieve a paginated list of bird messages from Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/channels/{channel_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) channel id parameter"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bird messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "channel_id",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bird_message",
+      "title": "Get Bird (MessageBird) bird message",
+      "description": "Fetch full details for one Bird (MessageBird) bird message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/channels/{channel_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) channel id parameter"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "channel_id",
+          "workspace_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bird_message",
+      "title": "Create Bird (MessageBird) bird message",
+      "description": "Create a new bird message record in Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_id}/channels/{channel_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) channel id parameter"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "receiver": {
+            "type": "object",
+            "description": "Recipient contacts object"
+          },
+          "body": {
+            "type": "object",
+            "description": "Text or template body payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "channel_id",
+          "workspace_id",
+          "receiver",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bird_message",
+      "title": "Delete Bird (MessageBird) bird message",
+      "description": "Permanently delete a bird message from Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_id}/channels/{channel_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) channel id parameter"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "channel_id",
+          "workspace_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bird_contacts",
+      "title": "List Bird (MessageBird) bird contacts",
+      "description": "Retrieve a paginated list of bird contacts from Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bird contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bird_contact",
+      "title": "Get Bird (MessageBird) bird contact",
+      "description": "Fetch full details for one Bird (MessageBird) bird contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bird_contact",
+      "title": "Create Bird (MessageBird) bird contact",
+      "description": "Create a new bird contact record in Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_id}/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "featured_identifiers": {
+            "type": "array",
+            "description": "Phone or email identifiers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Contact attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "featured_identifiers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bird_contact",
+      "title": "Update Bird (MessageBird) bird contact",
+      "description": "Update fields on an existing Bird (MessageBird) bird contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/workspaces/{workspace_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird contact identifier"
+          },
+          "featured_identifiers": {
+            "type": "array",
+            "description": "Phone or email identifiers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Contact attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bird_contact",
+      "title": "Delete Bird (MessageBird) bird contact",
+      "description": "Permanently delete a bird contact from Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bird_channels",
+      "title": "List Bird (MessageBird) bird channels",
+      "description": "Retrieve a paginated list of bird channels from Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bird channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bird_channel",
+      "title": "Get Bird (MessageBird) bird channel",
+      "description": "Fetch full details for one Bird (MessageBird) bird channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bird_channels",
+      "title": "Search Bird (MessageBird) bird channels",
+      "description": "Search and filter Bird (MessageBird) bird channels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/channels/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bird channels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bird_channel",
+      "title": "Update Bird (MessageBird) bird channel",
+      "description": "Update fields on an existing Bird (MessageBird) bird channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/workspaces/{workspace_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Configured messaging channel title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bird_lists",
+      "title": "List Bird (MessageBird) bird lists",
+      "description": "Retrieve a paginated list of bird lists from Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bird lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bird_list",
+      "title": "Get Bird (MessageBird) bird list",
+      "description": "Fetch full details for one Bird (MessageBird) bird list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bird_list",
+      "title": "Create Bird (MessageBird) bird list",
+      "description": "Create a new bird list record in Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_id}/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Broadcast recipient list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bird_list",
+      "title": "Update Bird (MessageBird) bird list",
+      "description": "Update fields on an existing Bird (MessageBird) bird list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/workspaces/{workspace_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Broadcast recipient list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bird_list",
+      "title": "Delete Bird (MessageBird) bird list",
+      "description": "Permanently delete a bird list from Bird (MessageBird).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) bird list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_bird_phone_hlr",
+      "title": "Run Bird carrier HLR number lookup",
+      "description": "Inspect carrier network, line type, and roaming state for a phone number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_id}/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "E.164 phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bird_verify_step",
+      "title": "Initiate Bird multi-channel Verify",
+      "description": "Send a verification code over SMS, WhatsApp, or voice via Bird Verify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Bird (MessageBird) workspace id parameter"
+          },
+          "identifier": {
+            "type": "object",
+            "description": "Recipient phone or email"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Fallback channel steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bird.com",
+        "required": [
+          "workspace_id",
+          "identifier",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

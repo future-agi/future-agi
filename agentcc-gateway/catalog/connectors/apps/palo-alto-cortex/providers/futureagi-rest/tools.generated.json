@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs-cortex.paloaltonetworks.com/r/Cortex-XDR/Cortex-XDR-API-Reference",
+    "sha256": "f4c7e232dc681982ded84f1e33080cdcd1b8d18c7f66f2d2142d8ea94ed23569"
+  },
+  "tools": [
+    {
+      "name": "list_cortex_endpoints",
+      "title": "List Palo Alto Cortex XDR cortex endpoints",
+      "description": "Retrieve a paginated list of cortex endpoints from Palo Alto Cortex XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/endpoints/get_endpoint"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_status": {
+            "type": "string",
+            "description": "Filter connected/lost"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cortex endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cortex_endpoint",
+      "title": "Get Palo Alto Cortex XDR cortex endpoint",
+      "description": "Fetch full details for one Palo Alto Cortex XDR cortex endpoint by cortex_endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/endpoints/get_endpoint/{cortex_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_status": {
+            "type": "string",
+            "description": "Filter connected/lost"
+          },
+          "cortex_endpoint_id": {
+            "type": "string",
+            "description": "Palo Alto Cortex XDR cortex endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "cortex_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cortex_endpoints",
+      "title": "Search Palo Alto Cortex XDR cortex endpoints",
+      "description": "Search and filter Palo Alto Cortex XDR cortex endpoints by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/endpoints/get_endpoint/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_status": {
+            "type": "string",
+            "description": "Filter connected/lost"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cortex endpoints"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cortex_incidents",
+      "title": "List Palo Alto Cortex XDR cortex incidents",
+      "description": "Retrieve a paginated list of cortex incidents from Palo Alto Cortex XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/incidents/get_incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cortex incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cortex_incident",
+      "title": "Get Palo Alto Cortex XDR cortex incident",
+      "description": "Fetch full details for one Palo Alto Cortex XDR cortex incident by cortex_incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/incidents/get_incidents/{cortex_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "cortex_incident_id": {
+            "type": "string",
+            "description": "Palo Alto Cortex XDR cortex incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "cortex_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cortex_incident",
+      "title": "Create Palo Alto Cortex XDR cortex incident",
+      "description": "Create a new cortex incident record in Palo Alto Cortex XDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public_api/v1/incidents/get_incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "status": {
+            "type": "string",
+            "description": "Incident workflow status"
+          },
+          "assigned_user_mail": {
+            "type": "string",
+            "description": "SOC owner email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cortex_incident",
+      "title": "Update Palo Alto Cortex XDR cortex incident",
+      "description": "Update fields on an existing Palo Alto Cortex XDR cortex incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public_api/v1/incidents/get_incidents/{cortex_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "cortex_incident_id": {
+            "type": "string",
+            "description": "Palo Alto Cortex XDR cortex incident identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Incident workflow status"
+          },
+          "assigned_user_mail": {
+            "type": "string",
+            "description": "SOC owner email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "cortex_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cortex_xdr_alerts",
+      "title": "List Palo Alto Cortex XDR cortex xdr alerts",
+      "description": "Retrieve a paginated list of cortex xdr alerts from Palo Alto Cortex XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/alerts/get_alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cortex xdr alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cortex_xdr_alert",
+      "title": "Get Palo Alto Cortex XDR cortex xdr alert",
+      "description": "Fetch full details for one Palo Alto Cortex XDR cortex xdr alert by cortex_xdr_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/alerts/get_alerts/{cortex_xdr_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "cortex_xdr_alert_id": {
+            "type": "string",
+            "description": "Palo Alto Cortex XDR cortex xdr alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "cortex_xdr_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cortex_xdr_alerts",
+      "title": "Search Palo Alto Cortex XDR cortex xdr alerts",
+      "description": "Search and filter Palo Alto Cortex XDR cortex xdr alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/alerts/get_alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cortex xdr alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cortex_hash_exceptions",
+      "title": "List Palo Alto Cortex XDR cortex hash exceptions",
+      "description": "Retrieve a paginated list of cortex hash exceptions from Palo Alto Cortex XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/hash_exceptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_type": {
+            "type": "string",
+            "description": "allow or block"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cortex hash exceptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cortex_hash_exception",
+      "title": "Get Palo Alto Cortex XDR cortex hash exception",
+      "description": "Fetch full details for one Palo Alto Cortex XDR cortex hash exception by cortex_hash_exception_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public_api/v1/hash_exceptions/{cortex_hash_exception_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_type": {
+            "type": "string",
+            "description": "allow or block"
+          },
+          "cortex_hash_exception_id": {
+            "type": "string",
+            "description": "Palo Alto Cortex XDR cortex hash exception identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "cortex_hash_exception_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cortex_hash_exception",
+      "title": "Create Palo Alto Cortex XDR cortex hash exception",
+      "description": "Create a new cortex hash exception record in Palo Alto Cortex XDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public_api/v1/hash_exceptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_type": {
+            "type": "string",
+            "description": "allow or block"
+          },
+          "hash_list": {
+            "type": "array",
+            "description": "SHA256 hash list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comment": {
+            "type": "string",
+            "description": "Exception rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "hash_list",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cortex_hash_exception",
+      "title": "Delete Palo Alto Cortex XDR cortex hash exception",
+      "description": "Permanently delete a cortex hash exception from Palo Alto Cortex XDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public_api/v1/hash_exceptions/{cortex_hash_exception_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_type": {
+            "type": "string",
+            "description": "allow or block"
+          },
+          "cortex_hash_exception_id": {
+            "type": "string",
+            "description": "Palo Alto Cortex XDR cortex hash exception identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "cortex_hash_exception_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "isolate_cortex_endpoint",
+      "title": "Isolate Cortex XDR Endpoint",
+      "description": "Quarantine a Cortex XDR managed host from network traffic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/public_api/v1/endpoints/isolate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Cortex endpoint ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cortex_xql_query",
+      "title": "Execute Cortex XQL Query",
+      "description": "Submit an XQL threat hunting query over Cortex datasets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/public_api/v1/xql/start_xql_query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "XQL query syntax"
+          },
+          "timeframe_hours": {
+            "type": "integer",
+            "description": "Lookback window hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quarantine_cortex_file",
+      "title": "Quarantine File on Cortex Host",
+      "description": "Quarantine a malicious binary on one or more Cortex endpoints.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/public_api/v1/endpoints/quarantine"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_ids": {
+            "type": "array",
+            "description": "Target endpoint IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file_path": {
+            "type": "string",
+            "description": "Full binary path"
+          },
+          "file_hash": {
+            "type": "string",
+            "description": "SHA256 hash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xdr.us.paloaltonetworks.com",
+        "required": [
+          "endpoint_ids",
+          "file_path",
+          "file_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -27,6 +27,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetTableResponseSerializer,
 )
 from model_hub.services.dataset_service import delete_datasets
+from model_hub.services.dataset_table_format import format_table_column
 from model_hub.views.develop_dataset import GetDatasetTableView
 
 
@@ -333,9 +334,53 @@ def test_exact_dataset_tolerates_nullable_or_non_object_column_config():
     view_source = (repository_root / source).read_text()
 
     assert "if isinstance(dataset.column_config, dict)" in view_source
-    assert "if isinstance(raw_column_display_config, dict)" in view_source
-    assert 'column_display_config.get("is_frozen", None)' in view_source
-    assert 'column_display_config.get("is_visible", True)' in view_source
+    assert "result = format_table_column(" in view_source
+    # The shared live/snapshot formatter now owns per-column presentation.
+    formatter = Path(format_table_column.__module__.replace(".", "/") + ".py")
+    formatter_source = (repository_root / formatter).read_text()
+    assert "if isinstance(raw_column_display_config, dict)" in formatter_source
+    assert 'column_display_config.get("is_frozen", None)' in formatter_source
+    assert 'column_display_config.get("is_visible", True)' in formatter_source
+
+
+@pytest.mark.parametrize(
+    "display_config, expected",
+    [
+        (None, (None, True, None)),
+        ([], (None, True, None)),
+        (["legacy"], (None, True, None)),
+        ("legacy", (None, True, None)),
+        (False, (None, True, None)),
+        (42, (None, True, None)),
+        ({}, (None, True, None)),
+        (
+            {"is_frozen": True, "is_visible": False, "role": "input"},
+            (True, False, "input"),
+        ),
+    ],
+)
+def test_table_column_preserves_display_defaults_and_explicit_settings(
+    display_config, expected
+):
+    column = SimpleNamespace(
+        id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        name="Example",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+        source_id=None,
+        metadata=None,
+    )
+
+    result = format_table_column(
+        column,
+        {str(column.id): display_config},
+        0,
+        status="Completed",
+    )
+
+    assert (result["is_frozen"], result["is_visible"], result["role"]) == expected
+    assert result["id"] == str(column.id)
+    assert result["metadata"] == {"run_prompt": False, "run_prompt_id": []}
 
 
 def test_legacy_dataset_sort_stays_database_native_before_pagination():
@@ -770,25 +815,95 @@ def test_delete_datasets_service_sets_deleted_at():
 
 
 @pytest.mark.django_db
-def test_delete_dataset_api_sets_deleted_at():
-    organization = Organization.objects.create(name="Delete Dataset API Org")
+@pytest.mark.parametrize(
+    "operation",
+    ["delete_dataset", "delete_column", "delete_row", "update_column_type"],
+)
+def test_dataset_mutations_without_workspace_are_refused(operation):
+    organization = Organization.objects.create(name="Unscoped Dataset Org")
     user = User.objects.create_user(
-        email="delete-dataset-api@example.com",
+        email="unscoped-dataset@example.com",
         password="testpassword123",
-        name="Delete Dataset API User",
+        name="Unscoped Dataset User",
         organization=organization,
     )
     dataset = Dataset.objects.create(
+        name="Unscoped Dataset",
+        organization=organization,
+        user=user,
+        workspace=None,
+        column_order=[],
+        column_config={},
+    )
+    column = Column.objects.create(
+        name="numeric text",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+        dataset=dataset,
+    )
+    row = Row.objects.create(dataset=dataset, order=1)
+    cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="42")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    root = f"/model-hub/develops/{dataset.id}"
+    requests = {
+        "delete_dataset": (
+            client.delete,
+            "/model-hub/develops/delete_dataset/",
+            {"dataset_ids": [str(dataset.id)]},
+        ),
+        "delete_column": (
+            client.delete,
+            f"{root}/delete_column/{column.id}/",
+            {},
+        ),
+        "delete_row": (
+            client.delete,
+            f"{root}/delete_row/",
+            {"row_ids": [str(row.id)], "selected_all_rows": False},
+        ),
+        "update_column_type": (
+            client.put,
+            f"{root}/update_column_type/{column.id}/",
+            {
+                "new_column_type": DataTypeChoices.INTEGER.value,
+                "preview": False,
+                "force_update": True,
+            },
+        ),
+    }
+
+    send, url, data = requests[operation]
+    response = send(url, data, format="json")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json() == {
+        "status": False,
+        "error": "Dataset not found",
+        "result": "Dataset not found",
+    }
+    for instance in (dataset, column, row, cell):
+        instance.refresh_from_db()
+        assert instance.deleted is False
+        assert instance.deleted_at is None
+    assert column.data_type == DataTypeChoices.TEXT.value
+    assert cell.value == "42"
+
+
+@pytest.mark.django_db
+def test_delete_dataset_api_sets_deleted_at(
+    auth_client, organization, user, workspace
+):
+    dataset = Dataset.objects.create(
         name="Delete Dataset API Contract",
         organization=organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
     )
-    client = APIClient()
-    client.force_authenticate(user=user)
 
-    response = client.delete(
+    response = auth_client.delete(
         "/model-hub/develops/delete_dataset/",
         {"dataset_ids": [str(dataset.id)]},
         format="json",
@@ -801,17 +916,13 @@ def test_delete_dataset_api_sets_deleted_at():
 
 
 @pytest.mark.django_db
-def test_delete_column_api_sets_deleted_at_on_column_and_cells():
-    organization = Organization.objects.create(name="Delete Column API Org")
-    user = User.objects.create_user(
-        email="delete-column-api@example.com",
-        password="testpassword123",
-        name="Delete Column API User",
-        organization=organization,
-    )
+def test_delete_column_api_sets_deleted_at_on_column_and_cells(
+    auth_client, organization, user, workspace
+):
     dataset = Dataset.objects.create(
         name="Delete Column API Contract",
         organization=organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -827,12 +938,10 @@ def test_delete_column_api_sets_deleted_at_on_column_and_cells():
     dataset.column_order = [str(column.id)]
     dataset.column_config = {str(column.id): {"is_visible": True}}
     dataset.save(update_fields=["column_order", "column_config"])
-    client = APIClient()
-    client.force_authenticate(user=user)
     previous_column_updated_at = column.updated_at
     previous_cell_updated_at = cell.updated_at
 
-    response = client.delete(
+    response = auth_client.delete(
         f"/model-hub/develops/{dataset.id}/delete_column/{column.id}/",
         format="json",
     )
@@ -855,17 +964,13 @@ def test_delete_column_api_sets_deleted_at_on_column_and_cells():
 
 
 @pytest.mark.django_db
-def test_delete_row_api_sets_deleted_at_on_row_and_cells():
-    organization = Organization.objects.create(name="Delete Row API Org")
-    user = User.objects.create_user(
-        email="delete-row-api@example.com",
-        password="testpassword123",
-        name="Delete Row API User",
-        organization=organization,
-    )
+def test_delete_row_api_sets_deleted_at_on_row_and_cells(
+    auth_client, organization, user, workspace
+):
     dataset = Dataset.objects.create(
         name="Delete Row API Contract",
         organization=organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -878,10 +983,8 @@ def test_delete_row_api_sets_deleted_at_on_row_and_cells():
     )
     row = Row.objects.create(dataset=dataset, order=1)
     cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="value")
-    client = APIClient()
-    client.force_authenticate(user=user)
 
-    response = client.delete(
+    response = auth_client.delete(
         f"/model-hub/develops/{dataset.id}/delete_row/",
         {"row_ids": [str(row.id)], "selected_all_rows": False},
         format="json",
@@ -897,17 +1000,13 @@ def test_delete_row_api_sets_deleted_at_on_row_and_cells():
 
 
 @pytest.mark.django_db
-def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails():
-    organization = Organization.objects.create(name="Update Column Type API Org")
-    user = User.objects.create_user(
-        email="update-column-type-api@example.com",
-        password="testpassword123",
-        name="Update Column Type API User",
-        organization=organization,
-    )
+def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails(
+    auth_client, organization, user, workspace
+):
     dataset = Dataset.objects.create(
         name="Update Column Type API Contract",
         organization=organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -920,14 +1019,12 @@ def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails():
     )
     row = Row.objects.create(dataset=dataset, order=1)
     cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="42")
-    client = APIClient()
-    client.force_authenticate(user=user)
 
     with patch(
         "model_hub.views.develop_dataset.perform_conversion.apply_async",
         side_effect=RuntimeError("Temporal unavailable"),
     ):
-        response = client.put(
+        response = auth_client.put(
             f"/model-hub/develops/{dataset.id}/update_column_type/{column.id}/",
             {
                 "new_column_type": DataTypeChoices.INTEGER.value,

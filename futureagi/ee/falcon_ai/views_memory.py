@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ai_tools.base import ToolContext
 from ee.falcon_ai.models import FalconMemory
 from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
@@ -14,9 +15,22 @@ from ee.falcon_ai.serializers_memory import (
     FalconMemoryCreateSerializer,
     FalconMemorySerializer,
 )
+from ee.falcon_ai.tools.context.memory_access import memory_write_denial
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
+
+WRITE_REQUIRED = "Workspace write access is required to change shared memories."
+
+
+def _memory_write_refusal(request, organization, workspace):
+    """The save and delete tools' writer check, applied to a REST request."""
+    context = ToolContext(
+        user=request.user, organization=organization, workspace=workspace
+    )
+    if memory_write_denial(context) is None:
+        return None
+    return _gm.forbidden_response(WRITE_REQUIRED)
 
 
 class MemoryListView(APIView):
@@ -62,6 +76,10 @@ class MemoryListView(APIView):
         if not organization or not workspace:
             return _gm.forbidden_response("Organization and workspace context required")
 
+        refusal = _memory_write_refusal(request, organization, workspace)
+        if refusal is not None:
+            return refusal
+
         serializer = FalconMemoryCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -103,6 +121,11 @@ class MemoryDeleteView(APIView):
 
         if not organization:
             return _gm.forbidden_response("No organization context")
+
+        # Before the lookup, so a read-only caller gets one answer for any id.
+        refusal = _memory_write_refusal(request, organization, workspace)
+        if refusal is not None:
+            return refusal
 
         filters = {
             "id": memory_id,

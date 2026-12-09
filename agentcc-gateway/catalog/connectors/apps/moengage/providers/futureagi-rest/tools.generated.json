@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.moengage.com/",
+    "sha256": "532e68872c702c78d278a75df5572cc9cc35c5fd7a3f6d145920a5e21c7bf6ec"
+  },
+  "tools": [
+    {
+      "name": "list_moengage_flows",
+      "title": "List MoEngage moengage flows",
+      "description": "Retrieve a paginated list of moengage flows from MoEngage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moengage flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moengage_flow",
+      "title": "Get MoEngage moengage flow",
+      "description": "Fetch full details for one MoEngage moengage flow by flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "MoEngage moengage flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moengage_flow",
+      "title": "Create MoEngage moengage flow",
+      "description": "Create a new moengage flow record in MoEngage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lifecycle flow title"
+          },
+          "entry_trigger": {
+            "type": "string",
+            "description": "Entry event name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "name",
+          "entry_trigger"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moengage_flow",
+      "title": "Update MoEngage moengage flow",
+      "description": "Update fields on an existing MoEngage moengage flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "MoEngage moengage flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lifecycle flow title"
+          },
+          "entry_trigger": {
+            "type": "string",
+            "description": "Entry event name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_push_campaigns",
+      "title": "List MoEngage push campaigns",
+      "description": "Retrieve a paginated list of push campaigns from MoEngage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/push/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum push campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_push_campaign",
+      "title": "Get MoEngage push campaign",
+      "description": "Fetch full details for one MoEngage push campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/push/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "MoEngage push campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_push_campaign",
+      "title": "Create MoEngage push campaign",
+      "description": "Create a new push campaign record in MoEngage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/push/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_name": {
+            "type": "string",
+            "description": "Push campaign title"
+          },
+          "message": {
+            "type": "string",
+            "description": "Notification body"
+          },
+          "segment_name": {
+            "type": "string",
+            "description": "Target segment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "campaign_name",
+          "message",
+          "segment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_push_campaign",
+      "title": "Update MoEngage push campaign",
+      "description": "Update fields on an existing MoEngage push campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/push/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "MoEngage push campaign identifier"
+          },
+          "campaign_name": {
+            "type": "string",
+            "description": "Push campaign title"
+          },
+          "message": {
+            "type": "string",
+            "description": "Notification body"
+          },
+          "segment_name": {
+            "type": "string",
+            "description": "Target segment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_push_campaign",
+      "title": "Delete MoEngage push campaign",
+      "description": "Permanently delete a push campaign from MoEngage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/push/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "MoEngage push campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_segments",
+      "title": "List MoEngage custom segments",
+      "description": "Retrieve a paginated list of custom segments from MoEngage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_segment",
+      "title": "Get MoEngage custom segment",
+      "description": "Fetch full details for one MoEngage custom segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "MoEngage custom segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_segment",
+      "title": "Create MoEngage custom segment",
+      "description": "Create a new custom segment record in MoEngage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "User cohort segment"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Event and attribute filters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "name",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_segment",
+      "title": "Delete MoEngage custom segment",
+      "description": "Permanently delete a custom segment from MoEngage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "MoEngage custom segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_content_catalogs",
+      "title": "List MoEngage content catalogs",
+      "description": "Retrieve a paginated list of content catalogs from MoEngage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_catalog",
+      "title": "Get MoEngage content catalog",
+      "description": "Fetch full details for one MoEngage content catalog by catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/catalogs/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "MoEngage content catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_catalog",
+      "title": "Create MoEngage content catalog",
+      "description": "Create a new content catalog record in MoEngage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recommendation catalog name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_content_catalog",
+      "title": "Update MoEngage content catalog",
+      "description": "Update fields on an existing MoEngage content catalog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/catalogs/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "MoEngage content catalog identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recommendation catalog name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_moengage_event",
+      "title": "Track MoEngage user event",
+      "description": "Stream a server-side behavioral event into MoEngage for campaign triggering.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/event/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Workspace App ID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Event payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "app_id",
+          "customer_id",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moengage_campaign_stats",
+      "title": "Get MoEngage campaign performance",
+      "description": "Fetch impressions, clicks, and conversion totals for an engagement campaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns/{campaign_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-01.moengage.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

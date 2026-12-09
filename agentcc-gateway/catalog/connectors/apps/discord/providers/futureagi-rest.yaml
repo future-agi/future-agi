@@ -1,0 +1,52 @@
+# FutureAGI's own Discord connector: the agentcc-connectors runtime serves
+# these tools over MCP and calls the Discord HTTP API with the customer's bot
+# token. Read-only. Generated from Discord's own OpenAPI preview spec, pinned
+# by sha256 at a commit of github.com/discord/discord-api-spec.
+schema: "connector-manifest/v1#provider"
+app: discord
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus:
+  label: ga
+  source: https://discord.com/developers/docs/reference
+transport:
+  kind: http
+  url: "https://{connectorsHost}/discord/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bot "
+      secret: true
+      label: Bot token
+      help: "Create an application in the Discord Developer Portal, add a bot, copy its token and invite the bot to your server. Supply the token without the Bot prefix."
+      helpUrl: https://discord.com/developers/docs/reference
+  verify: { tool: get_current_bot_user }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: free }
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/discord/discord-api-spec/3a21a01249a763cd47f1dfec3da91c5ba71bb974/specs/openapi.json
+    format: openapi-3
+    sha256: ef338088f4c6a73fdb9840acd1ce2bf8f16c1870f4437bfc563418c7e0de7278
+    licence: MIT (discord/discord-api-spec)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://discord.com/developers/docs/reference
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://discord.com/developers/docs/reference
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

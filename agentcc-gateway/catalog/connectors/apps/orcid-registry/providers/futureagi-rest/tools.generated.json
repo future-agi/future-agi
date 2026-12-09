@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://info.orcid.org/documentation/api-tutorials/",
+    "sha256": "658a380bd3443ad2d85bfc68fed8ba999e55c13666e0c1abaa45efa391f16587"
+  },
+  "tools": [
+    {
+      "name": "list_orcid_profiles",
+      "title": "List ORCID Registry orcid profiles",
+      "description": "Retrieve a paginated list of orcid profiles from ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/expanded-search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orcid profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orcid_profile",
+      "title": "Get ORCID Registry orcid profile",
+      "description": "Fetch full details for one ORCID Registry orcid profile by orcid_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/expanded-search/{orcid_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "ORCID Registry orcid profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_orcid_profiles",
+      "title": "Search ORCID Registry orcid profiles",
+      "description": "Search and filter ORCID Registry orcid profiles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/expanded-search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for orcid profiles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orcid_works",
+      "title": "List ORCID Registry orcid works",
+      "description": "Retrieve a paginated list of orcid works from ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "16-digit researcher ORCID iD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orcid works per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orcid_work",
+      "title": "Get ORCID Registry orcid work",
+      "description": "Fetch full details for one ORCID Registry orcid work by put_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/works/{put_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "16-digit researcher ORCID iD"
+          },
+          "put_code": {
+            "type": "string",
+            "description": "ORCID Registry orcid work identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "put_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_orcid_work",
+      "title": "Create ORCID Registry orcid work",
+      "description": "Create a new orcid work record in ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.0/{orcid_id}/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "16-digit researcher ORCID iD"
+          },
+          "title": {
+            "type": "string",
+            "description": "Published manuscript title"
+          },
+          "type": {
+            "type": "string",
+            "description": "journal-article or preprint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "title",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_orcid_work",
+      "title": "Update ORCID Registry orcid work",
+      "description": "Update fields on an existing ORCID Registry orcid work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.0/{orcid_id}/works/{put_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "16-digit researcher ORCID iD"
+          },
+          "put_code": {
+            "type": "string",
+            "description": "ORCID Registry orcid work identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Published manuscript title"
+          },
+          "type": {
+            "type": "string",
+            "description": "journal-article or preprint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "put_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_orcid_work",
+      "title": "Delete ORCID Registry orcid work",
+      "description": "Permanently delete a orcid work from ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.0/{orcid_id}/works/{put_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "16-digit researcher ORCID iD"
+          },
+          "put_code": {
+            "type": "string",
+            "description": "ORCID Registry orcid work identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "put_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orcid_employments",
+      "title": "List ORCID Registry orcid employments",
+      "description": "Retrieve a paginated list of orcid employments from ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/employments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orcid employments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orcid_employment",
+      "title": "Get ORCID Registry orcid employment",
+      "description": "Fetch full details for one ORCID Registry orcid employment by emp_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/employments/{emp_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "emp_code": {
+            "type": "string",
+            "description": "ORCID Registry orcid employment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "emp_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_orcid_employment",
+      "title": "Create ORCID Registry orcid employment",
+      "description": "Create a new orcid employment record in ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.0/{orcid_id}/employments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "University or lab employer"
+          },
+          "role_title": {
+            "type": "string",
+            "description": "Faculty or researcher title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "organization_name",
+          "role_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_orcid_employment",
+      "title": "Delete ORCID Registry orcid employment",
+      "description": "Permanently delete a orcid employment from ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.0/{orcid_id}/employments/{emp_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "emp_code": {
+            "type": "string",
+            "description": "ORCID Registry orcid employment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "emp_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orcid_fundings",
+      "title": "List ORCID Registry orcid fundings",
+      "description": "Retrieve a paginated list of orcid fundings from ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/fundings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orcid fundings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orcid_funding",
+      "title": "Get ORCID Registry orcid funding",
+      "description": "Fetch full details for one ORCID Registry orcid funding by fund_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/fundings/{fund_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "fund_code": {
+            "type": "string",
+            "description": "ORCID Registry orcid funding identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "fund_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_orcid_funding",
+      "title": "Create ORCID Registry orcid funding",
+      "description": "Create a new orcid funding record in ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.0/{orcid_id}/fundings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "title": {
+            "type": "string",
+            "description": "Awarded research grant title"
+          },
+          "grant_type": {
+            "type": "string",
+            "description": "grant, contract, or award"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "title",
+          "grant_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_orcid_funding",
+      "title": "Delete ORCID Registry orcid funding",
+      "description": "Permanently delete a orcid funding from ORCID Registry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.0/{orcid_id}/fundings/{fund_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "Researcher ORCID iD"
+          },
+          "fund_code": {
+            "type": "string",
+            "description": "ORCID Registry orcid funding identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id",
+          "fund_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_orcid_peer_reviews",
+      "title": "List researcher peer reviews",
+      "description": "Retrieve verified journal peer-review contributions linked to an ORCID iD.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/peer-reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "16-digit researcher ORCID iD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_orcid_educations",
+      "title": "Fetch researcher academic degrees",
+      "description": "Retrieve university degree affiliations and department history for an ORCID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/{orcid_id}/educations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orcid_id": {
+            "type": "string",
+            "description": "16-digit researcher ORCID iD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pub.orcid.org",
+        "required": [
+          "orcid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

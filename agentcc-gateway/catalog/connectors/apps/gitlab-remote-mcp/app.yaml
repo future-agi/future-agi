@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gitlab-remote-mcp"
+version: "1.0.0"
+name: "GitLab Remote MCP"
+description: "Official GitLab hosted MCP server for merge requests, CI/CD jobs, issues, and repository trees."
+vendor:
+  name: "GitLab"
+  domains:
+    - "gitlab.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "git-hosting"
+  - "ci-cd"
+  - "mcp"
+tags:
+  - "gitlab"
+  - "merge-requests"
+  - "pipelines"
+  - "mcp"
+docsUrl: "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

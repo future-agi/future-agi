@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -21,12 +19,11 @@ type ValidationGuardrail struct {
 	maxTotalLen     int
 	minMsgLen       int
 	readinessErr    error
-	configErr       error // selected-only length validation; regex uses readinessErr
 }
 
 // New creates a ValidationGuardrail from rule config.
 func New(cfg map[string]interface{}) *ValidationGuardrail {
-	g := &ValidationGuardrail{configErr: validateLengthConfig(cfg)}
+	g := &ValidationGuardrail{}
 
 	if cfg == nil {
 		return g
@@ -63,7 +60,7 @@ func New(cfg map[string]interface{}) *ValidationGuardrail {
 				if s, ok := item.(string); ok {
 					re, err := regexp.Compile(s)
 					if err != nil {
-						slog.Warn("invalid deny pattern, skipping")
+						slog.Warn("invalid deny pattern, skipping", "pattern", s, "error", err)
 						continue
 					}
 					g.denyPatterns = append(g.denyPatterns, re)
@@ -79,7 +76,7 @@ func New(cfg map[string]interface{}) *ValidationGuardrail {
 				if s, ok := item.(string); ok {
 					re, err := regexp.Compile(s)
 					if err != nil {
-						slog.Warn("invalid require pattern, skipping")
+						slog.Warn("invalid require pattern, skipping", "pattern", s, "error", err)
 						continue
 					}
 					g.requirePatterns = append(g.requirePatterns, re)
@@ -98,46 +95,15 @@ func New(cfg map[string]interface{}) *ValidationGuardrail {
 func (g *ValidationGuardrail) Name() string            { return "input-validation" }
 func (g *ValidationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// JudgesShape marks the check as one that judges the answer's shape: its
+// length limits and the patterns the whole text must match are structural
+// rules (guardrails.ShapeCheck), so they do not apply to a model's refusal.
+// Its deny patterns judge what the text says and read the refusal
+// (guardrails.CheckInput.Refusals).
+func (g *ValidationGuardrail) JudgesShape() bool { return true }
+
 // RealtimeReady reports configuration that legacy HTTP checks would skip.
 func (g *ValidationGuardrail) RealtimeReady() error { return g.readinessErr }
-
-// ValidateConfig reports errors captured from the original constructor input.
-// Selected policies opt in; Check and RealtimeReady retain their legacy scope.
-// Reuse the existing regex readiness state rather than a separate regex parser.
-func (g *ValidationGuardrail) ValidateConfig() error {
-	if g.readinessErr != nil {
-		return g.readinessErr
-	}
-	return g.configErr
-}
-
-func validateLengthConfig(cfg map[string]interface{}) error {
-	for _, key := range []string{"min_message_length", "max_message_length", "max_total_length"} {
-		value, present := cfg[key]
-		if !present {
-			continue
-		}
-		valid := false
-		switch n := value.(type) {
-		case int:
-			valid = n >= 0
-		case float64:
-			// The exclusive power-of-two bound avoids rounding MaxInt up and
-			// matches the constructor's int conversion. Zero disables a limit.
-			valid = n >= 0 && n < math.Ldexp(1, strconv.IntSize-1) && math.Trunc(n) == n
-		}
-		if !valid {
-			return fmt.Errorf("input-validation %s must be a nonnegative integer within the supported range", key)
-		}
-	}
-	min := parseIntConfig(cfg, "min_message_length")
-	for _, key := range []string{"max_message_length", "max_total_length"} {
-		if max := parseIntConfig(cfg, key); max > 0 && min > max {
-			return fmt.Errorf("input-validation min_message_length must not exceed enabled %s", key)
-		}
-	}
-	return nil
-}
 
 // Check validates messages against configured rules.
 func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
@@ -145,8 +111,14 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 		return &guardrails.CheckResult{Pass: true}
 	}
 
+	// The length rules count each message's content, as they always did;
+	// the patterns read the arguments of the request's tool calls too
+	// (patternText), where a value a deny pattern names is as much the
+	// request's text as a message is.
 	texts := extractAllTexts(input)
-	if len(texts) == 0 {
+	combined := patternText(ctx, input, texts)
+	noText := len(texts) == 0 && combined == ""
+	if noText && len(input.Refusals) == 0 {
 		return &guardrails.CheckResult{Pass: true}
 	}
 
@@ -181,18 +153,23 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 		}
 	}
 
-	combined := strings.Join(texts, "\n")
-
-	// Check deny patterns.
+	// Check deny patterns. They judge what the text says, so they also read
+	// a model's refusal, which the shape rules (lengths, require patterns)
+	// do not (guardrails.CheckInput.Refusals).
+	denyText := combined
+	if len(input.Refusals) > 0 {
+		denyText = strings.Join(append([]string{combined}, input.Refusals...), "\n")
+	}
 	for _, re := range g.denyPatterns {
-		if re.MatchString(combined) {
+		if re.MatchString(denyText) {
 			violations = append(violations, fmt.Sprintf("matched deny pattern: %s", re.String()))
 		}
 	}
 
-	// Check require patterns.
+	// Check require patterns (not on a refusal alone: they judge the
+	// answer's shape).
 	for _, re := range g.requirePatterns {
-		if !re.MatchString(combined) {
+		if !noText && !re.MatchString(combined) {
 			violations = append(violations, fmt.Sprintf("failed require pattern: %s", re.String()))
 		}
 	}
@@ -210,6 +187,26 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 			"violation_count": len(violations),
 		},
 	}
+}
+
+// patternText is the text the deny and require patterns read: texts (each
+// message's content, extractAllTexts), then the arguments of each tool call
+// the request's messages make (guardrails.ArgumentsText), one per line.
+func patternText(ctx context.Context, input *guardrails.CheckInput, texts []string) string {
+	lines := texts
+	if input.Request != nil {
+		for i := range input.Request.Messages {
+			for _, tc := range input.Request.Messages[i].ToolCalls {
+				if args := guardrails.ArgumentsText(ctx, tc.Function.Arguments); args != "" {
+					if len(lines) == len(texts) {
+						lines = append([]string(nil), texts...)
+					}
+					lines = append(lines, args)
+				}
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func extractAllTexts(input *guardrails.CheckInput) []string {

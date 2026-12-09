@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "patreon"
+version: "1.0.0"
+name: "Patreon"
+description: "Creator membership platform managing paid patron tiers, exclusive posts, and member benefits."
+vendor:
+  name: "Patreon"
+  domains:
+    - "patreon.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "creator-memberships"
+  - "publishing"
+  - "community"
+tags:
+  - "creators"
+  - "tiers"
+  - "patrons"
+  - "posts"
+docsUrl: "https://docs.patreon.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.patreon.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

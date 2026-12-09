@@ -14,10 +14,12 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 	"github.com/futureagi/agentcc-gateway/internal/realtime"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 const (
@@ -32,17 +34,6 @@ const (
 // speechOriginAllowed admits server-side SDKs only. A browser cannot set the headers these
 // routes authenticate with, and refusing pages keeps a gateway key from being embedded in one.
 func speechOriginAllowed(r *http.Request) bool { return r.Header.Get("Origin") == "" }
-
-// platformSpeechMetadata is the key metadata entry, set only by the platform, that lets a key
-// limited to its org's providers use the platform's speech credentials. The auth plugin copies a
-// key's metadata entry "auth_platform_speech" here. The control plane reserves the auth_ prefix,
-// so callers cannot set it, and sends "true" only for keys the platform marked.
-const platformSpeechMetadata = "key_auth_platform_speech"
-
-// platformSpeechKey reports whether rc's key carries the platform's speech marker.
-func platformSpeechKey(rc *models.RequestContext) bool {
-	return rc.Metadata[platformSpeechMetadata] == "true"
-}
 
 var speechUpgrader = websocket.Upgrader{
 	ReadBufferSize:  32 << 10,
@@ -76,9 +67,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	// Usage is only known when the session ends, so post-plugins run then, not after the dial.
 	rc.IsStream = true
-	rc.Metadata["client_ip"] = h.clientIP(r)
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.Metadata["x-guardrail-policy"] = r.Header.Get("X-Guardrail-Policy")
-	if key := speechClientKey(r); key != "" {
+	if key := middleware.SpeechRequestAPIKey(r); key != "" {
 		rc.Metadata["authorization"] = "Bearer " + key
 	}
 
@@ -116,6 +107,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		rc.Metadata["org_id"] = orgID
 	}
 	h.applyOrgRateLimitOverrides(orgCfg, rc)
+	// per_model_rpm counts a session by the model its URL names. A session that names none
+	// (the vendor's default model, or Cartesia synthesis, whose requests name it) has no model
+	// to be counted under, so per_model_rpm does not count it.
+	if rc.Model == "" {
+		delete(rc.Metadata, "org_rate_limit_per_model_rpm")
+	}
 	h.applyOrgBudgetOverrides(orgCfg, rc)
 	h.applyOrgCostTrackingOverrides(orgCfg, rc)
 	h.applyOrgIPACLOverrides(orgCfg, rc)
@@ -130,17 +127,16 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	defer cancel()
 	err = h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		// The vendor is reached on the platform's credential, which customer keys must not use.
-		// A key the platform marked for its own speech (the hosted harness's simulated caller)
-		// may; the platform alone sets that metadata, and it is billed and logged as usual.
-		if h.orgProvidersOnly(ctx, rc) && !platformSpeechKey(rc) {
+		if h.orgProvidersOnly(ctx, rc) {
 			return models.ErrForbidden(fmt.Sprintf(
 				"%s is relayed with the platform's credentials, which this API key cannot use", vendor))
 		}
 		if allowed, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowed), rc.Provider) {
 			return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 		}
-		if rc.Model != "" {
-			if err := h.keyModelAllowed(rc, rc.Model); err != nil {
+		// A session whose requests name the model is checked request by request (AdmitModel).
+		if rc.Model != "" || !session.ModelPerMessage() {
+			if err := h.speechModelAllowed(rc, vendor, rc.Model); err != nil {
 				return err
 			}
 		}
@@ -151,15 +147,8 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			// session.
 			plugin = guardrails.NewPlugin(h.guardrailEngine, nil, nil, h.policyStore, h.tenantStore)
 		}
-		// Key-policy checks bind only where the relay reads text: synthesis input
-		// before the vendor, transcripts after it. The turns protocol has no
-		// transcript parser yet, so it reads neither.
-		readable := guardrails.RealtimeText{
-			guardrails.StagePre:  session.Kind == speech.Synthesis,
-			guardrails.StagePost: session.Kind == speech.Transcription && path != "/stt/turns/websocket",
-		}
 		var policyErr *models.APIError
-		speechPolicy, policyErr = plugin.BindRealtime(rc, readable)
+		speechPolicy, policyErr = plugin.BindRealtime(rc)
 		if policyErr != nil {
 			return policyErr
 		}
@@ -193,7 +182,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 
 	// Cartesia synthesis names its model in each request, so it is checked as it arrives.
 	session.AdmitModel = func(model string) error {
-		err := h.keyModelAllowed(rc, model)
+		err := h.speechModelAllowed(rc, vendor, model)
 		if err != nil {
 			rc.AddError(err)
 		}
@@ -237,49 +226,82 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 
-// keyModelAllowed applies the key's model restrictions (its own model list and its access
-// groups) to a model. The auth plugin checks only a model known when the request arrives,
-// which a Cartesia synthesis connection never has, and never a model fallback.
-func (h *Handlers) keyModelAllowed(rc *models.RequestContext, model string) error {
-	if key := h.lookupRequestKey(rc); key != nil && !key.CanAccessModel(model) {
+// speechModelAllowed applies the key's model restrictions (its own model list and its access
+// groups) to a speech model. The auth plugin checks only a model known when the request
+// arrives, which a Cartesia synthesis connection never has.
+//
+// model "" is a session or request that names no model, which the vendor serves on a default
+// model of its own choosing. A key with a model list is refused it, since no list can name a
+// model the vendor picks; access groups admit it only when one of the key's groups admits
+// every model of the vendor ("*", or a pattern such as "deepgram/*").
+func (h *Handlers) speechModelAllowed(rc *models.RequestContext, vendor, model string) error {
+	key := h.lookupRequestKey(rc)
+	if model == "" {
+		if key != nil && len(key.AllowedModels) > 0 {
+			return models.ErrForbidden(fmt.Sprintf(
+				"API key is limited to named models; name the %s model this request should use", vendor))
+		}
+	} else if key != nil && !key.CanAccessModel(model) {
 		return models.ErrForbidden("API key does not have access to model: " + model)
 	}
 	groups := splitCSV(rc.Metadata["key_access_groups"])
 	if h.accessGroupChecker.IsEnabled() && len(groups) > 0 {
-		if _, allowed := h.accessGroupChecker.Check(model, groups); !allowed {
-			return models.ErrForbidden(fmt.Sprintf("Model %q is not available for this API key. %s",
-				model, h.accessGroupChecker.DescribeAllowed(groups)))
+		// "<vendor>/" matches "*" and every prefix pattern that covers all of the vendor's
+		// models, and no single model's name.
+		checked, shown := model, fmt.Sprintf("Model %q is", model)
+		if model == "" {
+			checked, shown = vendor+"/", fmt.Sprintf("The %s default model is", vendor)
+		}
+		if _, allowed := h.accessGroupChecker.Check(checked, groups); !allowed {
+			return models.ErrForbidden(fmt.Sprintf("%s not available for this API key. %s",
+				shown, h.accessGroupChecker.DescribeAllowed(groups)))
 		}
 	}
 	return nil
 }
 
-// speechClientKey reads the gateway key from wherever the vendor's own SDK puts its key:
-// Deepgram's "Authorization: Token", Cartesia's X-API-Key header or api_key query parameter,
-// or a Bearer token.
-func speechClientKey(r *http.Request) string {
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		for _, scheme := range []string{"Token ", "Bearer "} {
-			if key, ok := strings.CutPrefix(auth, scheme); ok {
-				return strings.TrimSpace(key)
-			}
-		}
-	}
-	if key := r.Header.Get("X-API-Key"); key != "" {
-		return key
-	}
-	return r.URL.Query().Get("api_key")
-}
-
 // speechDialError reports a refused upstream handshake with the vendor's own message. A request
 // the vendor rejects keeps its status; a rejected platform credential or an unreachable vendor
 // is the gateway's failure.
+//
+// Either can echo the URL the vendor was called with, key and all. The dial error's text is
+// redacted by ErrUpstreamProvider. The vendor's body is often JSON, whose strings can write that
+// URL with escapes ("wss:\/\/...", "\u0026key=...") that the URL rule set does not see as a URL
+// but the client decodes back, so each JSON string is redacted as the text it decodes to
+// (streaming.RedactEvent); every other byte stays as the vendor sent it.
+// speechErrorBodyLimit is how much of a vendor's refusal body the error
+// keeps; speechErrorReadLimit is how much is read to redact it first.
+const (
+	speechErrorBodyLimit = 4096
+	speechErrorReadLimit = 64 << 10
+	// speechHandshakeBodyCap is how much of a refused handshake's body
+	// gorilla/websocket keeps (client.go: the first 1024 bytes).
+	speechHandshakeBodyCap = 1024
+)
+
 func speechDialError(resp *http.Response, err error) error {
 	if resp == nil {
 		return models.ErrUpstreamProvider(http.StatusBadGateway, "connecting to the speech provider: "+err.Error())
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	// Redact before the cut: a URL cut inside its userinfo or its query
+	// leaves no "@" or name for the redactor to find, and the front of the
+	// credential would go out. Past the cut nothing is kept, so reading
+	// further than it is only to see where a URL there ends.
+	//
+	// The body may be cut short before it is read here too: on a refused
+	// handshake gorilla/websocket keeps only the first
+	// speechHandshakeBodyCap bytes of it. A body that long (or as long as
+	// the read limit) may end inside a URL that has lost what marks its
+	// credential, so a URL that runs to its end is redacted whole. A body
+	// that ends in a space or a line break ended no URL inside it.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, speechErrorReadLimit))
+	cut := len(body) >= speechHandshakeBodyCap && !strings.ContainsRune(" \n\r", rune(body[len(body)-1]))
 	message := strings.TrimSpace(string(body))
+	message = string(streaming.RedactEvent(streaming.Event{Raw: []byte(message)}).Raw)
+	message = models.RedactCutText(message, cut)
+	if len(message) > speechErrorBodyLimit {
+		message = message[:speechErrorBodyLimit]
+	}
 	if message == "" {
 		message = resp.Status
 	}

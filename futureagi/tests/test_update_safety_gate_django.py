@@ -10,11 +10,11 @@ import copy
 import importlib.util
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from django.db import migrations, models
 from django.db.migrations.loader import MigrationLoader
@@ -314,8 +314,9 @@ class Migration(migrations.Migration):
         )
 
     def test_foreign_key_target_storage_type_change_requires_declaration(self):
-        from django.db import connection
         from unittest.mock import patch
+
+        from django.db import connection
 
         state = self.foreign_key_state()
         operation = migrations.AlterField(
@@ -349,8 +350,9 @@ class Migration(migrations.Migration):
             gate.validate_declaration(None, risks, REGISTRY, "0003_fk_type.py")
 
     def test_loader_requires_review_when_existing_foreign_key_becomes_nullable(self):
-        from django.db.backends.postgresql.base import DatabaseWrapper
         from unittest.mock import patch
+
+        from django.db.backends.postgresql.base import DatabaseWrapper
 
         historical = """from django.db import migrations, models
 class Migration(migrations.Migration):
@@ -409,8 +411,9 @@ class Migration(migrations.Migration):
             )
 
     def test_postgresql_nullable_fk_alter_recreates_validating_constraint(self):
-        from django.db.backends.postgresql.base import DatabaseWrapper
         from unittest.mock import patch
+
+        from django.db.backends.postgresql.base import DatabaseWrapper
 
         backend = DatabaseWrapper(
             {"ENGINE": "django.db.backends.postgresql", "NAME": "fixture"}
@@ -486,8 +489,9 @@ class Migration(migrations.Migration):
     def test_existing_constrained_fk_schema_changes_require_review_but_metadata_does_not(
         self,
     ):
-        from django.db import connection
         from unittest.mock import patch
+
+        from django.db import connection
 
         state = self.state.clone()
         original = {"null": False, "db_index": False, "on_delete": models.CASCADE}
@@ -666,8 +670,9 @@ class Migration(migrations.Migration):
                 )
 
     def test_positive_integer_addfield_requires_backend_check_constraint_review(self):
-        from django.db import connection
         from unittest.mock import patch
+
+        from django.db import connection
 
         for field_type in (
             models.PositiveSmallIntegerField,
@@ -706,8 +711,9 @@ class Migration(migrations.Migration):
     def test_postgresql_backend_emits_the_nullable_positive_field_check_without_database_io(
         self,
     ):
-        from django.db.backends.postgresql.base import DatabaseWrapper
         from unittest.mock import patch
+
+        from django.db.backends.postgresql.base import DatabaseWrapper
 
         backend = DatabaseWrapper(
             {"ENGINE": "django.db.backends.postgresql", "NAME": "fixture"}
@@ -915,7 +921,7 @@ class Migration(migrations.Migration):
         ]
         for index, (imports, call, bridge) in enumerate(variants):
             with self.subTest(imports=imports, call=call):
-                source = """from django.db import migrations
+                source = f"""from django.db import migrations
 {imports}
 {bridge}
 def forward(apps, schema_editor):
@@ -925,7 +931,7 @@ def forward(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("fixed_label", "0002_backfill")]
     operations = [migrations.RunPython(forward, migrations.RunPython.noop)]
-""".format(imports=imports, bridge=bridge, call=call)
+"""
                 loader, relative = self.load_candidate(
                     "0003_hidden_" + str(index), source
                 )
@@ -973,7 +979,7 @@ class Migration(migrations.Migration):
         ]
         for index, (global_alias, call) in enumerate(variants):
             with self.subTest(call=call, global_alias=global_alias):
-                source = """from django.db import migrations
+                source = f"""from django.db import migrations
 from update_gate_fixture import backfill
 {global_alias}
 def forward(apps, schema_editor):
@@ -983,7 +989,7 @@ def forward(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("fixed_label", "0002_backfill")]
     operations = [migrations.RunPython(forward, migrations.RunPython.noop)]
-""".format(global_alias=global_alias, call=call)
+"""
                 loader, relative = self.load_candidate(
                     "0003_callable_alias_" + str(index), source
                 )
@@ -1037,7 +1043,7 @@ class Migration(migrations.Migration):
         ]
         for index, (globals_source, body) in enumerate(variants):
             with self.subTest(body=body, globals_source=globals_source):
-                source = """from django.db import migrations
+                source = f"""from django.db import migrations
 {globals_source}
 def forward(apps, schema_editor):
     Cold = apps.get_model("fixed_label", "ColdEvent")
@@ -1046,7 +1052,7 @@ def forward(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("fixed_label", "0002_backfill")]
     operations = [migrations.RunPython(forward, migrations.RunPython.noop)]
-""".format(globals_source=globals_source, body=body)
+"""
                 loader, relative = self.load_candidate(
                     "0003_global_sql_" + str(index), source
                 )
@@ -1181,6 +1187,44 @@ class Migration(migrations.Migration):
         finally:
             path.write_text(previous)
 
+    def test_loader_linter_names_a_pending_declaration_as_an_owner_item(self):
+        path = self.package / "migrations/0002_backfill.py"
+        relative = "update_gate_fixture/migrations/0002_backfill.py"
+        previous = path.read_text()
+        operation = self.loader.disk_migrations[
+            ("fixed_label", "0002_backfill")
+        ].operations[0]
+        pending = {
+            **reviewed(self.risks(operation)),
+            "reviewer": "PENDING-OWNER",
+            "review": "PENDING-OWNER",
+        }
+        try:
+            path.write_text(previous + "\nUPDATE_SAFETY = " + repr(pending) + "\n")
+            # Outside a gate run an owner item refuses like any other refusal.
+            with self.assertRaisesRegex(
+                gate.OwnerItem, "owner item: reviewer and review"
+            ):
+                gate.lint_migrations(self.loader, [relative], self.root, REGISTRY)
+            items = []
+            rows = gate.lint_migrations(
+                self.loader, [relative], self.root, REGISTRY, owner_items=items
+            )
+            self.assertEqual([item.path for item in items], [relative])
+            # Its rehearsal is still required; the owner item is not a pass.
+            self.assertEqual([row["path"] for row in rows], [relative])
+            # Coverage of the detected risk classes is checked before the owner item.
+            uncovered = {**pending, "risk_classes": ["index"]}
+            path.write_text(previous + "\nUPDATE_SAFETY = " + repr(uncovered) + "\n")
+            with self.assertRaises(gate.GateError) as caught:
+                gate.lint_migrations(
+                    self.loader, [relative], self.root, REGISTRY, owner_items=[]
+                )
+            self.assertNotIsInstance(caught.exception, gate.OwnerItem)
+            self.assertIn("does not cover detected tables", str(caught.exception))
+        finally:
+            path.write_text(previous)
+
     def test_runsql_hot_table_fails_and_noop_passes(self):
         self.assertTrue(
             self.risks(migrations.RunSQL('UPDATE "hot_events" SET value=NULL'))
@@ -1239,11 +1283,11 @@ class Migration(migrations.Migration):
                 fresh,
             ),
             [
-                dict(
-                    table="postgres:hot_events",
-                    risk_class="index",
-                    operation="AddIndex",
-                )
+                {
+                    "table": "postgres:hot_events",
+                    "risk_class": "index",
+                    "operation": "AddIndex",
+                }
             ],
         )
 
@@ -1397,6 +1441,54 @@ class Migration(migrations.Migration):
             self.risks(op), [{"risk_class": "data_migration", "operation": "RunSQL"}]
         )
 
+    def test_migration_bridge_operation_is_classified_by_the_operations_it_wraps(self):
+        from tfc.migration_bridge import SkipDatabaseIfLegacyApplied
+
+        legacy = ("fixed_label", "0099_legacy_name")
+        backfill = SkipDatabaseIfLegacyApplied(
+            legacy, [migrations.RunPython(print, migrations.RunPython.noop)]
+        )
+        self.assertEqual(
+            self.risks(backfill),
+            [{"risk_class": "data_migration", "operation": "RunPython"}],
+        )
+        index = SkipDatabaseIfLegacyApplied(
+            legacy,
+            [
+                migrations.AddIndex(
+                    "event", models.Index(fields=["value"], name="hot_value_idx")
+                )
+            ],
+        )
+        self.assertIn(
+            {
+                "table": "postgres:hot_events",
+                "risk_class": "index",
+                "operation": "AddIndex",
+            },
+            self.risks(index),
+        )
+        noop = SkipDatabaseIfLegacyApplied(
+            legacy,
+            [
+                migrations.RunPython(
+                    migrations.RunPython.noop, migrations.RunPython.noop
+                )
+            ],
+        )
+        self.assertEqual(self.risks(noop), [])
+
+    def test_migration_bridge_subclass_is_not_trusted(self):
+        from tfc.migration_bridge import SkipDatabaseIfLegacyApplied
+
+        class HiddenBridge(SkipDatabaseIfLegacyApplied):
+            pass
+
+        with self.assertRaisesRegex(
+            gate.GateError, "unclassified custom migration operation"
+        ):
+            self.risks(HiddenBridge(("fixed_label", "0099_legacy_name"), []))
+
     def test_index_and_constraint_changes_require_high_volume_review(self):
         for op in (
             migrations.RemoveIndex("event", "existing"),
@@ -1518,6 +1610,74 @@ gate.django_gate(root,[],gate.document(root/"deploy/update/migration-apps.json")
             timeout=180,
         )
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+
+    # The declarations in the pending form: reviewed credential edits and the new 0108.
+    PENDING_DECLARATIONS = [
+        "futureagi/agentcc/migrations/0056_mcp_secrets_to_vault.py",
+        "futureagi/agentcc/migrations/0075_webhook_credential_columns.py",
+        "futureagi/agentcc/migrations/0076_encrypt_webhook_credentials.py",
+        "futureagi/agentcc/migrations/0077_remove_webhook_plaintext.py",
+        "futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py",
+        "futureagi/simulate/migrations/0103_encrypt_agent_definition_api_key.py",
+        "futureagi/simulate/migrations/0104_remove_agent_definition_api_key.py",
+    ]
+
+    def test_pending_declarations_cover_what_the_real_loader_detects(self):
+        # The --django pass lints a reviewed edit that names a rehearsal like a new
+        # migration. Filled from fi-security's record (H-PR14-3), each covers what
+        # the loader detects, is no owner item, adds no rehearsal row and is named
+        # as a pending rehearsal; the production run refuses each.
+        runner = """import json, sys
+sys.path.insert(0,sys.argv[1])
+import importlib.util
+from pathlib import Path
+root=Path(sys.argv[2]); spec=importlib.util.spec_from_file_location("gate",root/"scripts/check_update_safety.py")
+gate=importlib.util.module_from_spec(spec);spec.loader.exec_module(gate)
+gate.RUN_OWNER_ITEMS=[]; gate.RUN_PENDING_REHEARSALS=[]; gate.RUN_PRODUCTION=sys.argv[4]=="production"
+rows=gate.django_gate(root,[],gate.document(root/"deploy/update/migration-apps.json"),gate.document(root/"deploy/update/high-volume-tables.json"),pending_edits=json.loads(sys.argv[3]))
+print(json.dumps({"rows":rows,"owner_items":[item.path for item in gate.RUN_OWNER_ITEMS if not isinstance(item,gate.RehearsalPending)],
+                  "refused":[item.path for item in gate.RUN_OWNER_ITEMS if isinstance(item,gate.RehearsalPending)],
+                  "pending":[row["path"] for row in gate.RUN_PENDING_REHEARSALS]}))
+"""
+        env = {
+            **os.environ,
+            "DJANGO_SETTINGS_MODULE": "tfc.settings.settings",
+            "EE_LICENSE_KEY": "",
+            "ENV_TYPE": "local",
+            "LITELLM_MODE": "PRODUCTION",
+            "NO_STARTUP_DB_MUTATIONS": "true",
+            "FI_SKIP_CH25_MIGRATION": "1",
+        }
+        for mode, pending, refused in (
+            ("dev", self.PENDING_DECLARATIONS, []),
+            ("production", [], self.PENDING_DECLARATIONS),
+        ):
+            with self.subTest(mode=mode):
+                process = subprocess.run(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        runner,
+                        str(ROOT / "futureagi"),
+                        str(ROOT),
+                        json.dumps(self.PENDING_DECLARATIONS),
+                        mode,
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                self.assertEqual(
+                    process.returncode, 0, process.stdout + process.stderr
+                )
+                result = json.loads(process.stdout.strip().splitlines()[-1])
+                self.assertEqual(result["rows"], [])
+                self.assertEqual(result["owner_items"], [])
+                self.assertEqual(result["pending"], pending)
+                self.assertEqual(result["refused"], refused)
 
 
 if __name__ == "__main__":

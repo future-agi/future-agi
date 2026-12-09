@@ -1,0 +1,214 @@
+diff -ru a/e2e/walks/rest/lib/walk.ts e2e/walks/rest/lib/walk.ts
+--- a/e2e/walks/rest/lib/walk.ts	2026-11-27 21:42:15.498768440 +0000
++++ b/e2e/walks/rest/lib/walk.ts	2026-11-27 21:42:15.541493101 +0000
+@@ -433,7 +433,7 @@
+     replaceField: (label: string) => replaceForm.getByLabel(fieldLabel(label)),
+     /** "Connect", or "Connect and turn on MCP" while MCP is off. */
+     connect: root.getByRole('button', { name: /^Connect( and turn on MCP)?$/ }),
+-    connected: root.getByText(`${ref.name} is connected.`, { exact: true }),
++    connected: root.getByText(`Connected to ${ref.name}.`, { exact: true }),
+     notConnected: root.getByText(`${ref.name} is not connected.`),
+     /** The refusal under the key field for a key the vendor refused (400 connector_credential_rejected). */
+     refusal: root.getByRole('alert').filter({ hasText: `${ref.name} did not accept this` }),
+@@ -487,6 +487,8 @@
+     await page.getByRole('option', { name: optionName }).click({ timeout: WAIT.ui });
+   }
+   if (options.json !== undefined) await region.getByLabel('Arguments (JSON)').fill(options.json);
++  const filters = region.getByRole('button', { name: /^Filters\b/ });
++  if (Object.keys(fields).length && await filters.count() && (await filters.getAttribute('aria-expanded')) === 'false') await filters.click();
+   for (const [label, value] of Object.entries(fields)) await region.getByLabel(label).fill(value);
+   const run = region.getByRole('button', { name: 'Run', exact: true });
+   await expect(run).toBeEnabled({ timeout: WAIT.ui });
+@@ -527,7 +529,7 @@
+     willSend: card.getByText('These are the arguments that will be sent.', { exact: true }),
+     argumentNames: card.getByTestId('approval-argument-name'),
+     argumentValues: card.getByTestId('approval-argument-value'),
+-    tooLarge: card.getByText("These arguments are too large to review here, so this request can't be approved here."),
++    tooLarge: card.getByText("Too large to review here, so it can't be approved here. You can deny it."),
+     approve: card.getByRole('button', { name: 'Approve', exact: true }),
+     deny: card.getByRole('button', { name: 'Deny', exact: true }),
+   };
+diff -ru a/e2e/walks/rest/specs/g3-approvals.spec.ts e2e/walks/rest/specs/g3-approvals.spec.ts
+--- a/e2e/walks/rest/specs/g3-approvals.spec.ts	2026-11-27 21:42:15.499255739 +0000
++++ b/e2e/walks/rest/specs/g3-approvals.spec.ts	2026-11-27 22:52:24.934333132 +0000
+@@ -126,7 +126,7 @@
+   await test.step('Try a tool on send_message: Needs approval, Run refused', async () => {
+     await gotoConnectors(page, { app: 'mailgun' });
+     const d = appDrawer(page, 'mailgun');
+-    await expect(d.root.getByRole('alert').filter({ hasText: 'Connected to Mailgun (US region).' })).toBeVisible({ timeout: WAIT.ui });
++    await expect(d.root.getByRole('alert').filter({ hasText: 'Connected to Mailgun. US region.' })).toBeVisible({ timeout: WAIT.ui });
+     const region = d.tryTool;
+     const open = region.getByRole('button', { name: 'Try a tool', exact: true });
+     if (await open.count()) await open.click();
+@@ -134,10 +134,12 @@
+     await picker.click({ timeout: WAIT.ui });
+     await page.getByRole('option', { name: /^(Send an email|send_message)$/i }).click();
+     await expect(region.getByText('Needs approval', { exact: true })).toBeVisible();
+-    const note = region.getByText(/This tool asks for an approval before it runs, so Run here is refused/);
++    const note = region.getByText(/needs approval before it runs, so it can't be run from here/);
+     await expect(note).toBeVisible();
+-    const runBtn = region.getByRole('button', { name: 'Run (needs approval)', exact: true });
++    const runBtn = region.getByRole('button', { name: 'Run', exact: true });
+     await expect(runBtn).toBeVisible();
++    await expect(runBtn).toBeDisabled();
++    await expect(region.getByRole('link', { name: 'Go to Approvals' })).toBeVisible();
+     await region.getByRole('heading', { name: 'Try a tool' })
+       .evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+     await shoot(page, 6, 'mailgun-send-try-a-tool');
+@@ -145,23 +147,21 @@
+     const subject = `Walk drawer send ${run}`;
+     await region.getByLabel('Arguments (JSON)').fill(JSON.stringify(mailgunArgs(subject), null, 2));
+     const before = (await journalSince(0)).seq;
+-    const ran = page.waitForResponse((r) => r.request().method() === 'POST'
+-      && /^\/agentcc\/gateways\/[^/]+\/test-mcp-tool\/$/.test(new URL(r.url()).pathname), { timeout: WAIT.gatewaySync });
+-    await runBtn.click();
+-    const response = await ran;
+-    const body = await response.json().catch(() => null);
+-    const result = region.getByRole('region', { name: /^Result of / });
+-    await expect(result.getByRole('status')).toBeVisible({ timeout: WAIT.ui });
+-    const code = body?.result?.error?.code ?? body?.result?.code ?? body?.code;
+-    const didNotRun = await result.getByText('Did not run', { exact: true }).count() > 0;
+-    const message = (await result.getByRole('alert').allTextContents()).join(' ');
+-    const shot = `mailgun-send-try-a-tool-${didNotRun ? 'did-not-run' : 'ran'}`;
+-    await shoot(page, 6, shot, { scrollTo: result });
+-    console.log(`[s56 step 6] drawer send_message: HTTP ${response.status()}, code=${code}; UI: ${message}; shot step06-${shot}`);
+-    expect.soft(response.status()).toBe(200);
+-    expect.soft(didNotRun).toBe(true);
+-    // The Django admin-run endpoint translates the gateway's approval_required.
+-    expect.soft(code, message).toBe('mcp_approval_required');
++    // Run stays disabled with the arguments filled in; a forced click sends nothing.
++    let posted = 0;
++    const count = (r: import('@playwright/test').Request) => {
++      if (r.method() === 'POST' && /\/test-mcp-tool\/$/.test(new URL(r.url()).pathname)) posted += 1;
++    };
++    page.on('request', count);
++    await expect(runBtn).toBeDisabled();
++    await runBtn.click({ force: true }).catch(() => undefined);
++    await runBtn.click({ force: true }).catch(() => undefined);
++    await page.waitForTimeout(1500);
++    page.off('request', count);
++    const shot = 'mailgun-send-try-a-tool-needs-approval';
++    await shoot(page, 6, shot, { scrollTo: note });
++    console.log(`[s56 step 6] drawer send_message: Run disabled, test-mcp-tool requests after two forced clicks: ${posted}; shot step06-${shot}`);
++    expect(posted).toBe(0);
+     expect((await listApprovals(admin))).toHaveLength(0);
+     expect(mailgunSends((await journalSince(before, 'mailgun')).entries, subject)).toHaveLength(0);
+   });
+@@ -198,7 +198,9 @@
+     expect(posted.status()).toBeLessThan(300);
+     await expect(dialog).toBeHidden({ timeout: WAIT.ui });
+     await expect(card.getByText('Denied', { exact: true })).toBeVisible({ timeout: WAIT.ui });
+-    await expect(parts.approve).toBeDisabled();
++    // A decided card shows the decision, not greyed-out buttons.
++    await expect(parts.approve).toHaveCount(0);
++    await expect(parts.deny).toHaveCount(0);
+     await card.scrollIntoViewIfNeeded();
+     await shoot(page, 6, 'mailgun-send-declined');
+ 
+@@ -240,6 +242,7 @@
+     expect(posted.status()).toBeLessThan(300);
+     await expect(dialog).toBeHidden({ timeout: WAIT.ui });
+     await expect(card.getByText('Approved', { exact: true })).toBeVisible({ timeout: WAIT.ui });
++    await expect(parts.approve).toHaveCount(0);
+     await card.scrollIntoViewIfNeeded();
+     await shoot(page, 6, 'mailgun-send-2-approved');
+     expect(mailgunSends((await journalSince(before, 'mailgun')).entries, approveSubject)).toHaveLength(0);
+@@ -303,10 +306,16 @@
+     const callDrawer = page.getByRole('dialog').filter({ hasText: 'Tool call' }).first();
+     await expect(callDrawer).toBeVisible({ timeout: WAIT.ui });
+     await expect(callDrawer).toContainText(/send_message/);
++    // The drawer leads with a summary of the send; the recorded answer is behind "Show raw result".
++    const recipients = callDrawer.getByText('1 recipient', { exact: true });
++    await expect(recipients).toBeVisible({ timeout: WAIT.ui });
++    await expect(callDrawer.getByText(MG_QUEUED).first()).toBeVisible();
++    await expect(callDrawer.getByText('Credential', { exact: true })).toHaveCount(0);
++    await shoot(page, 6, 'mailgun-send-2-after-approve-result', { scrollTo: recipients });
++    await callDrawer.getByRole('button', { name: 'Show raw result' }).click();
+     const result = callDrawer.locator('pre[aria-label="Result"]');
+     await expect(result).toContainText(MG_QUEUED, { timeout: WAIT.ui });
+     await expect(result).toContainText(sends[0].summary.id);
+-    await shoot(page, 6, 'mailgun-send-2-after-approve-result', { scrollTo: result });
+ 
+     // The Tool calls list shows the successful retry distinct from the held calls.
+     await gotoToolCalls(page);
+@@ -364,7 +373,7 @@
+     console.log(`[g3] over-cap call: ${JSON.stringify({ reason: row?.call?.reason, over_limit: row?.call?.over_limit, approvable: row?.call?.approvable })}`);
+     await gotoApprovals(page);
+     // This is the only pending Mailgun request at this point, and its subject is not shown.
+-    const card = approvalCard(page, 'mailgun/send_message').filter({ has: page.getByText('Pending', { exact: true }) });
++    const card = approvalCard(page, 'mailgun/send_message').filter({ has: page.getByText("Can't approve here", { exact: true }) });
+     await expect(card).toHaveCount(1, { timeout: WAIT.ui });
+     const parts = cardParts(card);
+     const shot = row?.call?.over_limit ? 'mailgun-send-over-cap' : 'mailgun-send-over-cap-summary-unavailable';
+diff -ru a/e2e/walks/rest/specs/s1011-mailgun-disconnect.spec.ts e2e/walks/rest/specs/s1011-mailgun-disconnect.spec.ts
+--- a/e2e/walks/rest/specs/s1011-mailgun-disconnect.spec.ts	2026-11-27 21:42:15.499374139 +0000
++++ b/e2e/walks/rest/specs/s1011-mailgun-disconnect.spec.ts	2026-11-27 21:42:15.539035712 +0000
+@@ -15,7 +15,7 @@
+   await connectMailgunUS(admin);
+   await gotoConnectors(page, { app: mg });
+   const d = appDrawer(page, mg);
+-  await expect(d.root.getByText('Connected to Mailgun (US region).', { exact: true })).toBeVisible({ timeout: WAIT.ui });
++  await expect(d.root.getByText('Connected to Mailgun. US region.', { exact: true })).toBeVisible({ timeout: WAIT.ui });
+   const agent = await mintAgentKey(admin);
+   const want = gatewayToolName(mg, 'list_domains');
+   await test.step('Check the agent can see Mailgun before the disconnect', async () => {
+diff -ru a/e2e/walks/rest/specs/s34-mailgun-wrong-right-replace.spec.ts e2e/walks/rest/specs/s34-mailgun-wrong-right-replace.spec.ts
+--- a/e2e/walks/rest/specs/s34-mailgun-wrong-right-replace.spec.ts	2026-11-27 21:42:15.499505989 +0000
++++ b/e2e/walks/rest/specs/s34-mailgun-wrong-right-replace.spec.ts	2026-11-27 21:42:15.539657932 +0000
+@@ -62,7 +62,7 @@
+ 
+   await test.step('step 4: the right key connects, then Replace key', async () => {
+     const d = appDrawer(page, mg);
+-    const connected = d.root.getByRole('alert').filter({ hasText: 'Connected to Mailgun (US region).' });
++    const connected = d.root.getByRole('alert').filter({ hasText: 'Connected to Mailgun. US region.' });
+     await keyField(d).fill(WALK_KEYS.mailgun);
+     const added = waitForAdd(page, mg, 'POST');
+     await d.connect.click();
+diff -ru a/e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts
+--- a/e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts	2026-11-27 21:42:15.499565979 +0000
++++ b/e2e/walks/rest/specs/s56-mailgun-read-tool.spec.ts	2026-11-27 21:42:15.539493512 +0000
+@@ -53,7 +53,7 @@
+   await connectMailgunUS(admin);
+   await gotoConnectors(page, { app: mg });
+   const d = appDrawer(page, mg);
+-  await expect(d.root.getByRole('alert').filter({ hasText: 'Connected to Mailgun (US region).' })).toBeVisible({ timeout: WAIT.ui });
++  await expect(d.root.getByRole('alert').filter({ hasText: 'Connected to Mailgun. US region.' })).toBeVisible({ timeout: WAIT.ui });
+ 
+   await test.step('List sending domains in the drawer', async () => {
+     await pickTool(page, d, /^(list_domains|List sending domains)$/i);
+diff -ru a/e2e/walks/rest/specs/s79-mailjet-activecampaign.spec.ts e2e/walks/rest/specs/s79-mailjet-activecampaign.spec.ts
+--- a/e2e/walks/rest/specs/s79-mailjet-activecampaign.spec.ts	2026-11-27 21:42:15.499622569 +0000
++++ b/e2e/walks/rest/specs/s79-mailjet-activecampaign.spec.ts	2026-11-27 21:42:15.540309171 +0000
+@@ -31,7 +31,7 @@
+   if (response.status() === 201) {
+     expect(JSON.parse(text)?.result?.server_id).toBe(d.ref.id);
+     const banner = host
+-      ? d.root.getByText(`Connected to ${d.ref.name} · ${new URL(host).host}`, { exact: true })
++      ? d.root.getByText(`Connected to ${d.ref.name}. ${new URL(host).host}.`, { exact: true })
+       : d.connected;
+     await expect(banner).toBeVisible({ timeout: WAIT.ui });
+     return { ok: true, response };
+diff -ru a/e2e/walks/rest/specs/s79-shopify.spec.ts e2e/walks/rest/specs/s79-shopify.spec.ts
+--- a/e2e/walks/rest/specs/s79-shopify.spec.ts	2026-11-27 21:42:15.499693089 +0000
++++ b/e2e/walks/rest/specs/s79-shopify.spec.ts	2026-11-27 21:42:15.541755211 +0000
+@@ -86,7 +86,7 @@
+       return false;
+     }
+     expect(JSON.parse(text)?.result?.server_id).toBe('shopify');
+-    const banner = d.root.getByText(`Connected to Shopify · ${new URL(WALK_HOSTS.shopify).host}`, { exact: true });
++    const banner = d.root.getByText(`Connected to Shopify. ${new URL(WALK_HOSTS.shopify).host}.`, { exact: true });
+     await expect(banner).toBeVisible({ timeout: WAIT.ui });
+     await shoot(page, 9, 'shopify-connected');
+     return true;
+@@ -150,8 +150,9 @@
+     const region = await pickTool(page, d, /^(Run a GraphQL mutation|shopify_graphql_mutation)$/i);
+     const chosen = region.getByRole('group', { name: 'Chosen tool' });
+     await expect(chosen.getByText('Needs approval', { exact: true })).toBeVisible();
+-    await expect(region.getByRole('alert').filter({ hasText: /asks for an approval before it runs/ })).toBeVisible();
+-    await expect(region.getByRole('button', { name: 'Run (needs approval)' })).toBeVisible();
++    await expect(region.getByText(/needs approval before it runs, so it can't be run from here/)).toBeVisible();
++    await expect(region.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
++    await expect(region.getByRole('link', { name: 'Go to Approvals' })).toBeVisible();
+     await shoot(page, 9, 'shopify-mutation-asks', { scrollTo: chosen });
+   });
+ 

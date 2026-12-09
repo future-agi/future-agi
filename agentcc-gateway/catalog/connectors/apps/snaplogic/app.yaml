@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "snaplogic"
+version: "1.0.0"
+name: "SnapLogic"
+description: "Intelligent enterprise integration cloud for Snap pipelines and Triggered Tasks."
+vendor:
+  name: "SnapLogic"
+  domains:
+    - "snaplogic.com"
+    - "atlassian.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "enterprise-ipaas"
+  - "pipelines"
+  - "integration"
+tags:
+  - "snaplogic"
+  - "snaps"
+  - "snaplex"
+  - "pipelines"
+docsUrl: "https://docs-snaplogic.atlassian.net"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs-snaplogic.atlassian.net"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

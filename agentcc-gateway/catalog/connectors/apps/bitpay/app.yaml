@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bitpay"
+version: "1.0.0"
+name: "BitPay"
+description: "Enterprise cryptocurrency payment acceptance, merchant settlement, and global crypto payouts."
+vendor:
+  name: "BitPay"
+  domains:
+    - "bitpay.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "crypto-payments"
+  - "payments"
+  - "payouts"
+tags:
+  - "bitpay"
+  - "bitcoin"
+  - "usdc"
+  - "settlements"
+docsUrl: "https://developer.bitpay.com/reference/concepts"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.bitpay.com/reference/concepts"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

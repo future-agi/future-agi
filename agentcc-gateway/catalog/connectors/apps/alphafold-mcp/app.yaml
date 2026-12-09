@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "alphafold-mcp"
+version: "1.0.0"
+name: "AlphaFold DB MCP"
+description: "Inspect predicted 3D protein structures, pLDDT confidence, and PAE matrices via AlphaFold MCP."
+vendor:
+  name: "EMBL-EBI DeepMind"
+  domains:
+    - "alphafold.ebi.ac.uk"
+eeCategory: "research"
+group: "other"
+categories:
+  - "structural-biology"
+  - "ai-bio"
+  - "mcp"
+tags:
+  - "alphafold"
+  - "plddt"
+  - "folding"
+  - "mcp"
+docsUrl: "https://alphafold.ebi.ac.uk/api-docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://alphafold.ebi.ac.uk/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

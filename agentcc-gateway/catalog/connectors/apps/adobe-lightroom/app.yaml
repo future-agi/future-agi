@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-lightroom"
+version: "1.0.0"
+name: "Adobe Lightroom"
+description: "Access Adobe Lightroom catalogs, photo albums, RAW assets, and XMP develop presets."
+vendor:
+  name: "Adobe"
+  domains:
+    - "adobe.com"
+    - "adobe.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "photography"
+  - "imaging"
+  - "creative"
+tags:
+  - "lightroom"
+  - "raw"
+  - "catalog"
+  - "presets"
+docsUrl: "https://developer.adobe.com/lightroom/lightroom-api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.adobe.com/lightroom/lightroom-api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

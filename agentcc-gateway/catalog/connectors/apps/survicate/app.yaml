@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "survicate"
+version: "1.0.0"
+name: "Survicate"
+description: "Multi-channel feedback suite for in-product microsurveys, email CSAT, and Insights Hub."
+vendor:
+  name: "Survicate"
+  domains:
+    - "survicate.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "feedback"
+  - "cx-surveys"
+  - "in-app-surveys"
+tags:
+  - "surveys"
+  - "feedback-hub"
+  - "in-app"
+  - "csat"
+docsUrl: "https://developers.survicate.com/data-export/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.survicate.com/data-export/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

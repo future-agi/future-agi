@@ -1,0 +1,3 @@
++ docker exec -i o18-test-db-1 psql -U test_user -d o18_s_r2old -v ON_ERROR_STOP=1 -X -P pager=off -c DELETE\ FROM\ public.accounts_organization\ WHERE\ id\ =\ \'01801080-0000-4000-8000-000000000001\'
+ERROR:  update or delete on table "accounts_organization" violates foreign key constraint "agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_" on table "agentcc_mcp_upstream_client"
+DETAIL:  Key (id)=(01801080-0000-4000-8000-000000000001) is still referenced from table "agentcc_mcp_upstream_client".

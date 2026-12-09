@@ -1,0 +1,185 @@
+[
+  {
+    "app": "workable",
+    "oauthModel": "dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "r_candidates",
+      "w_candidates",
+      "r_jobs",
+      "w_jobs",
+      "r_offers",
+      "w_offers",
+      "r_requisitions",
+      "w_requisitions",
+      "w_comments",
+      "r_account",
+      "w_departments",
+      "w_members",
+      "r_employees",
+      "w_employees",
+      "r_timeoff",
+      "w_timeoff",
+      "r_time_tracking",
+      "w_time_tracking",
+      "r_reviews",
+      "w_reviews",
+      "r_reports",
+      "r_surveys",
+      "w_surveys"
+    ],
+    "sources": [
+      "https://mcp.workable.com/.well-known/oauth-protected-resource",
+      "https://mcp.workable.com/.well-known/oauth-authorization-server",
+      "https://help.workable.com/hc/en-us/articles/39415735712407-Using-the-Workable-MCP-server-to-connect-to-AI-assistant"
+    ],
+    "notes": "Workable restricts redirect URIs to a pre-approved list: ask Workable support to allow the FA callback."
+  },
+  {
+    "app": "gorgias",
+    "oauthModel": "dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "openid",
+      "email",
+      "profile",
+      "offline",
+      "account:read",
+      "account:write",
+      "users:read",
+      "customers:read",
+      "customers:write",
+      "segments:read",
+      "tickets:read",
+      "tickets:write",
+      "custom_fields:read",
+      "custom_fields:write",
+      "events:read",
+      "integrations:read",
+      "integrations:write",
+      "service_connection:read",
+      "service_connection:write",
+      "jobs:read",
+      "jobs:write",
+      "macros:read",
+      "macros:write",
+      "rules:read",
+      "rules:write",
+      "routines:read",
+      "routines:write",
+      "satisfaction_survey:read",
+      "satisfaction_survey:write",
+      "statistics:read",
+      "tags:read",
+      "tags:write",
+      "apps:read",
+      "help_center:read",
+      "help_center:write",
+      "ecommerce:read",
+      "ecommerce:write"
+    ],
+    "sources": [
+      "https://mcp.gorgias.com/.well-known/oauth-authorization-server",
+      "https://mcp.gorgias.com/.well-known/oauth-protected-resource/mcp",
+      "https://docs.gorgias.com/en-US/connect-your-ai-assistant-to-the-gorgias-mcp-6310546"
+    ]
+  },
+  {
+    "app": "gusto",
+    "oauthModel": "dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "companies:read",
+      "employees:read",
+      "contractors:read",
+      "payrolls:read",
+      "payrolls:write",
+      "payrolls:run",
+      "time_sheet:read",
+      "time_sheet:write",
+      "public"
+    ],
+    "sources": [
+      "https://mcp.api.gusto.com/.well-known/oauth-authorization-server",
+      "https://mcp.api.gusto.com/.well-known/oauth-protected-resource",
+      "https://docs.gusto.com/app-integrations/docs/mcp"
+    ]
+  },
+  {
+    "app": "whatsapp-business",
+    "oauthModel": "dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "business_management",
+      "whatsapp_business_management",
+      "whatsapp_business_messaging"
+    ],
+    "sources": [
+      "https://mcp.facebook.com/.well-known/oauth-protected-resource/whatsapp_business_tools",
+      "https://www.facebook.com/.well-known/oauth-authorization-server/whatsapp_business_tools",
+      "https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp.md"
+    ]
+  },
+  {
+    "app": "qdrant",
+    "oauthModel": "dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "read-only",
+      "manage"
+    ],
+    "sources": [
+      "https://api.cloud.qdrant.io/.well-known/oauth-protected-resource/mcp",
+      "https://login.cloud.qdrant.io/.well-known/oauth-authorization-server",
+      "https://login.cloud.qdrant.io/.well-known/openid-configuration",
+      "https://qdrant.tech/documentation/qdrant-mcp/cloud/"
+    ]
+  },
+  {
+    "app": "ramp",
+    "oauthModel": "cimd",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "transactions:read",
+      "cards:read",
+      "bills:read",
+      "reimbursements:read",
+      "approvals:read",
+      "vendors:read",
+      "users:read",
+      "accounting:read",
+      "reporting:read",
+      "ask_ramp"
+    ],
+    "sources": [
+      "https://mcp.ramp.com/.well-known/oauth-authorization-server",
+      "https://mcp.ramp.com/.well-known/oauth-protected-resource",
+      "https://agents.ramp.com/docs/guides/connecting"
+    ],
+    "registration": [
+      "cimd",
+      "dcr"
+    ],
+    "notes": "Ramp requires a custom client exact redirect URI to be allowlisted before authorization completes."
+  },
+  {
+    "app": "pinterest",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://developers.pinterest.com/about-pinterest-mcp/"
+    ],
+    "notes": "Vendor page says the hosted MCP is announced but pre-launch. Authorize/token URLs, PKCE and registration model are not documented, and both .well-known endpoints return 404."
+  },
+  {
+    "app": "harvest",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://api.harvestapp.com/.well-known/oauth-protected-resource/mcp"
+    ],
+    "notes": "Vendor support article returned 403 and publishes no scopes; transport and tool facts could not be confirmed from a vendor page, only from a search summary."
+  }
+]

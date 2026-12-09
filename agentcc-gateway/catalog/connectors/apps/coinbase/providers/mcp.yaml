@@ -1,0 +1,79 @@
+# Coinbase's remote MCP server with OAuth from login.coinbase.com. Only
+# clients on Coinbase's allowlist can connect, DCR clients included. FutureAGI
+# is not on it, so clientApproval has no approvedAt. EE and OSS get none.
+schema: "connector-manifest/v1#provider"
+app: coinbase
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://agents.coinbase.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  help: "Coinbase admits only allowlisted clients, so sign-in works only after Coinbase approves FutureAGI. Sign-in also lets the agent trade and transfer, so grant it with care."
+  oauth2:
+    authorizeUrl: https://login.coinbase.com/oauth2/auth
+    tokenUrl: https://login.coinbase.com/oauth2/token
+    scopes:
+      - mcp:portfolios:read
+      - mcp:portfolios:update
+      - mcp:accounts:read
+      - mcp:orders:read
+      - mcp:orders:create
+      - mcp:orders:delete
+      - mcp:trades:read
+      - mcp:trades:create
+      - mcp:transfers:create
+      - mcp:products:read
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [cimd, dcr]
+  clientApproval:
+    required: true
+    program: "Coinbase remote MCP client allowlist"
+    url: https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp
+    source: https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://agents.coinbase.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://login.coinbase.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://login.coinbase.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://agents.coinbase.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://login.coinbase.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://login.coinbase.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://login.coinbase.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.clientApproval
+    url: https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

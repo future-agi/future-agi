@@ -16,12 +16,12 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     steps: [
       'create a uniquely named muted monitor with no notification destinations',
       'open the alert editor, choose Webhook, enter a public URL and save',
-      'read the exact saved destination through the detail API and Postgres',
+      'confirm the detail API reports the webhook as configured without returning it, and read the exact destination in Postgres',
       'try a private destination through the editor and verify rejection',
       'try cross-organization, cross-workspace and viewer updates',
     ],
     backendChecks: [
-      'The browser-saved webhook is returned by the alert detail API and stored on the owner organization\'s muted monitor.',
+      'The alert detail API reports the browser-saved webhook as configured without returning any delivery credential, and Postgres stores the exact URL on the owner organization\'s muted monitor.',
       'A private destination is rejected and the saved webhook remains unchanged.',
       'Cross-organization, cross-workspace and viewer updates are refused without changing the saved webhook.',
     ],
@@ -144,10 +144,13 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === updatePath && ['PUT', 'PATCH'].includes(response.request().method()), { timeout: UI_READY });
     await page.getByRole('button', { name: /Update.*Alert/i }).click();
     expect((await saved).status()).toBe(200);
-    const detail = await scopeActors.send<{ result: { webhook_url: string; is_mute: boolean } }>(owner, 'GET', detailPath);
+    // Delivery credentials are write-only (UserAlertMonitorDetailSerializer):
+    // the wire carries configured flags, the exact URL is checked in Postgres.
+    const detail = await scopeActors.send<{ result: Record<string, unknown> }>(owner, 'GET', detailPath);
     expect(detail.status).toBe(200);
-    expect(detail.body.result.webhook_url).toBe(destination);
-    expect(detail.body.result.is_mute).toBe(true);
+    expect(detail.body.result).toMatchObject({ webhook_configured: true, is_mute: true });
+    for (const secret of ['webhook_url', 'slack_webhook_url', 'pagerduty_routing_key']) expect(detail.body.result).not.toHaveProperty(secret);
+    expect(JSON.stringify(detail.body)).not.toContain(destination);
     const stored = await scopeProbe.pg<{ webhook_url: string; is_mute: boolean }>(
       'SELECT webhook_url, is_mute FROM tracer_useralertmonitor WHERE id=$1 AND organization_id=$2 AND workspace_id=$3 AND deleted=false',
       [id, owner.organizationId, owner.workspaceId]);
@@ -160,22 +163,23 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     await page.getByRole('button', { name: /Update.*Alert/i }).click();
     const refusal = await refused;
     expect(refusal.status()).toBe(400);
-    expect(await refusal.text()).toContain('Webhook URL must resolve only to public HTTP(S) destinations.');
+    expect(await refusal.text()).toContain('Webhook URL must use an allowed scheme and a public destination without credentials.');
     const afterPrivate = await scopeProbe.pg<{ webhook_url: string }>('SELECT webhook_url FROM tracer_useralertmonitor WHERE id=$1', [id]);
     expect(afterPrivate).toEqual([{ webhook_url: destination }]);
 
     for (const [label, actor, expected] of [
-      // UserAlertMonitorView._update_monitor translates a missing scoped row
-      // into the existing 400 refusal envelope, rather than exposing a row.
-      ['cross-organization', scopeActors.ownerB, 400],
-      ['cross-workspace', scopeActors.withWorkspace(owner, scopeActors.emptyWorkspace.id), 400],
+      // UserAlertMonitorView._update_monitor resolves the scoped row before
+      // reading the body: an out-of-scope monitor is DRF's ordinary 404.
+      ['cross-organization', scopeActors.ownerB, 404],
+      ['cross-workspace', scopeActors.withWorkspace(owner, scopeActors.emptyWorkspace.id), 404],
       ['viewer', scopeActors.viewer, 403],
     ] as const) {
       const response = await scopeActors.send(actor, 'PATCH', updatePath, { webhook_url: `http://93.184.216.34/${name}-${label}` });
       await testInfo.attach(label, { contentType: 'application/json', body: JSON.stringify(response) });
       expect(response.status, label).toBe(expected);
-      expect(response.body).toMatchObject({ status: false, detail: expected === 403
-        ? 'Write access denied to this workspace' : 'Unable to update alert. Please try again.' });
+      expect(response.body).toMatchObject(expected === 403
+        ? { status: false, detail: 'Write access denied to this workspace' }
+        : { status: false, type: 'not_found', detail: 'No UserAlertMonitor matches the given query.' });
       expect(JSON.stringify(response.body)).not.toContain(destination);
       const unchanged = await scopeProbe.pg<{ webhook_url: string }>('SELECT webhook_url FROM tracer_useralertmonitor WHERE id=$1', [id]);
       expect(unchanged, label).toEqual([{ webhook_url: destination }]);

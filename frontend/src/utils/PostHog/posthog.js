@@ -5,15 +5,34 @@ import {
   POSTHOG_KEY,
   POSTHOG_HOST,
 } from "src/config-global";
+import * as sessionReplayPolicy from "src/utils/sessionReplayPolicy";
+import { scrubEmbedSecrets } from "src/sections/omega/embed/telemetry/guard";
+
+const isBlockedReplayPath = (pathname) => {
+  try {
+    return typeof sessionReplayPolicy.isSessionReplayBlockedPath === "function"
+      ? sessionReplayPolicy.isSessionReplayBlockedPath(pathname)
+      : false;
+  } catch {
+    return false;
+  }
+};
 import {
-  isSessionReplayBlockedPath,
-  SESSION_REPLAY_URL_BLOCKLIST,
-} from "src/utils/sessionReplayPolicy";
+  AUTH_CREDENTIAL_PARAMS,
+  hasCredentialUrl,
+} from "src/sections/omega/embed/telemetry/auth-url-rules";
 import {
-  clearOrganizationFlagsPending,
-  currentOrganizationGroup,
-  markOrganizationFlagsPending,
-} from "./organizationFlags";
+  cleanStoredPosthogPersistence,
+  preparePosthogPersistence,
+} from "src/sections/omega/embed/telemetry/posthog-persistence";
+import {
+  POSTHOG_AUTOCAPTURE_URL_IGNORELIST,
+  POSTHOG_REPLAY_URL_BLOCKLIST,
+  posthogBeforeSend,
+  posthogMaskNetworkRequest,
+} from "src/sections/omega/embed/telemetry/sdk-guards";
+
+const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
 
 // Read at call time: some test suites mock the config module without this value.
 const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
@@ -22,7 +41,7 @@ let replayBlocked = false;
 
 export const syncPostHogReplay = (pathname) => {
   if (!initialized || !recordingEnabledByConfig()) return;
-  const blocked = isSessionReplayBlockedPath(pathname);
+  const blocked = isBlockedReplayPath(pathname);
   if (blocked === replayBlocked) return;
 
   // A recorder still loading on entry to /auth can start after stop. An active
@@ -47,35 +66,81 @@ export const initPostHog = () => {
     return;
   }
 
+  // Old URL copies must be cleaned before the SDK loads and re-saves them.
+  if (!cleanStoredPosthogPersistence()) return;
+
   try {
-    replayBlocked = isSessionReplayBlockedPath(window.location.pathname);
+    replayBlocked =
+      typeof window !== "undefined"
+        ? isBlockedReplayPath(window.location.pathname)
+        : false;
     posthog.init(POSTHOG_KEY, {
-      api_host: POSTHOG_HOST || "https://us.i.posthog.com",
+      api_host: posthogHost,
+      // 1.360.2 logs/conversations send raw URLs outside before_send. Remote
+      // logs config can override its local off switch; veto their script loads.
+      prepare_external_dependency_script: (script) =>
+        /\/static\/(logs|conversations)\.js/.test(script.src) ? null : script,
+      disable_conversations: true,
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
       cross_subdomain_cookie: true,
       cookie_domain: ".futureagi.com",
+      mask_personal_data_properties: true,
+      custom_personal_data_properties: [...AUTH_CREDENTIAL_PARAMS],
+      // before_send does not see /flags or persistence writes. Seed clean
+      // initial attribution and guard every later persistence save in loaded().
+      save_referrer: false,
+      save_campaign_params: false,
 
-      // Autocapture — clicks, form submissions, pageviews
-      autocapture: true,
+      // Autocapture — clicks, form submissions, pageviews. Never on pages that
+      // frame an Omega surface (Studio, the Console).
+      autocapture: { url_ignorelist: [...POSTHOG_AUTOCAPTURE_URL_IGNORELIST] },
       // Session replay
       session_recording: {
-        maskAllInputs: false,
+        // Local false wins over remote opt-in; our custom mask bypasses the
+        // SDK's default payload scrubber, so never capture bodies or headers.
+        recordBody: false,
+        recordHeaders: false,
+        maskAllInputs: true,
+        maskTextSelector: "*",
+        // Keep DOM/attribute payloads inspectable by before_send. Installed
+        // 1.360.2 otherwise gzips them first; unexpected opaque snapshots are
+        // dropped by that hook. Request-level compression can still run later.
+        compress_events: false,
         maskInputOptions: {
           password: true,
         },
-        // Do not record authentication pages or configured dashboard routes.
-        urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
+        // 1.360.2 reads replay blocklists from REMOTE configuration, not this
+        // local option. Retain the patterns for configuration compatibility;
+        // do not rely on them to suppress DOM capture. Initial credential URLs
+        // and blocked auth routes are explicitly disabled below.
+        urlBlocklist: [
+          ...(sessionReplayPolicy.SESSION_REPLAY_URL_BLOCKLIST || []),
+          ...POSTHOG_REPLAY_URL_BLOCKLIST,
+        ],
+        // Recorded network timings never include a server on this computer.
+        maskCapturedNetworkRequestFn: posthogMaskNetworkRequest,
       },
-      // Capture performance / web vitals
-      capture_performance: true,
+      // Drops autocaptured events from frame pages and scrubs any connect
+      // fragment or local-server URL from every event.
+      before_send: posthogBeforeSend,
+      // replaceState cannot clear the original PerformanceNavigationTiming URL.
+      // In 1.360.2, false overrides remote web-vitals/network-timing opt-ins.
+      // Keep maskCapturedNetworkRequestFn above: remote body/header recording
+      // can still install the replay network plugin and observe timing entries.
+      capture_performance: false,
       capture_pageleave: true,
       // SPA: capture pageview on history change (pushState/replaceState)
       capture_pageview: "history_change",
       // Feature flags — load on init
       advanced_disable_feature_flags: false,
       // posthog-js 1.360.2 session-recording.js:63–66 checks this before loading.
-      disable_session_recording: !recordingEnabledByConfig() || replayBlocked,
+      disable_session_recording:
+        !recordingEnabledByConfig() ||
+        replayBlocked ||
+        (typeof window !== "undefined" &&
+          hasCredentialUrl(window.location.href)),
       loaded: (ph) => {
+        preparePosthogPersistence(ph);
         // Debug mode in non-production
         if (CURRENT_ENVIRONMENT !== "production") {
           ph.debug();
@@ -106,7 +171,7 @@ export const identifyPostHogUser = (userData = {}) => {
     default_workspace_id,
     default_workspace_role,
     organization_role,
-  } = userData;
+  } = scrubEmbedSecrets(userData);
   if (!id) return;
 
   try {
@@ -141,21 +206,14 @@ export const identifyPostHogUser = (userData = {}) => {
         workspace_role: default_workspace_role,
         organization_role,
       },
-      Object.keys(setOnce).length ? setOnce : undefined,
+      Object.keys(setOnce).length ? scrubEmbedSecrets(setOnce) : undefined,
     );
 
-    // Group: Organization (type 0). A rename sets only display_name, so it
-    // wins over name, as on the backend (analytics/product_events.py).
+    // Group: Organization (type 0)
     if (organization?.id) {
-      const previousOrganization = currentOrganizationGroup();
       posthog.group("organization", organization.id, {
-        name: organization.display_name || organization.name,
+        name: organization.name || organization.display_name,
       });
-      // The flags PostHog holds were computed without this organization
-      // until the reload group() schedules comes back.
-      if (previousOrganization !== organization.id) {
-        markOrganizationFlagsPending();
-      }
     }
 
     // Group: Workspace (type 1)
@@ -174,7 +232,6 @@ export const identifyPostHogUser = (userData = {}) => {
  */
 export const resetPostHogUser = () => {
   if (!initialized) return;
-  clearOrganizationFlagsPending();
   try {
     posthog.reset();
   } catch (error) {
@@ -188,7 +245,10 @@ export const resetPostHogUser = () => {
 export const trackPostHogEvent = (eventName, properties = {}) => {
   if (!initialized) return;
   try {
-    posthog.capture(eventName, properties);
+    posthog.capture(
+      scrubEmbedSecrets(eventName),
+      scrubEmbedSecrets(properties),
+    );
   } catch (error) {
     logger.error("PostHog track error:", error);
   }

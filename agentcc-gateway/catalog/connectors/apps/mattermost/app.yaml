@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mattermost"
+version: "1.0.0"
+name: "Mattermost"
+description: "Self-hosted open-source team messaging platform for secure channels, threads, and bots."
+vendor:
+  name: "Mattermost"
+  domains:
+    - "mattermost.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "team-messaging"
+  - "open-source-chat"
+  - "communications"
+tags:
+  - "mattermost"
+  - "channels"
+  - "self-hosted"
+  - "chat"
+docsUrl: "https://api.mattermost.com/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.mattermost.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

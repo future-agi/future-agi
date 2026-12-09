@@ -1,11 +1,4 @@
-"""
-Per-project PII redaction settings with Django cache.
-
-A project is looked up the way trace ingestion resolves it: by name, trace type,
-organization and workspace, since only that whole set is unique.
-
-If lookup fails, redact projects whose settings could not be resolved.
-"""
+"""Identity-scoped privacy policies; an unresolved project refuses its batch."""
 
 from collections.abc import Iterable
 from uuid import UUID
@@ -14,150 +7,96 @@ import structlog
 from django.core.cache import cache
 from django.db import transaction
 
-from tracer.models.project import PROJECT_TYPES, Project
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
 _CACHE_TTL = 300  # 5 minutes
-_TRACE_TYPES = tuple(choice for choice, _label in PROJECT_TYPES)
-# A batch without a workspace is stored in the organization's default workspace.
-_DEFAULT_WORKSPACE = "default"
+ProjectIdentity = str | tuple[str, str | None]
 
 
-def _trace_type(project_type: str | None) -> str:
-    """Return the trace type ingestion stores a span's project type under."""
-    if project_type is not None and project_type in _TRACE_TYPES:
-        return project_type
-    return "experiment"
+class ProjectPolicyUnresolvedError(PIIScrubError):
+    """A batch names a project whose privacy policy could not be resolved.
+
+    Not a scrub failure: a retry cannot make a project of another organization or
+    a denied workspace scope resolve, so ingestion refuses the batch instead.
+    """
+
+    retryable = False
 
 
-def _cache_key(org_id: str, workspace: str, trace_type: str, project_name: str) -> str:
-    # The name goes last: it is the only part that can contain ":".
-    return f"pii_redaction:v2:{org_id}:{workspace}:{trace_type}:{project_name}"
-
-
-def _legacy_cache_key(org_id: str, project_name: str) -> str:
-    # Name-only key that older workers may still read during a rolling deploy.
-    return f"pii_redaction:{org_id}:{project_name}"
-
-
-def _lookup(
-    identities: set[tuple[str, str]],
-    org_id: str,
-    workspace_id: UUID | str | None,
-) -> dict[tuple[str, str], bool]:
-    """Read the setting of each (name, trace_type) in the batch's workspace."""
-    rows = Project.no_workspace_objects.filter(
-        name__in={name for name, _type in identities},
-        trace_type__in={trace_type for _name, trace_type in identities},
-        organization_id=org_id,
-    )
-    if workspace_id:
-        rows = rows.filter(workspace_id=workspace_id)
-    else:
-        rows = rows.filter(workspace__is_default=True, workspace__is_active=True)
-
-    # A successful lookup also resolves missing projects (redaction off).
-    resolved = dict.fromkeys(identities, False)
-    for row in rows.values("name", "trace_type", "metadata"):
-        identity = (row["name"], row["trace_type"])
-        if identity in resolved:
-            metadata = row.get("metadata") or {}
-            enabled = bool(metadata.get("pii_redaction_enabled", False))
-            # More than one match is redacted if any of them has redaction on.
-            resolved[identity] = resolved[identity] or enabled
-    return resolved
+def _cache_key(org_id: str, project_id: str, include_modes: bool = False) -> str:
+    # Versioned, ID-based namespaces never consume stale name-based policies.
+    namespace = "pii_redaction_policy_v2" if include_modes else "pii_redaction_v2"
+    return f"{namespace}:{org_id}:{project_id}"
 
 
 def get_pii_settings_for_projects(
-    projects: set[tuple[str, str | None]],
+    project_names: set[ProjectIdentity],
     org_id: str,
-    workspace_id: UUID | str | None = None,
-) -> dict[str, bool]:
-    """Return a mapping of project_name → pii_redaction_enabled.
+    *,
+    include_modes: bool = False,
+    workspace_id=None,
+    user_id=None,
+    resolved_projects: dict | None = None,
+) -> dict[ProjectIdentity, bool | dict]:
+    """Resolve exactly the projects ingestion will use, then cache by project ID.
 
-    *projects* holds the batch's (project_name, project_type) pairs and
-    *workspace_id* its workspace (``None`` is the organization's default one), so
-    each pair names the project ingestion stores those spans in. A name sent with
-    more than one project type is redacted if any of those projects has it on.
-
-    Checks Django cache first, bulk-queries DB for cache misses.
+    Ingestion supplies (name, trace_type) identities. Name-only explicit callers
+    retain the boolean contract and select the default experiment trace type.
+    The ingestion resolver also handles invalid trace types, default workspaces,
+    soft deletion and creation of genuinely new (privacy-disabled) projects.
+    An unresolved project is NOT a new/disabled project: raise
+    ProjectPolicyUnresolvedError, which ingestion refuses before any spans are
+    stored and never retries.
+    When supplied, resolved_projects is populated by identity so conversion can
+    reuse these exact objects, rather than resolving a renamed namesake again.
     """
-    workspace = str(workspace_id) if workspace_id else _DEFAULT_WORKSPACE
-    # The DB compares names as strings, so a non-string name must match as one too.
-    identities = {(str(name), _trace_type(kind)) for name, kind in projects}
-    settings: dict[tuple[str, str], bool] = {}
-    uncached: set[tuple[str, str]] = set()
+    from tracer.utils.otel import get_or_create_project
 
-    # 1. Check cache
-    for name, trace_type in identities:
-        cached = cache.get(_cache_key(org_id, workspace, trace_type, name))
-        if cached is not None:
-            settings[(name, trace_type)] = cached
-        else:
-            uncached.add((name, trace_type))
-
-    # 2. Bulk DB lookup for cache misses
-    if uncached:
+    result: dict[ProjectIdentity, bool | dict] = {}
+    for identity in project_names:
+        name, trace_type = identity if isinstance(identity, tuple) else (identity, "experiment")
         try:
-            resolved = _lookup(uncached, org_id, workspace_id)
-        except Exception:  # noqa: BLE001 - failure redacts this batch
+            project = get_or_create_project(name, org_id, trace_type, user_id, workspace_id)
+            if project is None:
+                raise PIIScrubError("Project privacy policy could not be resolved.")
+            # Legacy JSONField values may be scalars/lists, not privacy settings.
+            metadata = project.metadata if isinstance(project.metadata, dict) else {}
+            policy = {
+                "enabled": bool(metadata.get("pii_redaction_enabled", False)),
+                "mode": metadata.get("pii_redaction_mode", "mask_pii"),
+            }
+            # Custom masking rules share this cached policy; save-time validation
+            # guarantees their shape, and the scrubber re-validates on use.
+            custom_rules = metadata.get("pii_custom_rules")
+            if custom_rules:
+                policy["custom_rules"] = custom_rules
+            setting = policy if include_modes else policy["enabled"]
+            key = _cache_key(org_id, str(project.id), include_modes)
+        except Exception as exc:
             logger.warning("pii_settings_lookup_failed")
-            # Redact unresolved projects for this batch only; retry lookup next time.
-            resolved = dict.fromkeys(uncached, True)
-        else:
-            for (name, trace_type), enabled in resolved.items():
-                key = _cache_key(org_id, workspace, trace_type, name)
-                try:
-                    cache.set(key, enabled, _CACHE_TTL)
-                except Exception:  # noqa: BLE001 - cache writes are best effort
-                    logger.warning("pii_settings_cache_write_failed")
-        settings.update(resolved)
+            # Error reports capture frame locals: keep project names out of them.
+            project_names = resolved_projects = identity = name = None
+            raise ProjectPolicyUnresolvedError(
+                "Project privacy policy could not be resolved."
+            ) from exc
 
-    result: dict[str, bool] = {}
-    for (name, _type), enabled in settings.items():
-        result[name] = result.get(name, False) or enabled
+        # Resolution already fetched authoritative metadata. Cache failures must
+        # never discard that policy, and an old cached disabled policy must never
+        # override a newer hide_io policy (including failed update invalidation).
+        try:
+            if cache.get(key) != setting:
+                cache.set(key, setting, _CACHE_TTL)
+        except Exception:
+            logger.warning("pii_settings_cache_unavailable")
+        result[identity] = setting
+        if resolved_projects is not None:
+            resolved_projects[identity] = project
     return result
 
 
-def invalidate_pii_cache(
-    org_id: str,
-    project_name: str,
-    workspace_id: UUID | str | None = None,
-) -> None:
-    """Invalidate cached PII settings for every project with this name.
-
-    Clears both trace types in *workspace_id* and in the default-workspace entry,
-    which batches sent without a workspace use.
-    """
-    workspaces = [_DEFAULT_WORKSPACE]
-    if workspace_id:
-        workspaces.append(str(workspace_id))
-    keys = [_legacy_cache_key(org_id, project_name)]
-    for workspace in workspaces:
-        for trace_type in _TRACE_TYPES:
-            keys.append(_cache_key(org_id, workspace, trace_type, project_name))
-    cache.delete_many(keys)
-
-
-def invalidate_pii_cache_on_commit(
-    projects: Iterable[tuple[str, str, UUID | str | None]],
-) -> None:
-    """Invalidate each (org_id, project_name, workspace_id) once the write commits.
-
-    Creating, renaming or deleting a project changes which project a name refers
-    to, so a setting cached for that name before the write must not outlive it.
-    Outside a transaction the cache is cleared at once.
-    """
-    pending = list(dict.fromkeys(projects))
-    if not pending:
-        return
-
-    def invalidate() -> None:
-        for org_id, project_name, workspace_id in pending:
-            try:
-                invalidate_pii_cache(org_id, project_name, workspace_id)
-            except Exception:  # noqa: BLE001 - cache deletes are best effort
-                logger.warning("pii_cache_invalidation_failed")
-
-    transaction.on_commit(invalidate)
+def invalidate_pii_cache(org_id: str, project_id: str) -> None:
+    """Invalidate both cached policy representations for the immutable project ID."""
+    cache.delete(_cache_key(org_id, project_id))
+    cache.delete(_cache_key(org_id, project_id, include_modes=True))

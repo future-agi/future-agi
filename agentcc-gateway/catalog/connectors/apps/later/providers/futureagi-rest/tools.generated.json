@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.later.com/",
+    "sha256": "eb0d59f6a3034387770a80a9931b81577ea0d5c0c83d47c7a48bc5253a105b80"
+  },
+  "tools": [
+    {
+      "name": "list_later_posts",
+      "title": "List Later later posts",
+      "description": "Retrieve a paginated list of later posts from Later.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum later posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_later_post",
+      "title": "Get Later later post",
+      "description": "Fetch full details for one Later later post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Later later post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_later_post",
+      "title": "Create Later later post",
+      "description": "Create a new later post record in Later.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "social_profile_id": {
+            "type": "string",
+            "description": "Target social account ID"
+          },
+          "caption": {
+            "type": "string",
+            "description": "Post caption text"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "ISO8601 publish time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "social_profile_id",
+          "caption"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_later_post",
+      "title": "Update Later later post",
+      "description": "Update fields on an existing Later later post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Later later post identifier"
+          },
+          "social_profile_id": {
+            "type": "string",
+            "description": "Target social account ID"
+          },
+          "caption": {
+            "type": "string",
+            "description": "Post caption text"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "ISO8601 publish time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_later_post",
+      "title": "Delete Later later post",
+      "description": "Permanently delete a later post from Later.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Later later post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_media_assets",
+      "title": "List Later media assets",
+      "description": "Retrieve a paginated list of media assets from Later.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum media assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_media_asset",
+      "title": "Get Later media asset",
+      "description": "Fetch full details for one Later media asset by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Later media asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_media_asset",
+      "title": "Create Later media asset",
+      "description": "Create a new media asset record in Later.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_url": {
+            "type": "string",
+            "description": "Image or video URL"
+          },
+          "label": {
+            "type": "string",
+            "description": "Media library label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "source_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_media_asset",
+      "title": "Delete Later media asset",
+      "description": "Permanently delete a media asset from Later.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Later media asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_linkinbio_items",
+      "title": "List Later linkinbio items",
+      "description": "Retrieve a paginated list of linkinbio items from Later.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/linkinbio/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum linkinbio items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_linkinbio_item",
+      "title": "Get Later linkinbio item",
+      "description": "Fetch full details for one Later linkinbio item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/linkinbio/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Later linkinbio item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_linkinbio_item",
+      "title": "Create Later linkinbio item",
+      "description": "Create a new linkinbio item record in Later.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/linkinbio/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Linkin.bio tile title"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Click destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "title",
+          "destination_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_linkinbio_item",
+      "title": "Update Later linkinbio item",
+      "description": "Update fields on an existing Later linkinbio item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/linkinbio/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Later linkinbio item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Linkin.bio tile title"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Click destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_saved_captions",
+      "title": "List Later saved captions",
+      "description": "Retrieve a paginated list of saved captions from Later.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/captions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved captions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_caption",
+      "title": "Get Later saved caption",
+      "description": "Fetch full details for one Later saved caption by caption_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/captions/{caption_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "caption_id": {
+            "type": "string",
+            "description": "Later saved caption identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "caption_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_caption",
+      "title": "Create Later saved caption",
+      "description": "Create a new saved caption record in Later.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/captions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Hashtag or caption preset name"
+          },
+          "body": {
+            "type": "string",
+            "description": "Caption text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_saved_caption",
+      "title": "Update Later saved caption",
+      "description": "Update fields on an existing Later saved caption.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/captions/{caption_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "caption_id": {
+            "type": "string",
+            "description": "Later saved caption identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hashtag or caption preset name"
+          },
+          "body": {
+            "type": "string",
+            "description": "Caption text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "caption_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_later_post_now",
+      "title": "Publish Later post immediately",
+      "description": "Push a scheduled or drafted Later social media post live immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posts/{post_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_later_best_times",
+      "title": "Get Later best times to post",
+      "description": "Fetch AI-recommended high-engagement posting windows for an Instagram profile.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/profiles/{social_profile_id}/best-times"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "social_profile_id": {
+            "type": "string",
+            "description": "Profile ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.later.com",
+        "required": [
+          "social_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

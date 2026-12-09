@@ -447,6 +447,7 @@ def test_assemble_providers_skips_unsupported_credential_provider(
     ]
     mock_manager.filter.return_value = [
         SimpleNamespace(
+            id="00000000-0000-4000-8000-0000000000c1",
             provider_name="custom",
             encrypted_credentials=b"encrypted",
             extra_config={},
@@ -458,6 +459,7 @@ def test_assemble_providers_skips_unsupported_credential_provider(
             conn_pool_size=20,
         ),
         SimpleNamespace(
+            id="00000000-0000-4000-8000-0000000000c2",
             provider_name="openai",
             encrypted_credentials=b"encrypted-openai",
             extra_config={},

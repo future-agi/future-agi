@@ -123,8 +123,8 @@ async function main() {
       { timeout: 30000 },
     );
     await expectVisibleText(page, "Tasks", { exact: true });
-    await expectVisibleText(page, "Create Task", { exact: true });
-    await expectVisibleText(page, "Task Name", { exact: true });
+    await expectVisibleText(page, "Create task", { exact: true });
+    await expectVisibleText(page, "Task name", { exact: true });
     await expectVisibleText(page, "Project", { exact: true });
 
     const searchTerm = String(task.name).trim();

@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.hologram.io/references/http/",
+    "sha256": "ad58fba45aa558594ca811a3e70cb85b90ceaf5847137a961a1034df3a5e5ab6"
+  },
+  "tools": [
+    {
+      "name": "list_cellular_links",
+      "title": "List Hologram cellular links",
+      "description": "Retrieve a paginated list of cellular links from Hologram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/links/cellular"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cellular links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cellular_link",
+      "title": "Get Hologram cellular link",
+      "description": "Fetch full details for one Hologram cellular link by link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/links/cellular/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Hologram cellular link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cellular_link",
+      "title": "Update Hologram cellular link",
+      "description": "Update fields on an existing Hologram cellular link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/links/cellular/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Hologram cellular link identifier"
+          },
+          "plan_id": {
+            "type": "integer",
+            "description": "Cellular data plan ID"
+          },
+          "overage_limit": {
+            "type": "number",
+            "description": "Monthly MB hard cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sim_devices",
+      "title": "List Hologram sim devices",
+      "description": "Retrieve a paginated list of sim devices from Hologram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sim devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sim_device",
+      "title": "Get Hologram sim device",
+      "description": "Fetch full details for one Hologram sim device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Hologram sim device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sim_device",
+      "title": "Create Hologram sim device",
+      "description": "Create a new sim device record in Hologram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connected cellular asset name"
+          },
+          "orgid": {
+            "type": "integer",
+            "description": "Hologram org ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "name",
+          "orgid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sim_device",
+      "title": "Update Hologram sim device",
+      "description": "Update fields on an existing Hologram sim device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Hologram sim device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connected cellular asset name"
+          },
+          "orgid": {
+            "type": "integer",
+            "description": "Hologram org ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sim_device",
+      "title": "Delete Hologram sim device",
+      "description": "Permanently delete a sim device from Hologram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Hologram sim device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_tags",
+      "title": "List Hologram device tags",
+      "description": "Retrieve a paginated list of device tags from Hologram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/devices/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_tag",
+      "title": "Get Hologram device tag",
+      "description": "Fetch full details for one Hologram device tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/devices/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Hologram device tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_device_tag",
+      "title": "Create Hologram device tag",
+      "description": "Create a new device tag record in Hologram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/devices/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SIM fleet tag label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_device_tag",
+      "title": "Delete Hologram device tag",
+      "description": "Permanently delete a device tag from Hologram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/devices/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Hologram device tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_csr_messages",
+      "title": "List Hologram csr messages",
+      "description": "Retrieve a paginated list of csr messages from Hologram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/csr/rdm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum csr messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_csr_message",
+      "title": "Get Hologram csr message",
+      "description": "Fetch full details for one Hologram csr message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/csr/rdm/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Hologram csr message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_csr_messages",
+      "title": "Search Hologram csr messages",
+      "description": "Search and filter Hologram csr messages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/csr/rdm/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for csr messages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_csr_message",
+      "title": "Create Hologram csr message",
+      "description": "Create a new csr message record in Hologram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/csr/rdm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deviceid": {
+            "type": "integer",
+            "description": "Target Hologram device ID"
+          },
+          "data": {
+            "type": "string",
+            "description": "Payload string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "deviceid",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_iot_sim",
+      "title": "Pause Hologram IoT SIM",
+      "description": "Suspend cellular data connectivity on an idle or stolen SIM card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/links/cellular/{link_id}/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Cellular link ID"
+          },
+          "state": {
+            "type": "string",
+            "description": "pause or live"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "link_id",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_sim_sms",
+      "title": "Send SMS wake command to SIM",
+      "description": "Transmit an MT-SMS command to wake a sleeping cellular IoT modem.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/sms/incoming"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deviceid": {
+            "type": "integer",
+            "description": "Hologram device ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS command body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "deviceid",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sim_usage",
+      "title": "Check Hologram SIM data usage",
+      "description": "Retrieve current billing-cycle cellular kilobytes and tower sessions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/usage/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deviceid": {
+            "type": "integer",
+            "description": "Hologram device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.hologram.io",
+        "required": [
+          "deviceid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

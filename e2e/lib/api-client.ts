@@ -1,5 +1,5 @@
 import { test, type APIRequestContext } from '@playwright/test';
-import { firstHopOptions } from './backend-transport';
+import { requirePublicationAdmission } from './value-free';
 
 type Method = 'get' | 'head' | 'post' | 'put' | 'patch' | 'delete';
 
@@ -60,11 +60,13 @@ export class ApiClient {
     });
   }
 
-  /** The status and body whatever the status, for a flow that asserts a refusal or a 202. */
-  async request<T = unknown>(method: Method, path: string, opts: RequestOptions = {}): Promise<{ status: number; body: T }> {
-    const url = `${this.baseURL}${path}`;
-    const request = () => this.req[method](url, firstHopOptions(url, this.baseURL, {
-      headers: { ...this.headers, ...opts.headers },
+  private async send<T>(method: Method, path: string,
+                        opts: { params?: Record<string, string | number>; data?: unknown } = {}): Promise<T> {
+    // HR-JRN-01 structural S3: in value-free mode, no request before the publication is admitted (lib/value-free.ts).
+    // Once per send, before the first attempt; the transport retry below never re-asks.
+    await requirePublicationAdmission('the API client');
+    const request = () => this.req[method](`${this.baseURL}${path}`, {
+      headers: this.headers,
       params: opts.params,
       data: opts.data,
       maxRetries: 0, // This wrapper owns the one retry; never nest Playwright retries.

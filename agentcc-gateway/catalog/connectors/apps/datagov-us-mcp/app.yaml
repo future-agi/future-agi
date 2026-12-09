@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "datagov-us-mcp"
+version: "1.0.0"
+name: "Data.gov Open Catalog MCP"
+description: "Discover 300,000+ US federal, state, and municipal CKAN open datasets via Data.gov MCP."
+vendor:
+  name: "U.S. GSA"
+  domains:
+    - "data.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "government"
+  - "open-data"
+tags:
+  - "datagov"
+  - "ckan"
+  - "federal-datasets"
+  - "mcp"
+docsUrl: "https://api.data.gov/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.data.gov/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

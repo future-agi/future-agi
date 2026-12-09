@@ -76,6 +76,23 @@ SCENARIOS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _live_llm_opt_in(request):
+    """Run only when the session selects live_llm tests (``-m live_llm``).
+
+    Every case calls the Turing models through the managed LLM gateway, which
+    needs a managed gateway service token. The backend pytest.ini deselects
+    live_llm by default; agentic_eval's pytest.ini has no marker filter, so
+    without this a plain run of this file makes the gateway calls and fails
+    where the gateway is not reachable.
+    """
+    if "live_llm" not in (request.config.getoption("markexpr") or ""):
+        pytest.skip(
+            "live LLM test: needs the managed LLM gateway (a managed gateway "
+            "service token); opt in with -m live_llm where it is reachable"
+        )
+
+
 def _validate_result_schema(result_dict, output_type, choices):
     assert isinstance(result_dict, dict)
     assert "data" in result_dict

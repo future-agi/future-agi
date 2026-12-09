@@ -392,6 +392,10 @@ class TestGetOrCreateSitesSetOrgFK:
         from accounts.views.organization_selection import SwitchOrganizationView
 
         member, om = _make_member(organization, "switch-boot@futureagi.com")
+        # First-workspace provisioning is restricted to a live global org role.
+        om.role = OrganizationRoles.ADMIN
+        om.level = Level.ADMIN
+        om.save(update_fields=["role", "level"])
 
         ws = SwitchOrganizationView()._resolve_workspace_for_org(member, organization)
 

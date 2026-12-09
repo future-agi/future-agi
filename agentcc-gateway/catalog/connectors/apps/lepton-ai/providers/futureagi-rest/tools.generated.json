@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.lepton.ai/docs",
+    "sha256": "3a19b6736aaa5bf6f1cc089819f24acf5f9f4f4aff7134a2f6221b66d21a913f"
+  },
+  "tools": [
+    {
+      "name": "list_lepton_photons",
+      "title": "List Lepton AI lepton photons",
+      "description": "Retrieve a paginated list of lepton photons from Lepton AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/photons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lepton photons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lepton_photon",
+      "title": "Get Lepton AI lepton photon",
+      "description": "Fetch full details for one Lepton AI lepton photon by lepton_photon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/photons/{lepton_photon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_photon_id": {
+            "type": "string",
+            "description": "Lepton AI lepton photon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_photon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lepton_photon",
+      "title": "Create Lepton AI lepton photon",
+      "description": "Create a new lepton photon record in Lepton AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/photons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Photon package name"
+          },
+          "model": {
+            "type": "string",
+            "description": "Model spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "name",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lepton_photon",
+      "title": "Update Lepton AI lepton photon",
+      "description": "Update fields on an existing Lepton AI lepton photon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/photons/{lepton_photon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_photon_id": {
+            "type": "string",
+            "description": "Lepton AI lepton photon identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Photon package name"
+          },
+          "model": {
+            "type": "string",
+            "description": "Model spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_photon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lepton_photon",
+      "title": "Delete Lepton AI lepton photon",
+      "description": "Permanently delete a lepton photon from Lepton AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/photons/{lepton_photon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_photon_id": {
+            "type": "string",
+            "description": "Lepton AI lepton photon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_photon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lepton_deployments",
+      "title": "List Lepton AI lepton deployments",
+      "description": "Retrieve a paginated list of lepton deployments from Lepton AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lepton deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lepton_deployment",
+      "title": "Get Lepton AI lepton deployment",
+      "description": "Fetch full details for one Lepton AI lepton deployment by lepton_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{lepton_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_deployment_id": {
+            "type": "string",
+            "description": "Lepton AI lepton deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lepton_deployment",
+      "title": "Create Lepton AI lepton deployment",
+      "description": "Create a new lepton deployment record in Lepton AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "photon_id": {
+            "type": "string",
+            "description": "Photon ID"
+          },
+          "resource_shape": {
+            "type": "string",
+            "description": "GPU shape"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "name",
+          "photon_id",
+          "resource_shape"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lepton_deployment",
+      "title": "Update Lepton AI lepton deployment",
+      "description": "Update fields on an existing Lepton AI lepton deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deployments/{lepton_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_deployment_id": {
+            "type": "string",
+            "description": "Lepton AI lepton deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "photon_id": {
+            "type": "string",
+            "description": "Photon ID"
+          },
+          "resource_shape": {
+            "type": "string",
+            "description": "GPU shape"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lepton_jobs",
+      "title": "List Lepton AI lepton jobs",
+      "description": "Retrieve a paginated list of lepton jobs from Lepton AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lepton jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lepton_job",
+      "title": "Get Lepton AI lepton job",
+      "description": "Fetch full details for one Lepton AI lepton job by lepton_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs/{lepton_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_job_id": {
+            "type": "string",
+            "description": "Lepton AI lepton job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lepton_job",
+      "title": "Create Lepton AI lepton job",
+      "description": "Create a new lepton job record in Lepton AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Batch AI job name"
+          },
+          "command": {
+            "type": "string",
+            "description": "Execution command"
+          },
+          "resource_shape": {
+            "type": "string",
+            "description": "GPU shape"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "name",
+          "command",
+          "resource_shape"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lepton_job",
+      "title": "Delete Lepton AI lepton job",
+      "description": "Permanently delete a lepton job from Lepton AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/jobs/{lepton_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_job_id": {
+            "type": "string",
+            "description": "Lepton AI lepton job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lepton_kv_stores",
+      "title": "List Lepton AI lepton kv stores",
+      "description": "Retrieve a paginated list of lepton kv stores from Lepton AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kv"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lepton kv stores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lepton_kv_store",
+      "title": "Get Lepton AI lepton kv store",
+      "description": "Fetch full details for one Lepton AI lepton kv store by lepton_kv_store_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kv/{lepton_kv_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lepton_kv_store_id": {
+            "type": "string",
+            "description": "Lepton AI lepton kv store identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "lepton_kv_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lepton_kv_store",
+      "title": "Create Lepton AI lepton kv store",
+      "description": "Create a new lepton kv store record in Lepton AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/kv"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "KV store namespace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_lepton_llm",
+      "title": "Invoke Lepton LLM endpoint",
+      "description": "Send a chat completion request to a hosted Lepton AI model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model slug"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat message list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scale_lepton_deployment",
+      "title": "Scale Lepton deployment",
+      "description": "Update replica count and autoscaling bounds on a deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_id}/scale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "replicas": {
+            "type": "integer",
+            "description": "Target replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lepton.ai",
+        "required": [
+          "deployment_id",
+          "replicas"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

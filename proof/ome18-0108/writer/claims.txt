@@ -1,0 +1,197 @@
+Claim-to-proof index (paths relative to /srv/fleet/work/w1 unless absolute):
+
+Declaration R1 / exposure: proof/ome18-0108/refs/{relevant-ref-tips.txt,ref-application-matrix.tsv,startup-routes.txt,stack-evidence.tsv,candidate-objects.txt}.
+R2 / error, rollback and selective cascade: proof/ome18-0108/{tests/run.log,schema/r2-old-delete.txt,schema/prove.log,schema/recheck.log,adversarial/runtime.log}; admin source and Django exception mapping below. The HTTP status is source-derived, not checked over HTTP.
+R3 / no automatic hook: proof/ome18-0108/risks/install.log; exact remedy verification below and proof/ome18-0108/{schema/recheck.log,adversarial/locking.log,adversarial/isolation.log,adversarial/drift.log}.
+R4 / targeted tests: futureagi/agentcc/tests/test_upstream_client_fk_remedy_0108.py and proof/ome18-0108/tests/{run.log,negative-control.log,counts.log}. Test commit is managed by the lead, not the writer.
+Owner and fold gate: task excerpt and git author output below.
+1 / exact migration edit: git invocation below and proof/ome18-0108/writer/0108.diff.
+2 / Django applied-by-name replay and manual SQL: proof/ome18-0108/{schema/update-o18_s_a.txt,schema/recheck.log,adversarial/lifecycle.log,adversarial/hosted_phase.log}; refs/images/stacks audit: proof/ome18-0108/refs/{all-ref-tips.tsv,remote-completeness.txt,release-ref-scope.txt,reachable-history-summary.txt,blob-history.txt,ref-application-matrix.tsv,stack-evidence.tsv,image-publication-routes.txt,old-history-build-paths.tsv,board-excerpts.txt,board-corroboration.txt,fleet-excerpts.txt,candidate-objects.txt}.
+3 / schema equality, seeded controls and OIDs: proof/ome18-0108/{schema/run.sh,schema/migrate.log,schema/seed.sql,schema/data.sql,schema/A.sql--B.sql.diff,schema/AS.sql--BS.sql.diff,schema/A.catalog--B.catalog.diff,schema/recheck.log,adversarial/lifecycle.log}.
+4 / callbacks, command, reverse, hosted phase, SQL sites: proof/ome18-0108/{risks/old.log,risks/reverse-hosted.log,adversarial/runtime.log,schema/reverse-failure.txt,adversarial/reverse.log,adversarial/hosted_phase.log,risks/source-sql.log}; final registry fingerprint below.
+5 / runbook and limits: evidence verdict excerpt below; proof/ome18-0108/{risks/install.log,schema/recheck.log,adversarial/drift.log,adversarial/locking.log,adversarial/isolation.log,adversarial/order.log,adversarial/runtime.log,adversarial/reverse.log,adversarial/fake_read.log}.
+6 / exact counts and pre-read SQL: proof/ome18-0108/schema/{prereads.sql.txt,AS.prereads.txt,BS.prereads.txt,migrate.log} and verbatim check below.
+Findings / adversarial refutations: proof/ome18-0108/adversarial/{drift.log,isolation.log,locking.log,workload.log,order.log,lifecycle.log,fake_read.log,reverse.log}; initial vs revised remedy: proof/ome18-0108/schema/{probe.log,recheck.log}; source-guard baseline and adjacent outcome: proof/ome18-0108/tests/{counts.log,baseline-source-guard.log,isolated-source-guard.log}; deployment uncertainty: refs sources above.
+
+
+$ sed -n 3\,4p\;32\,42p /srv/fleet/inputs/o18decl/TASK-OME18-DECL-0108.md
+OME-18: UPDATE-SAFETY DECLARATION FOR prism (agentcc) MIGRATION 0108 (HIGH, important: a migration edited after it was first written; next train). Main model: Opus 5.5 high. Sub-agents use the launch's workflow model.
+The owner's word (2026-11-28 02:09Z, record 7244616d): "accept it with a written declaration". So the post-hoc edit stays IN 0108 (no split into a new migration), and this task writes and PROVES the declaration that this is safe. Change NO product file.
+release-lead conditions (2026-11-28), BINDING: a different FK ON DELETE action is a real behaviour difference (what happens when an organization is deleted), not a cosmetic one. The declaration MUST state it plainly, with all four:
+(R1) WHICH installs have the old delete behaviour (from item 2's ref and image list; say plainly what could not be determined).
+(R2) WHAT a user or operator would see on such an install before the remedy (e.g. an organization hard delete fails with an error and rolls back; nothing is lost), proven by a test on an old-body DB.
+(R3) HOW the remedy SQL reaches those installs: an automatic step (bin/update, deploy/update, or the next migration in the same app) or a manual operator step. Name the mechanism and the exact file, prove it is idempotent (run it twice on an old-body DB and on a new-only DB: no error, no change the second time), and that it is a no-op on new-only DBs.
+(R4) A test (committed, under the agentcc tests) that applies the remedy to an old-body DB and asserts its schema equals new-only (including confdeltype).
+If the honest answer is that those installs need a NEW migration (not a manual step), WRITE THAT in the declaration's first section, do not add the migration in this task, and STOP after the proof: release-lead takes it back to the owner, who chose a declaration over a split.
+
+fi-sec ACK conditions (same record), BINDING:
+- D1: the remedy SQL is ONE transaction that checks pg_constraint.confdeltype first and is a no-op when it is already 'c'. Quote it verbatim in the declaration and show it idempotent (run twice, no change).
+- D2: the list of refs, images and stacks that could hold the old body is EXHAUSTIVE and mechanical: every ref containing 431d16eb's 0108 body (git for-each-ref --contains, all refs and tags, output archived), every image built from them per the build records the repo or fleet keeps (say which records you read), and ls-tree proof that 31068b6a and 8400ed785222d5c66b5dcf73578557d4877af0cf hold no prism 0108. If ANY non-test database could hold the old body, the remedy is a runbook operator step, not optional.
+
+
+$ sed -n 52\,62p /srv/fleet/inputs/o18decl/MIG0108-OLDCODE-SAFETY-ROW.md
+## Verdict
+- **AS WRITTEN: r8 is NOT image-rollback-clean.** The FK hazard, plus the RELEASE_BOUNDARY forward bug, keep it OUT under RL's rule.
+- **It becomes clean if all three hold:**
+  - (i) 0108, or a follow-up migration in the same image, adds RunSQL that drops the Django FK and re-adds it as `FOREIGN KEY (app_organization_id) REFERENCES accounts_organization(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED`, with reverse SQL. Pre-read R4 then expects 'c', and old-code org deletes cascade in the DB.
+  - (ii) RELEASE_BOUNDARY moves to 0108.
+  - (iii) Runbook lines:
+    - keep AGENTCC_MCP_CONNECT_CALLBACK_URL off the path /connect/callback/;
+    - never run forget_upstream_client with the hosted redirect on old code;
+    - after a rollback, hosted_gateway_migrate needs applied-state review, as for any prism migration;
+    - the reverse migration is not runnable once two apps share an issuer.
+- (i) and (ii) need a gwc2197 commit + proof + fi-sec read. If they aren't in by RL's 22:00Z line, r8 stays out and nothing else changes.
+
+$ git -C /srv/fleet/work/w1 show -s --format=%h\ %an\ \<%ae\> 657e35f3 5ae44580 97163708 b026a77a 4bfb1aad 397e9f15 431d16eb
+657e35f32 Future AGI <oss@futureagi.com>
+5ae44580a Future AGI <oss@futureagi.com>
+971637080 Future AGI <oss@futureagi.com>
+b026a77a2 Future AGI <oss@futureagi.com>
+4bfb1aad3 Future AGI <oss@futureagi.com>
+397e9f15c Future AGI <oss@futureagi.com>
+431d16ebe Future AGI <oss@futureagi.com>
+
+$ git -C /srv/fleet/work/w1 show 431d16eb^:futureagi/accounts/admin.py | sed -n '29,32p'
+
+@admin.register(Organization)
+class OrganizationAdmin(HardEraseAdminMixin, admin.ModelAdmin):
+    list_display = [
+
+$ git -C /srv/fleet/work/w1 show 431d16eb\^:futureagi/accounts/services/hard_erase_admin.py
+"""Truthful admin refusal without replacing Django's permission checks."""
+
+from django.db import router, transaction
+from django.http import HttpResponseForbidden
+
+from accounts.services.hard_erase import HardEraseRefused
+
+
+class HardEraseAdminMixin:
+    def delete_model(self, request, obj):
+        # Model.delete -> the common Collector boundary, not a receiver.
+        return super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        # delete_selected passes the entire batch; the collector refuses it as
+        # one transaction rather than looping over and partly deleting targets.
+        return super().delete_queryset(request, queryset)
+
+    def delete_view(self, request, object_id, extra_context=None):
+        try:
+            return super().delete_view(request, object_id, extra_context)
+        except HardEraseRefused as exc:
+            return HttpResponseForbidden(str(exc), content_type="text/plain")
+
+    def changelist_view(self, request, extra_context=None):
+        try:
+            # delete_selected writes its admin LogEntry BEFORE delete_queryset.
+            # Roll that back too, rather than recording a deletion we refused.
+            with transaction.atomic(using=router.db_for_write(self.model)):
+                return super().changelist_view(request, extra_context)
+        except HardEraseRefused as exc:
+            return HttpResponseForbidden(str(exc), content_type="text/plain")
+
+$ sed -n 24\,35p\;139\,143p /srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py
+def convert_exception_to_response(get_response):
+    """
+    Wrap the given get_response callable in exception-to-response conversion.
+
+    All exceptions will be converted. All known 4xx exceptions (Http404,
+    PermissionDenied, MultiPartParserError, SuspiciousOperation) will be
+    converted to the appropriate response, and all other exceptions will be
+    converted to 500 responses.
+
+    This decorator is automatically applied to all middleware to ensure that
+    no middleware leaks an exception and that the next middleware in the stack
+    can rely on getting a response instead of an exception.
+    else:
+        signals.got_request_exception.send(sender=None, request=request)
+        response = handle_uncaught_exception(
+            request, get_resolver(get_urlconf()), sys.exc_info()
+        )
+
+$ git -C /srv/fleet/work/w1 show 431d16eb^:futureagi/agentcc/management/commands/forget_upstream_client.py | sed -n '39,48p'
+        with transaction.atomic():
+            row = AgentccMCPUpstreamClient.objects.filter(
+                issuer=issuer, redirect_uri=redirect
+            ).first()
+            if row is None:
+                self.stdout.write(f"no registered client for {where}; nothing deleted")
+                return
+            pk = row.pk
+            deleted, _ = row.delete()
+        self.stdout.write(f"forgot client row {pk} for {where}; deleted {deleted}")
+
+$ sha256sum /srv/fleet/work/w1/docs/release/sql/0108_app_organization_fk_cascade.sql /srv/fleet/work/w1/proof/ome18-0108/schema/remedy-revised-as-tested.sql.txt
+f7b4efa8068c6658d2c71f1eaac768da4fcfe55b2e53ae03f83ec3a821b4664d  /srv/fleet/work/w1/docs/release/sql/0108_app_organization_fk_cascade.sql
+f7b4efa8068c6658d2c71f1eaac768da4fcfe55b2e53ae03f83ec3a821b4664d  /srv/fleet/work/w1/proof/ome18-0108/schema/remedy-revised-as-tested.sql.txt
+
+$ git -C /srv/fleet/work/w1 diff 431d16ebee2d1fdc7f443c7d99668d1c05e64362 397e9f15c4a7c52e8c637480298abe20333cc248 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py > /srv/fleet/work/w1/proof/ome18-0108/writer/0108.diff
+
+$ git -C /srv/fleet/work/w1 diff -- futureagi/accounts/tests/hard_erase_source_sites.py
+diff --git a/futureagi/accounts/tests/hard_erase_source_sites.py b/futureagi/accounts/tests/hard_erase_source_sites.py
+index 4a292183f..2534bb314 100644
+--- a/futureagi/accounts/tests/hard_erase_source_sites.py
++++ b/futureagi/accounts/tests/hard_erase_source_sites.py
+@@ -654,4 +654,20 @@ SOURCE_SITES = {
+         "TEST_DATABASE_ONLY",
+         "Test probe on the pytest test database: a second native psycopg connection (autocommit) deletes one test-seeded synthetic organization by id, as the previous image's hard erase reaches PostgreSQL without knowing app_organization, to show the deferred cascading foreign key lets that commit and takes the organization's own per-app upstream clients. Not application SQL; it never passes through the Django cursor.",
+     ),
++    (
++        "futureagi/agentcc/tests/test_upstream_client_fk_remedy_0108.py",
++        "_delete_organization",
++        "b7ad1d43ed3a467b1a973922a9823f830de6f46daacc3d1984f3e7ff87b04b6a",
++    ): (
++        "TEST_DATABASE_ONLY",
++        "One native autocommit delete of a synthetic organization by ID in pytest's test database, to compare the first 0108 body's deferred rejection with the repaired FK's cascade. Not Django cursor SQL or a runtime permit.",
++    ),
++    (
++        "docs/release/sql/0108_app_organization_fk_cascade.sql",
++        "<module>",
++        "f7b4efa8068c6658d2c71f1eaac768da4fcfe55b2e53ae03f83ec3a821b4664d",
++    ): (
++        "OUT_OF_SCOPE",
++        "Manual, guarded release-runbook DDL, not dispatched by application code. For the first 0108 body it replaces the upstream client FK under the existing name, validates client rows, and installs the corresponding RI triggers on the client and organization tables. The pytest rehearsal sends it only through the checked native test-database connection; this classification grants no runtime permit.",
++    ),
+ }
+
+$ python3 -I - <<'PY'
+from pathlib import Path
+import re
+import subprocess
+
+repo = Path('/srv/fleet/work/w1')
+doc = repo / 'docs/release/UPDATE-SAFETY-0108.md'
+proof = repo / 'proof/ome18-0108'
+text = doc.read_text()
+blocks = re.findall(r'^```(diff|sql)\n(.*?)^```$', text, re.M | re.S)
+assert len(blocks) == 4, [label for label, _ in blocks]
+expected_diff = subprocess.check_output([
+    'git', '-C', repo, 'diff', '431d16ebee2d1fdc7f443c7d99668d1c05e64362',
+    '397e9f15c4a7c52e8c637480298abe20333cc248', '--',
+    'futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py',
+])
+assert blocks[0][0] == 'diff'
+assert blocks[0][1].encode() == (proof / 'writer/0108.diff').read_bytes() == expected_diff
+print('Unified migration diff: exact archive and Markdown match')
+assert blocks[1][0] == 'sql'
+assert blocks[1][1].encode() == (repo / 'docs/release/sql/0108_app_organization_fk_cascade.sql').read_bytes() == (proof / 'schema/remedy-revised-as-tested.sql').read_bytes()
+print('Remedy SQL: exact released, tested, and Markdown match')
+assert blocks[3][0] == 'sql'
+assert blocks[3][1].encode() == (proof / 'schema/prereads.sql').read_bytes()
+print('Pre-read SQL: exact archive and Markdown match')
+rows = dict(line.split('\t') [0:4:3] for line in (proof / 'refs/all-ref-tips.tsv').read_text().splitlines()[1:])
+archived = {line.split('\t')[0]: line.split('\t')[2] for line in (proof / 'refs/ref-application-matrix.tsv').read_text().splitlines()[1:]}
+listed = dict(re.findall(r'^\| `(refs/[^`]+)` \| (OLD|NEW) \|$', text, re.M))
+assert listed == archived and set(listed) == {ref for ref, contains in rows.items() if contains == 'yes'}
+print(f'Ref table: {len(listed)} refs, {list(listed.values()).count("OLD")} OLD and {list(listed.values()).count("NEW")} NEW')
+links = dict(re.findall(r'^\[([\w-]+)\]: (\S+)', text, re.M))
+assert not {label for label, path in links.items() if not (doc.parent / path).is_file()}
+assert not set(re.findall(r'\]\[([\w-]+)\]', text)) - links.keys()
+print(f'Markdown: all {len(links)} file link definitions resolve; all reference uses defined')
+PY
+Unified migration diff: exact archive and Markdown match
+Remedy SQL: exact released, tested, and Markdown match
+Pre-read SQL: exact archive and Markdown match
+Ref table: 17 refs, 8 OLD and 9 NEW
+Markdown: all 60 file link definitions resolve; all reference uses defined

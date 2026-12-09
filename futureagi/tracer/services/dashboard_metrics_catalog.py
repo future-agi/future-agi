@@ -754,6 +754,22 @@ def build_metrics_catalog(
                 "unit": "",
             },
             {
+                "name": "environment",
+                "display_name": "Environment",
+                "category": "system_metric",
+                "source": "traces",
+                "type": "string",
+                "unit": "",
+            },
+            {
+                "name": "release",
+                "display_name": "Release",
+                "category": "system_metric",
+                "source": "traces",
+                "type": "string",
+                "unit": "",
+            },
+            {
                 "name": "span_kind",
                 "display_name": "Span Kind",
                 "category": "system_metric",

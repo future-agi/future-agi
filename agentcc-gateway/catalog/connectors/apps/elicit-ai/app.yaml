@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "elicit-ai"
+version: "1.0.0"
+name: "Elicit"
+description: "AI research assistant automating systematic literature reviews and paper tables."
+vendor:
+  name: "Elicit"
+  domains:
+    - "elicit.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "research-ai"
+  - "literature-review"
+  - "extraction"
+tags:
+  - "elicit"
+  - "papers"
+  - "research-matrix"
+  - "synthesis"
+docsUrl: "https://docs.elicit.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.elicit.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,9 +1,17 @@
+from datetime import timedelta
+
 import structlog
 
 from tfc.temporal.drop_in import temporal_activity
 from tfc.temporal.schedules.config import ScheduleConfig
 
 logger = structlog.get_logger(__name__)
+
+# Data soft-deleted longer ago than this is hard-deleted by the weekly
+# 'retention-hard-delete' schedule below; until then a restore may still need
+# it. Anything else that removes soft-deleted data (the import image slot
+# sweeper) uses this same horizon and never a shorter one.
+SOFT_DELETE_RETENTION = timedelta(days=90)
 
 
 @temporal_activity(time_limit=7200, queue="default")
@@ -69,6 +77,9 @@ RETENTION_SCHEDULES: list[ScheduleConfig] = [
         activity_name="hard_delete_expired_data_activity",
         interval_seconds=604800,
         queue="default",
-        description="Hard-delete data soft-deleted >90 days ago (weekly)",
+        description=(
+            f"Hard-delete data soft-deleted >{SOFT_DELETE_RETENTION.days} days ago"
+            " (weekly)"
+        ),
     ),
 ]

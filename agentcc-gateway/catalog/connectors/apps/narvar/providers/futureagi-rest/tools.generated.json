@@ -1,0 +1,651 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.narvar.com/",
+    "sha256": "71c69141553e26231beb971e3bf98c7deceb3da7d9262c6ac921a90ab30cf9a0"
+  },
+  "tools": [
+    {
+      "name": "list_narvar_orders",
+      "title": "List Narvar narvar orders",
+      "description": "Retrieve a paginated list of narvar orders from Narvar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum narvar orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_narvar_order",
+      "title": "Get Narvar narvar order",
+      "description": "Fetch full details for one Narvar narvar order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Narvar narvar order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_narvar_order",
+      "title": "Create Narvar narvar order",
+      "description": "Create a new narvar order record in Narvar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Retailer order identifier"
+          },
+          "order_date": {
+            "type": "string",
+            "description": "ISO purchase timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "order_number",
+          "order_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_narvar_order",
+      "title": "Update Narvar narvar order",
+      "description": "Update fields on an existing Narvar narvar order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Narvar narvar order identifier"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Retailer order identifier"
+          },
+          "order_date": {
+            "type": "string",
+            "description": "ISO purchase timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_narvar_order",
+      "title": "Delete Narvar narvar order",
+      "description": "Permanently delete a narvar order from Narvar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Narvar narvar order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_narvar_returns",
+      "title": "List Narvar narvar returns",
+      "description": "Retrieve a paginated list of narvar returns from Narvar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum narvar returns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_narvar_return",
+      "title": "Get Narvar narvar return",
+      "description": "Fetch full details for one Narvar narvar return by rma_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/returns/{rma_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_number": {
+            "type": "string",
+            "description": "Narvar narvar return identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "rma_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_narvar_return",
+      "title": "Create Narvar narvar return",
+      "description": "Create a new narvar return record in Narvar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Original order number"
+          },
+          "return_items": {
+            "type": "array",
+            "description": "Returned SKU and reason codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "order_number",
+          "return_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_narvar_return",
+      "title": "Update Narvar narvar return",
+      "description": "Update fields on an existing Narvar narvar return.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/returns/{rma_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_number": {
+            "type": "string",
+            "description": "Narvar narvar return identifier"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Original order number"
+          },
+          "return_items": {
+            "type": "array",
+            "description": "Returned SKU and reason codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "rma_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_promise_dates",
+      "title": "List Narvar promise dates",
+      "description": "Retrieve a paginated list of promise dates from Narvar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/promise"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum promise dates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_promise_date",
+      "title": "Get Narvar promise date",
+      "description": "Fetch full details for one Narvar promise date by promise_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/promise/{promise_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "promise_id": {
+            "type": "string",
+            "description": "Narvar promise date identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "promise_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_promise_date",
+      "title": "Create Narvar promise date",
+      "description": "Create a new promise date record in Narvar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/promise"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_zip": {
+            "type": "string",
+            "description": "Fulfillment node ZIP"
+          },
+          "dest_zip": {
+            "type": "string",
+            "description": "Shopper postal code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "origin_zip",
+          "dest_zip"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_notify_subs",
+      "title": "List Narvar notify subs",
+      "description": "Retrieve a paginated list of notify subs from Narvar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/notifications/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum notify subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_notify_sub",
+      "title": "Get Narvar notify sub",
+      "description": "Fetch full details for one Narvar notify sub by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/notifications/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Narvar notify sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_notify_sub",
+      "title": "Create Narvar notify sub",
+      "description": "Create a new notify sub record in Narvar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/notifications/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Tracked order number"
+          },
+          "channel": {
+            "type": "string",
+            "description": "sms or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "order_number",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_notify_sub",
+      "title": "Delete Narvar notify sub",
+      "description": "Permanently delete a notify sub from Narvar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/notifications/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Narvar notify sub identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_tracking_shipment",
+      "title": "Attach shipment to Narvar order",
+      "description": "Register outbound carrier tracking and parcel contents on a retail order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orders/{order_number}/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Retailer order number"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "Carrier slug"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Tracking barcode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "order_number",
+          "carrier",
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_dropoff_kiosks",
+      "title": "Find Narvar boxless drop-off",
+      "description": "Locate nearby QR-code Happy Returns / Narvar drop-off counters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/returns/dropoffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "postal_code": {
+            "type": "string",
+            "description": "Shopper 5-digit ZIP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.narvar.com",
+        "required": [
+          "postal_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

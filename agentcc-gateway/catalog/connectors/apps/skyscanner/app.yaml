@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "skyscanner"
+version: "1.0.0"
+name: "Skyscanner"
+description: "Compare live global flight metasearch itineraries and indicative fare calendars via Skyscanner."
+vendor:
+  name: "Skyscanner"
+  domains:
+    - "skyscanner.net"
+eeCategory: "research"
+group: "other"
+categories:
+  - "travel"
+  - "flights"
+  - "metasearch"
+tags:
+  - "skyscanner"
+  - "fares"
+  - "airports"
+  - "indicative-prices"
+docsUrl: "https://developers.skyscanner.net/docs/intro"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.skyscanner.net/docs/intro"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

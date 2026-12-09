@@ -28,6 +28,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.api_key import ApiKey, SecretModel
@@ -67,6 +68,7 @@ from model_hub.views.dynamic_columns import (
     add_api_column_async,
     add_vector_db_column_async,
 )
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -94,6 +96,13 @@ class DynamicColumnsBaseTestCase(APITestCase):
             name="Test User",
             organization=cls.organization,
             organization_role=OrganizationRoles.OWNER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=cls.user,
+            organization=cls.organization,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+            is_active=True,
         )
 
         cls.other_user = User.objects.create_user(
@@ -699,11 +708,15 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
     """Security tests for ExecutePythonCodeView."""
 
     def test_dangerous_constructs_blocked(self):
-        """Dangerous Python constructs (imports, eval, exec, open) must be blocked.
+        """Dangerous Python constructs (imports, eval, exec, open) never run here.
 
-        Uses ``subTest`` so each construct is reported independently on failure
-        while sharing the (expensive) dataset setup once.
+        No code runs in this process: the sandboxed executor replaces the old
+        in-process pattern check, and with the deployment switch off every
+        construct is refused before anything executes. Uses ``subTest`` so each
+        construct is reported independently while sharing the dataset setup once.
         """
+        from model_hub.services.column_code import ColumnCodeSetupError
+
         view = ExecutePythonCodeView()
         _, _, rows = self.create_test_dataset()
 
@@ -720,9 +733,8 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
         ]
         for name, code in dangerous:
             with self.subTest(construct=name):
-                result, error_info = view._execute_python_code(rows[0], code)
-                assert "Dangerous pattern" in result
-                assert error_info is not None
+                with pytest.raises(ColumnCodeSetupError):
+                    view._execute_python_code(rows[0], code)
 
     @pytest.mark.skip(reason="API deprecated for security reasons")
     def test_safe_code_with_os_in_string(self):
@@ -743,10 +755,12 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
         view = ExecutePythonCodeView()
         dataset, _, rows = self.create_test_dataset()
 
-        result, error_info = view._execute_python_code(rows[0], "x = 1 + 1")
+        # No code runs in this process: with the deployment switch off the
+        # call is refused instead of executing anything.
+        from model_hub.services.column_code import ColumnCodeSetupError
 
-        assert "main" in result.lower()
-        assert error_info is not None
+        with pytest.raises(ColumnCodeSetupError):
+            view._execute_python_code(rows[0], "x = 1 + 1")
 
 
 # =============================================================================
@@ -870,11 +884,8 @@ class TestGetOperationConfigView(DynamicColumnsBaseTestCase):
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
-        # Check column_id is present
-        assert "column_id" in result
-        # Check metadata is present and non-empty
-        assert "metadata" in result
-        assert result["metadata"] is not None
+        assert result["column_id"] == str(column.id)
+        assert result["metadata"] == {"json_key": "name", "concurrency": 5}
 
     def test_get_config_other_organization(self):
         """Test that column from other organization is not accessible."""
@@ -1098,7 +1109,7 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
     @patch("model_hub.views.dynamic_columns.classify_column_async.delay")
     def test_rerun_uses_stored_metadata_when_config_is_omitted(self, mock_task):
         """Test rerun uses stored operation config when no override is sent."""
-        dataset, columns, _ = self.create_test_dataset()
+        dataset, columns, rows = self.create_test_dataset()
         column = columns[0]
         labels = ["positive", "negative"]
         column.metadata = {
@@ -1112,9 +1123,11 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
 
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
-        response = self.client.post(
-            url, data={"operation_type": "classify"}, format="json"
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                url, data={"operation_type": "classify"}, format="json"
+            )
+            mock_task.assert_not_called()
 
         assert response.status_code == status.HTTP_200_OK
         mock_task.assert_called_once_with(
@@ -1125,12 +1138,13 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
             dataset.id,
             str(column.id),
             True,
+            row_ids=[str(row.id) for row in rows],
         )
 
     @patch("model_hub.views.dynamic_columns.add_api_column_async.delay")
     def test_rerun_api_call_uses_flat_stored_metadata(self, mock_task):
         """Test API-call rerun accepts metadata shape created by add-api-column."""
-        dataset, columns, _ = self.create_test_dataset()
+        dataset, columns, rows = self.create_test_dataset()
         column = columns[0]
         column.metadata = {
             "url": "https://example.com/data",
@@ -1145,9 +1159,11 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
 
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
-        response = self.client.post(
-            url, data={"operation_type": "api_call"}, format="json"
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                url, data={"operation_type": "api_call"}, format="json"
+            )
+            mock_task.assert_not_called()
 
         assert response.status_code == status.HTTP_200_OK
         mock_task.assert_called_once_with(
@@ -1163,6 +1179,7 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
             3,
             str(column.id),
             True,
+            row_ids=[str(row.id) for row in rows],
         )
 
     @patch("model_hub.views.dynamic_columns.classify_column_async.delay")
@@ -1184,22 +1201,33 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
 
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
-        response = self.client.post(
-            url,
-            data={
-                "operation_type": "classify",
-                "config": {
-                    "labels": ["positive", "negative"],
-                    "language_model_id": "gpt-4o",
-                    "column_id": str(columns[1].id),
-                    "concurrency": 5,
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                url,
+                data={
+                    "operation_type": "classify",
+                    "config": {
+                        "labels": ["positive", "negative"],
+                        "language_model_id": "gpt-4o",
+                        "column_id": str(columns[1].id),
+                        "concurrency": 5,
+                    },
                 },
-            },
-            format="json",
-        )
+                format="json",
+            )
+            mock_task.assert_not_called()
 
         assert response.status_code == status.HTTP_200_OK
-        mock_task.assert_called_once()
+        mock_task.assert_called_once_with(
+            str(columns[1].id),
+            ["positive", "negative"],
+            "gpt-4o",
+            5,
+            dataset.id,
+            str(column.id),
+            True,
+            row_ids=[str(row.id) for row in rows],
+        )
 
 
 # =============================================================================
@@ -1274,15 +1302,14 @@ class TestExtractJsonColumnViewHelpers(DynamicColumnsBaseTestCase):
 
     @patch("model_hub.views.dynamic_columns.close_old_connections")
     def test_process_cell_missing_key(self, mock_close_conn):
-        """Test _process_cell with missing JSON key raises KeyError."""
+        """Test _process_cell with missing JSON key yields an empty cell."""
         view = ExtractJsonColumnView()
         dataset, column, rows = self.create_json_dataset()
         cell = Cell.objects.get(row=rows[0], column=column)
 
-        with pytest.raises(KeyError) as exc_info:
-            view._process_cell(cell, "nonexistent")
+        result = view._process_cell(cell, "nonexistent")
 
-        assert "nonexistent" in str(exc_info.value)
+        assert result is None
 
     @patch("model_hub.views.dynamic_columns.close_old_connections")
     def test_process_cell_empty_value(self, mock_close_conn):
@@ -1449,8 +1476,9 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    @patch("model_hub.views.dynamic_columns.serving_available", return_value=True)
     @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
-    def test_vector_db_success(self, mock_task):
+    def test_vector_db_success(self, mock_task, _serving_available):
         """Test successful vector DB column creation."""
         dataset, columns, _ = self.create_test_dataset()
 
@@ -1459,6 +1487,14 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
             name="Test Pinecone Key",
             key="test-pinecone-api-key",  # key is encrypted on save
             organization=self.organization,
+            workspace=self.workspace,
+        )
+        ApiKey.no_workspace_objects.create(
+            organization=self.organization,
+            workspace=self.workspace,
+            user=self.user,
+            provider="openai",
+            key="synthetic-embedding-key",
         )
 
         url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})

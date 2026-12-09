@@ -1,0 +1,616 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.speedcurve.com/",
+    "sha256": "67402298a4c2ae15b542c24734bd663d5d6404e07ab867f4dd29cf4f2ad037bc"
+  },
+  "tools": [
+    {
+      "name": "list_sc_sites",
+      "title": "List SpeedCurve sc sites",
+      "description": "Retrieve a paginated list of sc sites from SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_site",
+      "title": "Get SpeedCurve sc site",
+      "description": "Fetch full details for one SpeedCurve sc site by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "SpeedCurve sc site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sc_urls",
+      "title": "List SpeedCurve sc urls",
+      "description": "Retrieve a paginated list of sc urls from SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/urls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc urls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_url",
+      "title": "Get SpeedCurve sc url",
+      "description": "Fetch full details for one SpeedCurve sc url by url_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/urls/{url_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url_id": {
+            "type": "string",
+            "description": "SpeedCurve sc url identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "url_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sc_url",
+      "title": "Create SpeedCurve sc url",
+      "description": "Create a new sc url record in SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/urls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Monitored page URL"
+          },
+          "label": {
+            "type": "string",
+            "description": "Page label"
+          },
+          "site_id": {
+            "type": "integer",
+            "description": "Parent site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "url",
+          "label",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sc_url",
+      "title": "Update SpeedCurve sc url",
+      "description": "Update fields on an existing SpeedCurve sc url.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/urls/{url_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url_id": {
+            "type": "string",
+            "description": "SpeedCurve sc url identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Monitored page URL"
+          },
+          "label": {
+            "type": "string",
+            "description": "Page label"
+          },
+          "site_id": {
+            "type": "integer",
+            "description": "Parent site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "url_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sc_url",
+      "title": "Delete SpeedCurve sc url",
+      "description": "Permanently delete a sc url from SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/urls/{url_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url_id": {
+            "type": "string",
+            "description": "SpeedCurve sc url identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "url_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sc_deploys",
+      "title": "List SpeedCurve sc deploys",
+      "description": "Retrieve a paginated list of sc deploys from SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc deploys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_deploy",
+      "title": "Get SpeedCurve sc deploy",
+      "description": "Fetch full details for one SpeedCurve sc deploy by deploy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deploys/{deploy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deploy_id": {
+            "type": "string",
+            "description": "SpeedCurve sc deploy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "deploy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sc_deploy",
+      "title": "Create SpeedCurve sc deploy",
+      "description": "Create a new sc deploy record in SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Target site ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Release version tag"
+          },
+          "detail": {
+            "type": "string",
+            "description": "Release notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "site_id",
+          "note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sc_budgets",
+      "title": "List SpeedCurve sc budgets",
+      "description": "Retrieve a paginated list of sc budgets from SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_budget",
+      "title": "Get SpeedCurve sc budget",
+      "description": "Fetch full details for one SpeedCurve sc budget by budget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budget_id": {
+            "type": "string",
+            "description": "SpeedCurve sc budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sc_budget",
+      "title": "Create SpeedCurve sc budget",
+      "description": "Create a new sc budget record in SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string",
+            "description": "lcp, cls, or ttfb"
+          },
+          "absolute_threshold": {
+            "type": "number",
+            "description": "Budget ceiling value"
+          },
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "metric",
+          "absolute_threshold",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sc_budget",
+      "title": "Delete SpeedCurve sc budget",
+      "description": "Permanently delete a sc budget from SpeedCurve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budget_id": {
+            "type": "string",
+            "description": "SpeedCurve sc budget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sc_test_detail",
+      "title": "Fetch SpeedCurve test waterfall",
+      "description": "Retrieve full Core Web Vitals, HAR timings, and filmstrip for a test run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "SpeedCurve test ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_sc_deploy_note",
+      "title": "Annotate SpeedCurve performance chart",
+      "description": "Add a timestamped deployment or experiment annotation on charts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Annotation title"
+          },
+          "timestamp": {
+            "type": "integer",
+            "description": "Unix epoch seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "site_id",
+          "note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sc_note",
+      "title": "Delete SpeedCurve chart note",
+      "description": "Remove an annotation marker from SpeedCurve performance graphs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "integer",
+            "description": "Note ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.speedcurve.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

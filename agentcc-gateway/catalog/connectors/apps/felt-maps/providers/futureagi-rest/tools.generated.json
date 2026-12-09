@@ -1,0 +1,780 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://feltmaps.notion.site/Felt-Public-API",
+    "sha256": "140d316b8b3b4aed27ad116f715fbc8ab8e3731d3702b3ec2d087f8b66fa5b3e"
+  },
+  "tools": [
+    {
+      "name": "list_felt_maps",
+      "title": "List Felt felt maps",
+      "description": "Retrieve a paginated list of felt maps from Felt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum felt maps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_felt_map",
+      "title": "Get Felt felt map",
+      "description": "Fetch full details for one Felt felt map by map_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt felt map identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_felt_map",
+      "title": "Create Felt felt map",
+      "description": "Create a new felt map record in Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Collaborative map title"
+          },
+          "basemap": {
+            "type": "string",
+            "description": "default, satellite, or light"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_felt_map",
+      "title": "Delete Felt felt map",
+      "description": "Permanently delete a felt map from Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/maps/{map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt felt map identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_felt_layers",
+      "title": "List Felt felt layers",
+      "description": "Retrieve a paginated list of felt layers from Felt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}/layers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum felt layers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_felt_layer",
+      "title": "Get Felt felt layer",
+      "description": "Fetch full details for one Felt felt layer by layer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}/layers/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "layer_id": {
+            "type": "string",
+            "description": "Felt felt layer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_felt_layer",
+      "title": "Create Felt felt layer",
+      "description": "Create a new felt layer record in Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/maps/{map_id}/layers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "GIS vector or raster layer name"
+          },
+          "import_url": {
+            "type": "string",
+            "description": "GeoJSON, GeoParquet, or COG URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "name",
+          "import_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_felt_layer",
+      "title": "Update Felt felt layer",
+      "description": "Update fields on an existing Felt felt layer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/maps/{map_id}/layers/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "layer_id": {
+            "type": "string",
+            "description": "Felt felt layer identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "GIS vector or raster layer name"
+          },
+          "import_url": {
+            "type": "string",
+            "description": "GeoJSON, GeoParquet, or COG URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_felt_layer",
+      "title": "Delete Felt felt layer",
+      "description": "Permanently delete a felt layer from Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/maps/{map_id}/layers/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "layer_id": {
+            "type": "string",
+            "description": "Felt felt layer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_map_elements",
+      "title": "List Felt map elements",
+      "description": "Retrieve a paginated list of map elements from Felt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}/elements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum map elements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_map_element",
+      "title": "Get Felt map element",
+      "description": "Fetch full details for one Felt map element by element_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}/elements/{element_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Felt map element identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_map_element",
+      "title": "Create Felt map element",
+      "description": "Create a new map element record in Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/maps/{map_id}/elements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "geojson": {
+            "type": "object",
+            "description": "FeatureCollection of pins or polygons"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "geojson"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_map_element",
+      "title": "Update Felt map element",
+      "description": "Update fields on an existing Felt map element.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/maps/{map_id}/elements/{element_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Felt map element identifier"
+          },
+          "geojson": {
+            "type": "object",
+            "description": "FeatureCollection of pins or polygons"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_map_element",
+      "title": "Delete Felt map element",
+      "description": "Permanently delete a map element from Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/maps/{map_id}/elements/{element_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Felt map element identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_felt_comments",
+      "title": "List Felt felt comments",
+      "description": "Retrieve a paginated list of felt comments from Felt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum felt comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_felt_comment",
+      "title": "Get Felt felt comment",
+      "description": "Fetch full details for one Felt felt comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Felt felt comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_felt_comment",
+      "title": "Create Felt felt comment",
+      "description": "Create a new felt comment record in Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/maps/{map_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Geo-pinned review comment"
+          },
+          "location": {
+            "type": "array",
+            "description": "[lng, lat] pin location",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "text",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_felt_comment",
+      "title": "Delete Felt felt comment",
+      "description": "Permanently delete a felt comment from Felt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/maps/{map_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Felt felt comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fsl_style",
+      "title": "Apply Felt Style Language (FSL)",
+      "description": "Update cartographic choropleth or category styling JSON on a Felt map layer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/maps/{map_id}/layers/{layer_id}/update_style"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          },
+          "layer_id": {
+            "type": "string",
+            "description": "Layer ID"
+          },
+          "style": {
+            "type": "object",
+            "description": "FSL styling JSON object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id",
+          "layer_id",
+          "style"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_felt_elements",
+      "title": "Export Felt elements as GeoJSON",
+      "description": "Download all collaborative drawings and annotations on a map as GeoJSON.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/maps/{map_id}/elements/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "Felt map ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://felt.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

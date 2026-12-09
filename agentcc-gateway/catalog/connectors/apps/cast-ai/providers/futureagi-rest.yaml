@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "cast-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cast-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "CAST AI API key"
+      help: "API credential from your CAST AI developer settings."
+      helpUrl: "https://api.cast.ai/v1/spec/"
+  verify:
+    tool: "list_cast_clusters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.cast.ai/v1/spec/"
+    format: "openapi-3"
+    sha256: "0a8073f6a5d5ed3a26274666656a6929edc27cccf377a10c6a33c78854f0033e"
+    licence: "Vendor API specification at cast.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.cast.ai/v1/spec/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

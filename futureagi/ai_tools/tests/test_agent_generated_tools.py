@@ -307,7 +307,7 @@ class TestUpdateAgentTool:
         _assert_missing_assistant_id(result)
         assert caught.value.status_code == 400
         stored = _stored_agent(agent)
-        assert (stored.agent_name, stored.api_key) == ("Before", "test-key")
+        assert (stored.agent_name, stored.get_api_key()) == ("Before", "test-key")
         assert stored.observability_provider_id is None
         assert ProviderCredentials.no_workspace_objects.count() == credentials
         assert _created() == created
@@ -341,7 +341,73 @@ class TestUpdateAgentTool:
         assert caught.value.status_code == 500
         assert PROJECT_ERROR in str(caught.value)
         stored = _stored_agent(agent)
-        assert (stored.agent_name, stored.api_key) == ("Before", "test-key")
+        assert (stored.agent_name, stored.get_api_key()) == ("Before", "test-key")
         assert stored.observability_provider_id is None
+        assert ProviderCredentials.no_workspace_objects.count() == credentials
+        assert _created() == created
+
+
+# ---------------------------------------------------------------------------
+# create_agent_version
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestCreateAgentVersionTool:
+    def test_turn_on_links_the_agent_and_the_version_reads_on(
+        self, mcp, organization, workspace
+    ):
+        # catches: the version tool not turning the switch on, or the returned
+        # version snapshot taken before the switch (reads off)
+        agent = _agent_with_version(organization, workspace)
+        versions = _versions(agent)
+
+        with seams(make_summary(agent_definition_id=agent.id)):
+            body = _body(
+                "create_agent_version",
+                {
+                    "agent_id": str(agent.id),
+                    "commit_message": "observability",
+                    "observability_enabled": True,
+                },
+                mcp,
+            )
+
+        stored = _stored_agent(agent)
+        assert observability_is_on(stored)
+        assert _versions(agent) == versions + 1
+        version = body["version"]
+        assert version["commit_message"] == "observability"
+        assert version["configuration_snapshot"]["observability_enabled"] is True
+
+    def test_refusal_rolls_back_every_write(self, mcp, organization, workspace):
+        # catches: the refusal leaving the new version, the changed columns or the
+        # credential row behind
+        agent = _agent_with_version(organization, workspace, agent_name="Before")
+        versions = _versions(agent)
+        credentials = ProviderCredentials.no_workspace_objects.count()
+        created = _created()
+        refusing = make_summary(
+            agent_definition_id=agent.id, missing=("provider_agent_id",)
+        )
+
+        with seams(refusing):
+            result = _result(
+                "create_agent_version",
+                {
+                    "agent_id": str(agent.id),
+                    "commit_message": "observability",
+                    "agent_name": "After",
+                    "api_key": "new-test-key",
+                    "observability_enabled": True,
+                },
+                mcp,
+            )
+
+        _assert_missing_assistant_id(result)
+        stored = _stored_agent(agent)
+        assert (stored.agent_name, stored.get_api_key()) == ("Before", "test-key")
+        assert stored.observability_provider_id is None
+        assert _versions(agent) == versions
         assert ProviderCredentials.no_workspace_objects.count() == credentials
         assert _created() == created

@@ -1037,16 +1037,18 @@ class FilterEngine:
         return combined_q, annotations
 
     @staticmethod
-    def get_sql_filter_conditions_for_system_metrics(filters, query):
+    def get_sql_filter_conditions_for_system_metrics(filters, query, params):
         """
         Converts filter conditions into SQL WHERE conditions for evaluation metrics.
 
+        Each value goes into ``params`` (appended in order) behind a ``%s``
+        placeholder, never into the SQL text. Unknown columns and operators
+        add no condition.
+
         :param filters: List of filter conditions in the expected format.
         :param query: Base SQL query to which filter conditions should be applied.
-        :return: Tuple of (modified SQL query with appended WHERE conditions,
-            list of parameters). Filter values are passed as parameters
-            (``%s`` placeholders) in the order they appear in the appended
-            conditions; columns and operators come only from the fixed maps.
+        :param params: The query's parameter list; values are appended to it.
+        :return: Modified SQL query with appended WHERE conditions.
         """
 
         if not filters:
@@ -1161,14 +1163,11 @@ class FilterEngine:
             "contains": "ILIKE",
         }
 
-        # Import cost calculation SQL from shared location
-        from model_hub.utils.SQL_queries import MODEL_COST_CALCULATION_SQL
-
         # Map filterable column names to SQL field names (for base CTE)
         # For HAVING clause, we need to use the actual aggregate expressions, not aliases
         # PostgreSQL doesn't always recognize aliases in HAVING for complex expressions
         field_map = {
-            "avg_cost": f"COALESCE(ROUND(AVG({MODEL_COST_CALCULATION_SQL}), 6), 0.0)",
+            "avg_cost": "COALESCE(ROUND(AVG(os.cost)::numeric, 6), 0.0)",
             "avg_latency": "COALESCE(ROUND(AVG(os.latency_ms), 2), 0.0)",
             "avg_input_tokens": "COALESCE(ROUND(AVG(os.prompt_tokens), 2), 0.0)",
             "avg_output_tokens": "COALESCE(ROUND(AVG(os.completion_tokens), 2), 0.0)",
@@ -1400,14 +1399,36 @@ class FilterEngine:
         return None, []
 
     @staticmethod
-    def _is_canonical_uuid(value):
-        """Return True when ``value`` is a hyphenated UUID string."""
-        if not isinstance(value, str):
-            return False
-        try:
-            return str(uuid.UUID(value)) == value.lower()
-        except ValueError:
-            return False
+    def get_sql_filter_conditions_for_eval_metrics(filters, query, params):
+        """WHERE conditions and a HAVING clause for eval metric filters.
+
+        Values go into ``params`` (WHERE values, appended in order) and into the
+        returned HAVING parameter list, behind ``%s`` placeholders, never into
+        the SQL text. A metric column id must be a UUID and a number filter's
+        values numbers; any other filter adds nothing.
+
+        Returns ``(query, having, having_params)``; ``having`` is ``None`` when
+        no HAVING clause applies.
+        """
+        conditions = []
+        having = None
+        having_params = []
+
+        number_operators = {
+            "greater_than": ">",
+            "less_than": "<",
+            "equals": "=",
+            "not_equals": "<>",
+        }
+
+        def _number(value):
+            if isinstance(value, bool):
+                return None
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return None
+            return number if number == number else None  # NaN is not a number
 
     @staticmethod
     def _numeric_filter_operands(filter_op, filter_value):
@@ -1488,15 +1509,33 @@ class FilterEngine:
                     comparison = f"{sql_operator} %s"
 
                 metric_val = None
-                avg_filter = column_id.split("_")
+                avg_filter = str(column_id).split("_")
                 if len(avg_filter) > 1:
                     column_id = avg_filter[0]
-                    metric_val = avg_filter[1]
+                    metric_val = "_".join(avg_filter[1:])
+                try:
+                    column_id = str(uuid.UUID(str(column_id)))
+                except ValueError:
+                    continue
+
+                if filter_op in number_operators:
+                    bounds = [_number(filter_value)]
+                    comparison = f"{number_operators[filter_op]} %s"
+                elif (
+                    filter_op in ("between", "not_between")
+                    and isinstance(filter_value, list | tuple)
+                    and len(filter_value) == 2
+                ):
+                    bounds = [_number(filter_value[0]), _number(filter_value[1])]
+                    keyword = "BETWEEN" if filter_op == "between" else "NOT BETWEEN"
+                    comparison = f"{keyword} %s AND %s"
+                else:
+                    continue
+                if any(bound is None for bound in bounds):
+                    continue
 
                 if metric_val:
-                    # The metric key, choice name and comparison values are
-                    # passed as parameters, in placeholder order.
-                    having = """having COALESCE(
+                    having = f"""having COALESCE(
                                 (jsonb_extract_path_text(jsonb_object_agg(
                                     'metric_' || COALESCE(em.custom_eval_config_id, sls.custom_eval_config_id),
                                     COALESCE(
@@ -1509,20 +1548,24 @@ class FilterEngine:
                                         jsonb_build_object('score', 0.0)
                                     )
                                 ), %s, %s, 'score'))::numeric, 0.0
-                            )"""
-                    having += f" {comparison};"
-                    having_params = [f"metric_{column_id}", metric_val, *operands]
-                elif FilterEngine._is_canonical_uuid(column_id):
-                    # Column names cannot be bound; only a canonical UUID
-                    # (hex digits and hyphens) is accepted here.
-                    conditions.append(
-                        f"(metric_{column_id}->>'score')::numeric {comparison}"
-                    )
-                    params.extend(operands)
+                            ) {comparison};"""
+                    having_params = [f"metric_{column_id}", metric_val, *bounds]
+                else:
+                    # column_id is a validated UUID, so this identifier holds
+                    # no caller text.
+                    metric_column_id = f"metric_{column_id}->>'score'"
+                    conditions.append(f"({metric_column_id})::numeric {comparison}")
+                    params.extend(bounds)
 
             elif filter_type == "boolean":
+                if isinstance(filter_value, bool):
+                    boolean = filter_value
+                elif str(filter_value).lower() in ("true", "false"):
+                    boolean = str(filter_value).lower() == "true"
+                else:
+                    continue
                 conditions.append("bool_pass_rate = %s")
-                params.append(filter_value)
+                params.append(boolean)
 
             elif filter_type == "array":
                 conditions.append("str_list_values::text ILIKE %s")
@@ -1531,7 +1574,7 @@ class FilterEngine:
         if conditions:
             query += " AND " + " AND ".join(conditions)
 
-        return query, params, having, having_params
+        return query, having, having_params
 
     @staticmethod
     def get_filter_conditions_for_non_system_metrics(filters):
@@ -2273,11 +2316,16 @@ class FilterEngine:
                 continue
 
             from tracer.models.observation_span import EvalLogger
+            from tracer.services.eval_quality import pg_scored_q
 
+            # Presence counts scored evals only: a late (not assessed) result
+            # is left out, the same rule as eval scores and pass rates.
+            scored = pg_scored_q("observation_span__")
             if observe_type == "span":
                 return Q(
                     Exists(
                         EvalLogger.objects.filter(
+                            scored,
                             observation_span_id=OuterRef("id"),
                         )
                     )
@@ -2286,6 +2334,7 @@ class FilterEngine:
                 return Q(
                     Exists(
                         EvalLogger.objects.filter(
+                            scored,
                             trace_id=OuterRef("id"),
                         )
                     )

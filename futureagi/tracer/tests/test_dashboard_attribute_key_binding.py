@@ -287,11 +287,14 @@ def test_ordinary_and_scalar_custom_breakdowns_keep_exact_key_and_type(
     if latest and route == "custom_attribute":
         assert "latest_custom_metric_spans" in sql
         assert "tupleElement(latest_metric_state, 5) = 1" in sql
-        assert "tupleElement(latest_metric_state, 6) AS breakdown_value" in sql
+        breakdown_expr = "tupleElement(latest_metric_state, 6)"
     else:
-        assert (
-            f"{column(builder, kind)}[%(_custom_bd_key_0)s] AS breakdown_value" in sql
-        )
+        breakdown_expr = f"{column(builder, kind)}[%(_custom_bd_key_0)s]"
+    # Numeric labels now cross the wire as ClickHouse-formatted strings; the
+    # typed Map, exact key binding, and missing-key predicates stay unchanged.
+    if kind == "number":
+        breakdown_expr = f"toString({breakdown_expr})"
+    assert f"{breakdown_expr} AS breakdown_value" in sql
 
 
 def test_latest_fallback_multiple_keys_and_candidate_namespaces_remain_distinct():

@@ -1,0 +1,141 @@
+[
+  {
+    "app": "folk",
+    "oauthModel": "dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "openid",
+      "profile",
+      "email",
+      "offline_access"
+    ],
+    "sources": [
+      "https://mcp.folk.app/.well-known/oauth-protected-resource/mcp",
+      "https://api.stytch.folk.app/.well-known/oauth-authorization-server",
+      "https://developer.folk.app/mcp/connect",
+      "https://help.folk.app/en/articles/15503108-how-to-connect-folk-to-ai-tools-claude-chatgpt-with-mcp"
+    ],
+    "notes": "Registration also supports CIMD (client_id_metadata_document_supported)."
+  },
+  {
+    "app": "hibob",
+    "oauthModel": "dcr",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "mcp:tools:read",
+      "mcp:tools:execute"
+    ],
+    "sources": [
+      "https://mcp.hibob.com/.well-known/oauth-protected-resource",
+      "https://mcp.hibob.com/.well-known/oauth-protected-resource/mcp/public",
+      "https://mcp.hibob.com/.well-known/oauth-authorization-server",
+      "https://apidocs.hibob.com/docs/hibob-mcp-connector",
+      "https://www.hibob.com/platform/core/ai/mcp/"
+    ],
+    "notes": "Transport inferred, not vendor-stated; a Bob admin must enable Bob MCP and may allowlist clients."
+  },
+  {
+    "app": "bamboohr",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://documentation.bamboohr.com/docs/mcp-server"
+    ],
+    "officialHostedMcp": true,
+    "notes": "Clients must be pre-registered in the BambooHR developer portal, and during beta the credentials are issued to beta participants. The authorize and token URLs, PKCE support and subdomain character rules are not confirmed from vendor pages or metadata. The developer portal console URL is also not given.",
+    "wouldBe": "preregistered"
+  },
+  {
+    "app": "dynamics365",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://learn.microsoft.com/en-us/power-apps/maker/data-platform/data-platform-mcp"
+    ],
+    "officialHostedMcp": true,
+    "notes": "No shared OAuth client exists. Each customer must register its own Entra app and allow-list it per environment, so a catalog entry has no usable client_id. The tenant host is regional and per-environment, and the docs give no complete host pattern or character rules. The authorize/token endpoints, PKCE and transport were not confirmed from vendor pages or metadata.",
+    "wouldBe": "preregistered",
+    "appConsoleUrl": "https://entra.microsoft.com/"
+  },
+  {
+    "app": "metabase",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://www.metabase.com/docs/latest/ai/mcp"
+    ],
+    "officialHostedMcp": true,
+    "notes": "The MCP server is built into each customer's own Metabase instance (self-hosted or Cloud). The host is customer-owned and arbitrary, not a single fixed host or a vendor-documented tenant pattern. Authorize and token URLs, PKCE methods and revocation endpoint were not confirmed from metadata, because there is no fixed origin to fetch it from."
+  },
+  {
+    "app": "okta",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://help.okta.com/mcp/en-us/content/topics/mcpserver/mcpserver.htm"
+    ],
+    "officialHostedMcp": true,
+    "notes": "Preregistered only: each org must create its own OIDC app and client ID in its Admin Console, so there is no shared client. The authorize/token URLs, scopes and tenant host character rules are not confirmed from vendor pages or metadata. The tenant host is org-specific and may be a custom domain.",
+    "wouldBe": "preregistered"
+  },
+  {
+    "app": "servicenow",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://www.servicenow.com/community/servicenow-otto-articles/mcp-server-console-faq/ta-p/3550125"
+    ],
+    "officialHostedMcp": true,
+    "notes": "ServiceNow's MCP Server Console is a feature each customer enables on their own instance (Zurich Patch 4 / Yokohama Patch 11 or later, needs Now Assist). It is not a shared hosted MCP. The OAuth client is created per instance (Machine Identity Console > Inbound integrations, authorization code grant), so there is no central OAuth app console and clients are pre-registered. I could not confirm .well-known metadata, PKCE, scopes, or the instance subdomain character rules from vendor pages. The only vendor docs page I fetched, the AI Agent Studio OAuth 2.1 page, covers the client side and does not mention PKCE.",
+    "wouldBe": "preregistered"
+  },
+  {
+    "app": "activecampaign",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://developers.activecampaign.com/page/mcp"
+    ],
+    "officialHostedMcp": true,
+    "notes": "ActiveCampaign does publish an official hosted remote MCP server, but the URL is per-account (copied from Settings -> Developer) and the vendor docs give no host pattern, transport, OAuth metadata, scopes or registration model. Probes of mcp.activecampaign.com/.well-known/oauth-protected-resource[/mcp] and /oauth-authorization-server returned nothing. The mcp.activecampaign.com/mcp URL appears only in a third-party directory."
+  },
+  {
+    "app": "rippling",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://developer.rippling.com/documentation/rippling-platform/rippling-mcp/setup"
+    ],
+    "officialHostedMcp": true,
+    "notes": "Rippling publishes an official hosted remote MCP, but its docs do not publish the MCP URL. Users copy it from My IT > MCP connectors inside their own Rippling account. The docs also give no transport, OAuth endpoints, PKCE, registration model or scopes, and no host pattern. Rippling AI subscription required."
+  },
+  {
+    "app": "zoho-desk",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://www.zoho.com/mcp/"
+    ],
+    "officialHostedMcp": true,
+    "notes": "Zoho's official hosted MCP (Zoho MCP, consoles at mcp.zoho.com/.in/.eu/.com.au/.jp) is a generic platform where each user creates an MCP server and gets a per-user generated URL (e.g. <name>.zohomcp.com/mcp/...). There is no single fixed Zoho Desk MCP URL or vendor-documented tenant host pattern. The authorize/token URLs, PKCE and registration model were not confirmed from vendor metadata."
+  },
+  {
+    "app": "heap",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://www.heap.io/blog/introducing-heap-mcp"
+    ],
+    "officialHostedMcp": true,
+    "notes": "Heap's own blog announces an official read-only Heap MCP, reached as a connector in Claude, ChatGPT, Cursor and VS Code and authenticated by signing in with a Heap account. No vendor page I could reach gives the MCP URL, transport, OAuth endpoints, registration model, PKCE support or scopes. The setup doc (help.heap.io article 50560292050321) returned 403, and the Contentsquare MCP page does not mention Heap. Not confirmed, so not added."
+  }
+]

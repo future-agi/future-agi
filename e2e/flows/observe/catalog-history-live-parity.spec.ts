@@ -302,8 +302,9 @@ test.describe('local historical catalog qualification', () => {
           await expect(page.getByText('No traces found', { exact: true })).toBeVisible();
         }
         await expect.poll(async () => (await names.allTextContents()).sort(), READY).toStrictEqual(expectedNames);
-        await expect.poll(async () => page.locator('.clean-data-table:visible .ag-row[row-id]').evaluateAll(rows =>
-          rows.map(r => r.getAttribute('row-id')).sort()), READY).toStrictEqual(ids);
+        // Read one row ID per Trace Name cell, not one per AG Grid fragment.
+        await expect.poll(async () => names.evaluateAll(cells =>
+          cells.map(cell => cell.closest('.ag-row')?.getAttribute('row-id')).sort()), READY).toStrictEqual(ids);
         evidence.push({ phase: label, expected: { value, type: typeof value, ids, names: expectedNames }, apiPages: pages });
       } finally {
         page.off('response', listener);

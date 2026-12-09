@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "eurostat-mcp"
+version: "1.0.0"
+name: "Eurostat Statistics MCP"
+description: "Query official European Union GDP, HICP inflation, trade, and labor stats via Eurostat MCP."
+vendor:
+  name: "European Commission"
+  domains:
+    - "ec.europa.eu"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "europe-economics"
+  - "mcp"
+tags:
+  - "eurostat"
+  - "hicp"
+  - "eu-gdp"
+  - "mcp"
+docsUrl: "https://wikis.ec.europa.eu/display/EUROSTATHELP/API+Statistics"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://wikis.ec.europa.eu/display/EUROSTATHELP/API+Statistics"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -77,7 +77,7 @@ def workspace(db, organization, user):
         user=user,
         workspace=ws,
         defaults={
-            "role": "Workspace Owner",
+            "role": "workspace_admin",
             "level": Level.OWNER,
             "is_active": True,
             "organization_membership": org_mem,
@@ -1746,8 +1746,8 @@ class TestAnnotationSummaryView:
         response = auth_client.get(
             f"/model-hub/dataset/{fake_dataset_id}/annotation-summary/"
         )
-        # Should handle gracefully
-        assert response.status_code in [status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST]
+        # Missing datasets use the summary parent-not-found contract.
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 # ==================== Organization Isolation Tests ====================

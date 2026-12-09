@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sailthru"
+version: "1.0.0"
+name: "Sailthru"
+description: "Cross-channel retention marketing platform powering personalized email blasts and content feeds."
+vendor:
+  name: "Marigold"
+  domains:
+    - "sailthru.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "email-marketing"
+  - "personalization"
+  - "publishing-marketing"
+tags:
+  - "blasts"
+  - "personalization"
+  - "content-feeds"
+  - "marigold"
+docsUrl: "https://getstarted.sailthru.com/developers/api-basics/introduction/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://getstarted.sailthru.com/developers/api-basics/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

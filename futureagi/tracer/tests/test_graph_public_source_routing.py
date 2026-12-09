@@ -531,7 +531,16 @@ def test_user_graph_eval_ownership_matches_users_list_contract(
     )
     owned.assert_called_once_with(project_id=PROJECT, deleted=False)
     query, params, _ = analytics.calls[0]
-    assert f"FROM {table} AS eval_scan FINAL" in query
+    if table.endswith("_v2"):
+        # v2 has no lifecycle columns: they are synthesized, never fail closed.
+        assert (
+            "(SELECT *, 'completed' AS status, "
+            "CAST(NULL AS Nullable(String)) AS skipped_reason "
+            f"FROM {table} FINAL) AS eval_scan"
+        ) in query
+    else:
+        assert f"FROM {table} AS eval_scan FINAL" in query
+    assert "late_span.is_deleted = 0" in query
     assert "eval_scan.custom_eval_config_id IN %(user_eval_config_ids)s" in query
     assert params["user_eval_config_ids"] == (CONFIG,)
     assert (

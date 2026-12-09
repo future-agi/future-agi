@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "genea-access"
+version: "1.0.0"
+name: "Genea Security"
+description: "Provision enterprise Mercury-panel cloud access, HID mobile badges, and HRIS door sync via Genea."
+vendor:
+  name: "Genea"
+  domains:
+    - "getgenea.com"
+    - "sequr.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "access-control"
+  - "commercial-office"
+tags:
+  - "genea"
+  - "mercury-panels"
+  - "mobile-keys"
+  - "visitors"
+docsUrl: "https://docs.getgenea.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getgenea.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

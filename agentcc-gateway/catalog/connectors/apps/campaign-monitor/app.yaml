@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "campaign-monitor"
+version: "1.0.0"
+name: "Campaign Monitor"
+description: "Email marketing platform for designer newsletters, dynamic audience segments, and journeys."
+vendor:
+  name: "Marigold"
+  domains:
+    - "campaignmonitor.com"
+    - "createsend.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "email-marketing"
+  - "newsletters"
+  - "transactional"
+tags:
+  - "email"
+  - "subscribers"
+  - "templates"
+  - "segments"
+docsUrl: "https://www.campaignmonitor.com/api/v3-3/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.campaignmonitor.com/api/v3-3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

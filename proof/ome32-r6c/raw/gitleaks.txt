@@ -1,0 +1,13 @@
+## gitleaks 8.30.1 git, repo .gitleaks.toml, 9df5b3c4..6ecb9166
+exit 0
+10:44PM INF Unknown SCM platform. Use --platform to include links in findings. host=10.20.0.19
+10:44PM INF 1 commits scanned.
+10:44PM INF scanned ~1016 bytes (1.02 KB) in 167ms
+10:44PM INF no leaks found
+## built-in defaults, format-patch 9df5b3c4..6ecb9166 on stdin, run outside the repo
+exit 0
+10:44PM INF scanned ~3751 bytes (3.75 KB) in 160ms
+10:44PM INF no leaks found
+## positive control: random synthetic GitHub-PAT-shaped string on stdin, defaults, --redact (expect exit 1; value never printed)
+exit 1
+10:44PM WRN leaks found: 1

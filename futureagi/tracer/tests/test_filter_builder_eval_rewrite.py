@@ -303,7 +303,7 @@ class TestEvalScoreCompilation:
         # the WHOLE eval table before the config filter (same OOM class the
         # span-list Phase-2 rewrite removed). A regression re-adding it must
         # turn this red, so pin its absence rather than just its presence.
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "latest_eval._peerdb_is_deleted = 0" in where
         assert "(latest_eval.deleted = 0 OR latest_eval.deleted IS NULL)" in where
         assert "ORDER BY eval_scan._peerdb_version DESC" in where
@@ -764,7 +764,7 @@ class TestEvalMetricThroughV2:
         )
         assert "FROM tracer_eval_logger " in where
         # No table-level FINAL survives the v2 rewrite either (OOM guard).
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "ORDER BY eval_scan._peerdb_version DESC" in where
         assert "latest_eval._peerdb_is_deleted = 0" in where
         assert "(latest_eval.deleted = 0 OR latest_eval.deleted IS NULL)" in where
@@ -831,7 +831,7 @@ class TestHasEvalHasAnnotationShape:
             self._bool_filter("has_eval", True)
         )
         assert "FROM tracer_eval_logger AS eval_scan " in where
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "ORDER BY eval_scan._peerdb_version DESC" in where
         assert "LIMIT 1 BY eval_scan.id" in where
         assert "latest_eval._peerdb_is_deleted = 0" in where
@@ -846,7 +846,7 @@ class TestHasEvalHasAnnotationShape:
             self._bool_filter("has_eval", True)
         )
         assert "FROM tracer_eval_logger AS eval_scan " in where
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "ORDER BY eval_scan._peerdb_version DESC" in where
         assert "latest_eval._peerdb_is_deleted = 0" in where
         assert "(latest_eval.deleted = 0 OR latest_eval.deleted IS NULL)" in where
@@ -857,7 +857,7 @@ class TestHasEvalHasAnnotationShape:
             self._bool_filter("has_eval", True)
         )
         assert "FROM tracer_eval_logger_v2 AS eval_scan " in where
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "ORDER BY eval_scan._version DESC" in where
         assert "latest_eval.is_deleted = 0" in where
 

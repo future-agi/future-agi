@@ -1,14 +1,35 @@
-import { Box, Button, Grid, Skeleton, Typography, Link } from "@mui/material";
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
+import { LIST_EMPTY_PT_NO_TABS } from "src/sections/common/ux/listPageLayout";
+import {
+  Box,
+  Button,
+  DialogContent,
+  DialogTitle,
+  Link,
+  Typography,
+} from "@mui/material";
+import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
+import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { useAuthContext } from "src/auth/hooks";
 import { LIST_ITEMS } from "./common";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import { useNavigate } from "react-router-dom";
 
-const SimulationScenarioEmptyScreen = () => {
-  const [isLoading, setIsLoading] = useState(true);
+const VIDEO_URL = "https://www.loom.com/embed/f13e7911fb5c4ec583c72dc20acbc83a";
+const VIDEO_TITLE = "How to create scenarios";
+
+// The shared empty pattern (as the Agents list): an icon tile, one title, one
+// sentence, one Add scenario, the numbered steps and a quiet link that opens
+// the how-to video only when asked for. The one docs entry is the page
+// header's View docs.
+// `underHeader`: the page already shows its own title above, so the screen
+// drops its top padding (and, with no tab row, adds back the tab row's height).
+const SimulationScenarioEmptyScreen = ({ underHeader = false }) => {
+  const [videoOpen, setVideoOpen] = useState(false);
   const { role } = useAuthContext();
   const navigate = useNavigate();
 
@@ -20,191 +41,99 @@ const SimulationScenarioEmptyScreen = () => {
   };
 
   return (
-    <Box
-      sx={{
-        pt: "40px",
-      }}
-    >
-      {/* Two-section Grid layout */}
-      <Grid container spacing={2}>
-        {/* Left Section */}
-        <Grid
-          item
-          xs={12}
-          md={8}
-          sx={{
-            display: "flex",
-            justifyContent: "center",
-          }}
-        >
-          <Box
-            sx={{
-              width: "100%",
-              height: "100%",
-              minHeight: "35vh",
-            }}
-          >
-            <div
-              style={{
-                position: "relative",
-                paddingBottom: "calc(53.0625% + 41px)",
-                height: 0,
-                width: "100%",
-              }}
-            >
-              {isLoading && (
-                <Skeleton
-                  variant="rectangular"
-                  sx={{
-                    position: "absolute",
-                    top: 22,
-                    left: 0,
-                    width: "100%",
-                    height: "93%",
-                    borderRadius: "8px",
-                  }}
-                />
-              )}
-              <iframe
-                src="https://www.loom.com/embed/f13e7911fb5c4ec583c72dc20acbc83a"
-                title="Knowledge Base"
-                frameBorder="0"
-                loading="lazy"
-                allow="clipboard-write"
-                allowFullScreen
-                onLoad={() => setIsLoading(false)}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: "100%",
-                  colorScheme: "light",
-                  borderRadius: "8px",
-                  opacity: isLoading ? 0 : 1,
-                  transition: "opacity 0.2s ease-in-out",
-                }}
-              />
-            </div>
-          </Box>
-        </Grid>
-
-        {/* Right Section */}
-        <Grid item xs={12} md={4}>
-          <Box
-            display="flex"
-            alignItems="center"
-            gap={2}
-            flexDirection={"column"}
-            sx={{
-              mt: 2.5,
-            }}
-          >
-            {LIST_ITEMS.map((step, index) => (
-              <Box
-                key={step.title}
-                display="flex"
-                alignItems="flex-start"
-                gap={2}
-                border={"1px solid"}
-                borderColor="divider"
-                borderRadius="4px"
-                p={2}
-              >
-                <Typography
-                  variant="m3"
-                  sx={{
-                    fontWeight: "fontWeightMedium",
-                    backgroundColor: "background.neutral",
-                    color: "text.primary",
-                    padding: "7px 15px",
-                    width: "40px",
-                    height: "40px",
-                    borderRadius: "100%",
-                  }}
-                >
-                  {index + 1}
-                </Typography>
-                <Box
-                  sx={{ display: "flex", flexDirection: "column", gap: "2px" }}
-                >
-                  <Typography
-                    variant="m3"
-                    sx={{
-                      fontWeight: "fontWeightMedium",
-                      color: "text.primary",
-                    }}
-                  >
-                    {step.title}
-                  </Typography>
-                  <Typography
-                    variant="s1"
-                    sx={{
-                      fontWeight: "fontWeightRegular",
-                      color: "text.primary",
-                    }}
-                  >
-                    {step.description}
-                  </Typography>
-                </Box>
-              </Box>
-            ))}
-
-            <Box
+    <>
+      <EmptyLayout
+        icon="/assets/icons/navbar/ic_sessions.svg"
+        title="No scenarios yet"
+        description={
+          "Add one to give your agent conversations to be tested\u00a0on."
+        }
+        steps={LIST_ITEMS}
+        sx={{ pt: underHeader ? LIST_EMPTY_PT_NO_TABS : "min(16vh, 160px)" }}
+        action={
+          <>
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              startIcon={<Iconify width={20} icon="solar:add-linear" />}
+              disabled={
+                !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
+              }
+              // A disabled button stays readable: secondary text on the
+              // theme's disabled fill, not the faint disabled text.
               sx={{
-                display: "flex",
-                flexDirection: "column",
+                "&.Mui-disabled": {
+                  color: "text.secondary",
+                  bgcolor: "action.disabledBackground",
+                },
+              }}
+              onClick={handleAddScenario}
+            >
+              Add scenario
+            </Button>
+            {/* The look of EmptyLayout's own docs link. */}
+            <Link
+              component="button"
+              type="button"
+              underline="hover"
+              onClick={() => setVideoOpen(true)}
+              sx={{
+                fontSize: 13,
+                lineHeight: "20px",
+                color: "text.secondary",
+                display: "inline-flex",
                 alignItems: "center",
-                gap: "12px",
-                width: "100%",
+                gap: 0.5,
               }}
             >
-              <Button
-                variant="contained"
-                color="primary"
-                sx={{
-                  maxWidth: "348px",
-                  width: "100%",
-                }}
-                startIcon={
-                  <Iconify
-                    width={20}
-                    icon="solar:add-linear"
-                    color="background.paper"
-                  />
-                }
-                disabled={
-                  !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
-                }
-                onClick={handleAddScenario}
-              >
-                <Typography typography="s1" fontWeight={"fontWeightSemiBold"}>
-                  Add Scenario
-                </Typography>
-              </Button>
+              Watch how it works
+              <Iconify icon="solar:arrow-right-up-linear" width={14} />
+            </Link>
+          </>
+        }
+      />
 
-              <Typography
-                variant="s1"
-                fontWeight={"fontWeightMedium"}
-                color="text.secondary"
-              >
-                For more instructions, check out our{" "}
-                <Link
-                  target="_blank"
-                  variant="s1"
-                  fontWeight={"fontWeightSemiBold"}
-                  href="https://docs.futureagi.com/docs/simulation/concepts/scenarios"
-                  sx={{ textDecoration: "underline", color: "status.info.fg" }}
-                >
-                  Docs
-                </Link>
-              </Typography>
-            </Box>
+      <ClosableDialog
+        open={videoOpen}
+        onClose={() => setVideoOpen(false)}
+        fullWidth
+        maxWidth="md"
+      >
+        <DialogTitle>{VIDEO_TITLE}</DialogTitle>
+        <DialogContent>
+          <Box
+            sx={{
+              position: "relative",
+              paddingBottom: "56.25%",
+              height: 0,
+              width: "100%",
+            }}
+          >
+            <ExternalContentFrame
+              src={VIDEO_URL}
+              title={VIDEO_TITLE}
+              frameBorder="0"
+              loading="lazy"
+              allow="clipboard-write"
+              allowFullScreen
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: "100%",
+                height: "100%",
+                colorScheme: "light",
+                borderRadius: "8px",
+              }}
+            />
           </Box>
-        </Grid>
-      </Grid>
-    </Box>
+        </DialogContent>
+      </ClosableDialog>
+    </>
   );
 };
+
+SimulationScenarioEmptyScreen.propTypes = { underHeader: PropTypes.bool };
 
 export default SimulationScenarioEmptyScreen;

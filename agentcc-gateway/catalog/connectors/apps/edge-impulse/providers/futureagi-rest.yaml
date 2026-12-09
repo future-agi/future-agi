@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "edge-impulse"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/edge-impulse/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Edge Impulse API key"
+      help: "API credential from your Edge Impulse developer settings."
+      helpUrl: "https://docs.edgeimpulse.com/reference/remote-mgmt"
+  verify:
+    tool: "list_ei_samples"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.edgeimpulse.com/reference/remote-mgmt"
+    format: "openapi-3"
+    sha256: "9162afcbbcd4641bcc1789abd6bb6d3e7297e14a5c51a1d872f1f5d1b03147d4"
+    licence: "Vendor API specification at edgeimpulse.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.edgeimpulse.com/reference/remote-mgmt"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

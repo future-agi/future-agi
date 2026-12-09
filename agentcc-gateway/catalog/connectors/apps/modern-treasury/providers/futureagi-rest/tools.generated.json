@@ -1,0 +1,721 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.moderntreasury.com/reference/overview",
+    "sha256": "8bc5f5ce6c5cf6a2a4ca868f4fdd76cdfdbdb2098cc789d80a67a0e4f3cf31cd"
+  },
+  "tools": [
+    {
+      "name": "list_mt_payment_orders",
+      "title": "List Modern Treasury mt payment orders",
+      "description": "Retrieve a paginated list of mt payment orders from Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/payment_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "needs_approval/sent/completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt payment orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_payment_order",
+      "title": "Get Modern Treasury mt payment order",
+      "description": "Fetch full details for one Modern Treasury mt payment order by mt_payment_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/payment_orders/{mt_payment_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "needs_approval/sent/completed"
+          },
+          "mt_payment_order_id": {
+            "type": "string",
+            "description": "Modern Treasury mt payment order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_payment_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_payment_order",
+      "title": "Create Modern Treasury mt payment order",
+      "description": "Create a new mt payment order record in Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/payment_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "needs_approval/sent/completed"
+          },
+          "type": {
+            "type": "string",
+            "description": "ach/wire/rtp/fednow/sepa"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "direction": {
+            "type": "string",
+            "description": "credit or debit"
+          },
+          "originating_account_id": {
+            "type": "string",
+            "description": "Internal bank account UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "type",
+          "amount",
+          "direction",
+          "originating_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mt_payment_order",
+      "title": "Update Modern Treasury mt payment order",
+      "description": "Update fields on an existing Modern Treasury mt payment order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/payment_orders/{mt_payment_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "needs_approval/sent/completed"
+          },
+          "mt_payment_order_id": {
+            "type": "string",
+            "description": "Modern Treasury mt payment order identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "ach/wire/rtp/fednow/sepa"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "direction": {
+            "type": "string",
+            "description": "credit or debit"
+          },
+          "originating_account_id": {
+            "type": "string",
+            "description": "Internal bank account UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_payment_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mt_counterparties",
+      "title": "List Modern Treasury mt counterparties",
+      "description": "Retrieve a paginated list of mt counterparties from Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/counterparties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt counterparties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_counterparty",
+      "title": "Get Modern Treasury mt counterparty",
+      "description": "Fetch full details for one Modern Treasury mt counterparty by mt_counterparty_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/counterparties/{mt_counterparty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mt_counterparty_id": {
+            "type": "string",
+            "description": "Modern Treasury mt counterparty identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_counterparty",
+      "title": "Create Modern Treasury mt counterparty",
+      "description": "Create a new mt counterparty record in Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/counterparties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Counterparty legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Notification email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mt_counterparty",
+      "title": "Delete Modern Treasury mt counterparty",
+      "description": "Permanently delete a mt counterparty from Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/counterparties/{mt_counterparty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mt_counterparty_id": {
+            "type": "string",
+            "description": "Modern Treasury mt counterparty identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mt_ledger_txns",
+      "title": "List Modern Treasury mt ledger txns",
+      "description": "Retrieve a paginated list of mt ledger txns from Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/ledger_transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/posted/archived"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt ledger txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_ledger_txn",
+      "title": "Get Modern Treasury mt ledger txn",
+      "description": "Fetch full details for one Modern Treasury mt ledger txn by mt_ledger_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/ledger_transactions/{mt_ledger_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/posted/archived"
+          },
+          "mt_ledger_txn_id": {
+            "type": "string",
+            "description": "Modern Treasury mt ledger txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_ledger_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_ledger_txn",
+      "title": "Create Modern Treasury mt ledger txn",
+      "description": "Create a new mt ledger txn record in Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/ledger_transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/posted/archived"
+          },
+          "description": {
+            "type": "string",
+            "description": "Double-entry memo"
+          },
+          "ledger_entries": {
+            "type": "array",
+            "description": "Balanced debit/credit legs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "description",
+          "ledger_entries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mt_ledger_txn",
+      "title": "Update Modern Treasury mt ledger txn",
+      "description": "Update fields on an existing Modern Treasury mt ledger txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/ledger_transactions/{mt_ledger_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/posted/archived"
+          },
+          "mt_ledger_txn_id": {
+            "type": "string",
+            "description": "Modern Treasury mt ledger txn identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Double-entry memo"
+          },
+          "ledger_entries": {
+            "type": "array",
+            "description": "Balanced debit/credit legs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_ledger_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mt_expected_payments",
+      "title": "List Modern Treasury mt expected payments",
+      "description": "Retrieve a paginated list of mt expected payments from Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/expected_payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "unreconciled/reconciled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt expected payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_expected_payment",
+      "title": "Get Modern Treasury mt expected payment",
+      "description": "Fetch full details for one Modern Treasury mt expected payment by mt_expected_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/expected_payments/{mt_expected_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "unreconciled/reconciled"
+          },
+          "mt_expected_payment_id": {
+            "type": "string",
+            "description": "Modern Treasury mt expected payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_expected_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_expected_payment",
+      "title": "Create Modern Treasury mt expected payment",
+      "description": "Create a new mt expected payment record in Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/expected_payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "unreconciled/reconciled"
+          },
+          "amount_lower_bound": {
+            "type": "integer",
+            "description": "Min expected cents"
+          },
+          "amount_upper_bound": {
+            "type": "integer",
+            "description": "Max expected cents"
+          },
+          "direction": {
+            "type": "string",
+            "description": "credit or debit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "amount_lower_bound",
+          "amount_upper_bound",
+          "direction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mt_expected_payment",
+      "title": "Delete Modern Treasury mt expected payment",
+      "description": "Permanently delete a mt expected payment from Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/expected_payments/{mt_expected_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "unreconciled/reconciled"
+          },
+          "mt_expected_payment_id": {
+            "type": "string",
+            "description": "Modern Treasury mt expected payment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "mt_expected_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_mt_payment_order",
+      "title": "Approve Modern Treasury Payment",
+      "description": "Grant approval rule signoff to release a pending payment order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/payment_orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Payment order UUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "order_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_mt_routing",
+      "title": "Validate Bank Routing Number",
+      "description": "Verify ABA, SWIFT, or IBAN routing details via Modern Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/validations/routing_numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "routing_number": {
+            "type": "string",
+            "description": "Bank routing code"
+          },
+          "routing_number_type": {
+            "type": "string",
+            "description": "aba/swift/sort_code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.moderntreasury.com",
+        "required": [
+          "routing_number",
+          "routing_number_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

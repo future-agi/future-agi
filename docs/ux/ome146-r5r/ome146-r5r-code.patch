@@ -1,0 +1,4812 @@
+From 1087b8ff498fd5c52ff6c581786de9eba57e3208 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 02:53:56 +0000
+Subject: [PATCH 1/7] Explain omitted classic runs and require a picker to hide
+ lanes
+
+---
+ .../task-compare/TaskCompareWorkspace.jsx     |  40 +--
+ frontend/src/sections/task-compare/TopBar.jsx |  14 +-
+ .../__tests__/r5q-legacy-lanes-line.test.jsx  |  15 +-
+ .../r5r-mixed-compare-lanes.test.jsx          | 249 ++++++++++++++++++
+ 4 files changed, 292 insertions(+), 26 deletions(-)
+ create mode 100644 frontend/src/sections/task-compare/__tests__/r5r-mixed-compare-lanes.test.jsx
+
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index 3f7e5b61a..a976e86ae 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -762,20 +762,24 @@ function Workspace({ datasetId }) {
+         ? "You have view access. Ask an editor to add data."
+         : "Use Observe to add production traces",
+     },
+-    { divider: true },
+-    {
+-      label: "Hide lane",
+-      icon: "mdi:eye-off-outline",
+-      danger: true,
+-      onClick: () => {
+-        const prev = p.runIds;
+-        setLanes(d.laneIds.filter((x) => x !== lane.id));
+-        notify(`Hid ${lane.blindName ?? lane.label}`, {
+-          key: "tc-remove",
+-          undo: { onUndo: () => st.set({ runIds: prev }) },
+-        });
+-      },
+-    },
++    ...(legacyCompare
++      ? []
++      : [
++          { divider: true },
++          {
++            label: "Hide lane",
++            icon: "mdi:eye-off-outline",
++            danger: true,
++            onClick: () => {
++              const prev = p.runIds;
++              setLanes(d.laneIds.filter((x) => x !== lane.id));
++              notify(`Hid ${lane.blindName ?? lane.label}`, {
++                key: "tc-remove",
++                undo: { onUndo: () => st.set({ runIds: prev }) },
++              });
++            },
++          },
++        ]),
+   ];
+ 
+   const onDelta = (lane) => (key) => {
+@@ -1611,7 +1615,13 @@ function Workspace({ datasetId }) {
+         shownRuns={lanes.filter((l) => l.kind !== "production").length}
+         selectionCount={d.cards ? 0 : d.selection.length}
+         onCards={() => st.set({ runIds: d.selection })}
+-        lanesUnavailable={legacyCompare}
++        lanesUnavailableMessage={
++          legacyCompare
++            ? p.runIds.every(isLegacyId)
++              ? "Lanes aren't available for classic experiments."
++              : "Classic experiments can't be shown as lanes, so they're left out of this comparison."
++            : undefined
++        }
+         lanePicker={
+           legacyCompare ? null : (
+             <LanePicker
+diff --git a/frontend/src/sections/task-compare/TopBar.jsx b/frontend/src/sections/task-compare/TopBar.jsx
+index e1b454663..e6a1b394d 100644
+--- a/frontend/src/sections/task-compare/TopBar.jsx
++++ b/frontend/src/sections/task-compare/TopBar.jsx
+@@ -47,12 +47,14 @@ export default function TopBar({
+   onBlind,
+   onOpenSource,
+   lanePicker,
+-  lanesUnavailable,
++  lanesUnavailableMessage,
+   shownRuns,
+   selectionCount,
+   onCards,
+ }) {
+-  const narrow = useTheme().breakpoints.down(lanesUnavailable ? "md" : "sm");
++  const narrow = useTheme().breakpoints.down(
++    lanesUnavailableMessage ? "md" : "sm",
++  );
+   const taskId = row?.id || rowId;
+   // IT-R1 G4: Blind moved into `Lanes ▾` and the steps `View ▾`; it stays
+   // in ⌘K.
+@@ -110,7 +112,7 @@ export default function TopBar({
+       surface="taskCompare"
+       actions={actions.filter(Boolean)}
+       sx={
+-        lanesUnavailable
++        lanesUnavailableMessage
+           ? { flex: "0 0 auto", minWidth: 160 }
+           : {
+               ml: "16px !important",
+@@ -251,7 +253,7 @@ export default function TopBar({
+           ) : null}
+         </Typography>
+       ) : null}
+-      {lanesUnavailable ? (
++      {lanesUnavailableMessage ? (
+         <Box
+           sx={{
+             display: "flex",
+@@ -277,7 +279,7 @@ export default function TopBar({
+               [narrow]: { whiteSpace: "normal", minWidth: 0 },
+             }}
+           >
+-            {"Lanes aren't available for classic experiments."}
++            {lanesUnavailableMessage}
+           </Typography>
+           {actionBar}
+         </Box>
+@@ -300,7 +302,7 @@ TopBar.propTypes = {
+   onBlind: PropTypes.func,
+   onOpenSource: PropTypes.func,
+   lanePicker: PropTypes.node,
+-  lanesUnavailable: PropTypes.bool,
++  lanesUnavailableMessage: PropTypes.string,
+   shownRuns: PropTypes.number,
+   selectionCount: PropTypes.number,
+   onCards: PropTypes.func,
+diff --git a/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx b/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
+index 42e4ed3ac..e7ed7f1d8 100644
+--- a/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
++++ b/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
+@@ -159,13 +159,18 @@ it.each([
+ it.each([
+   { state: "saved answers" },
+   { state: "no example", missingRow: true },
+-  { state: "mixed runs", runs: [RUNS[0], CLASSIC_RUNS[1]] },
++  {
++    state: "mixed runs",
++    runs: [RUNS[0], CLASSIC_RUNS[1]],
++    lanesLine:
++      "Classic experiments can't be shown as lanes, so they're left out of this comparison.",
++  },
+ ])(
+   "replaces the Lanes picker with plain header text for classic compare with $state",
+-  async ({ missingRow, runs }) => {
++  async ({ missingRow, runs, lanesLine = LANES_LINE }) => {
+     const header = await mountCompare({ missingRow, runs });
+-    const line = within(header).getByText(LANES_LINE);
+-    expect(screen.getAllByText(LANES_LINE)).toEqual([line]);
++    const line = within(header).getByText(lanesLine);
++    expect(screen.getAllByText(lanesLine)).toEqual([line]);
+     expect(line).toBeVisible();
+     expect(
+       line.closest("button, a, [role], [tabindex], [data-action-bar]"),
+@@ -175,7 +180,7 @@ it.each([
+       .flat()
+       .map((command) => command.label);
+     expect(labels).not.toContain("Edit lanes");
+-    expect(labels).not.toContain(LANES_LINE);
++    expect(labels).not.toContain(lanesLine);
+     expect(labels).toContain("Blind review");
+   },
+ );
+diff --git a/frontend/src/sections/task-compare/__tests__/r5r-mixed-compare-lanes.test.jsx b/frontend/src/sections/task-compare/__tests__/r5r-mixed-compare-lanes.test.jsx
+new file mode 100644
+index 000000000..faf0768d8
+--- /dev/null
++++ b/frontend/src/sections/task-compare/__tests__/r5r-mixed-compare-lanes.test.jsx
+@@ -0,0 +1,249 @@
++import React from "react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import {
++  fireEvent,
++  render,
++  screen,
++  waitFor,
++  within,
++} from "@testing-library/react";
++import { SnackbarProvider } from "notistack";
++import { MemoryRouter } from "react-router-dom";
++import { AuthContext } from "src/auth/context/jwt/auth-context";
++import {
++  registeredCommands,
++  useCommandStore,
++} from "src/sections/common/CommandPalette/commandRegistry";
++import { liveActionsFor } from "src/sections/common/ux/useShortcuts";
++import { palette } from "src/theme/palette";
++import { afterEach, expect, it, vi } from "vitest";
++import TaskCompareWorkspace from "../TaskCompareWorkspace";
++
++const { get } = vi.hoisted(() => ({ get: vi.fn() }));
++vi.mock("src/utils/axios", async (importOriginal) => ({
++  ...(await importOriginal()),
++  default: { get },
++}));
++
++const DATASET = "241c0000-0000-4000-8000-000000000001";
++const ROW = "241c0000-0000-4000-8000-000000000002";
++const NATIVE = ["003", "004"].map((suffix) => {
++  const id = `241c0000-0000-4000-8000-000000000${suffix}`;
++  return { run_id: id, experiment_id: DATASET };
++});
++const CLASSIC = NATIVE.map(({ run_id }, index) => ({
++  run_id: `legacy:${run_id}`,
++  label: `Classic ${index + 1}`,
++  kind: "prompt",
++}));
++const SOURCE_REF = "chat-1052";
++const PRODUCTION = {
++  run_id: `session:${SOURCE_REF}`,
++  label: "Production",
++  kind: "production",
++};
++const CLASSIC_LINE = "Lanes aren't available for classic experiments.";
++const MIXED_LINE =
++  "Classic experiments can't be shown as lanes, so they're left out of this comparison.";
++const theme = createTheme({ palette: palette("light") });
++const reply = (result) => ({ data: { status: true, result } });
++const laneMenu = (name) =>
++  screen.getByRole("button", { name: `Actions for ${name}` });
++
++async function mountCompare({
++  kind = "sdk",
++  classic = false,
++  mixed = false,
++} = {}) {
++  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
++    media: query,
++    addListener: vi.fn(),
++    removeListener: vi.fn(),
++    addEventListener: vi.fn(),
++    removeEventListener: vi.fn(),
++    matches: /min-width:\s*1440px/.test(query),
++  }));
++  const native = NATIVE.map((run, index) => ({
++    ...run,
++    label: `Run ${index + 1}`,
++    kind,
++  }));
++  const requested = classic
++    ? CLASSIC
++    : mixed
++      ? [native[0], CLASSIC[1]]
++      : [...native, PRODUCTION];
++  const served = mixed ? [native[0]] : requested;
++  const byId = new Map(served.map((run) => [run.run_id, run]));
++  get.mockImplementation(async (url, { params } = {}) => {
++    if (url.endsWith("/task-compare/review/")) return reply({ rows: {} });
++    if (url.endsWith("/task-compare/"))
++      return reply({
++        row: {
++          id: ROW,
++          label: "T1",
++          title: "Where is my parcel?",
++          checks: [],
++          source: { ref: SOURCE_REF },
++        },
++        lanes: params.runs
++          .split(",")
++          .map((id) => byId.get(id))
++          .filter(Boolean)
++          .map((run) => ({
++            ...run,
++            ran_row: true,
++            selected_trial: 1,
++            trials: [
++              {
++                trial: 1,
++                outcome: "unknown",
++                final_answer: `Answer from ${run.label}`,
++              },
++            ],
++          })),
++      });
++    if (url.endsWith("/runs/")) {
++      const results = classic ? [] : native;
++      return reply({
++        count: results.length,
++        offset: 0,
++        has_more: false,
++        results,
++      });
++    }
++    if (url.endsWith("/results/"))
++      return reply({ rows: [], count: 0, offset: 0, has_more: false });
++    if (url.endsWith("/results/analysis/")) return reply({ root_causes: [] });
++    if (url.endsWith("/capabilities/")) return { data: { features: {} } };
++    throw new Error(`Unexpected request: ${url}`);
++  });
++  const client = new QueryClient({
++    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
++  });
++  const search = new URLSearchParams({
++    runs: requested.map((run) => run.run_id).join(","),
++    row: ROW,
++  });
++  render(
++    <ThemeProvider theme={theme}>
++      <QueryClientProvider client={client}>
++        <AuthContext.Provider value={{ user: { name: "Reviewer" } }}>
++          <SnackbarProvider>
++            <MemoryRouter
++              initialEntries={[
++                `/dashboard/develop/${DATASET}/compare/tasks?${search}`,
++              ]}
++            >
++              <TaskCompareWorkspace datasetId={DATASET} />
++            </MemoryRouter>
++          </SnackbarProvider>
++        </AuthContext.Provider>
++      </QueryClientProvider>
++    </ThemeProvider>,
++  );
++  await screen.findByRole("button", { name: `Actions for ${served[0].label}` });
++}
++
++async function openLaneMenu(name) {
++  fireEvent.click(laneMenu(name));
++  return within(await screen.findByRole("menu"));
++}
++
++function commandLabels() {
++  return registeredCommands(useCommandStore.getState().sources).map(
++    (command) => command.label,
++  );
++}
++
++afterEach(() => {
++  vi.restoreAllMocks();
++  get.mockReset();
++});
++
++it("explains which runs were left out of a mixed comparison", async () => {
++  await mountCompare({ mixed: true });
++  expect(
++    within(screen.getByRole("banner")).getByText(MIXED_LINE),
++  ).toBeVisible();
++  expect(screen.queryByText(CLASSIC_LINE)).not.toBeInTheDocument();
++  expect(
++    screen.queryByRole("button", { name: "Actions for Classic 2" }),
++  ).not.toBeInTheDocument();
++});
++
++it("keeps the existing picker message for an all-classic comparison", async () => {
++  await mountCompare({ classic: true });
++  expect(
++    within(screen.getByRole("banner")).getByText(CLASSIC_LINE),
++  ).toBeVisible();
++  expect(screen.queryByText(MIXED_LINE)).not.toBeInTheDocument();
++});
++
++it.each([
++  { mode: "mixed", options: { mixed: true }, name: "Run 1" },
++  { mode: "all-classic", options: { classic: true }, name: "Classic 1" },
++])(
++  "omits the lane menu action when the picker is unavailable in $mode compare",
++  async ({ options, name }) => {
++    await mountCompare(options);
++    const menu = await openLaneMenu(name);
++    expect(menu.getByRole("menuitem", { name: "Copy run id" })).toBeVisible();
++    expect(
++      menu.queryByRole("menuitem", { name: "Hide lane" }),
++    ).not.toBeInTheDocument();
++  },
++);
++
++it("does not expose a lane removal command or shortcut in mixed compare", async () => {
++  await mountCompare({ mixed: true });
++  const commands = commandLabels();
++  expect(commands).toContain("Blind review");
++  expect(commands).not.toContain("Edit lanes");
++  expect(commands).not.toContainEqual(
++    expect.stringMatching(/(?:hide|remove) (?:a |the )?lane/i),
++  );
++  const actions = liveActionsFor("taskCompare");
++  expect(actions.has("nextCandidate")).toBe(true);
++  expect([...actions]).not.toContainEqual(
++    expect.stringMatching(/(?:hide|remove).*lane/i),
++  );
++
++  const lane = laneMenu("Run 1");
++  lane.focus();
++  fireEvent.keyDown(lane, { key: "Delete" });
++  fireEvent.keyDown(lane, { key: "Backspace" });
++  expect(laneMenu("Run 1")).toBeVisible();
++});
++
++it.each(["sdk", "exec"])(
++  "can hide and restore a lane in %s compare",
++  async (kind) => {
++    await mountCompare({ kind });
++    const menu = await openLaneMenu("Run 2");
++    fireEvent.click(menu.getByRole("menuitem", { name: "Hide lane" }));
++    await waitFor(() => {
++      expect(
++        screen.queryByRole("button", {
++          name: "Actions for Run 2",
++          hidden: true,
++        }),
++      ).not.toBeInTheDocument();
++    });
++
++    fireEvent.click(screen.getByRole("button", { name: "Lanes" }));
++    const picker = within(document.querySelector("[data-lane-picker]"));
++    const checkbox = picker.getByRole("checkbox", { name: "Lane Run 2" });
++    expect(checkbox).not.toBeChecked();
++    expect(
++      picker.getByRole("checkbox", { name: `Production · ${SOURCE_REF}` }),
++    ).toBeChecked();
++    fireEvent.click(checkbox);
++    expect(checkbox).toBeChecked();
++    await screen.findByRole("button", {
++      name: "Actions for Run 2",
++      hidden: true,
++    });
++  },
++);
+-- 
+2.43.0
+
+
+From c6926c8c13a6aa54f7cd8518c7317bd7ab1ef212 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 03:08:56 +0000
+Subject: [PATCH 2/7] Distinguish unscored runs from tasks that did not run
+
+---
+ .../src/sections/task-compare/LanePicker.jsx  |  15 +-
+ .../src/sections/task-compare/TaskRail.jsx    |  12 +-
+ .../__tests__/r5r-ran-not-scored.test.jsx     | 179 ++++++++++++++++++
+ .../src/sections/task-compare/storyGrid.js    |   4 +
+ .../sections/task-compare/workspaceModel.js   |  56 ++++--
+ 5 files changed, 238 insertions(+), 28 deletions(-)
+ create mode 100644 frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx
+
+diff --git a/frontend/src/sections/task-compare/LanePicker.jsx b/frontend/src/sections/task-compare/LanePicker.jsx
+index df2d1bbbe..16d72470c 100644
+--- a/frontend/src/sections/task-compare/LanePicker.jsx
++++ b/frontend/src/sections/task-compare/LanePicker.jsx
+@@ -18,7 +18,12 @@ import Iconify from "src/components/iconify";
+ import CustomTooltip from "src/components/tooltip";
+ import { fmtCost, fmtMs } from "src/sections/common/format/fmt";
+ import { RailDot } from "./TaskRail";
+-import { MAX_LANES, dotOf } from "./workspaceModel";
++import {
++  MAX_LANES,
++  RAN_NOT_SCORED,
++  dotOf,
++  matrixTrialRanUnscored,
++} from "./workspaceModel";
+ 
+ export const LANE_SORTS = [
+   { value: "matrix", label: "Matrix order" },
+@@ -222,8 +227,7 @@ export default function LanePicker({
+                           fontVariantNumeric: "tabular-nums",
+                         }}
+                       >
+-                        {dotOf(cell, r.label).label.split(" · ")[1] ??
+-                          "didn't run"}
++                        {dotOf(cell).summary}
+                       </Typography>
+                       <IconButton
+                         size="small"
+@@ -257,7 +261,10 @@ export default function LanePicker({
+                           color="text.secondary"
+                           sx={{ fontVariantNumeric: "tabular-nums" }}
+                         >
+-                          Trial {i + 1} · {TRIAL_WORD[t] ?? "no result"}
++                          Trial {i + 1} ·{" "}
++                          {matrixTrialRanUnscored(cell, i)
++                            ? RAN_NOT_SCORED.toLowerCase()
++                            : TRIAL_WORD[t] ?? "no result"}
+                           {Number.isFinite(cell?.cost_usd?.[i]) && t !== "infra"
+                             ? ` · ${fmtCost(cell.cost_usd[i])}`
+                             : ""}
+diff --git a/frontend/src/sections/task-compare/TaskRail.jsx b/frontend/src/sections/task-compare/TaskRail.jsx
+index 122c04c97..98b9a24d0 100644
+--- a/frontend/src/sections/task-compare/TaskRail.jsx
++++ b/frontend/src/sections/task-compare/TaskRail.jsx
+@@ -23,6 +23,7 @@ import KeyCap from "src/sections/common/ux/KeyCap";
+ import {
+   FAILED_PREFIX,
+   RAIL_FILTERS,
++  RAN_NOT_SCORED,
+   dotOf,
+   railFilterOf,
+   reviewedCount,
+@@ -76,7 +77,7 @@ export const RailDot = memo(function RailDot({ cell, run, dim, size = 10 }) {
+         !
+       </Box>
+     );
+-  } else if (d.tone === "none")
++  } else if (d.tone === "none" || d.tone === "unscored")
+     sx = {
+       width: size - 2,
+       height: 2,
+@@ -105,10 +106,11 @@ RailDot.propTypes = {
+ /** `2 of 3 passed` over the compared runs (every trial passed = passed). */
+ export function passedOf(row, runs) {
+   const tones = runs.map((r) => dotOf(row.cells?.[r.run_id]).tone);
+-  const counted = tones.filter((t) => t !== "none");
++  const counted = tones.filter((t) => t !== "none" && t !== "unscored");
+   return {
+     pass: tones.filter((t) => t === "pass").length,
+     total: counted.length,
++    hasUnscored: tones.includes("unscored"),
+   };
+ }
+ 
+@@ -232,7 +234,11 @@ const RailRow = memo(function RailRow({
+               fontVariantNumeric: "tabular-nums",
+             }}
+           >
+-            {passed.total ? `${passed.pass}/${passed.total} passed` : "not run"}
++            {passed.total
++              ? `${passed.pass}/${passed.total} passed`
++              : passed.hasUnscored
++                ? RAN_NOT_SCORED
++                : "not run"}
+           </Typography>
+         ) : null}
+         <Box sx={{ flex: 1 }} />
+diff --git a/frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx b/frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx
+new file mode 100644
+index 000000000..675e118f1
+--- /dev/null
++++ b/frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx
+@@ -0,0 +1,179 @@
++import React from "react";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { palette } from "src/theme/palette";
++import { expect, it, vi } from "vitest";
++import LaneHeader from "../LaneHeader";
++import LanePicker from "../LanePicker";
++import RunStrip from "../RunStrip";
++import SummaryCard from "../SummaryCard";
++import TaskRail, { RAIL_WIDTH, passedOf } from "../TaskRail";
++import { resultSummary, summarySentence } from "../storyGrid";
++import { dotOf, laneVerdict } from "../workspaceModel";
++
++const unscored = "Ran · not scored";
++const didntRun = "Didn't run · not counted";
++const trial = {
++  trial: 1,
++  outcome: "unknown",
++  final_answer: "In transit",
++  checks: [{ key: "helpfulness", passed: null }],
++};
++const run = { run_id: "run-1", label: "#1A", name: "Parcel helper" };
++const lane = { ...run, kind: "execution", ran_row: true, trials: [trial] };
++const theme = createTheme({ palette: palette("light") });
++const mount = (ui) => render(<ThemeProvider theme={theme}>{ui}</ThemeProvider>);
++
++it("reports an existing unscored trial as a run without a score", () => {
++  for (const outcome of ["unknown", "none", undefined]) {
++    expect(
++      laneVerdict({ ...lane, trials: [{ ...trial, outcome }] }),
++    ).toMatchObject({
++      label: unscored,
++      pass: 0,
++      scored: 0,
++    });
++  }
++  expect(
++    laneVerdict({ ...lane, trials: [{ trial: 2, outcome: "infra" }, trial] }),
++  ).toMatchObject({ label: unscored, scored: 0 });
++});
++
++it("keeps the labels for missing rows, all-infrastructure tries, errors and saved results", () => {
++  expect(laneVerdict({ ...lane, ran_row: false }).label).toBe(didntRun);
++  expect(laneVerdict({ ...lane, trials: [] }).label).toBe(didntRun);
++  expect(laneVerdict({ ...lane, trials: [{ outcome: "infra" }] }).label).toBe(
++    didntRun,
++  );
++  expect(
++    laneVerdict({ ...lane, trials: [{ outcome: "error" }] }),
++  ).toMatchObject({
++    label: "Errored · counted as a fail",
++    pass: 0,
++    scored: 1,
++  });
++  expect(laneVerdict({ ...lane, run_id: "legacy:1" }).label).toBe(
++    "Saved result · not scored",
++  );
++});
++
++const mountHeader = () =>
++  mount(
++    <LaneHeader
++      lane={{ ...lane, verdict: laneVerdict(lane) }}
++      trial={trial}
++      actions={[]}
++    />,
++  );
++
++it("shows the unscored verdict in the lane header", () => {
++  mountHeader();
++  expect(screen.getByText(unscored)).toBeVisible();
++  expect(screen.queryByText(didntRun)).not.toBeInTheDocument();
++});
++
++it("describes the unscored trial in its pip", () => {
++  mountHeader();
++  expect(
++    screen.getByRole("radio", { name: /trial 1 · ran · not scored/i }),
++  ).toBeVisible();
++});
++
++it("describes the completed unscored run in both summaries", () => {
++  const lanes = [
++    { ...lane, id: run.run_id, verdict: laneVerdict(lane), trial },
++  ];
++  const names = new Map([[run.run_id, run.name]]);
++  const summary = resultSummary({ lanes, names });
++  const sentence = summarySentence({ lanes, names });
++  mount(
++    <SummaryCard
++      summary={summary}
++      sentence={sentence}
++      lanes={lanes}
++      names={names}
++    />,
++  );
++  expect(
++    within(screen.getByRole("region", { name: "Summary" })).getByText(
++      "Parcel helper ran but was not scored.",
++    ),
++  ).toBeVisible();
++  expect(summary.text).toBe(sentence);
++});
++
++const cell = { trials: [null], trace_summary: [{ status: "completed" }] };
++const cells = { [run.run_id]: cell };
++const runs = [run];
++const laneIds = [run.run_id];
++const noop = vi.fn();
++
++it("does not infer execution from infrastructure tries or blank matrix slots", () => {
++  for (const missing of [
++    undefined,
++    { trials: ["infra"] },
++    { trials: [null] },
++    { trials: [null], trace_summary: [{ status: "queued" }] },
++    { trials: [null], trace_summary: [{ status: "not_reached" }] },
++  ]) {
++    expect(dotOf(missing).label).toBe("didn't run");
++  }
++});
++
++it("excludes the unscored run from the rail's pass tally", () => {
++  expect(
++    passedOf({ cells: { ...cells, scored: { trials: [1] } } }, [
++      ...runs,
++      { run_id: "scored" },
++    ]),
++  ).toMatchObject({ pass: 1, total: 1 });
++});
++
++it("names the completed unscored result in the rail and run strip", () => {
++  mount(
++    <>
++      <TaskRail
++        rows={[{ row_id: "row", label: "T1", cells }]}
++        sets={{ all: ["row"] }}
++        rail="all"
++        runs={runs}
++        laneIds={laneIds}
++        width={RAIL_WIDTH}
++        onRail={noop}
++        onSelectRow={noop}
++        onCollapse={noop}
++      />
++      <RunStrip runs={runs} laneIds={laneIds} cells={cells} onCompare={noop} />
++    </>,
++  );
++  const tasks = within(screen.getByRole("navigation", { name: "Tasks" }));
++  expect(
++    tasks.getByLabelText(`${run.label} · ${unscored}`),
++  ).toBeInTheDocument();
++  expect(tasks.getByText(unscored)).toBeVisible();
++  expect(tasks.queryByText("not run")).not.toBeInTheDocument();
++  expect(
++    within(screen.getByTestId("tc-run-strip")).getByLabelText(
++      `${run.label} · ${unscored}`,
++    ),
++  ).toBeInTheDocument();
++});
++
++it("shows the unscored result and its trial in the lane picker", () => {
++  mount(
++    <LanePicker
++      runs={runs}
++      laneIds={laneIds}
++      cells={cells}
++      sort="matrix"
++      onChange={noop}
++      onSort={noop}
++    />,
++  );
++  fireEvent.click(screen.getByRole("button", { name: "Lanes" }));
++  expect(screen.getByText(unscored)).toBeVisible();
++  fireEvent.click(
++    screen.getByRole("button", { name: `Trials of ${run.label}` }),
++  );
++  expect(screen.getByText(/trial 1 · ran · not scored/i)).toBeVisible();
++});
+diff --git a/frontend/src/sections/task-compare/storyGrid.js b/frontend/src/sections/task-compare/storyGrid.js
+index a5aba93bc..7fbb8620b 100644
+--- a/frontend/src/sections/task-compare/storyGrid.js
++++ b/frontend/src/sections/task-compare/storyGrid.js
+@@ -38,6 +38,8 @@ export function laneNames(lanes = []) {
+   return new Map(lanes.map((l) => [l.id, `${full(l)} (${l.label})`]));
+ }
+ 
++const UNSCORED_PHRASE = "ran but was not scored";
++
+ const joinNames = (xs) =>
+   xs.length <= 1
+     ? xs[0] ?? ""
+@@ -49,6 +51,7 @@ export function outcomePhrase(verdict) {
+   const n = v.scored ?? 0;
+   if (v.key === "production") return "is the production conversation";
+   if (v.key === "saved") return "returned an unscored result";
++  if (v.key === "unscored") return UNSCORED_PHRASE;
+   if (v.key === "not_run" || v.key === "infra" || !n)
+     return "didn't run this task";
+   if (v.key === "error")
+@@ -85,6 +88,7 @@ function shortOutcome(verdict) {
+   const n = v.scored ?? 0;
+   if (v.key === "production") return "is the production conversation";
+   if (v.key === "saved") return "returned an unscored result";
++  if (v.key === "unscored") return UNSCORED_PHRASE;
+   if (v.key === "not_run" || v.key === "infra" || !n) return "didn't run";
+   if (v.key === "error") return n === 1 ? "errored" : `errored all ${n}`;
+   if (v.pass === n) return n === 1 ? "passed" : `passed all ${n}`;
+diff --git a/frontend/src/sections/task-compare/workspaceModel.js b/frontend/src/sections/task-compare/workspaceModel.js
+index 2cf17bd9f..e386c83d0 100644
+--- a/frontend/src/sections/task-compare/workspaceModel.js
++++ b/frontend/src/sections/task-compare/workspaceModel.js
+@@ -3,6 +3,7 @@
+ // blind names and the verdict / link copy. No React; tested in __tests__.
+ import { disagreement } from "src/sections/common/Analysis/runStats";
+ import { TASK_COMPARE_MAX_LANES } from "src/sections/common/Analysis/analysisLinks";
++import { cellTrialKind } from "src/sections/experiment-detail/matrix/matrixModel";
+ import {
+   fmtCost,
+   fmtCostDelta,
+@@ -31,11 +32,13 @@ export function legacyCompareBackHref(datasetId, runIds) {
+ // ------------------------------------------------------------- outcomes
+ 
+ const SCORED = new Set(["pass", "fail", "error"]);
++const DID_NOT_RUN = "Didn't run · not counted";
++export const RAN_NOT_SCORED = "Ran · not scored";
+ /** The pass/fail of a trial, reading carried trials' own outcome. */
+ export const effectiveOutcome = (t) =>
+   t?.outcome === "carried" ? t.carried_outcome ?? "carried" : t?.outcome;
+ 
+-/** `pass` · `fail` · `error` · `infra` · `carried` · `production`. */
++/** `pass` · `fail` · `error` · `infra` · `carried` · `production` · `none`. */
+ export function trialTone(t) {
+   const o = t?.outcome;
+   if (o === "production") return "production";
+@@ -51,13 +54,14 @@ const TRIAL_WORDS = {
+   infra: "didn't run · not counted",
+   carried: "carried, not rerun",
+   production: "production trace",
++  none: RAN_NOT_SCORED.toLowerCase(),
+ };
+-export const trialWord = (t) => TRIAL_WORDS[trialTone(t)] ?? "no result";
++export const trialWord = (t) => (t ? TRIAL_WORDS[trialTone(t)] : "no result");
+ 
+ /**
+  * The lane's verdict on this task: `Passed 3/3` · `Failed 0/3` ·
+  * `Flaky 2/3` · `Errored · counted as a fail` · `Didn't run · not counted`
+- * · `Production`. `tone` feeds RunChip's verdict dot.
++ * · `Ran · not scored` · `Production`.
+  */
+ export function laneVerdict(lane) {
+   if (!lane) return { tone: "none", label: "—", pass: 0, scored: 0 };
+@@ -73,7 +77,7 @@ export function laneVerdict(lane) {
+   if (lane.ran_row === false || !trials.length)
+     return {
+       tone: "none",
+-      label: "Didn't run · not counted",
++      label: DID_NOT_RUN,
+       key: "not_run",
+       pass: 0,
+       scored: 0,
+@@ -87,14 +91,17 @@ export function laneVerdict(lane) {
+       pass: 0,
+       scored: 0,
+     };
+-  if (!scored.length)
++  if (!scored.length) {
++    // An infrastructure failure never ran the task. An unscored result did.
++    const allInfra = trials.every((t) => t.outcome === "infra");
+     return {
+       tone: "none",
+-      label: "Didn't run · not counted",
+-      key: "infra",
++      label: allInfra ? DID_NOT_RUN : RAN_NOT_SCORED,
++      key: allInfra ? "infra" : "unscored",
+       pass: 0,
+       scored: 0,
+     };
++  }
+   const pass = scored.filter((t) => effectiveOutcome(t) === "pass").length;
+   const n = scored.length;
+   const carried = trials.find((t) => t.outcome === "carried")?.carried_from;
+@@ -552,33 +559,40 @@ export function railSets(
+   };
+ }
+ 
++// A blank Matrix outcome also represents pending and skipped tries. Use
++// the same completion evidence as the Matrix before saying a try ran.
++export const matrixTrialRanUnscored = (cell, i) =>
++  cellTrialKind(cell, i) === "done";
++
+ /**
+  * A rail dot for one run on one task: `●` passed every trial, `○` failed
+- * every trial, `◐` flaky, `!` errored, `–` didn't run; `carried` = dashed ring.
++ * every trial, `◐` flaky, `!` errored, `–` no score; `carried` = dashed ring.
+  */
+ export function dotOf(cell, label = "") {
+   const ts = cell?.trials ?? [];
+   const scored = ts.filter((t) => t === 1 || t === 0 || t === "error");
+   const carried = Boolean(cell?.carried_from);
+   const lead = label ? `${label} · ` : "";
+-  if (!cell || !scored.length)
+-    return { tone: "none", glyph: "–", carried, label: `${lead}didn't run` };
++  const dot = (tone, glyph, summary, details = "") => ({
++    tone,
++    glyph,
++    carried,
++    summary,
++    label: `${lead}${summary}${details}`,
++  });
++  if (!scored.length)
++    return ts.some((_, i) => matrixTrialRanUnscored(cell, i))
++      ? dot("unscored", "–", RAN_NOT_SCORED)
++      : dot("none", "–", "didn't run");
+   const pass = scored.filter((t) => t === 1).length;
+   const errors = scored.filter((t) => t === "error").length;
+   const of = `${pass} of ${scored.length} ${scored.length === 1 ? "trial" : "trials"} passed`;
+   const tail = carried ? ` · carried from ${cell.carried_from}` : "";
+   if (errors && !pass)
+-    return {
+-      tone: "error",
+-      glyph: "!",
+-      carried,
+-      label: `${lead}${of} · ${errors} errored${tail}`,
+-    };
+-  if (pass === scored.length)
+-    return { tone: "pass", glyph: "●", carried, label: `${lead}${of}${tail}` };
+-  if (pass === 0)
+-    return { tone: "fail", glyph: "○", carried, label: `${lead}${of}${tail}` };
+-  return { tone: "flaky", glyph: "◐", carried, label: `${lead}${of}${tail}` };
++    return dot("error", "!", of, ` · ${errors} errored${tail}`);
++  if (pass === scored.length) return dot("pass", "●", of, tail);
++  if (pass === 0) return dot("fail", "○", of, tail);
++  return dot("flaky", "◐", of, tail);
+ }
+ 
+ /** `9 of 17 reviewed` over the rows of the current filter. */
+-- 
+2.43.0
+
+
+From ce9bb1fe5e20839e7661588f6f7f394ca9741f86 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 03:17:23 +0000
+Subject: [PATCH 3/7] Give the mixed-compare lanes line its own row below 1280
+ px so it never clips
+
+---
+ .../task-compare/TaskCompareWorkspace.jsx       |  6 +++---
+ frontend/src/sections/task-compare/TopBar.jsx   | 17 ++++++++++++++---
+ 2 files changed, 17 insertions(+), 6 deletions(-)
+
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index a976e86ae..2b56acbec 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -1615,11 +1615,11 @@ function Workspace({ datasetId }) {
+         shownRuns={lanes.filter((l) => l.kind !== "production").length}
+         selectionCount={d.cards ? 0 : d.selection.length}
+         onCards={() => st.set({ runIds: d.selection })}
+-        lanesUnavailableMessage={
++        lanesUnavailable={
+           legacyCompare
+             ? p.runIds.every(isLegacyId)
+-              ? "Lanes aren't available for classic experiments."
+-              : "Classic experiments can't be shown as lanes, so they're left out of this comparison."
++              ? "all"
++              : "mixed"
+             : undefined
+         }
+         lanePicker={
+diff --git a/frontend/src/sections/task-compare/TopBar.jsx b/frontend/src/sections/task-compare/TopBar.jsx
+index e6a1b394d..96179917b 100644
+--- a/frontend/src/sections/task-compare/TopBar.jsx
++++ b/frontend/src/sections/task-compare/TopBar.jsx
+@@ -35,6 +35,14 @@ const openLanePicker = () =>
+  * `Ask Falcon` (outlined). What does not fit folds into `More ▾`; every
+  * action is in ⌘K by its label. At narrow widths the actions get their own row.
+  */
++// Shown instead of the Lanes picker when the compare includes classic runs:
++// all of them (`all`) or only some, which are then left out (`mixed`).
++const LANES_UNAVAILABLE = {
++  all: "Lanes aren't available for classic experiments.",
++  mixed:
++    "Classic experiments can't be shown as lanes, so they're left out of this comparison.",
++};
++
+ export default function TopBar({
+   row,
+   rowId,
+@@ -47,13 +55,16 @@ export default function TopBar({
+   onBlind,
+   onOpenSource,
+   lanePicker,
+-  lanesUnavailableMessage,
++  lanesUnavailable,
+   shownRuns,
+   selectionCount,
+   onCards,
+ }) {
++  const lanesUnavailableMessage = LANES_UNAVAILABLE[lanesUnavailable];
++  // The lanes line stays whole beside the title on desktop. The longer
++  // mixed-compare line needs a wider screen before it fits on that row.
+   const narrow = useTheme().breakpoints.down(
+-    lanesUnavailableMessage ? "md" : "sm",
++    { all: "md", mixed: 1280 }[lanesUnavailable] ?? "sm",
+   );
+   const taskId = row?.id || rowId;
+   // IT-R1 G4: Blind moved into `Lanes ▾` and the steps `View ▾`; it stays
+@@ -302,7 +313,7 @@ TopBar.propTypes = {
+   onBlind: PropTypes.func,
+   onOpenSource: PropTypes.func,
+   lanePicker: PropTypes.node,
+-  lanesUnavailableMessage: PropTypes.string,
++  lanesUnavailable: PropTypes.oneOf(["all", "mixed"]),
+   shownRuns: PropTypes.number,
+   selectionCount: PropTypes.number,
+   onCards: PropTypes.func,
+-- 
+2.43.0
+
+
+From 7da8e77bd200a3470334ffc6507e1c66e0b19d5a Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 03:05:24 +0000
+Subject: [PATCH 4/7] Show unavailable analysis inline when compared runs have
+ incomplete evidence
+
+---
+ .../__tests__/dsxRequestSweep.test.js         |   2 +-
+ frontend/src/api/develop/analysis.js          | 473 +++++++++++++++---
+ .../experiment-detail/AnalysisUnavailable.jsx |  20 +
+ .../experiment-detail/CompareWrapperView.jsx  |  45 +-
+ .../Analysis/ExperimentAnalysisView.jsx       |  18 +-
+ .../__tests__/fr-summary-winner-door.test.jsx |   5 +-
+ .../r5i-compare-picker-left-out.test.jsx      |   5 +-
+ .../r5r-compare-data-analysis-409.test.jsx    | 186 +++++++
+ .../__tests__/results-owner-doors.test.jsx    |   8 +-
+ .../experiment-detail/iterate/IterateDock.jsx |  23 +-
+ .../iterate/IterateResultBanner.jsx           |  56 ++-
+ .../iterate/useIterateDock.js                 |  30 +-
+ .../experiment-detail/matrix/useMatrixData.js |  35 +-
+ .../experiment-detail/paths/usePagePair.js    |   7 +-
+ .../results/ResultDrawer.jsx                  |  18 +-
+ .../results/ResultsVerdict.jsx                |   8 +-
+ .../results/RunResultsView.jsx                |   4 +
+ .../results/SeeWhyButton.jsx                  |  11 +-
+ .../results/WhyFailsStrip.jsx                 |  26 +-
+ .../task-compare/TaskCompareWorkspace.jsx     |  11 +-
+ 20 files changed, 827 insertions(+), 164 deletions(-)
+ create mode 100644 frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx
+ create mode 100644 frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx
+
+diff --git a/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js b/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js
+index ec2265c9a..f2da922dd 100644
+--- a/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js
++++ b/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js
+@@ -1109,7 +1109,7 @@ describe("the DSX strict-route sweep", () => {
+     const view = FILES.find((f) => f.file === file);
+     expect(view).toBeDefined();
+     expect(view.text).toMatch(
+-      /import\s*\{\s*useRunAnalysis\s*\}\s*from\s*["']src\/api\/develop\/analysis["']/,
++      /import\s*\{[^}]*\buseRunAnalysis\b[^}]*\}\s*from\s*["']src\/api\/develop\/analysis["']/,
+     );
+     expect(view.text).toMatch(/useRunAnalysis\(datasetId,\s*\{/);
+     expect(view.text).not.toMatch(
+diff --git a/frontend/src/api/develop/analysis.js b/frontend/src/api/develop/analysis.js
+index 776ad89b6..ba02f2381 100644
+--- a/frontend/src/api/develop/analysis.js
++++ b/frontend/src/api/develop/analysis.js
+@@ -1,11 +1,66 @@
+ // C-ANALYSIS S1: exact nested arrays and explicit unavailable evidence.
+-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
++import {
++  isServer,
++  useMutation,
++  useQuery,
++  useQueryClient,
++} from "@tanstack/react-query";
+ import { enqueueSnackbar } from "notistack";
+ import axios, { endpoints } from "src/utils/axios";
+ 
+ export const analysisKey = (datasetId) => ["develop", "analysis", datasetId];
++
++export const INCOMPLETE_ANALYSIS_MESSAGE =
++  "Analysis isn't available for these runs: their recorded evidence is incomplete.";
++
++// The other analysis conflicts (such as no shared evaluator) are not handled inline.
++const INCOMPLETE_EVIDENCE = /immutable run evidence is incomplete/i;
++export const isIncompleteAnalysisEvidence = (error) =>
++  error?.statusCode === 409 &&
++  INCOMPLETE_EVIDENCE.test(
++    [error?.message, error?.result, error?.detail]
++      .filter((value) => typeof value === "string")
++      .join(" "),
++  );
++
++export function useAnalysisFailureOptions(queryKey, errorHandled) {
++  const client = useQueryClient();
++  if (typeof errorHandled !== "function")
++    return errorHandled ? { meta: { errorHandled: true } } : {};
++
++  const defaults = client.defaultQueryOptions({ queryKey });
++  const handled = (error) => error != null && errorHandled(error);
++  const refetchUnlessHandled = (option) => (query) =>
++    !handled(query.state.error) &&
++    (typeof option === "function" ? option(query) : option ?? true);
++
++  return {
++    meta: {
++      get errorHandled() {
++        // QueryCache calls the global handler after storing the error.
++        return handled(client.getQueryState(queryKey)?.error);
++      },
++    },
++    retry: (count, error) => {
++      if (handled(error)) return false;
++      if (typeof defaults.retry === "function")
++        return defaults.retry(count, error);
++      if (typeof defaults.retry === "boolean") return defaults.retry;
++      return count < (defaults.retry ?? (isServer ? 0 : 3));
++    },
++    // A refusal based on immutable inputs won't change on focus or remount.
++    retryOnMount:
++      !handled(client.getQueryState(queryKey)?.error) && defaults.retryOnMount,
++    refetchOnMount: refetchUnlessHandled(defaults.refetchOnMount),
++    refetchOnReconnect: refetchUnlessHandled(defaults.refetchOnReconnect),
++    refetchOnWindowFocus: refetchUnlessHandled(defaults.refetchOnWindowFocus),
++  };
++}
++
+ const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+-const uuid = (v) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
++const uuid = (v) =>
++  typeof v === "string" &&
++  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+ const number = (v) => typeof v === "number" && Number.isFinite(v);
+ const count = (v) => Number.isSafeInteger(v) && v >= 0;
+ const nullable = (v, check) => v === null || check(v);
+@@ -14,79 +69,248 @@ function requireField(ok, field) {
+   if (!ok) throw new Error(`Invalid analysis response: ${field}`);
+ }
+ function checkAvailability(value, field) {
+-  requireField(object(value) && ["available", "unavailable", "incompatible"].includes(value.state), field);
+-  requireField(value.state === "available" ? value.reason === null : text(value.reason) && value.reason.length > 0, `${field}.reason`);
++  requireField(
++    object(value) &&
++      ["available", "unavailable", "incompatible"].includes(value.state),
++    field,
++  );
++  requireField(
++    value.state === "available"
++      ? value.reason === null
++      : text(value.reason) && value.reason.length > 0,
++    `${field}.reason`,
++  );
+ }
+ 
+ /** Reject malformed success rather than converting a failed read into empty arrays. */
+ export function adaptRunAnalysis(envelope) {
+-  requireField(envelope?.status === true && object(envelope.result), "envelope");
++  requireField(
++    envelope?.status === true && object(envelope.result),
++    "envelope",
++  );
+   const a = envelope.result;
+-  requireField(uuid(a.dataset_id) && typeof a.running === "boolean", "dataset/running");
+-  for (const key of ["runs", "metrics", "verdicts", "default_evals", "breakdown_options"])
++  requireField(
++    uuid(a.dataset_id) && typeof a.running === "boolean",
++    "dataset/running",
++  );
++  for (const key of [
++    "runs",
++    "metrics",
++    "verdicts",
++    "default_evals",
++    "breakdown_options",
++  ])
+     requireField(Array.isArray(a[key]), key);
+-  requireField(a.default_evals.every(text) && a.breakdown_options.every(text), "option items");
++  requireField(
++    a.default_evals.every(text) && a.breakdown_options.every(text),
++    "option items",
++  );
+   const runIds = new Set();
+   a.runs.forEach((r) => {
+-    requireField(object(r) && uuid(r.run_id) && !runIds.has(r.run_id), "runs.run_id");
++    requireField(
++      object(r) && uuid(r.run_id) && !runIds.has(r.run_id),
++      "runs.run_id",
++    );
+     runIds.add(r.run_id);
+-    requireField(r.dataset_id === a.dataset_id && uuid(r.dataset_version_id), "runs.scope");
+-    requireField(nullable(r.experiment_id, uuid) && text(r.label) && nullable(r.name, text) && text(r.status) && text(r.task_kind), "runs.fields");
+-    requireField([r.planned_trials, r.recorded_trials, r.missing_trials].every(count) && r.recorded_trials + r.missing_trials === r.planned_trials, "runs.counts");
++    requireField(
++      r.dataset_id === a.dataset_id && uuid(r.dataset_version_id),
++      "runs.scope",
++    );
++    requireField(
++      nullable(r.experiment_id, uuid) &&
++        text(r.label) &&
++        nullable(r.name, text) &&
++        text(r.status) &&
++        text(r.task_kind),
++      "runs.fields",
++    );
++    requireField(
++      [r.planned_trials, r.recorded_trials, r.missing_trials].every(count) &&
++        r.recorded_trials + r.missing_trials === r.planned_trials,
++      "runs.counts",
++    );
+   });
+-  requireField(nullable(a.baseline_run_id, (id) => runIds.has(id)), "baseline_run_id");
++  requireField(
++    nullable(a.baseline_run_id, (id) => runIds.has(id)),
++    "baseline_run_id",
++  );
+   requireField(nullable(a.baseline_label, text), "baseline_label");
+-  requireField(nullable(a.candidate_run_id, (id) => runIds.has(id) && id !== a.baseline_run_id && a.baseline_run_id !== null), "candidate_run_id");
+-  requireField(count(a.examples_in_view) && count(a.examples_total) && a.examples_in_view <= a.examples_total, "examples");
+-  requireField(a.scope?.complete === true && a.scope?.population === "full_filtered_plan", "scope");
++  requireField(
++    nullable(
++      a.candidate_run_id,
++      (id) =>
++        runIds.has(id) &&
++        id !== a.baseline_run_id &&
++        a.baseline_run_id !== null,
++    ),
++    "candidate_run_id",
++  );
++  requireField(
++    count(a.examples_in_view) &&
++      count(a.examples_total) &&
++      a.examples_in_view <= a.examples_total,
++    "examples",
++  );
++  requireField(
++    a.scope?.complete === true && a.scope?.population === "full_filtered_plan",
++    "scope",
++  );
+   const metricIds = new Set();
+   a.metrics.forEach((m) => {
+-    requireField(object(m) && text(m.key) && !metricIds.has(m.key) && text(m.name) && m.family === "eval", "metrics.identity");
++    requireField(
++      object(m) &&
++        text(m.key) &&
++        !metricIds.has(m.key) &&
++        text(m.name) &&
++        m.family === "eval",
++      "metrics.identity",
++    );
+     metricIds.add(m.key);
+-    requireField(m.aggregation === "assessed_trial_mean" && m.denominator_unit === "example_trial", "metrics.aggregation");
+-    requireField(nullable(m.higher_is_better, (v) => typeof v === "boolean") && nullable(m.pass_threshold, number), "metrics.policy");
+-    requireField(Array.isArray(m.per_run) && Array.isArray(m.vs_baseline), "metrics.arrays");
++    requireField(
++      m.aggregation === "assessed_trial_mean" &&
++        m.denominator_unit === "example_trial",
++      "metrics.aggregation",
++    );
++    requireField(
++      nullable(m.higher_is_better, (v) => typeof v === "boolean") &&
++        nullable(m.pass_threshold, number),
++      "metrics.policy",
++    );
++    requireField(
++      Array.isArray(m.per_run) && Array.isArray(m.vs_baseline),
++      "metrics.arrays",
++    );
+     const seen = new Set();
+     m.per_run.forEach((p) => {
+-      requireField(object(p) && runIds.has(p.run_id) && !seen.has(p.run_id), "per_run.run_id");
++      requireField(
++        object(p) && runIds.has(p.run_id) && !seen.has(p.run_id),
++        "per_run.run_id",
++      );
+       seen.add(p.run_id);
+-      requireField(nullable(p.value, number) && [p.n, p.expected_n, p.missing_n].every(count) && p.n + p.missing_n <= p.expected_n, "per_run.value/counts");
++      requireField(
++        nullable(p.value, number) &&
++          [p.n, p.expected_n, p.missing_n].every(count) &&
++          p.n + p.missing_n <= p.expected_n,
++        "per_run.value/counts",
++      );
+       requireField((p.value === null) === (p.n === 0), "per_run.denominator");
+-      requireField(p.value === null ? text(p.unavailable_reason) && p.unavailable_reason.length > 0 : p.unavailable_reason === null, "per_run.unavailable_reason");
+-      requireField(nullable(p.evaluator_version_id, uuid) && p.ci95 === null, "per_run.evidence");
+-      requireField(object(p.score_status_counts) && Object.values(p.score_status_counts).every(count), "per_run.score_status_counts");
++      requireField(
++        p.value === null
++          ? text(p.unavailable_reason) && p.unavailable_reason.length > 0
++          : p.unavailable_reason === null,
++        "per_run.unavailable_reason",
++      );
++      requireField(
++        nullable(p.evaluator_version_id, uuid) && p.ci95 === null,
++        "per_run.evidence",
++      );
++      requireField(
++        object(p.score_status_counts) &&
++          Object.values(p.score_status_counts).every(count),
++        "per_run.score_status_counts",
++      );
+     });
+     requireField(seen.size === runIds.size, "per_run.complete");
+     const compared = new Set();
+     m.vs_baseline.forEach((p) => {
+-      requireField(object(p) && a.baseline_run_id !== null && p.baseline_run_id === a.baseline_run_id && runIds.has(p.run_id) && p.run_id !== a.baseline_run_id && !compared.has(p.run_id), "vs_baseline.identity");
++      requireField(
++        object(p) &&
++          a.baseline_run_id !== null &&
++          p.baseline_run_id === a.baseline_run_id &&
++          runIds.has(p.run_id) &&
++          p.run_id !== a.baseline_run_id &&
++          !compared.has(p.run_id),
++        "vs_baseline.identity",
++      );
+       compared.add(p.run_id);
+-      requireField(nullable(p.delta, number) && count(p.n) && count(p.expected_n) && p.n <= p.expected_n, "vs_baseline.values");
+-      requireField(p.ci95 === null && p.p_value === null && p.significant === null, "vs_baseline.uncertainty");
++      requireField(
++        nullable(p.delta, number) &&
++          count(p.n) &&
++          count(p.expected_n) &&
++          p.n <= p.expected_n,
++        "vs_baseline.values",
++      );
++      requireField(
++        p.ci95 === null && p.p_value === null && p.significant === null,
++        "vs_baseline.uncertainty",
++      );
+       checkAvailability(p.availability, "vs_baseline.availability");
+-      requireField(p.availability.state === "available" ? p.delta !== null && p.n > 0 : p.delta === null && p.n === 0, "vs_baseline.unavailable");
++      requireField(
++        p.availability.state === "available"
++          ? p.delta !== null && p.n > 0
++          : p.delta === null && p.n === 0,
++        "vs_baseline.unavailable",
++      );
+     });
+-    requireField(compared.size === (a.baseline_run_id === null ? 0 : runIds.size - 1), "vs_baseline.complete");
++    requireField(
++      compared.size === (a.baseline_run_id === null ? 0 : runIds.size - 1),
++      "vs_baseline.complete",
++    );
+   });
+   a.verdicts.forEach((v) => {
+-    requireField(object(v) && runIds.has(v.run_id) && v.baseline_run_id === a.baseline_run_id && v.run_id !== a.baseline_run_id && metricIds.has(v.metric), "verdicts.identity");
+-    requireField(["observed_difference", "unavailable"].includes(v.status) && nullable(v.delta, number) && count(v.n) && text(v.reason) && v.significant === null, "verdicts.fields");
+-    requireField(v.status === "unavailable" ? v.delta === null && v.n === 0 : v.delta !== null && v.n > 0, "verdicts.availability");
++    requireField(
++      object(v) &&
++        runIds.has(v.run_id) &&
++        v.baseline_run_id === a.baseline_run_id &&
++        v.run_id !== a.baseline_run_id &&
++        metricIds.has(v.metric),
++      "verdicts.identity",
++    );
++    requireField(
++      ["observed_difference", "unavailable"].includes(v.status) &&
++        nullable(v.delta, number) &&
++        count(v.n) &&
++        text(v.reason) &&
++        v.significant === null,
++      "verdicts.fields",
++    );
++    requireField(
++      v.status === "unavailable"
++        ? v.delta === null && v.n === 0
++        : v.delta !== null && v.n > 0,
++      "verdicts.availability",
++    );
+   });
+-  for (const key of ["preference", "human", "agent", "worklist", "breakdown", "pattern", "root_causes"])
++  for (const key of [
++    "preference",
++    "human",
++    "agent",
++    "worklist",
++    "breakdown",
++    "pattern",
++    "root_causes",
++  ])
+     requireField(a[key] === null, key);
+   if (a.ops !== undefined && a.ops !== null) {
+     requireField(Array.isArray(a.ops), "ops");
+     a.ops.forEach((m) => {
+-      requireField(object(m) && text(m.key) && m.key.startsWith("ops:") && Array.isArray(m.per_run) && Array.isArray(m.vs_baseline), "ops.metric");
+-      m.per_run.forEach((p) => requireField(object(p) && runIds.has(p.run_id) && nullable(p.value, number) && count(p.n), "ops.per_run"));
++      requireField(
++        object(m) &&
++          text(m.key) &&
++          m.key.startsWith("ops:") &&
++          Array.isArray(m.per_run) &&
++          Array.isArray(m.vs_baseline),
++        "ops.metric",
++      );
++      m.per_run.forEach((p) =>
++        requireField(
++          object(p) &&
++            runIds.has(p.run_id) &&
++            nullable(p.value, number) &&
++            count(p.n),
++          "ops.per_run",
++        ),
++      );
+       m.vs_baseline.forEach((v) =>
+         requireField(
+           object(v) &&
+             runIds.has(v.run_id) &&
+             nullable(v.delta, number) &&
+             count(v.n_shared) &&
+-            nullable(v.ci95, (c) => Array.isArray(c) && c.length === 2 && c.every(number)) &&
++            nullable(
++              v.ci95,
++              (c) => Array.isArray(c) && c.length === 2 && c.every(number),
++            ) &&
+             nullable(v.significant, (b) => typeof b === "boolean"),
+           "ops.vs_baseline",
+         ),
+@@ -97,23 +321,63 @@ export function adaptRunAnalysis(envelope) {
+     requireField(Array.isArray(a.unshared_evaluators), "unshared_evaluators");
+     a.unshared_evaluators.forEach((e) =>
+       requireField(
+-        object(e) && text(e.key) && text(e.name) && !metricIds.has(e.key) &&
+-          [e.scored_run_ids, e.missing_run_ids].every((ids) => Array.isArray(ids) && ids.every((id) => runIds.has(id))),
++        object(e) &&
++          text(e.key) &&
++          text(e.name) &&
++          !metricIds.has(e.key) &&
++          [e.scored_run_ids, e.missing_run_ids].every(
++            (ids) => Array.isArray(ids) && ids.every((id) => runIds.has(id)),
++          ),
+         "unshared_evaluators.item",
+       ),
+     );
+   }
+   requireField(object(a.availability), "availability");
+-  for (const key of ["uncertainty", "candidate", "root_causes", "ops", "actions", "preference", "human", "agent", "worklist", "breakdown"])
++  for (const key of [
++    "uncertainty",
++    "candidate",
++    "root_causes",
++    "ops",
++    "actions",
++    "preference",
++    "human",
++    "agent",
++    "worklist",
++    "breakdown",
++  ])
+     checkAvailability(a.availability[key], `availability.${key}`);
+   if (a.observed_failures !== null) {
+     const observed = a.observed_failures;
+-    requireField(object(observed) && Array.isArray(observed.groups) && count(observed.total) && typeof observed.has_more === "boolean", "observed_failures");
++    requireField(
++      object(observed) &&
++        Array.isArray(observed.groups) &&
++        count(observed.total) &&
++        typeof observed.has_more === "boolean",
++      "observed_failures",
++    );
+     checkAvailability(observed.availability, "observed_failures.availability");
+     observed.groups.forEach((g) => {
+-      requireField(object(g) && runIds.has(g.run_id) && metricIds.has(g.metric) && g.causal === false, "observed_failures.identity");
+-      requireField(count(g.failed_trials) && count(g.assessed_trials) && g.failed_trials <= g.assessed_trials && count(g.examples_total), "observed_failures.counts");
+-      requireField(Array.isArray(g.example_ids) && g.example_ids.every(uuid) && g.example_ids.length <= 50 && typeof g.examples_has_more === "boolean", "observed_failures.examples");
++      requireField(
++        object(g) &&
++          runIds.has(g.run_id) &&
++          metricIds.has(g.metric) &&
++          g.causal === false,
++        "observed_failures.identity",
++      );
++      requireField(
++        count(g.failed_trials) &&
++          count(g.assessed_trials) &&
++          g.failed_trials <= g.assessed_trials &&
++          count(g.examples_total),
++        "observed_failures.counts",
++      );
++      requireField(
++        Array.isArray(g.example_ids) &&
++          g.example_ids.every(uuid) &&
++          g.example_ids.length <= 50 &&
++          typeof g.examples_has_more === "boolean",
++        "observed_failures.examples",
++      );
+     });
+   }
+   return a;
+@@ -145,28 +409,69 @@ export function analysisParams({
+ export function useRunAnalysis(datasetId, opts = {}) {
+   const { enabled = true, errorHandled = false, ...rest } = opts;
+   const params = analysisParams(rest);
++  const queryKey = [...analysisKey(datasetId), params];
++  const failureOptions = useAnalysisFailureOptions(queryKey, errorHandled);
+   return useQuery({
+-    queryKey: [...analysisKey(datasetId), params],
+-    meta: { errorHandled },
++    queryKey,
++    ...failureOptions,
+     queryFn: async () => {
+-      const res = await axios.get(endpoints.develop.datasetRuns.analysis(datasetId), { params });
++      const res = await axios.get(
++        endpoints.develop.datasetRuns.analysis(datasetId),
++        { params },
++      );
+       return adaptRunAnalysis(res.data);
+     },
+     enabled: Boolean(datasetId) && enabled && Boolean(params.runs),
+-    refetchInterval: (query) => query.state.data?.running ? 5000 : false,
++    refetchInterval: (query) =>
++      query.state.data?.running &&
++      !(typeof errorHandled === "function" && errorHandled(query.state.error))
++        ? 5000
++        : false,
+     // Never carry results across a changed dataset/run/filter/baseline scope.
+   });
+ }
+ 
+-export function useCandidateRunId(datasetId, { runIds = [], baselineId, analysisBaselineId, cand, enabled = true } = {}) {
+-  const valid = cand && cand !== baselineId && runIds.includes(cand) ? cand : null;
++export function useCandidateRunSelection(
++  datasetId,
++  {
++    runIds = [],
++    baselineId,
++    analysisBaselineId,
++    cand,
++    enabled = true,
++    errorHandled = true,
++  } = {},
++) {
++  const valid =
++    cand && cand !== baselineId && runIds.includes(cand) ? cand : null;
+   const others = runIds.filter((id) => id !== baselineId);
+-  const needs = enabled && !valid && Boolean(baselineId) && others.length > 1;
+-  const { data } = useRunAnalysis(datasetId, { runIds, baselineId: analysisBaselineId, enabled: needs, errorHandled: true });
+-  if (valid) return valid;
+-  if (!baselineId || baselineId === "none") return null;
+-  const fromApi = needs && data?.baseline_run_id === baselineId ? data?.candidate_run_id : null;
+-  return fromApi && others.includes(fromApi) ? fromApi : others[0] ?? null;
++  const needs =
++    enabled &&
++    !valid &&
++    Boolean(baselineId) &&
++    baselineId !== "none" &&
++    others.length > 1;
++  const { data, error, isFetching } = useRunAnalysis(datasetId, {
++    runIds,
++    baselineId: analysisBaselineId,
++    enabled: needs,
++    errorHandled,
++  });
++  const fromApi =
++    needs && data?.baseline_run_id === baselineId
++      ? data?.candidate_run_id
++      : null;
++  const fallback = others.includes(fromApi) ? fromApi : others[0] ?? null;
++  return {
++    candidateId:
++      valid ?? (baselineId && baselineId !== "none" ? fallback : null),
++    error: needs ? error : null,
++    isResolving: needs && isFetching,
++  };
++}
++
++export function useCandidateRunId(datasetId, options) {
++  return useCandidateRunSelection(datasetId, options).candidateId;
+ }
+ 
+ const scopeParams = ({ version, splitIds } = {}) => {
+@@ -181,7 +486,8 @@ export function useDatasetAnalysisSummary(datasetId, scope = {}) {
+   const params = scopeParams(scope);
+   return useQuery({
+     queryKey: ["develop", "dataset-analysis-summary", datasetId, params],
+-    queryFn: () => axios.get(endpoints.dataset.annotationSummary(datasetId), { params }),
++    queryFn: () =>
++      axios.get(endpoints.dataset.annotationSummary(datasetId), { params }),
+     select: (res) => res.data?.result,
+     enabled: Boolean(datasetId),
+   });
+@@ -191,17 +497,34 @@ export function useRescoreRun(options = {}) {
+   const queryClient = useQueryClient();
+   return useMutation({
+     mutationFn: async ({ experimentId, metricName }) => {
+-      const detail = await axios.get(endpoints.develop.experiment.getExperimentDetails(experimentId));
++      const detail = await axios.get(
++        endpoints.develop.experiment.getExperimentDetails(experimentId),
++      );
+       const metrics = detail?.data?.result?.user_eval_metrics ?? [];
+-      const ids = metrics.filter((m) => !metricName || String(m.name ?? m.eval_template_name ?? "").toLowerCase().includes(metricName.toLowerCase())).map((m) => m.id).filter(Boolean);
+-      return axios.post(endpoints.develop.experiment.reRunExperimentCell(experimentId), {
+-        user_eval_metric_ids: ids.length ? ids : metrics.map((m) => m.id),
+-      });
++      const ids = metrics
++        .filter(
++          (m) =>
++            !metricName ||
++            String(m.name ?? m.eval_template_name ?? "")
++              .toLowerCase()
++              .includes(metricName.toLowerCase()),
++        )
++        .map((m) => m.id)
++        .filter(Boolean);
++      return axios.post(
++        endpoints.develop.experiment.reRunExperimentCell(experimentId),
++        {
++          user_eval_metric_ids: ids.length ? ids : metrics.map((m) => m.id),
++        },
++      );
+     },
+     ...options,
+     onSuccess: (res, vars, ctx) => {
+       queryClient.invalidateQueries({ queryKey: ["develop", "analysis"] });
+-      enqueueSnackbar(`Re-scoring ${vars.runLabel ?? "the run"} on ${vars.version ?? "the latest version"}`, { variant: "success" });
++      enqueueSnackbar(
++        `Re-scoring ${vars.runLabel ?? "the run"} on ${vars.version ?? "the latest version"}`,
++        { variant: "success" },
++      );
+       options.onSuccess?.(res, vars, ctx);
+     },
+   });
+@@ -210,10 +533,15 @@ export function useRescoreRun(options = {}) {
+ export function useSetExperimentDefaults(datasetId, options = {}) {
+   const queryClient = useQueryClient();
+   return useMutation({
+-    mutationFn: (evalIds) => axios.put(endpoints.develop.updateDataset(datasetId), { experiment_default_eval_ids: evalIds }),
++    mutationFn: (evalIds) =>
++      axios.put(endpoints.develop.updateDataset(datasetId), {
++        experiment_default_eval_ids: evalIds,
++      }),
+     ...options,
+     onSuccess: (res, evalIds, ctx) => {
+-      queryClient.invalidateQueries({ queryKey: ["develop", "dataset-analysis-summary", datasetId] });
++      queryClient.invalidateQueries({
++        queryKey: ["develop", "dataset-analysis-summary", datasetId],
++      });
+       options.onSuccess?.(res, evalIds, ctx);
+     },
+   });
+@@ -222,13 +550,18 @@ export function useSetExperimentDefaults(datasetId, options = {}) {
+ export function useEditDatasetEvalConfig(datasetId, options = {}) {
+   const queryClient = useQueryClient();
+   return useMutation({
+-    mutationFn: ({ evalId, higherIsBetter, passThreshold, extra = {} }) => axios.post(endpoints.develop.eval.editEval(datasetId, evalId), {
+-      ...extra, run: false, higher_is_better: higherIsBetter,
+-      ...(passThreshold !== undefined && { pass_threshold: passThreshold }),
+-    }),
++    mutationFn: ({ evalId, higherIsBetter, passThreshold, extra = {} }) =>
++      axios.post(endpoints.develop.eval.editEval(datasetId, evalId), {
++        ...extra,
++        run: false,
++        higher_is_better: higherIsBetter,
++        ...(passThreshold !== undefined && { pass_threshold: passThreshold }),
++      }),
+     ...options,
+     onSuccess: (res, vars, ctx) => {
+-      queryClient.invalidateQueries({ queryKey: ["develop", "dataset-analysis-summary", datasetId] });
++      queryClient.invalidateQueries({
++        queryKey: ["develop", "dataset-analysis-summary", datasetId],
++      });
+       options.onSuccess?.(res, vars, ctx);
+     },
+   });
+diff --git a/frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx b/frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx
+new file mode 100644
+index 000000000..5405e65c2
+--- /dev/null
++++ b/frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx
+@@ -0,0 +1,20 @@
++import React from "react";
++import PropTypes from "prop-types";
++import { Typography } from "@mui/material";
++import { INCOMPLETE_ANALYSIS_MESSAGE } from "src/api/develop/analysis";
++
++export default function AnalysisUnavailable({ sx }) {
++  return (
++    <Typography
++      component="span"
++      role="status"
++      typography="s2"
++      color="text.secondary"
++      sx={sx}
++    >
++      {INCOMPLETE_ANALYSIS_MESSAGE}
++    </Typography>
++  );
++}
++
++AnalysisUnavailable.propTypes = { sx: PropTypes.object };
+diff --git a/frontend/src/sections/experiment-detail/CompareWrapperView.jsx b/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
+index f4b3556f7..6adb49a1f 100644
+--- a/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
++++ b/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
+@@ -31,7 +31,11 @@ import useResultsUrlState, {
+ } from "./results/useResultsUrlState";
+ import ExperimentAnalysisView from "./ExperimentSummary/Analysis/ExperimentAnalysisView";
+ import { useRunConfigs } from "src/api/develop/r2";
+-import { useCandidateRunId } from "src/api/develop/analysis";
++import {
++  isIncompleteAnalysisEvidence,
++  useCandidateRunSelection,
++} from "src/api/develop/analysis";
++import AnalysisUnavailable from "./AnalysisUnavailable";
+ import { useAuthContext } from "src/auth/hooks";
+ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+ import { readR2Params } from "src/sections/common/Analysis/analysisLinks";
+@@ -130,14 +134,22 @@ const CompareWrapperView = ({ tab }) => {
+       patch({ runs: d.runIds.join(","), baseline: d.baselineId, cand: d.cand });
+   }, [runIds.length, allRuns, patch]);
+   // R3: with no `cand=`, the page's candidate is the Summary's (the best
+-  // verdict); same R5 read (and cache entry) as the compare Summary.
++  // verdict); the header and page-pair consumers share this R5 read.
+   const cand = readR2Params(search).cand;
+-  const pageCandidate = useCandidateRunId(dataset, {
++  const reportAnalysisErrors = tab === "data" || tab === "summary";
++  const {
++    candidateId: pageCandidate,
++    isResolving,
++    error: candidateError,
++  } = useCandidateRunSelection(dataset, {
+     runIds: candidateRunIds,
+     baselineId: baselineId === "none" ? null : baselineId,
+     analysisBaselineId: baselineId ?? undefined,
+     cand,
++    errorHandled: reportAnalysisErrors ? isIncompleteAnalysisEvidence : true,
+   });
++  const candidateAnalysisUnavailable =
++    reportAnalysisErrors && isIncompleteAnalysisEvidence(candidateError);
+   // The strip's focused candidate: `cand=` when it is in view, else the
+   // drawer's focused run (`run=`), else the page's candidate (R2-SPEC §2.3).
+   // 8a: one candidate per page — cand= › latest version › best verdict.
+@@ -183,9 +195,25 @@ const CompareWrapperView = ({ tab }) => {
+     candidateRunIds.length > 0 &&
+     !candidateRunIds.includes(cand);
+   useEffect(() => {
+-    if ((!cand || candLeftOut) && theCandidate && allRuns.length)
++    if (
++      (!cand || candLeftOut) &&
++      theCandidate &&
++      allRuns.length &&
++      (!reportAnalysisErrors || !isResolving) &&
++      !candidateAnalysisUnavailable
++    ) {
+       patch({ cand: theCandidate });
+-  }, [cand, candLeftOut, theCandidate, allRuns.length, patch]);
++    }
++  }, [
++    cand,
++    candLeftOut,
++    theCandidate,
++    allRuns.length,
++    reportAnalysisErrors,
++    isResolving,
++    candidateAnalysisUnavailable,
++    patch,
++  ]);
+   const tags = useMemo(() => versionTags(allRuns), [allRuns]);
+   const colors = useRunColors(
+     candidateRunIds,
+@@ -385,6 +413,9 @@ const CompareWrapperView = ({ tab }) => {
+           baselineId={baselineId === "none" ? null : baselineId}
+         />
+       </Stack>
++      {tab !== "summary" && candidateAnalysisUnavailable && (
++        <AnalysisUnavailable sx={{ px: 1 }} />
++      )}
+       <ExperimentBar
+         basePath={`/dashboard/develop/${dataset}/compare`}
+         focusRun={
+@@ -411,6 +442,7 @@ const CompareWrapperView = ({ tab }) => {
+         <>
+           {isSurfaceShown("exp.results.iterateDock") && (
+             <IterateResultBanner
++              reportAnalysisErrors={reportAnalysisErrors}
+               datasetId={dataset}
+               runIds={runIds}
+               baselineId={baselineId === "none" ? null : baselineId}
+@@ -436,6 +468,7 @@ const CompareWrapperView = ({ tab }) => {
+               runIds={runIds}
+               baselineId={baselineId ?? undefined}
+               mode="compare"
++              candidateAnalysisUnavailable={candidateAnalysisUnavailable}
+               metricDefs={datasetRuns?.metric_defs}
+               onNarrowRuns={(ids) =>
+                 patch({
+@@ -466,6 +499,7 @@ const CompareWrapperView = ({ tab }) => {
+               runIds={runIds}
+               baselineId={baselineId === "none" ? runIds[0] : baselineId}
+               mode="compare"
++              candidateAnalysisUnavailable={candidateAnalysisUnavailable}
+               onBaselineChange={(id) => patch({ baseline: id })}
+               onRemoveRun={(id) => {
+                 const next = runIds.filter((r) => r !== id);
+@@ -482,6 +516,7 @@ const CompareWrapperView = ({ tab }) => {
+       )}
+       {isSurfaceShown("exp.results.iterateDock") && (
+         <IterateDock
++          reportAnalysisErrors={reportAnalysisErrors}
+           datasetId={dataset}
+           runIds={runIds}
+           baselineId={baselineId === "none" ? null : baselineId}
+diff --git a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx
+index 8fd1cc929..5f6e680f2 100644
+--- a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx
++++ b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx
+@@ -27,7 +27,11 @@ import {
+ import CustomTooltip from "src/components/tooltip";
+ import Iconify from "src/components/iconify";
+ import DeltaBadge from "src/sections/common/Metrics/DeltaBadge";
+-import { useRunAnalysis } from "src/api/develop/analysis";
++import {
++  isIncompleteAnalysisEvidence,
++  useRunAnalysis,
++} from "src/api/develop/analysis";
++import AnalysisUnavailable from "../../AnalysisUnavailable";
+ import { useExperimentStats } from "src/api/develop/experiment-stats";
+ import ChooseWinnerDrawer from "src/sections/experiment-detail/ExperimentSummary/ChooseWinnerDrawer";
+ import RunInCIPanel from "../RunInCIPanel";
+@@ -578,6 +582,7 @@ export default function ExperimentAnalysisView({
+   runIds = [],
+   baselineId,
+   mode = "compare",
++  candidateAnalysisUnavailable = false,
+   expectedColumnId = "",
+   experimentRunCount,
+   onCompareFewer,
+@@ -622,8 +627,12 @@ export default function ExperimentAnalysisView({
+     wmetric: params.get("wmetric") || undefined,
+     include: "root_causes",
+     enabled: !parsed.error,
+-    errorHandled: true,
++    errorHandled: mode === "compare" ? isIncompleteAnalysisEvidence : true,
+   });
++  const analysisUnavailable =
++    mode === "compare" &&
++    query.isError &&
++    isIncompleteAnalysisEvidence(query.error);
+   const analysis = query.isError ? null : query.data;
+   const colors = useRunColors(
+     analysis ? analysis.runs.map((r) => r.run_id) : runIds,
+@@ -922,7 +931,11 @@ export default function ExperimentAnalysisView({
+           ))}
+         </Stack>
+       )}
++      {(analysisUnavailable || candidateAnalysisUnavailable) && (
++        <AnalysisUnavailable />
++      )}
+       {query.isError &&
++        !analysisUnavailable &&
+         (() => {
+           const failure = failureView(query.error, expectedColumnId);
+           const status =
+@@ -1441,6 +1454,7 @@ export default function ExperimentAnalysisView({
+ }
+ 
+ ExperimentAnalysisView.propTypes = {
++  candidateAnalysisUnavailable: PropTypes.bool,
+   datasetId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+   baselineId: PropTypes.string,
+diff --git a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx
+index 402653396..e1820478a 100644
+--- a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx
++++ b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx
+@@ -34,7 +34,10 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
+   ...(await importOriginal()),
+   default: hooks.http,
+ }));
+-vi.mock("src/api/develop/analysis", () => ({ useRunAnalysis: hooks.analysis }));
++vi.mock("src/api/develop/analysis", async (importOriginal) => ({
++  ...(await importOriginal()),
++  useRunAnalysis: hooks.analysis,
++}));
+ vi.mock("src/api/develop/experiment-stats", () => ({
+   useExperimentStats: hooks.stats,
+ }));
+diff --git a/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx b/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx
+index 4205d21ed..b9909d74b 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx
+@@ -36,8 +36,9 @@ vi.mock("src/api/develop/r2", () => ({
+ vi.mock("src/api/develop/develop-detail", () => ({
+   useDevelopDatasetList: () => ({}),
+ }));
+-vi.mock("src/api/develop/analysis", () => ({
+-  useCandidateRunId: () => "r3",
++vi.mock("src/api/develop/analysis", async (importOriginal) => ({
++  ...(await importOriginal()),
++  useCandidateRunSelection: () => ({ candidateId: "r3" }),
+ }));
+ vi.mock("src/auth/hooks", () => ({
+   useAuthContext: () => ({ role: "Owner" }),
+diff --git a/frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx b/frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx
+new file mode 100644
+index 000000000..11bc1e97a
+--- /dev/null
++++ b/frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx
+@@ -0,0 +1,186 @@
++import React from "react";
++import { createTheme, ThemeProvider } from "@mui/material/styles";
++import {
++  QueryCache,
++  QueryClient,
++  QueryClientProvider,
++} from "@tanstack/react-query";
++import {
++  cleanup,
++  render,
++  screen,
++  waitFor,
++  within,
++} from "@testing-library/react";
++import { MemoryRouter, Route, Routes } from "react-router-dom";
++import { AuthContext } from "src/auth/context/jwt/auth-context";
++import { palette } from "src/theme/palette";
++import { handleError } from "src/utils/queryErrorHandler";
++import { afterEach, expect, it, vi } from "vitest";
++import CompareWrapperView from "../CompareWrapperView";
++
++const { get, enqueueSnackbar, records } = vi.hoisted(() => ({
++  get: vi.fn(),
++  enqueueSnackbar: vi.fn(),
++  records: [1, 2, 3].map((n) => ({
++    run_id: `241c0000-0000-4000-8000-00000000000${n}`,
++    label: `#${n}A`,
++    kind: "execution",
++    status: "Completed",
++  })),
++}));
++vi.mock("src/utils/axios", async (importOriginal) => ({
++  ...(await importOriginal()),
++  default: { get },
++}));
++vi.mock("notistack", async (importOriginal) => ({
++  ...(await importOriginal()),
++  enqueueSnackbar,
++}));
++vi.mock("src/api/develop/run-results", async (importOriginal) => {
++  const data = { rows: [], total: 0, summary: { runs: records, metrics: [] } };
++  return { ...(await importOriginal()), useRunResults: () => ({ data }) };
++});
++vi.mock("src/api/develop/r2", async (importOriginal) => {
++  const data = { results: records };
++  return {
++    ...(await importOriginal()),
++    useMatrix: () => ({}),
++    useRunConfigs: () => ({ data }),
++  };
++});
++vi.mock("src/api/develop/develop-detail", async (importOriginal) => {
++  const data = [];
++  return {
++    ...(await importOriginal()),
++    useDevelopDatasetList: () => ({ data }),
++  };
++});
++vi.mock("src/components/iconify", () => ({ default: () => null }));
++vi.mock("../results/ResultsGrid", async () => {
++  const { forwardRef } = await import("react");
++  return {
++    default: forwardRef(function Grid() {
++      return null;
++    }),
++  };
++});
++
++const DATASET = "241c0000-0000-4000-8000-000000000010";
++const ANALYSIS_URL = `/model-hub/datasets/${DATASET}/results/analysis/`;
++const NOTE =
++  "Analysis isn't available for these runs: their recorded evidence is incomplete.";
++const CONFLICT =
++  "Immutable run evidence is incomplete or incompatible with analysis.";
++const OTHER_CONFLICT = "These runs share no evaluator.";
++const theme = createTheme({ palette: palette("light") });
++let client;
++
++function open(tab, { detail = CONFLICT, read = "root_causes" } = {}) {
++  get.mockImplementation(async (url, { params } = {}) => {
++    if (url === ANALYSIS_URL && (params.include ?? "candidate") === read) {
++      throw { statusCode: 409, detail, result: detail };
++    }
++    if (url === ANALYSIS_URL) return { data: { status: true, result: {} } };
++    if (url.endsWith("/capabilities/")) return { data: { features: {} } };
++    return { data: { status: true, result: { results: records } } };
++  });
++  client = new QueryClient({
++    queryCache: new QueryCache({ onError: handleError }),
++    defaultOptions: { queries: { retry: 1, retryDelay: 0, gcTime: Infinity } },
++  });
++  const runIds = records.map((r) => r.run_id);
++  const params = new URLSearchParams({
++    runs: (read === "candidate" ? runIds : runIds.slice(0, 2)).join(","),
++    baseline: runIds[0],
++    ...(read === "candidate" ? {} : { cand: runIds[1] }),
++  });
++  const entry = `/dashboard/develop/${DATASET}/compare/${tab}?${params}`;
++  window.history.replaceState({}, "", entry);
++  render(
++    <ThemeProvider theme={theme}>
++      <QueryClientProvider client={client}>
++        <AuthContext.Provider
++          value={{ user: { name: "Reviewer" }, role: "viewer" }}
++        >
++          <MemoryRouter initialEntries={[entry]}>
++            <Routes>
++              <Route
++                path={`/dashboard/develop/:dataset/compare/${tab}`}
++                element={<CompareWrapperView tab={tab} />}
++              />
++            </Routes>
++          </MemoryRouter>
++        </AuthContext.Provider>
++      </QueryClientProvider>
++    </ThemeProvider>,
++  );
++}
++
++const attempts = (read = "root_causes") =>
++  get.mock.calls.filter(
++    ([url, options]) =>
++      url === ANALYSIS_URL && (options.params.include ?? "candidate") === read,
++  ).length;
++
++async function analysisFailed(read = "root_causes") {
++  await waitFor(() => {
++    const query = client.getQueryCache().find({
++      predicate: (q) =>
++        q.queryKey[0] === "develop" &&
++        q.queryKey[1] === "analysis" &&
++        q.queryKey[2] === DATASET &&
++        (q.queryKey.at(-1)?.include ?? "candidate") === read &&
++        (read === "candidate" || q.isActive()),
++    });
++    expect(query?.state.status).toBe("error");
++    expect(query.state.fetchStatus).toBe("idle");
++  });
++}
++
++afterEach(() => {
++  cleanup();
++  client?.clear();
++  get.mockReset();
++  enqueueSnackbar.mockReset();
++});
++
++it.each(["data", "summary"])(
++  "shows the immutable evidence refusal inline on %s without a toast or retry",
++  async (tab) => {
++    open(tab);
++    await analysisFailed();
++    const note = await screen.findByText(NOTE);
++    expect(note).toBeVisible();
++    expect(note).toHaveAttribute("role", "status");
++    if (tab === "data")
++      expect(within(screen.getByTestId("results-head")).getByText(NOTE)).toBe(
++        note,
++      );
++    expect(enqueueSnackbar).not.toHaveBeenCalled();
++    expect(attempts()).toBe(1);
++  },
++);
++
++it.each(["data", "summary"])(
++  "still toasts a different conflict on %s",
++  async (tab) => {
++    open(tab, { detail: OTHER_CONFLICT });
++    await analysisFailed();
++    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
++    expect(attempts()).toBe(2);
++    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
++  },
++);
++
++it("reports an incomplete candidate lookup near the compare controls and keeps a fallback candidate", async () => {
++  open("data", { read: "candidate" });
++  await analysisFailed("candidate");
++  expect(await screen.findByText(NOTE)).toBeVisible();
++  expect(screen.getByTestId("candidate-select")).toHaveAttribute(
++    "aria-label",
++    "Candidate #2A. Change candidate",
++  );
++  expect(enqueueSnackbar).not.toHaveBeenCalled();
++  expect(attempts("candidate")).toBe(1);
++});
+diff --git a/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx b/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx
+index 52d674dff..88434e7e7 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx
+@@ -9,6 +9,7 @@ import {
+   useLocation,
+ } from "react-router-dom";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+ import {
+   isSurfaceShown,
+   setLaunchOverrideForTest,
+@@ -47,8 +48,10 @@ vi.mock("src/api/develop/develop-detail", () => ({
+     data: [{ datasetId: "d1", name: "Example dataset" }],
+   }),
+ }));
+-vi.mock("src/api/develop/analysis", () => ({
++vi.mock("src/api/develop/analysis", async (importOriginal) => ({
++  ...(await importOriginal()),
+   useCandidateRunId: () => "b",
++  useCandidateRunSelection: () => ({ candidateId: "b" }),
+   useRunAnalysis: (...args) => {
+     h.analysis(...args);
+     return { data: undefined, isLoading: false };
+@@ -242,7 +245,8 @@ describe("Results hosts in a launch build", () => {
+           // No expected-column selection is encoded in either host's URL.
+           expectedColumnId: "",
+           enabled: true,
+-          errorHandled: true,
++          errorHandled:
++            host === "compare" ? isIncompleteAnalysisEvidence : true,
+         },
+       ]);
+       // The orphan Open Results data button is gone; the tab bar is the door.
+diff --git a/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx b/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx
+index 06bfc690e..e9a50dc9d 100644
+--- a/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx
++++ b/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx
+@@ -28,6 +28,7 @@ import RunSourceBadge from "src/sections/common/Runs/RunSourceBadge";
+ import { runLabel, runShortName } from "src/sections/common/Runs/runLabel";
+ import { useIterateStore } from "./iterateStore";
+ import useIterateParams from "./useIterateParams";
++import AnalysisUnavailable from "../AnalysisUnavailable";
+ import useIterateDock, { editsKey } from "./useIterateDock";
+ import {
+   buildIterateBody,
+@@ -135,7 +136,12 @@ function bodyOf(dock, { asIs = false, from } = {}) {
+   });
+ }
+ 
+-const IterateDock = ({ datasetId, runIds, baselineId }) => {
++const IterateDock = ({
++  datasetId,
++  runIds,
++  baselineId,
++  reportAnalysisErrors,
++}) => {
+   useIterateParams();
+   const navigate = useNavigate();
+   const queryClient = useQueryClient();
+@@ -150,7 +156,12 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
+   const setRun = useIterateStore((s) => s.setRun);
+   const start = useIterateStore((s) => s.start);
+   const patchDraft = useIterateStore((s) => s.patchDraft);
+-  const dock = useIterateDock({ datasetId, runIds, baselineId });
++  const dock = useIterateDock({
++    datasetId,
++    runIds,
++    baselineId,
++    reportAnalysisErrors,
++  });
+   // HO S7: the gate door under the dock's Publish reason (the gate RunPane
+   // reads; the same query keys, nothing fetched twice).
+   const ranNow = dock?.draft?.ran ?? null;
+@@ -668,6 +679,9 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
+         />
+       ) : null}
+       {header}
++      {expanded && dock.analysisUnavailable && (
++        <AnalysisUnavailable sx={{ px: 2, pb: 0.5 }} />
++      )}
+       {expanded && dock.ready ? (
+         <Stack
+           direction={sidePanel ? "column" : "row"}
+@@ -754,6 +768,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
+ };
+ 
+ IterateDock.propTypes = {
++  reportAnalysisErrors: PropTypes.bool,
+   datasetId: PropTypes.string,
+   experimentId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+@@ -764,8 +779,6 @@ IterateDock.propTypes = {
+ };
+ 
+ const LaunchIterateDock = (props) =>
+-  isSurfaceShown("exp.results.iterateDock") ? (
+-    <IterateDock {...props} />
+-  ) : null;
++  isSurfaceShown("exp.results.iterateDock") ? <IterateDock {...props} /> : null;
+ 
+ export default LaunchIterateDock;
+diff --git a/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx b/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx
+index 60414ecb4..c6d3aa68f 100644
+--- a/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx
++++ b/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx
+@@ -32,6 +32,8 @@ import { useRunPaths } from "src/api/develop/r4";
+ import { pathText } from "src/sections/common/Trajectory/pathModel";
+ import Term from "src/sections/common/ux/Term";
+ import { agentVersionOf } from "src/sections/common/Runs/provenanceModel";
++import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
++import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { useIterateStore } from "./iterateStore";
+ import { bannerPairOf } from "./bannerPair";
+@@ -147,6 +149,7 @@ const IterateResultBanner = ({
+   experimentId,
+   runIds,
+   baselineId,
++  reportAnalysisErrors = false,
+ }) => {
+   const { pathname, search } = useLocation();
+   const navigate = useNavigate();
+@@ -290,29 +293,36 @@ const IterateResultBanner = ({
+     runIds,
+     baselineId,
+     search,
++    reportAnalysisErrors,
+   });
+-  // P2: the failure the fix aimed at (its rows), from the run that started
+-  // it, else the finding R5 names for the base run.
++  // IT-R5 G3 (P4): a new run started → the previous result is stale; the
++  // dock bar says what is running until its own result arrives.
++  const stale = Boolean(active?.runId && active.runId !== candId);
++  const visible =
++    show && !stale && !dismissed.includes(candId) && s?.rows && base && cand;
++  const causeId = finished?.cause?.id ?? cand?.cause_id ?? null;
++  // A finding read is only needed when the banner lacks its target rows.
++  const needsCause = Boolean(
++    visible && causeId && finished?.cause?.rows == null,
++  );
+   const causes = useRootCauses(
+     { datasetId, runIds, baselineId },
+-    { enabled: show && (runIds ?? []).length > 1 },
++    {
++      enabled:
++        (runIds ?? []).length > 1 && (reportAnalysisErrors ? needsCause : show),
++      errorHandled: reportAnalysisErrors
++        ? isIncompleteAnalysisEvidence
++        : undefined,
++    },
+   );
++  const analysisUnavailable =
++    reportAnalysisErrors &&
++    needsCause &&
++    isIncompleteAnalysisEvidence(causes.error);
+   const basePaths = useRunPaths(baseId, { enabled: show });
+   const candPaths = useRunPaths(candId, { enabled: show });
+ 
+-  // IT-R5 G3 (P4): a new run started → the previous result is stale; the
+-  // dock bar says what is running until its own result arrives.
+-  const stale = Boolean(active?.runId && active.runId !== candId);
+-  if (
+-    !show ||
+-    stale ||
+-    dismissed.includes(candId) ||
+-    !s ||
+-    !s.rows ||
+-    !base ||
+-    !cand
+-  )
+-    return null;
++  if (!visible) return null;
+ 
+   const baseLabel = runLabel(base);
+   const candLabel = runLabel(cand);
+@@ -362,16 +372,16 @@ const IterateResultBanner = ({
+     const c = cellsById.get(id);
+     return c ? `${triesText(c[baseId])} → ${triesText(c[candId])}` : null;
+   };
+-  const causeId = finished?.cause?.id ?? cand.cause_id ?? null;
+   const preset = presetOf(null, causeId);
+   const causeTitle = finished?.cause?.title ?? preset?.cause ?? null;
+   // P2 (a): the rows of the failure the fix aimed at — what the dock ran
+   // (`cause.rows`), else the finding R5 names for the base run.
+-  const finding = causeId
+-    ? (causes.data?.causes ?? []).find(
+-        (c) => c.id === causeId && (c.run_id === baseId || !c.run_id),
+-      ) ?? (causes.data?.causes ?? []).find((c) => c.id === causeId)
+-    : null;
++  const finding =
++    causeId && !analysisUnavailable
++      ? (causes.data?.causes ?? []).find(
++          (c) => c.id === causeId && (c.run_id === baseId || !c.run_id),
++        ) ?? (causes.data?.causes ?? []).find((c) => c.id === causeId)
++      : null;
+   const target =
+     finished?.cause?.rows ??
+     (finding?.rows ?? []).map((r) => r.row_id).filter(Boolean);
+@@ -1090,6 +1100,7 @@ const IterateResultBanner = ({
+           </IconButton>
+         </CustomTooltip>
+       </Stack>
++      {analysisUnavailable && <AnalysisUnavailable sx={{ py: 0.5 }} />}
+       <Popover
+         open={Boolean(howAnchor)}
+         anchorEl={howAnchor}
+@@ -1114,6 +1125,7 @@ const IterateResultBanner = ({
+ };
+ 
+ IterateResultBanner.propTypes = {
++  reportAnalysisErrors: PropTypes.bool,
+   datasetId: PropTypes.string,
+   experimentId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+diff --git a/frontend/src/sections/experiment-detail/iterate/useIterateDock.js b/frontend/src/sections/experiment-detail/iterate/useIterateDock.js
+index 54c5ac000..fdd1708ce 100644
+--- a/frontend/src/sections/experiment-detail/iterate/useIterateDock.js
++++ b/frontend/src/sections/experiment-detail/iterate/useIterateDock.js
+@@ -12,6 +12,7 @@ import { useAuthContext } from "src/auth/hooks";
+ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+ import { readR2Params } from "src/sections/common/Analysis/analysisLinks";
+ import { readResultsState } from "../results/useResultsUrlState";
++import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { runKindOf } from "src/sections/common/Runs/runKind";
+ import { runLabel } from "src/sections/common/Runs/runLabel";
+@@ -197,7 +198,12 @@ export function draftEdits(parent, d) {
+   };
+ }
+ 
+-export default function useIterateDock({ datasetId, runIds, baselineId }) {
++export default function useIterateDock({
++  datasetId,
++  runIds,
++  baselineId,
++  reportAnalysisErrors = false,
++}) {
+   const { search } = useLocation();
+   const { role } = useAuthContext();
+   const canEdit = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
+@@ -290,11 +296,24 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
+   const causeId = draft?.causeId ?? null;
+   const rootCauses = useRootCauses(
+     { datasetId, runIds, baselineId },
+-    { enabled: opened && Boolean(causeId) },
++    {
++      enabled: opened && Boolean(causeId),
++      errorHandled: reportAnalysisErrors
++        ? isIncompleteAnalysisEvidence
++        : undefined,
++    },
+   );
++  const analysisUnavailable =
++    reportAnalysisErrors &&
++    opened &&
++    Boolean(causeId) &&
++    isIncompleteAnalysisEvidence(rootCauses.error);
+   const cause = useMemo(
+-    () => causeOf(rootCauses.data?.causes, causeId, parentId),
+-    [rootCauses.data, causeId, parentId],
++    () =>
++      analysisUnavailable
++        ? null
++        : causeOf(rootCauses.data?.causes, causeId, parentId),
++    [analysisUnavailable, rootCauses.data, causeId, parentId],
+   );
+ 
+   const kind = parent ? runKindOf(parent) : "prompt";
+@@ -307,6 +326,7 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
+     if (!parent || !draft || !sessionReady)
+       return {
+         ready: false,
++        analysisUnavailable,
+         loading: configs.isLoading || !sessionReady,
+         runs,
+         canEdit,
+@@ -452,6 +472,7 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
+     if (unsupported) blockers.push(unsupported);
+     return {
+       ready: true,
++      analysisUnavailable,
+       canEdit,
+       runs,
+       parent,
+@@ -513,6 +534,7 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
+     models.data,
+     patchDraft,
+     cause,
++    analysisUnavailable,
+     pageIds.length,
+     iterableIds.length,
+   ]);
+diff --git a/frontend/src/sections/experiment-detail/matrix/useMatrixData.js b/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
+index 2f9d357c2..eaded455a 100644
+--- a/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
++++ b/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
+@@ -4,9 +4,13 @@
+ // started from an earlier one, that experiment's matrix (the Pareto
+ // strip's second sentence).
+ import { useMemo } from "react";
+-import { isServer, useQuery, useQueryClient } from "@tanstack/react-query";
++import { useQuery } from "@tanstack/react-query";
+ import axios, { endpoints } from "src/utils/axios";
+-import { analysisKey, analysisParams } from "src/api/develop/analysis";
++import {
++  analysisKey,
++  analysisParams,
++  useAnalysisFailureOptions,
++} from "src/api/develop/analysis";
+ import {
+   configKeyOf,
+   matrixPending,
+@@ -39,37 +43,12 @@ export function matrixRunsById(configRuns, matrix) {
+  * for matching errors only.
+  */
+ export function useRootCauses({ datasetId, runIds, baselineId }, opts = {}) {
+-  const queryClient = useQueryClient();
+   const params = {
+     ...analysisParams({ runIds, baselineId }),
+     include: "root_causes",
+   };
+   const queryKey = [...analysisKey(datasetId), "root_causes", params];
+-  const { errorHandled } = opts;
+-  let failureOptions = {};
+-  if (typeof errorHandled === "function") {
+-    const { retry: fallbackRetry } = queryClient.defaultQueryOptions({
+-      queryKey,
+-    });
+-    failureOptions = {
+-      meta: {
+-        get errorHandled() {
+-          // QueryCache calls the global handler after storing the error.
+-          const error = queryClient.getQueryState(queryKey)?.error;
+-          return error != null && errorHandled(error);
+-        },
+-      },
+-      retry: (count, error) => {
+-        if (errorHandled(error)) return false;
+-        if (typeof fallbackRetry === "function")
+-          return fallbackRetry(count, error);
+-        if (typeof fallbackRetry === "boolean") return fallbackRetry;
+-        return count < (fallbackRetry ?? (isServer ? 0 : 3));
+-      },
+-    };
+-  } else if (errorHandled) {
+-    failureOptions = { meta: { errorHandled: true } };
+-  }
++  const failureOptions = useAnalysisFailureOptions(queryKey, opts.errorHandled);
+   return useQuery({
+     queryKey,
+     queryFn: () =>
+diff --git a/frontend/src/sections/experiment-detail/paths/usePagePair.js b/frontend/src/sections/experiment-detail/paths/usePagePair.js
+index 3c6f6239f..b9b25bfee 100644
+--- a/frontend/src/sections/experiment-detail/paths/usePagePair.js
++++ b/frontend/src/sections/experiment-detail/paths/usePagePair.js
+@@ -6,7 +6,10 @@
+ // banner reads it to know what Paths shows.
+ import { useRunConfigs } from "src/api/develop/r2";
+ import { useDatasetRuns } from "src/api/develop/runs";
+-import { useCandidateRunId } from "src/api/develop/analysis";
++import {
++  isIncompleteAnalysisEvidence,
++  useCandidateRunId,
++} from "src/api/develop/analysis";
+ import { experimentDefaultBaseline } from "../results/useResultsUrlState";
+ import { pageCandidate } from "../results/pageCandidate";
+ 
+@@ -22,6 +25,7 @@ export default function usePagePair({
+   runIds = [],
+   baselineId: baselineProp,
+   search,
++  reportAnalysisErrors = false,
+ }) {
+   const sp = new URLSearchParams(search ?? "");
+   const { data: cfg } = useRunConfigs(datasetId, {
+@@ -45,6 +49,7 @@ export default function usePagePair({
+         : undefined
+       : baselineId ?? undefined,
+     cand,
++    errorHandled: reportAnalysisErrors ? isIncompleteAnalysisEvidence : true,
+   });
+   const candidateId = pageCandidate({
+     runs: cfg?.results ?? [],
+diff --git a/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx b/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx
+index 05daad9ac..5304f0edb 100644
+--- a/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx
++++ b/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx
+@@ -37,6 +37,8 @@ import ContextMenu, {
+   useContextMenu,
+ } from "src/sections/common/ux/oneview/ContextMenu";
+ import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
++import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
++import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { returnedValue } from "../matrix/MatrixHoverCard";
+ import { primaryPassMetric, trialOutcome } from "./resultsSimple";
+@@ -308,8 +310,15 @@ const ResultDrawer = ({
+   );
+   const rootQ = useRootCauses(
+     { datasetId, runIds: runs.map((r) => r.run_id), baselineId },
+-    { enabled: open },
++    {
++      enabled: open,
++      errorHandled:
++        mode === "compare" ? isIncompleteAnalysisEvidence : undefined,
++    },
+   );
++  const analysisUnavailable =
++    mode === "compare" && isIncompleteAnalysisEvidence(rootQ.error);
++  const recordedCauses = analysisUnavailable ? undefined : rootQ.data;
+   // iterate r3 G3 (P1): opened from a Worse than list, the line is about
+   // the run that got worse here (`Regression in #7B: …`).
+   const regression =
+@@ -350,7 +359,7 @@ const ResultDrawer = ({
+       focusedRunId,
+       baselineId,
+       primaryKey: primary?.key,
+-      causes: rootQ.data?.causes ?? [],
++      causes: recordedCauses?.causes ?? [],
+       regression,
+       defsByKey,
+       trial: url.trial ?? 1,
+@@ -364,7 +373,7 @@ const ResultDrawer = ({
+       focusedRunId,
+       baselineId,
+       primary,
+-      rootQ.data,
++      recordedCauses,
+       regression,
+       defsByKey,
+       url.trial,
+@@ -1085,6 +1094,9 @@ const ResultDrawer = ({
+               primaryInput={findPrimaryInput ?? undefined}
+               onFilterRows={onFilterRows}
+             />
++            {analysisUnavailable && !blindLock && (
++              <AnalysisUnavailable sx={{ px: 2, py: 1 }} />
++            )}
+             {!row ? (
+               <Typography typography="s2" color="text.secondary" sx={{ p: 2 }}>
+                 {isFetching ? "Loading row…" : "This row is not in these runs"}
+diff --git a/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx b/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
+index f938d82ad..6a55c1b41 100644
+--- a/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
++++ b/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
+@@ -295,6 +295,7 @@ export default function ResultsVerdict({
+     runIds,
+     baselineId,
+     search,
++    reportAnalysisErrors: mode === "compare",
+   });
+   const leadKey =
+     headerCandidate({
+@@ -429,7 +430,12 @@ export function VerdictStrip({ items, leadKey, after, ship = null }) {
+       {after ? (
+         <Box
+           component="span"
+-          sx={{ display: "inline-flex", verticalAlign: "middle", ml: 1 }}
++          sx={{
++            display: "inline-flex",
++            verticalAlign: "middle",
++            ml: 1,
++            maxWidth: (t) => `calc(100% - ${t.spacing(1)})`,
++          }}
+         >
+           {after}
+         </Box>
+diff --git a/frontend/src/sections/experiment-detail/results/RunResultsView.jsx b/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
+index 5a2d8d079..14c6d1df8 100644
+--- a/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
++++ b/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
+@@ -179,6 +179,7 @@ const RunResultsView = ({
+   mode,
+   experimentId,
+   initialRuns,
++  candidateAnalysisUnavailable = false,
+   onBaselineChange,
+   onRemoveRun,
+   onAddRuns,
+@@ -1853,6 +1854,8 @@ const RunResultsView = ({
+               after={
+                 !retest && !fixBannerShown ? (
+                   <SeeWhyButton
++                    reportAnalysisErrors={mode === "compare"}
++                    showAnalysisNotice={!candidateAnalysisUnavailable}
+                     canWhy={Boolean(lead?.worseRows?.length)}
+                     onWhy={() =>
+                       lead && whyFirstWorse(lead.runId, lead.worseRows)
+@@ -2317,6 +2320,7 @@ RunResultsView.propTypes = {
+   mode: PropTypes.oneOf(["experiment", "compare"]).isRequired,
+   experimentId: PropTypes.string,
+   initialRuns: PropTypes.array,
++  candidateAnalysisUnavailable: PropTypes.bool,
+   onBaselineChange: PropTypes.func.isRequired,
+   onRemoveRun: PropTypes.func,
+   onAddRuns: PropTypes.func,
+diff --git a/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx b/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx
+index b192882c3..b38ccc35e 100644
+--- a/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx
++++ b/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx
+@@ -12,6 +12,7 @@ import {
+ import { useNavigate } from "react-router-dom";
+ import Iconify from "src/components/iconify";
+ import { fmtCount } from "src/sections/common/format/fmt";
++import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useWhyFails } from "./WhyFailsStrip";
+ import { causeMethodLabel } from "./causeMethod";
+ 
+@@ -58,13 +59,16 @@ export default function SeeWhyButton({
+   worse = 0,
+   onShowWorse,
+   noun = "row",
++  showAnalysisNotice = true,
+   ...props
+ }) {
+   const navigate = useNavigate();
+-  const why = useWhyFails(props);
++  const { why, unavailable } = useWhyFails(props);
+   const anchor = useRef(null);
+   const [open, setOpen] = useState(false);
+-  if (!why && !canWhy && !(worse > 0)) return null;
++  const showNotice = unavailable && showAnalysisNotice;
++  if (!why && !canWhy && !(worse > 0))
++    return showNotice ? <AnalysisUnavailable /> : null;
+   const items = whyMenuItems({ noun, worse, canWhy, why });
+   const run = (key) => {
+     setOpen(false);
+@@ -75,6 +79,7 @@ export default function SeeWhyButton({
+   };
+   return (
+     <>
++      {showNotice && <AnalysisUnavailable sx={{ minWidth: 0 }} />}
+       <Button
+         ref={anchor}
+         size="small"
+@@ -174,6 +179,8 @@ export default function SeeWhyButton({
+ }
+ 
+ SeeWhyButton.propTypes = {
++  reportAnalysisErrors: PropTypes.bool,
++  showAnalysisNotice: PropTypes.bool,
+   onWhy: PropTypes.func,
+   canWhy: PropTypes.bool,
+   worse: PropTypes.number,
+diff --git a/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx b/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx
+index 4d819eee0..ab10abc72 100644
+--- a/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx
++++ b/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx
+@@ -8,6 +8,8 @@ import {
+   iterateHref,
+   taskCompareHref,
+ } from "src/sections/common/Analysis/analysisLinks";
++import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
++import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { useRunConfigs } from "src/api/develop/r2";
+ import { canIterate } from "../iterate/iterateModel";
+@@ -68,14 +70,23 @@ export function useWhyFails({
+   labelOf,
+   winning,
+   nameOf,
++  reportAnalysisErrors = false,
+ }) {
+   const { pathname, search } = useLocation();
+   const configs = useRunConfigs(datasetId, { enabled: Boolean(datasetId) });
+   const q = useRootCauses(
+     { datasetId, runIds, baselineId },
+-    { enabled: (runIds ?? []).length > 1 },
++    {
++      enabled: (runIds ?? []).length > 1,
++      errorHandled: reportAnalysisErrors
++        ? isIncompleteAnalysisEvidence
++        : undefined,
++    },
+   );
++  const unavailable =
++    reportAnalysisErrors && isIncompleteAnalysisEvidence(q.error);
+   const cause = useMemo(() => {
++    if (unavailable) return null;
+     const causes = (q.data?.causes ?? []).filter((c) =>
+       (runIds ?? []).includes(c.run_id),
+     );
+@@ -87,9 +98,9 @@ export function useWhyFails({
+       if (c) return c;
+     }
+     return null;
+-  }, [q.data, runIds, focusRunId, candidateId, baselineId]);
++  }, [unavailable, q.data, runIds, focusRunId, candidateId, baselineId]);
+   const text = whyFailsText(cause, labelOf, { winning, nameOf });
+-  if (!cause || !text) return null;
++  if (!cause || !text) return { why: null, unavailable };
+   const rows = cause.rows.map((r) => r.row_id).filter(Boolean);
+   const passer =
+     (runIds ?? []).find(
+@@ -122,7 +133,10 @@ export function useWhyFails({
+     rows.length === 1
+       ? "Test a fix on this row"
+       : `Test a fix on these ${rows.length}`;
+-  return { cause, text, rows, traceHref, fixHref, fixLabel };
++  return {
++    why: { cause, text, rows, traceHref, fixHref, fixLabel },
++    unavailable,
++  };
+ }
+ 
+ /**
+@@ -131,7 +145,8 @@ export function useWhyFails({
+  */
+ export default function WhyFailsStrip(props) {
+   const navigate = useNavigate();
+-  const why = useWhyFails(props);
++  const { why, unavailable } = useWhyFails(props);
++  if (unavailable) return <AnalysisUnavailable />;
+   if (!why) return null;
+   const { text, traceHref, fixHref, fixLabel } = why;
+   return (
+@@ -211,6 +226,7 @@ export default function WhyFailsStrip(props) {
+ }
+ 
+ WhyFailsStrip.propTypes = {
++  reportAnalysisErrors: PropTypes.bool,
+   datasetId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+   baselineId: PropTypes.string,
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index 2b56acbec..0f156c06a 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -90,6 +90,7 @@ import { scoreWhy, voiceChangeLine, voiceWhy } from "./whyModel";
+ import TcGraphView from "./TcGraphView";
+ import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
+ import { inspectionOf } from "./laneEvidence";
++import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+ import { useRootCauses } from "src/sections/experiment-detail/matrix/useMatrixData";
+ import { fixStepHref } from "./fixStepHref";
+ import { canIterate } from "src/sections/experiment-detail/iterate/iterateModel";
+@@ -98,16 +99,6 @@ import { spanIdsByStep } from "src/sections/common/Trajectory/trajectoryMarkers"
+ // The call lens with its audio lanes and 3 transcript turns (IT-R2 G4 P6).
+ const CALL_LENS_MIN = 520;
+ const RAIL_KEY = "fa.taskCompare.railCollapsed";
+-// Only the immutable-evidence refusal is shown inline; any other 409 from the
+-// analysis read (for example runs with no evaluator in common) still toasts.
+-const INCOMPLETE_EVIDENCE = /immutable run evidence is incomplete/i;
+-const isIncompleteAnalysisEvidence = (error) =>
+-  error?.statusCode === 409 &&
+-  INCOMPLETE_EVIDENCE.test(
+-    [error?.message, error?.result, error?.detail]
+-      .filter((x) => typeof x === "string")
+-      .join(" "),
+-  );
+ const ls = {
+   get: (k) => {
+     try {
+-- 
+2.43.0
+
+
+From 31b0aa313e46eb7ae12168975f9c9b46cad6532d Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 03:20:45 +0000
+Subject: [PATCH 5/7] Say a run didn't run when its trials were queued, stopped
+ or never reached, and count true/false matrix scores
+
+---
+ .../__tests__/r5r-ran-not-scored.test.jsx     | 27 ++++++++++
+ .../sections/task-compare/workspaceModel.js   | 53 ++++++++++++++++---
+ 2 files changed, 72 insertions(+), 8 deletions(-)
+
+diff --git a/frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx b/frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx
+index 675e118f1..2b516b27b 100644
+--- a/frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx
++++ b/frontend/src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx
+@@ -177,3 +177,30 @@ it("shows the unscored result and its trial in the lane picker", () => {
+   );
+   expect(screen.getByText(/trial 1 · ran · not scored/i)).toBeVisible();
+ });
++
++it("keeps queued, running, stopped and never-reached trials out of the run-without-score label", () => {
++  for (const outcome of ["queued", "running", "stopped", "not_reached"]) {
++    expect(
++      laneVerdict({ ...lane, trials: [{ trial: 1, outcome }] }).label,
++    ).toBe(didntRun);
++    expect(
++      laneVerdict({
++        ...lane,
++        trials: [
++          { trial: 1, outcome: "infra" },
++          { trial: 2, outcome },
++        ],
++      }).label,
++    ).toBe(didntRun);
++  }
++});
++
++it("counts boolean matrix scores in the rail dot", () => {
++  const cell = { trials: [true, null], trace_ids: ["t1", "t2"] };
++  expect(dotOf(cell, "#1A")).toMatchObject({
++    tone: "pass",
++    label: "#1A · 1 of 1 trial passed",
++  });
++  expect(dotOf({ trials: [true] }, "#1A")).toMatchObject({ tone: "pass" });
++  expect(dotOf({ trials: [false] }, "#1A")).toMatchObject({ tone: "fail" });
++});
+diff --git a/frontend/src/sections/task-compare/workspaceModel.js b/frontend/src/sections/task-compare/workspaceModel.js
+index e386c83d0..d6c8c3f24 100644
+--- a/frontend/src/sections/task-compare/workspaceModel.js
++++ b/frontend/src/sections/task-compare/workspaceModel.js
+@@ -38,12 +38,42 @@ export const RAN_NOT_SCORED = "Ran · not scored";
+ export const effectiveOutcome = (t) =>
+   t?.outcome === "carried" ? t.carried_outcome ?? "carried" : t?.outcome;
+ 
+-/** `pass` · `fail` · `error` · `infra` · `carried` · `production` · `none`. */
++// Outcomes of a trial that has not run (or not finished): an
++// infrastructure failure, a queued or running slot, a stopped run, a task
++// it never reached.
++const NOT_EXECUTED = new Set([
++  "infra",
++  "queued",
++  "pending",
++  "running",
++  "stopped",
++  "cancelled",
++  "skipped",
++  "not_reached",
++]);
++/** The trial finished but has no pass, fail or error (e.g. `unknown`). */
++export const ranUnscored = (t) => {
++  if (!t) return false;
++  const o = effectiveOutcome(t) ?? "unknown";
++  return (
++    typeof o === "string" &&
++    !SCORED.has(o) &&
++    !NOT_EXECUTED.has(o) &&
++    o !== "carried" &&
++    o !== "production"
++  );
++};
++
++/**
++ * `pass` · `fail` · `error` · `infra` · `carried` · `production` ·
++ * `unscored` (finished, no score) · `none`.
++ */
+ export function trialTone(t) {
+   const o = t?.outcome;
+   if (o === "production") return "production";
+   if (o === "carried") return "carried";
+   if (o === "pass" || o === "fail" || o === "error" || o === "infra") return o;
++  if (ranUnscored(t)) return "unscored";
+   return "none";
+ }
+ 
+@@ -54,9 +84,9 @@ const TRIAL_WORDS = {
+   infra: "didn't run · not counted",
+   carried: "carried, not rerun",
+   production: "production trace",
+-  none: RAN_NOT_SCORED.toLowerCase(),
++  unscored: RAN_NOT_SCORED.toLowerCase(),
+ };
+-export const trialWord = (t) => (t ? TRIAL_WORDS[trialTone(t)] : "no result");
++export const trialWord = (t) => TRIAL_WORDS[trialTone(t)] ?? "no result";
+ 
+ /**
+  * The lane's verdict on this task: `Passed 3/3` · `Failed 0/3` ·
+@@ -92,8 +122,9 @@ export function laneVerdict(lane) {
+       scored: 0,
+     };
+   if (!scored.length) {
+-    // An infrastructure failure never ran the task. An unscored result did.
+-    const allInfra = trials.every((t) => t.outcome === "infra");
++    // An infrastructure failure, a queued or a stopped slot never ran the
++    // task. A finished trial without a score did.
++    const allInfra = !trials.some(ranUnscored);
+     return {
+       tone: "none",
+       label: allInfra ? DID_NOT_RUN : RAN_NOT_SCORED,
+@@ -233,7 +264,10 @@ export function resolveBaseline(runIds, urlBaseline, pinnedId) {
+ 
+ const cellPass = (cell) => {
+   const ts = cell?.trials ?? [];
+-  const scored = ts.filter((t) => t === 1 || t === 0 || t === "error");
++  // The Matrix sends 1 / 0 or true / false for a pass / fail.
++  const scored = ts.filter(
++    (t) => t === 1 || t === 0 || t === true || t === false || t === "error",
++  );
+   return { pass: ts.filter((t) => t === 1).length, n: scored.length };
+ };
+ 
+@@ -570,7 +604,10 @@ export const matrixTrialRanUnscored = (cell, i) =>
+  */
+ export function dotOf(cell, label = "") {
+   const ts = cell?.trials ?? [];
+-  const scored = ts.filter((t) => t === 1 || t === 0 || t === "error");
++  // The Matrix sends 1 / 0 or true / false for a pass / fail.
++  const scored = ts.filter(
++    (t) => t === 1 || t === 0 || t === true || t === false || t === "error",
++  );
+   const carried = Boolean(cell?.carried_from);
+   const lead = label ? `${label} · ` : "";
+   const dot = (tone, glyph, summary, details = "") => ({
+@@ -584,7 +621,7 @@ export function dotOf(cell, label = "") {
+     return ts.some((_, i) => matrixTrialRanUnscored(cell, i))
+       ? dot("unscored", "–", RAN_NOT_SCORED)
+       : dot("none", "–", "didn't run");
+-  const pass = scored.filter((t) => t === 1).length;
++  const pass = scored.filter((t) => t === 1 || t === true).length;
+   const errors = scored.filter((t) => t === "error").length;
+   const of = `${pass} of ${scored.length} ${scored.length === 1 ? "trial" : "trials"} passed`;
+   const tail = carried ? ` · carried from ${cell.carried_from}` : "";
+-- 
+2.43.0
+
+
+From 3cd31d3001b27793b7b2476480c576f797139440 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 03:27:03 +0000
+Subject: [PATCH 6/7] Show each run's verdict above the Graph, media and Call
+ views so every task with the same result reads the same
+
+---
+ .../task-compare/TaskCompareWorkspace.jsx     |  37 +++-
+ .../r5r-same-payload-same-label.test.jsx      | 176 ++++++++++++++++++
+ 2 files changed, 212 insertions(+), 1 deletion(-)
+ create mode 100644 frontend/src/sections/task-compare/__tests__/r5r-same-payload-same-label.test.jsx
+
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index 0f156c06a..1fe2562a4 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -57,7 +57,7 @@ import {
+ } from "./storyGrid";
+ import TaskRail, { RAIL_COLLAPSED, RAIL_WIDTH } from "./TaskRail";
+ import LanePicker, { sortLaneIds } from "./LanePicker";
+-import LaneHeader from "./LaneHeader";
++import LaneHeader, { VerdictChip } from "./LaneHeader";
+ import RunStrip from "./RunStrip";
+ import MapStrip from "./MapStrip";
+ import StepsView from "./StepsView";
+@@ -1170,6 +1170,41 @@ function Workspace({ datasetId }) {
+             anchor={d.anchorRowId}
+           />
+         ) : null}
++        {/* Steps and saved answers have a LaneHeader; standalone views
++            still need to show each run's verdict. */}
++        {lanes.length > 0 && (depth !== "steps" || mediaOnly) ? (
++          <Stack
++            direction="row"
++            flexWrap="wrap"
++            columnGap={2}
++            rowGap={0.5}
++            sx={{
++              px: 1.5,
++              py: 0.5,
++              flexShrink: 0,
++              borderBottom: "1px solid",
++              borderColor: "divider",
++            }}
++          >
++            {lanes.map((lane) => {
++              const name = names.get(lane.id) ?? lane.label;
++              return (
++                <Stack
++                  key={lane.id}
++                  direction="row"
++                  alignItems="center"
++                  gap={0.75}
++                  sx={{ minWidth: 0, maxWidth: "100%" }}
++                >
++                  <Typography typography="s2" noWrap title={name}>
++                    {name}
++                  </Typography>
++                  <VerdictChip verdict={lane.verdict} />
++                </Stack>
++              );
++            })}
++          </Stack>
++        ) : null}
+         <Box
+           ref={areaRef}
+           sx={{
+diff --git a/frontend/src/sections/task-compare/__tests__/r5r-same-payload-same-label.test.jsx b/frontend/src/sections/task-compare/__tests__/r5r-same-payload-same-label.test.jsx
+new file mode 100644
+index 000000000..b31bc87e4
+--- /dev/null
++++ b/frontend/src/sections/task-compare/__tests__/r5r-same-payload-same-label.test.jsx
+@@ -0,0 +1,176 @@
++import React from "react";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import {
++  cleanup,
++  fireEvent,
++  render,
++  screen,
++  within,
++} from "@testing-library/react";
++import { SnackbarProvider } from "notistack";
++import { MemoryRouter } from "react-router-dom";
++import { AuthContext } from "src/auth/context/jwt/auth-context";
++import { palette } from "src/theme/palette";
++import { afterEach, expect, it, vi } from "vitest";
++import TaskCompareWorkspace from "../TaskCompareWorkspace";
++
++const { get } = vi.hoisted(() => ({ get: vi.fn() }));
++vi.mock("src/utils/axios", async (importOriginal) => ({
++  ...(await importOriginal()),
++  default: { get },
++}));
++
++const id = (n) => `241c0000-0000-4000-8000-00000000000${n}`;
++const dataset = id(1);
++const runs = [2, 3].map((n, i) => ({
++  run_id: id(n),
++  kind: "execution",
++  label: `#${i + 1}A`,
++  name: `Run ${i + 1}`,
++}));
++const rows = [
++  { title: "Parcel status", output: "In transit" },
++  { title: "Parcel follow-up", output: "In transit" },
++  { title: "Parcel photo", output: { kind: "image", url: "/parcel.png" } },
++  { title: "Parcel call", output: { kind: "call", call_id: "parcel-call" } },
++].map((row, i) => ({ ...row, id: id(4 + i), label: `T${i + 1}` }));
++const unscored = "Ran · not scored";
++const theme = createTheme({ palette: palette("light") });
++const reply = (result) => ({ data: { status: true, result } });
++let client;
++
++function mount() {
++  get.mockImplementation(async (url, { params } = {}) => {
++    if (url.endsWith("/task-compare/review/")) return reply({ rows: {} });
++    if (url.endsWith("/task-compare/")) {
++      const { output, ...row } = rows.find((r) => r.id === params.row);
++      return reply({
++        row,
++        lanes: runs.map((run) => ({
++          ...run,
++          ran_row: true,
++          selected_trial: 1,
++          trials: [
++            {
++              trial: 1,
++              outcome: "unknown",
++              output,
++              checks: [{ key: "helpfulness", passed: null }],
++              scores: { helpfulness: { status: "error", passed: null } },
++            },
++          ],
++        })),
++      });
++    }
++    if (url.endsWith("/runs/"))
++      return reply({
++        results: runs,
++        count: runs.length,
++        offset: 0,
++        has_more: false,
++      });
++    if (url.endsWith("/results/"))
++      return reply({
++        rows: rows.map(({ id: row_id, label, title }) => ({
++          row_id,
++          label,
++          title,
++          cells: Object.fromEntries(
++            runs.map(({ run_id }) => [
++              run_id,
++              { trials: [null], trace_summary: [{ status: "completed" }] },
++            ]),
++          ),
++        })),
++        total: rows.length,
++        pagination: { page: 0, has_more: false },
++        scope: { complete: true },
++      });
++    if (url.endsWith("/results/analysis/")) return reply({ root_causes: [] });
++    if (url.endsWith("/capabilities/")) return { data: { features: {} } };
++    throw new Error(`Unexpected request: ${url}`);
++  });
++  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++  const search = new URLSearchParams({
++    runs: runs.map((r) => r.run_id).join(","),
++    row: rows[0].id,
++    rail: "all",
++  });
++  render(
++    <ThemeProvider theme={theme}>
++      <QueryClientProvider client={client}>
++        <AuthContext.Provider value={{ user: { name: "Reviewer" } }}>
++          <SnackbarProvider>
++            <MemoryRouter
++              initialEntries={[
++                `/dashboard/develop/${dataset}/compare/tasks?${search}`,
++              ]}
++            >
++              <TaskCompareWorkspace datasetId={dataset} />
++            </MemoryRouter>
++          </SnackbarProvider>
++        </AuthContext.Provider>
++      </QueryClientProvider>
++    </ThemeProvider>,
++  );
++}
++
++afterEach(() => {
++  cleanup();
++  client?.clear();
++  localStorage.clear();
++  get.mockReset();
++});
++
++const taskPage = () => within(screen.getByRole("banner"));
++const runArea = () => within(screen.getByRole("region", { name: "Runs" }));
++
++function expectBothVerdicts() {
++  const verdicts = runArea().queryAllByText(unscored);
++  expect(verdicts).toHaveLength(runs.length);
++  verdicts.forEach((verdict) => expect(verdict).toBeVisible());
++}
++
++it.each([
++  ["Graph", rows[1]],
++  ["media answers", rows[2]],
++  ["Call", rows[3]],
++])(
++  "keeps the same unscored verdicts when a second task opens in %s",
++  async (view, row) => {
++    mount();
++    await taskPage().findByText(rows[0].title);
++    expectBothVerdicts();
++
++    const rowButton = await screen.findByRole("button", {
++      name: `${row.label} · ${row.title}`,
++    });
++    for (const run of runs) {
++      const label = `${run.label} · ${unscored}`;
++      expect(within(rowButton).getByLabelText(label)).toBeInTheDocument();
++      expect(
++        within(
++          screen.getByRole("button", {
++            name: `${rows[0].label} · ${rows[0].title}`,
++          }),
++        ).getByLabelText(label),
++      ).toBeInTheDocument();
++    }
++    fireEvent.click(rowButton);
++    await taskPage().findByText(row.title);
++
++    if (view === "Graph") {
++      expectBothVerdicts();
++      fireEvent.click(runArea().getByRole("button", { name: "Graph" }));
++      expect(runArea().getByTestId("tc-graph")).toBeVisible();
++    } else if (view === "media answers") {
++      expect(runArea().getByTestId("tc-media-answers")).toBeVisible();
++    } else {
++      expect(
++        runArea().getByRole("button", { name: "Call", pressed: true }),
++      ).toBeVisible();
++    }
++    expectBothVerdicts();
++  },
++);
+-- 
+2.43.0
+
+
+From df3665fa48d56270660d5544d9b971e0bd4312f0 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 03:33:53 +0000
+Subject: [PATCH 7/7] Restore the analysis 409 handling on the Compare runs
+ page to its previous state
+
+---
+ .../__tests__/dsxRequestSweep.test.js         |   2 +-
+ frontend/src/api/develop/analysis.js          | 473 +++---------------
+ .../experiment-detail/AnalysisUnavailable.jsx |  20 -
+ .../experiment-detail/CompareWrapperView.jsx  |  45 +-
+ .../Analysis/ExperimentAnalysisView.jsx       |  18 +-
+ .../__tests__/fr-summary-winner-door.test.jsx |   5 +-
+ .../r5i-compare-picker-left-out.test.jsx      |   5 +-
+ .../r5r-compare-data-analysis-409.test.jsx    | 186 -------
+ .../__tests__/results-owner-doors.test.jsx    |   8 +-
+ .../experiment-detail/iterate/IterateDock.jsx |  23 +-
+ .../iterate/IterateResultBanner.jsx           |  56 +--
+ .../iterate/useIterateDock.js                 |  30 +-
+ .../experiment-detail/matrix/useMatrixData.js |  35 +-
+ .../experiment-detail/paths/usePagePair.js    |   7 +-
+ .../results/ResultDrawer.jsx                  |  18 +-
+ .../results/ResultsVerdict.jsx                |   8 +-
+ .../results/RunResultsView.jsx                |   4 -
+ .../results/SeeWhyButton.jsx                  |  11 +-
+ .../results/WhyFailsStrip.jsx                 |  26 +-
+ .../task-compare/TaskCompareWorkspace.jsx     |  11 +-
+ 20 files changed, 164 insertions(+), 827 deletions(-)
+ delete mode 100644 frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx
+ delete mode 100644 frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx
+
+diff --git a/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js b/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js
+index f2da922dd..ec2265c9a 100644
+--- a/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js
++++ b/frontend/src/api/contracts/__tests__/dsxRequestSweep.test.js
+@@ -1109,7 +1109,7 @@ describe("the DSX strict-route sweep", () => {
+     const view = FILES.find((f) => f.file === file);
+     expect(view).toBeDefined();
+     expect(view.text).toMatch(
+-      /import\s*\{[^}]*\buseRunAnalysis\b[^}]*\}\s*from\s*["']src\/api\/develop\/analysis["']/,
++      /import\s*\{\s*useRunAnalysis\s*\}\s*from\s*["']src\/api\/develop\/analysis["']/,
+     );
+     expect(view.text).toMatch(/useRunAnalysis\(datasetId,\s*\{/);
+     expect(view.text).not.toMatch(
+diff --git a/frontend/src/api/develop/analysis.js b/frontend/src/api/develop/analysis.js
+index ba02f2381..776ad89b6 100644
+--- a/frontend/src/api/develop/analysis.js
++++ b/frontend/src/api/develop/analysis.js
+@@ -1,66 +1,11 @@
+ // C-ANALYSIS S1: exact nested arrays and explicit unavailable evidence.
+-import {
+-  isServer,
+-  useMutation,
+-  useQuery,
+-  useQueryClient,
+-} from "@tanstack/react-query";
++import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+ import { enqueueSnackbar } from "notistack";
+ import axios, { endpoints } from "src/utils/axios";
+ 
+ export const analysisKey = (datasetId) => ["develop", "analysis", datasetId];
+-
+-export const INCOMPLETE_ANALYSIS_MESSAGE =
+-  "Analysis isn't available for these runs: their recorded evidence is incomplete.";
+-
+-// The other analysis conflicts (such as no shared evaluator) are not handled inline.
+-const INCOMPLETE_EVIDENCE = /immutable run evidence is incomplete/i;
+-export const isIncompleteAnalysisEvidence = (error) =>
+-  error?.statusCode === 409 &&
+-  INCOMPLETE_EVIDENCE.test(
+-    [error?.message, error?.result, error?.detail]
+-      .filter((value) => typeof value === "string")
+-      .join(" "),
+-  );
+-
+-export function useAnalysisFailureOptions(queryKey, errorHandled) {
+-  const client = useQueryClient();
+-  if (typeof errorHandled !== "function")
+-    return errorHandled ? { meta: { errorHandled: true } } : {};
+-
+-  const defaults = client.defaultQueryOptions({ queryKey });
+-  const handled = (error) => error != null && errorHandled(error);
+-  const refetchUnlessHandled = (option) => (query) =>
+-    !handled(query.state.error) &&
+-    (typeof option === "function" ? option(query) : option ?? true);
+-
+-  return {
+-    meta: {
+-      get errorHandled() {
+-        // QueryCache calls the global handler after storing the error.
+-        return handled(client.getQueryState(queryKey)?.error);
+-      },
+-    },
+-    retry: (count, error) => {
+-      if (handled(error)) return false;
+-      if (typeof defaults.retry === "function")
+-        return defaults.retry(count, error);
+-      if (typeof defaults.retry === "boolean") return defaults.retry;
+-      return count < (defaults.retry ?? (isServer ? 0 : 3));
+-    },
+-    // A refusal based on immutable inputs won't change on focus or remount.
+-    retryOnMount:
+-      !handled(client.getQueryState(queryKey)?.error) && defaults.retryOnMount,
+-    refetchOnMount: refetchUnlessHandled(defaults.refetchOnMount),
+-    refetchOnReconnect: refetchUnlessHandled(defaults.refetchOnReconnect),
+-    refetchOnWindowFocus: refetchUnlessHandled(defaults.refetchOnWindowFocus),
+-  };
+-}
+-
+ const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+-const uuid = (v) =>
+-  typeof v === "string" &&
+-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
++const uuid = (v) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+ const number = (v) => typeof v === "number" && Number.isFinite(v);
+ const count = (v) => Number.isSafeInteger(v) && v >= 0;
+ const nullable = (v, check) => v === null || check(v);
+@@ -69,248 +14,79 @@ function requireField(ok, field) {
+   if (!ok) throw new Error(`Invalid analysis response: ${field}`);
+ }
+ function checkAvailability(value, field) {
+-  requireField(
+-    object(value) &&
+-      ["available", "unavailable", "incompatible"].includes(value.state),
+-    field,
+-  );
+-  requireField(
+-    value.state === "available"
+-      ? value.reason === null
+-      : text(value.reason) && value.reason.length > 0,
+-    `${field}.reason`,
+-  );
++  requireField(object(value) && ["available", "unavailable", "incompatible"].includes(value.state), field);
++  requireField(value.state === "available" ? value.reason === null : text(value.reason) && value.reason.length > 0, `${field}.reason`);
+ }
+ 
+ /** Reject malformed success rather than converting a failed read into empty arrays. */
+ export function adaptRunAnalysis(envelope) {
+-  requireField(
+-    envelope?.status === true && object(envelope.result),
+-    "envelope",
+-  );
++  requireField(envelope?.status === true && object(envelope.result), "envelope");
+   const a = envelope.result;
+-  requireField(
+-    uuid(a.dataset_id) && typeof a.running === "boolean",
+-    "dataset/running",
+-  );
+-  for (const key of [
+-    "runs",
+-    "metrics",
+-    "verdicts",
+-    "default_evals",
+-    "breakdown_options",
+-  ])
++  requireField(uuid(a.dataset_id) && typeof a.running === "boolean", "dataset/running");
++  for (const key of ["runs", "metrics", "verdicts", "default_evals", "breakdown_options"])
+     requireField(Array.isArray(a[key]), key);
+-  requireField(
+-    a.default_evals.every(text) && a.breakdown_options.every(text),
+-    "option items",
+-  );
++  requireField(a.default_evals.every(text) && a.breakdown_options.every(text), "option items");
+   const runIds = new Set();
+   a.runs.forEach((r) => {
+-    requireField(
+-      object(r) && uuid(r.run_id) && !runIds.has(r.run_id),
+-      "runs.run_id",
+-    );
++    requireField(object(r) && uuid(r.run_id) && !runIds.has(r.run_id), "runs.run_id");
+     runIds.add(r.run_id);
+-    requireField(
+-      r.dataset_id === a.dataset_id && uuid(r.dataset_version_id),
+-      "runs.scope",
+-    );
+-    requireField(
+-      nullable(r.experiment_id, uuid) &&
+-        text(r.label) &&
+-        nullable(r.name, text) &&
+-        text(r.status) &&
+-        text(r.task_kind),
+-      "runs.fields",
+-    );
+-    requireField(
+-      [r.planned_trials, r.recorded_trials, r.missing_trials].every(count) &&
+-        r.recorded_trials + r.missing_trials === r.planned_trials,
+-      "runs.counts",
+-    );
++    requireField(r.dataset_id === a.dataset_id && uuid(r.dataset_version_id), "runs.scope");
++    requireField(nullable(r.experiment_id, uuid) && text(r.label) && nullable(r.name, text) && text(r.status) && text(r.task_kind), "runs.fields");
++    requireField([r.planned_trials, r.recorded_trials, r.missing_trials].every(count) && r.recorded_trials + r.missing_trials === r.planned_trials, "runs.counts");
+   });
+-  requireField(
+-    nullable(a.baseline_run_id, (id) => runIds.has(id)),
+-    "baseline_run_id",
+-  );
++  requireField(nullable(a.baseline_run_id, (id) => runIds.has(id)), "baseline_run_id");
+   requireField(nullable(a.baseline_label, text), "baseline_label");
+-  requireField(
+-    nullable(
+-      a.candidate_run_id,
+-      (id) =>
+-        runIds.has(id) &&
+-        id !== a.baseline_run_id &&
+-        a.baseline_run_id !== null,
+-    ),
+-    "candidate_run_id",
+-  );
+-  requireField(
+-    count(a.examples_in_view) &&
+-      count(a.examples_total) &&
+-      a.examples_in_view <= a.examples_total,
+-    "examples",
+-  );
+-  requireField(
+-    a.scope?.complete === true && a.scope?.population === "full_filtered_plan",
+-    "scope",
+-  );
++  requireField(nullable(a.candidate_run_id, (id) => runIds.has(id) && id !== a.baseline_run_id && a.baseline_run_id !== null), "candidate_run_id");
++  requireField(count(a.examples_in_view) && count(a.examples_total) && a.examples_in_view <= a.examples_total, "examples");
++  requireField(a.scope?.complete === true && a.scope?.population === "full_filtered_plan", "scope");
+   const metricIds = new Set();
+   a.metrics.forEach((m) => {
+-    requireField(
+-      object(m) &&
+-        text(m.key) &&
+-        !metricIds.has(m.key) &&
+-        text(m.name) &&
+-        m.family === "eval",
+-      "metrics.identity",
+-    );
++    requireField(object(m) && text(m.key) && !metricIds.has(m.key) && text(m.name) && m.family === "eval", "metrics.identity");
+     metricIds.add(m.key);
+-    requireField(
+-      m.aggregation === "assessed_trial_mean" &&
+-        m.denominator_unit === "example_trial",
+-      "metrics.aggregation",
+-    );
+-    requireField(
+-      nullable(m.higher_is_better, (v) => typeof v === "boolean") &&
+-        nullable(m.pass_threshold, number),
+-      "metrics.policy",
+-    );
+-    requireField(
+-      Array.isArray(m.per_run) && Array.isArray(m.vs_baseline),
+-      "metrics.arrays",
+-    );
++    requireField(m.aggregation === "assessed_trial_mean" && m.denominator_unit === "example_trial", "metrics.aggregation");
++    requireField(nullable(m.higher_is_better, (v) => typeof v === "boolean") && nullable(m.pass_threshold, number), "metrics.policy");
++    requireField(Array.isArray(m.per_run) && Array.isArray(m.vs_baseline), "metrics.arrays");
+     const seen = new Set();
+     m.per_run.forEach((p) => {
+-      requireField(
+-        object(p) && runIds.has(p.run_id) && !seen.has(p.run_id),
+-        "per_run.run_id",
+-      );
++      requireField(object(p) && runIds.has(p.run_id) && !seen.has(p.run_id), "per_run.run_id");
+       seen.add(p.run_id);
+-      requireField(
+-        nullable(p.value, number) &&
+-          [p.n, p.expected_n, p.missing_n].every(count) &&
+-          p.n + p.missing_n <= p.expected_n,
+-        "per_run.value/counts",
+-      );
++      requireField(nullable(p.value, number) && [p.n, p.expected_n, p.missing_n].every(count) && p.n + p.missing_n <= p.expected_n, "per_run.value/counts");
+       requireField((p.value === null) === (p.n === 0), "per_run.denominator");
+-      requireField(
+-        p.value === null
+-          ? text(p.unavailable_reason) && p.unavailable_reason.length > 0
+-          : p.unavailable_reason === null,
+-        "per_run.unavailable_reason",
+-      );
+-      requireField(
+-        nullable(p.evaluator_version_id, uuid) && p.ci95 === null,
+-        "per_run.evidence",
+-      );
+-      requireField(
+-        object(p.score_status_counts) &&
+-          Object.values(p.score_status_counts).every(count),
+-        "per_run.score_status_counts",
+-      );
++      requireField(p.value === null ? text(p.unavailable_reason) && p.unavailable_reason.length > 0 : p.unavailable_reason === null, "per_run.unavailable_reason");
++      requireField(nullable(p.evaluator_version_id, uuid) && p.ci95 === null, "per_run.evidence");
++      requireField(object(p.score_status_counts) && Object.values(p.score_status_counts).every(count), "per_run.score_status_counts");
+     });
+     requireField(seen.size === runIds.size, "per_run.complete");
+     const compared = new Set();
+     m.vs_baseline.forEach((p) => {
+-      requireField(
+-        object(p) &&
+-          a.baseline_run_id !== null &&
+-          p.baseline_run_id === a.baseline_run_id &&
+-          runIds.has(p.run_id) &&
+-          p.run_id !== a.baseline_run_id &&
+-          !compared.has(p.run_id),
+-        "vs_baseline.identity",
+-      );
++      requireField(object(p) && a.baseline_run_id !== null && p.baseline_run_id === a.baseline_run_id && runIds.has(p.run_id) && p.run_id !== a.baseline_run_id && !compared.has(p.run_id), "vs_baseline.identity");
+       compared.add(p.run_id);
+-      requireField(
+-        nullable(p.delta, number) &&
+-          count(p.n) &&
+-          count(p.expected_n) &&
+-          p.n <= p.expected_n,
+-        "vs_baseline.values",
+-      );
+-      requireField(
+-        p.ci95 === null && p.p_value === null && p.significant === null,
+-        "vs_baseline.uncertainty",
+-      );
++      requireField(nullable(p.delta, number) && count(p.n) && count(p.expected_n) && p.n <= p.expected_n, "vs_baseline.values");
++      requireField(p.ci95 === null && p.p_value === null && p.significant === null, "vs_baseline.uncertainty");
+       checkAvailability(p.availability, "vs_baseline.availability");
+-      requireField(
+-        p.availability.state === "available"
+-          ? p.delta !== null && p.n > 0
+-          : p.delta === null && p.n === 0,
+-        "vs_baseline.unavailable",
+-      );
++      requireField(p.availability.state === "available" ? p.delta !== null && p.n > 0 : p.delta === null && p.n === 0, "vs_baseline.unavailable");
+     });
+-    requireField(
+-      compared.size === (a.baseline_run_id === null ? 0 : runIds.size - 1),
+-      "vs_baseline.complete",
+-    );
++    requireField(compared.size === (a.baseline_run_id === null ? 0 : runIds.size - 1), "vs_baseline.complete");
+   });
+   a.verdicts.forEach((v) => {
+-    requireField(
+-      object(v) &&
+-        runIds.has(v.run_id) &&
+-        v.baseline_run_id === a.baseline_run_id &&
+-        v.run_id !== a.baseline_run_id &&
+-        metricIds.has(v.metric),
+-      "verdicts.identity",
+-    );
+-    requireField(
+-      ["observed_difference", "unavailable"].includes(v.status) &&
+-        nullable(v.delta, number) &&
+-        count(v.n) &&
+-        text(v.reason) &&
+-        v.significant === null,
+-      "verdicts.fields",
+-    );
+-    requireField(
+-      v.status === "unavailable"
+-        ? v.delta === null && v.n === 0
+-        : v.delta !== null && v.n > 0,
+-      "verdicts.availability",
+-    );
++    requireField(object(v) && runIds.has(v.run_id) && v.baseline_run_id === a.baseline_run_id && v.run_id !== a.baseline_run_id && metricIds.has(v.metric), "verdicts.identity");
++    requireField(["observed_difference", "unavailable"].includes(v.status) && nullable(v.delta, number) && count(v.n) && text(v.reason) && v.significant === null, "verdicts.fields");
++    requireField(v.status === "unavailable" ? v.delta === null && v.n === 0 : v.delta !== null && v.n > 0, "verdicts.availability");
+   });
+-  for (const key of [
+-    "preference",
+-    "human",
+-    "agent",
+-    "worklist",
+-    "breakdown",
+-    "pattern",
+-    "root_causes",
+-  ])
++  for (const key of ["preference", "human", "agent", "worklist", "breakdown", "pattern", "root_causes"])
+     requireField(a[key] === null, key);
+   if (a.ops !== undefined && a.ops !== null) {
+     requireField(Array.isArray(a.ops), "ops");
+     a.ops.forEach((m) => {
+-      requireField(
+-        object(m) &&
+-          text(m.key) &&
+-          m.key.startsWith("ops:") &&
+-          Array.isArray(m.per_run) &&
+-          Array.isArray(m.vs_baseline),
+-        "ops.metric",
+-      );
+-      m.per_run.forEach((p) =>
+-        requireField(
+-          object(p) &&
+-            runIds.has(p.run_id) &&
+-            nullable(p.value, number) &&
+-            count(p.n),
+-          "ops.per_run",
+-        ),
+-      );
++      requireField(object(m) && text(m.key) && m.key.startsWith("ops:") && Array.isArray(m.per_run) && Array.isArray(m.vs_baseline), "ops.metric");
++      m.per_run.forEach((p) => requireField(object(p) && runIds.has(p.run_id) && nullable(p.value, number) && count(p.n), "ops.per_run"));
+       m.vs_baseline.forEach((v) =>
+         requireField(
+           object(v) &&
+             runIds.has(v.run_id) &&
+             nullable(v.delta, number) &&
+             count(v.n_shared) &&
+-            nullable(
+-              v.ci95,
+-              (c) => Array.isArray(c) && c.length === 2 && c.every(number),
+-            ) &&
++            nullable(v.ci95, (c) => Array.isArray(c) && c.length === 2 && c.every(number)) &&
+             nullable(v.significant, (b) => typeof b === "boolean"),
+           "ops.vs_baseline",
+         ),
+@@ -321,63 +97,23 @@ export function adaptRunAnalysis(envelope) {
+     requireField(Array.isArray(a.unshared_evaluators), "unshared_evaluators");
+     a.unshared_evaluators.forEach((e) =>
+       requireField(
+-        object(e) &&
+-          text(e.key) &&
+-          text(e.name) &&
+-          !metricIds.has(e.key) &&
+-          [e.scored_run_ids, e.missing_run_ids].every(
+-            (ids) => Array.isArray(ids) && ids.every((id) => runIds.has(id)),
+-          ),
++        object(e) && text(e.key) && text(e.name) && !metricIds.has(e.key) &&
++          [e.scored_run_ids, e.missing_run_ids].every((ids) => Array.isArray(ids) && ids.every((id) => runIds.has(id))),
+         "unshared_evaluators.item",
+       ),
+     );
+   }
+   requireField(object(a.availability), "availability");
+-  for (const key of [
+-    "uncertainty",
+-    "candidate",
+-    "root_causes",
+-    "ops",
+-    "actions",
+-    "preference",
+-    "human",
+-    "agent",
+-    "worklist",
+-    "breakdown",
+-  ])
++  for (const key of ["uncertainty", "candidate", "root_causes", "ops", "actions", "preference", "human", "agent", "worklist", "breakdown"])
+     checkAvailability(a.availability[key], `availability.${key}`);
+   if (a.observed_failures !== null) {
+     const observed = a.observed_failures;
+-    requireField(
+-      object(observed) &&
+-        Array.isArray(observed.groups) &&
+-        count(observed.total) &&
+-        typeof observed.has_more === "boolean",
+-      "observed_failures",
+-    );
++    requireField(object(observed) && Array.isArray(observed.groups) && count(observed.total) && typeof observed.has_more === "boolean", "observed_failures");
+     checkAvailability(observed.availability, "observed_failures.availability");
+     observed.groups.forEach((g) => {
+-      requireField(
+-        object(g) &&
+-          runIds.has(g.run_id) &&
+-          metricIds.has(g.metric) &&
+-          g.causal === false,
+-        "observed_failures.identity",
+-      );
+-      requireField(
+-        count(g.failed_trials) &&
+-          count(g.assessed_trials) &&
+-          g.failed_trials <= g.assessed_trials &&
+-          count(g.examples_total),
+-        "observed_failures.counts",
+-      );
+-      requireField(
+-        Array.isArray(g.example_ids) &&
+-          g.example_ids.every(uuid) &&
+-          g.example_ids.length <= 50 &&
+-          typeof g.examples_has_more === "boolean",
+-        "observed_failures.examples",
+-      );
++      requireField(object(g) && runIds.has(g.run_id) && metricIds.has(g.metric) && g.causal === false, "observed_failures.identity");
++      requireField(count(g.failed_trials) && count(g.assessed_trials) && g.failed_trials <= g.assessed_trials && count(g.examples_total), "observed_failures.counts");
++      requireField(Array.isArray(g.example_ids) && g.example_ids.every(uuid) && g.example_ids.length <= 50 && typeof g.examples_has_more === "boolean", "observed_failures.examples");
+     });
+   }
+   return a;
+@@ -409,69 +145,28 @@ export function analysisParams({
+ export function useRunAnalysis(datasetId, opts = {}) {
+   const { enabled = true, errorHandled = false, ...rest } = opts;
+   const params = analysisParams(rest);
+-  const queryKey = [...analysisKey(datasetId), params];
+-  const failureOptions = useAnalysisFailureOptions(queryKey, errorHandled);
+   return useQuery({
+-    queryKey,
+-    ...failureOptions,
++    queryKey: [...analysisKey(datasetId), params],
++    meta: { errorHandled },
+     queryFn: async () => {
+-      const res = await axios.get(
+-        endpoints.develop.datasetRuns.analysis(datasetId),
+-        { params },
+-      );
++      const res = await axios.get(endpoints.develop.datasetRuns.analysis(datasetId), { params });
+       return adaptRunAnalysis(res.data);
+     },
+     enabled: Boolean(datasetId) && enabled && Boolean(params.runs),
+-    refetchInterval: (query) =>
+-      query.state.data?.running &&
+-      !(typeof errorHandled === "function" && errorHandled(query.state.error))
+-        ? 5000
+-        : false,
++    refetchInterval: (query) => query.state.data?.running ? 5000 : false,
+     // Never carry results across a changed dataset/run/filter/baseline scope.
+   });
+ }
+ 
+-export function useCandidateRunSelection(
+-  datasetId,
+-  {
+-    runIds = [],
+-    baselineId,
+-    analysisBaselineId,
+-    cand,
+-    enabled = true,
+-    errorHandled = true,
+-  } = {},
+-) {
+-  const valid =
+-    cand && cand !== baselineId && runIds.includes(cand) ? cand : null;
++export function useCandidateRunId(datasetId, { runIds = [], baselineId, analysisBaselineId, cand, enabled = true } = {}) {
++  const valid = cand && cand !== baselineId && runIds.includes(cand) ? cand : null;
+   const others = runIds.filter((id) => id !== baselineId);
+-  const needs =
+-    enabled &&
+-    !valid &&
+-    Boolean(baselineId) &&
+-    baselineId !== "none" &&
+-    others.length > 1;
+-  const { data, error, isFetching } = useRunAnalysis(datasetId, {
+-    runIds,
+-    baselineId: analysisBaselineId,
+-    enabled: needs,
+-    errorHandled,
+-  });
+-  const fromApi =
+-    needs && data?.baseline_run_id === baselineId
+-      ? data?.candidate_run_id
+-      : null;
+-  const fallback = others.includes(fromApi) ? fromApi : others[0] ?? null;
+-  return {
+-    candidateId:
+-      valid ?? (baselineId && baselineId !== "none" ? fallback : null),
+-    error: needs ? error : null,
+-    isResolving: needs && isFetching,
+-  };
+-}
+-
+-export function useCandidateRunId(datasetId, options) {
+-  return useCandidateRunSelection(datasetId, options).candidateId;
++  const needs = enabled && !valid && Boolean(baselineId) && others.length > 1;
++  const { data } = useRunAnalysis(datasetId, { runIds, baselineId: analysisBaselineId, enabled: needs, errorHandled: true });
++  if (valid) return valid;
++  if (!baselineId || baselineId === "none") return null;
++  const fromApi = needs && data?.baseline_run_id === baselineId ? data?.candidate_run_id : null;
++  return fromApi && others.includes(fromApi) ? fromApi : others[0] ?? null;
+ }
+ 
+ const scopeParams = ({ version, splitIds } = {}) => {
+@@ -486,8 +181,7 @@ export function useDatasetAnalysisSummary(datasetId, scope = {}) {
+   const params = scopeParams(scope);
+   return useQuery({
+     queryKey: ["develop", "dataset-analysis-summary", datasetId, params],
+-    queryFn: () =>
+-      axios.get(endpoints.dataset.annotationSummary(datasetId), { params }),
++    queryFn: () => axios.get(endpoints.dataset.annotationSummary(datasetId), { params }),
+     select: (res) => res.data?.result,
+     enabled: Boolean(datasetId),
+   });
+@@ -497,34 +191,17 @@ export function useRescoreRun(options = {}) {
+   const queryClient = useQueryClient();
+   return useMutation({
+     mutationFn: async ({ experimentId, metricName }) => {
+-      const detail = await axios.get(
+-        endpoints.develop.experiment.getExperimentDetails(experimentId),
+-      );
++      const detail = await axios.get(endpoints.develop.experiment.getExperimentDetails(experimentId));
+       const metrics = detail?.data?.result?.user_eval_metrics ?? [];
+-      const ids = metrics
+-        .filter(
+-          (m) =>
+-            !metricName ||
+-            String(m.name ?? m.eval_template_name ?? "")
+-              .toLowerCase()
+-              .includes(metricName.toLowerCase()),
+-        )
+-        .map((m) => m.id)
+-        .filter(Boolean);
+-      return axios.post(
+-        endpoints.develop.experiment.reRunExperimentCell(experimentId),
+-        {
+-          user_eval_metric_ids: ids.length ? ids : metrics.map((m) => m.id),
+-        },
+-      );
++      const ids = metrics.filter((m) => !metricName || String(m.name ?? m.eval_template_name ?? "").toLowerCase().includes(metricName.toLowerCase())).map((m) => m.id).filter(Boolean);
++      return axios.post(endpoints.develop.experiment.reRunExperimentCell(experimentId), {
++        user_eval_metric_ids: ids.length ? ids : metrics.map((m) => m.id),
++      });
+     },
+     ...options,
+     onSuccess: (res, vars, ctx) => {
+       queryClient.invalidateQueries({ queryKey: ["develop", "analysis"] });
+-      enqueueSnackbar(
+-        `Re-scoring ${vars.runLabel ?? "the run"} on ${vars.version ?? "the latest version"}`,
+-        { variant: "success" },
+-      );
++      enqueueSnackbar(`Re-scoring ${vars.runLabel ?? "the run"} on ${vars.version ?? "the latest version"}`, { variant: "success" });
+       options.onSuccess?.(res, vars, ctx);
+     },
+   });
+@@ -533,15 +210,10 @@ export function useRescoreRun(options = {}) {
+ export function useSetExperimentDefaults(datasetId, options = {}) {
+   const queryClient = useQueryClient();
+   return useMutation({
+-    mutationFn: (evalIds) =>
+-      axios.put(endpoints.develop.updateDataset(datasetId), {
+-        experiment_default_eval_ids: evalIds,
+-      }),
++    mutationFn: (evalIds) => axios.put(endpoints.develop.updateDataset(datasetId), { experiment_default_eval_ids: evalIds }),
+     ...options,
+     onSuccess: (res, evalIds, ctx) => {
+-      queryClient.invalidateQueries({
+-        queryKey: ["develop", "dataset-analysis-summary", datasetId],
+-      });
++      queryClient.invalidateQueries({ queryKey: ["develop", "dataset-analysis-summary", datasetId] });
+       options.onSuccess?.(res, evalIds, ctx);
+     },
+   });
+@@ -550,18 +222,13 @@ export function useSetExperimentDefaults(datasetId, options = {}) {
+ export function useEditDatasetEvalConfig(datasetId, options = {}) {
+   const queryClient = useQueryClient();
+   return useMutation({
+-    mutationFn: ({ evalId, higherIsBetter, passThreshold, extra = {} }) =>
+-      axios.post(endpoints.develop.eval.editEval(datasetId, evalId), {
+-        ...extra,
+-        run: false,
+-        higher_is_better: higherIsBetter,
+-        ...(passThreshold !== undefined && { pass_threshold: passThreshold }),
+-      }),
++    mutationFn: ({ evalId, higherIsBetter, passThreshold, extra = {} }) => axios.post(endpoints.develop.eval.editEval(datasetId, evalId), {
++      ...extra, run: false, higher_is_better: higherIsBetter,
++      ...(passThreshold !== undefined && { pass_threshold: passThreshold }),
++    }),
+     ...options,
+     onSuccess: (res, vars, ctx) => {
+-      queryClient.invalidateQueries({
+-        queryKey: ["develop", "dataset-analysis-summary", datasetId],
+-      });
++      queryClient.invalidateQueries({ queryKey: ["develop", "dataset-analysis-summary", datasetId] });
+       options.onSuccess?.(res, vars, ctx);
+     },
+   });
+diff --git a/frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx b/frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx
+deleted file mode 100644
+index 5405e65c2..000000000
+--- a/frontend/src/sections/experiment-detail/AnalysisUnavailable.jsx
++++ /dev/null
+@@ -1,20 +0,0 @@
+-import React from "react";
+-import PropTypes from "prop-types";
+-import { Typography } from "@mui/material";
+-import { INCOMPLETE_ANALYSIS_MESSAGE } from "src/api/develop/analysis";
+-
+-export default function AnalysisUnavailable({ sx }) {
+-  return (
+-    <Typography
+-      component="span"
+-      role="status"
+-      typography="s2"
+-      color="text.secondary"
+-      sx={sx}
+-    >
+-      {INCOMPLETE_ANALYSIS_MESSAGE}
+-    </Typography>
+-  );
+-}
+-
+-AnalysisUnavailable.propTypes = { sx: PropTypes.object };
+diff --git a/frontend/src/sections/experiment-detail/CompareWrapperView.jsx b/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
+index 6adb49a1f..f4b3556f7 100644
+--- a/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
++++ b/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
+@@ -31,11 +31,7 @@ import useResultsUrlState, {
+ } from "./results/useResultsUrlState";
+ import ExperimentAnalysisView from "./ExperimentSummary/Analysis/ExperimentAnalysisView";
+ import { useRunConfigs } from "src/api/develop/r2";
+-import {
+-  isIncompleteAnalysisEvidence,
+-  useCandidateRunSelection,
+-} from "src/api/develop/analysis";
+-import AnalysisUnavailable from "./AnalysisUnavailable";
++import { useCandidateRunId } from "src/api/develop/analysis";
+ import { useAuthContext } from "src/auth/hooks";
+ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+ import { readR2Params } from "src/sections/common/Analysis/analysisLinks";
+@@ -134,22 +130,14 @@ const CompareWrapperView = ({ tab }) => {
+       patch({ runs: d.runIds.join(","), baseline: d.baselineId, cand: d.cand });
+   }, [runIds.length, allRuns, patch]);
+   // R3: with no `cand=`, the page's candidate is the Summary's (the best
+-  // verdict); the header and page-pair consumers share this R5 read.
++  // verdict); same R5 read (and cache entry) as the compare Summary.
+   const cand = readR2Params(search).cand;
+-  const reportAnalysisErrors = tab === "data" || tab === "summary";
+-  const {
+-    candidateId: pageCandidate,
+-    isResolving,
+-    error: candidateError,
+-  } = useCandidateRunSelection(dataset, {
++  const pageCandidate = useCandidateRunId(dataset, {
+     runIds: candidateRunIds,
+     baselineId: baselineId === "none" ? null : baselineId,
+     analysisBaselineId: baselineId ?? undefined,
+     cand,
+-    errorHandled: reportAnalysisErrors ? isIncompleteAnalysisEvidence : true,
+   });
+-  const candidateAnalysisUnavailable =
+-    reportAnalysisErrors && isIncompleteAnalysisEvidence(candidateError);
+   // The strip's focused candidate: `cand=` when it is in view, else the
+   // drawer's focused run (`run=`), else the page's candidate (R2-SPEC §2.3).
+   // 8a: one candidate per page — cand= › latest version › best verdict.
+@@ -195,25 +183,9 @@ const CompareWrapperView = ({ tab }) => {
+     candidateRunIds.length > 0 &&
+     !candidateRunIds.includes(cand);
+   useEffect(() => {
+-    if (
+-      (!cand || candLeftOut) &&
+-      theCandidate &&
+-      allRuns.length &&
+-      (!reportAnalysisErrors || !isResolving) &&
+-      !candidateAnalysisUnavailable
+-    ) {
++    if ((!cand || candLeftOut) && theCandidate && allRuns.length)
+       patch({ cand: theCandidate });
+-    }
+-  }, [
+-    cand,
+-    candLeftOut,
+-    theCandidate,
+-    allRuns.length,
+-    reportAnalysisErrors,
+-    isResolving,
+-    candidateAnalysisUnavailable,
+-    patch,
+-  ]);
++  }, [cand, candLeftOut, theCandidate, allRuns.length, patch]);
+   const tags = useMemo(() => versionTags(allRuns), [allRuns]);
+   const colors = useRunColors(
+     candidateRunIds,
+@@ -413,9 +385,6 @@ const CompareWrapperView = ({ tab }) => {
+           baselineId={baselineId === "none" ? null : baselineId}
+         />
+       </Stack>
+-      {tab !== "summary" && candidateAnalysisUnavailable && (
+-        <AnalysisUnavailable sx={{ px: 1 }} />
+-      )}
+       <ExperimentBar
+         basePath={`/dashboard/develop/${dataset}/compare`}
+         focusRun={
+@@ -442,7 +411,6 @@ const CompareWrapperView = ({ tab }) => {
+         <>
+           {isSurfaceShown("exp.results.iterateDock") && (
+             <IterateResultBanner
+-              reportAnalysisErrors={reportAnalysisErrors}
+               datasetId={dataset}
+               runIds={runIds}
+               baselineId={baselineId === "none" ? null : baselineId}
+@@ -468,7 +436,6 @@ const CompareWrapperView = ({ tab }) => {
+               runIds={runIds}
+               baselineId={baselineId ?? undefined}
+               mode="compare"
+-              candidateAnalysisUnavailable={candidateAnalysisUnavailable}
+               metricDefs={datasetRuns?.metric_defs}
+               onNarrowRuns={(ids) =>
+                 patch({
+@@ -499,7 +466,6 @@ const CompareWrapperView = ({ tab }) => {
+               runIds={runIds}
+               baselineId={baselineId === "none" ? runIds[0] : baselineId}
+               mode="compare"
+-              candidateAnalysisUnavailable={candidateAnalysisUnavailable}
+               onBaselineChange={(id) => patch({ baseline: id })}
+               onRemoveRun={(id) => {
+                 const next = runIds.filter((r) => r !== id);
+@@ -516,7 +482,6 @@ const CompareWrapperView = ({ tab }) => {
+       )}
+       {isSurfaceShown("exp.results.iterateDock") && (
+         <IterateDock
+-          reportAnalysisErrors={reportAnalysisErrors}
+           datasetId={dataset}
+           runIds={runIds}
+           baselineId={baselineId === "none" ? null : baselineId}
+diff --git a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx
+index 5f6e680f2..8fd1cc929 100644
+--- a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx
++++ b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx
+@@ -27,11 +27,7 @@ import {
+ import CustomTooltip from "src/components/tooltip";
+ import Iconify from "src/components/iconify";
+ import DeltaBadge from "src/sections/common/Metrics/DeltaBadge";
+-import {
+-  isIncompleteAnalysisEvidence,
+-  useRunAnalysis,
+-} from "src/api/develop/analysis";
+-import AnalysisUnavailable from "../../AnalysisUnavailable";
++import { useRunAnalysis } from "src/api/develop/analysis";
+ import { useExperimentStats } from "src/api/develop/experiment-stats";
+ import ChooseWinnerDrawer from "src/sections/experiment-detail/ExperimentSummary/ChooseWinnerDrawer";
+ import RunInCIPanel from "../RunInCIPanel";
+@@ -582,7 +578,6 @@ export default function ExperimentAnalysisView({
+   runIds = [],
+   baselineId,
+   mode = "compare",
+-  candidateAnalysisUnavailable = false,
+   expectedColumnId = "",
+   experimentRunCount,
+   onCompareFewer,
+@@ -627,12 +622,8 @@ export default function ExperimentAnalysisView({
+     wmetric: params.get("wmetric") || undefined,
+     include: "root_causes",
+     enabled: !parsed.error,
+-    errorHandled: mode === "compare" ? isIncompleteAnalysisEvidence : true,
++    errorHandled: true,
+   });
+-  const analysisUnavailable =
+-    mode === "compare" &&
+-    query.isError &&
+-    isIncompleteAnalysisEvidence(query.error);
+   const analysis = query.isError ? null : query.data;
+   const colors = useRunColors(
+     analysis ? analysis.runs.map((r) => r.run_id) : runIds,
+@@ -931,11 +922,7 @@ export default function ExperimentAnalysisView({
+           ))}
+         </Stack>
+       )}
+-      {(analysisUnavailable || candidateAnalysisUnavailable) && (
+-        <AnalysisUnavailable />
+-      )}
+       {query.isError &&
+-        !analysisUnavailable &&
+         (() => {
+           const failure = failureView(query.error, expectedColumnId);
+           const status =
+@@ -1454,7 +1441,6 @@ export default function ExperimentAnalysisView({
+ }
+ 
+ ExperimentAnalysisView.propTypes = {
+-  candidateAnalysisUnavailable: PropTypes.bool,
+   datasetId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+   baselineId: PropTypes.string,
+diff --git a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx
+index e1820478a..402653396 100644
+--- a/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx
++++ b/frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx
+@@ -34,10 +34,7 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
+   ...(await importOriginal()),
+   default: hooks.http,
+ }));
+-vi.mock("src/api/develop/analysis", async (importOriginal) => ({
+-  ...(await importOriginal()),
+-  useRunAnalysis: hooks.analysis,
+-}));
++vi.mock("src/api/develop/analysis", () => ({ useRunAnalysis: hooks.analysis }));
+ vi.mock("src/api/develop/experiment-stats", () => ({
+   useExperimentStats: hooks.stats,
+ }));
+diff --git a/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx b/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx
+index b9909d74b..4205d21ed 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx
+@@ -36,9 +36,8 @@ vi.mock("src/api/develop/r2", () => ({
+ vi.mock("src/api/develop/develop-detail", () => ({
+   useDevelopDatasetList: () => ({}),
+ }));
+-vi.mock("src/api/develop/analysis", async (importOriginal) => ({
+-  ...(await importOriginal()),
+-  useCandidateRunSelection: () => ({ candidateId: "r3" }),
++vi.mock("src/api/develop/analysis", () => ({
++  useCandidateRunId: () => "r3",
+ }));
+ vi.mock("src/auth/hooks", () => ({
+   useAuthContext: () => ({ role: "Owner" }),
+diff --git a/frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx b/frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx
+deleted file mode 100644
+index 11bc1e97a..000000000
+--- a/frontend/src/sections/experiment-detail/__tests__/r5r-compare-data-analysis-409.test.jsx
++++ /dev/null
+@@ -1,186 +0,0 @@
+-import React from "react";
+-import { createTheme, ThemeProvider } from "@mui/material/styles";
+-import {
+-  QueryCache,
+-  QueryClient,
+-  QueryClientProvider,
+-} from "@tanstack/react-query";
+-import {
+-  cleanup,
+-  render,
+-  screen,
+-  waitFor,
+-  within,
+-} from "@testing-library/react";
+-import { MemoryRouter, Route, Routes } from "react-router-dom";
+-import { AuthContext } from "src/auth/context/jwt/auth-context";
+-import { palette } from "src/theme/palette";
+-import { handleError } from "src/utils/queryErrorHandler";
+-import { afterEach, expect, it, vi } from "vitest";
+-import CompareWrapperView from "../CompareWrapperView";
+-
+-const { get, enqueueSnackbar, records } = vi.hoisted(() => ({
+-  get: vi.fn(),
+-  enqueueSnackbar: vi.fn(),
+-  records: [1, 2, 3].map((n) => ({
+-    run_id: `241c0000-0000-4000-8000-00000000000${n}`,
+-    label: `#${n}A`,
+-    kind: "execution",
+-    status: "Completed",
+-  })),
+-}));
+-vi.mock("src/utils/axios", async (importOriginal) => ({
+-  ...(await importOriginal()),
+-  default: { get },
+-}));
+-vi.mock("notistack", async (importOriginal) => ({
+-  ...(await importOriginal()),
+-  enqueueSnackbar,
+-}));
+-vi.mock("src/api/develop/run-results", async (importOriginal) => {
+-  const data = { rows: [], total: 0, summary: { runs: records, metrics: [] } };
+-  return { ...(await importOriginal()), useRunResults: () => ({ data }) };
+-});
+-vi.mock("src/api/develop/r2", async (importOriginal) => {
+-  const data = { results: records };
+-  return {
+-    ...(await importOriginal()),
+-    useMatrix: () => ({}),
+-    useRunConfigs: () => ({ data }),
+-  };
+-});
+-vi.mock("src/api/develop/develop-detail", async (importOriginal) => {
+-  const data = [];
+-  return {
+-    ...(await importOriginal()),
+-    useDevelopDatasetList: () => ({ data }),
+-  };
+-});
+-vi.mock("src/components/iconify", () => ({ default: () => null }));
+-vi.mock("../results/ResultsGrid", async () => {
+-  const { forwardRef } = await import("react");
+-  return {
+-    default: forwardRef(function Grid() {
+-      return null;
+-    }),
+-  };
+-});
+-
+-const DATASET = "241c0000-0000-4000-8000-000000000010";
+-const ANALYSIS_URL = `/model-hub/datasets/${DATASET}/results/analysis/`;
+-const NOTE =
+-  "Analysis isn't available for these runs: their recorded evidence is incomplete.";
+-const CONFLICT =
+-  "Immutable run evidence is incomplete or incompatible with analysis.";
+-const OTHER_CONFLICT = "These runs share no evaluator.";
+-const theme = createTheme({ palette: palette("light") });
+-let client;
+-
+-function open(tab, { detail = CONFLICT, read = "root_causes" } = {}) {
+-  get.mockImplementation(async (url, { params } = {}) => {
+-    if (url === ANALYSIS_URL && (params.include ?? "candidate") === read) {
+-      throw { statusCode: 409, detail, result: detail };
+-    }
+-    if (url === ANALYSIS_URL) return { data: { status: true, result: {} } };
+-    if (url.endsWith("/capabilities/")) return { data: { features: {} } };
+-    return { data: { status: true, result: { results: records } } };
+-  });
+-  client = new QueryClient({
+-    queryCache: new QueryCache({ onError: handleError }),
+-    defaultOptions: { queries: { retry: 1, retryDelay: 0, gcTime: Infinity } },
+-  });
+-  const runIds = records.map((r) => r.run_id);
+-  const params = new URLSearchParams({
+-    runs: (read === "candidate" ? runIds : runIds.slice(0, 2)).join(","),
+-    baseline: runIds[0],
+-    ...(read === "candidate" ? {} : { cand: runIds[1] }),
+-  });
+-  const entry = `/dashboard/develop/${DATASET}/compare/${tab}?${params}`;
+-  window.history.replaceState({}, "", entry);
+-  render(
+-    <ThemeProvider theme={theme}>
+-      <QueryClientProvider client={client}>
+-        <AuthContext.Provider
+-          value={{ user: { name: "Reviewer" }, role: "viewer" }}
+-        >
+-          <MemoryRouter initialEntries={[entry]}>
+-            <Routes>
+-              <Route
+-                path={`/dashboard/develop/:dataset/compare/${tab}`}
+-                element={<CompareWrapperView tab={tab} />}
+-              />
+-            </Routes>
+-          </MemoryRouter>
+-        </AuthContext.Provider>
+-      </QueryClientProvider>
+-    </ThemeProvider>,
+-  );
+-}
+-
+-const attempts = (read = "root_causes") =>
+-  get.mock.calls.filter(
+-    ([url, options]) =>
+-      url === ANALYSIS_URL && (options.params.include ?? "candidate") === read,
+-  ).length;
+-
+-async function analysisFailed(read = "root_causes") {
+-  await waitFor(() => {
+-    const query = client.getQueryCache().find({
+-      predicate: (q) =>
+-        q.queryKey[0] === "develop" &&
+-        q.queryKey[1] === "analysis" &&
+-        q.queryKey[2] === DATASET &&
+-        (q.queryKey.at(-1)?.include ?? "candidate") === read &&
+-        (read === "candidate" || q.isActive()),
+-    });
+-    expect(query?.state.status).toBe("error");
+-    expect(query.state.fetchStatus).toBe("idle");
+-  });
+-}
+-
+-afterEach(() => {
+-  cleanup();
+-  client?.clear();
+-  get.mockReset();
+-  enqueueSnackbar.mockReset();
+-});
+-
+-it.each(["data", "summary"])(
+-  "shows the immutable evidence refusal inline on %s without a toast or retry",
+-  async (tab) => {
+-    open(tab);
+-    await analysisFailed();
+-    const note = await screen.findByText(NOTE);
+-    expect(note).toBeVisible();
+-    expect(note).toHaveAttribute("role", "status");
+-    if (tab === "data")
+-      expect(within(screen.getByTestId("results-head")).getByText(NOTE)).toBe(
+-        note,
+-      );
+-    expect(enqueueSnackbar).not.toHaveBeenCalled();
+-    expect(attempts()).toBe(1);
+-  },
+-);
+-
+-it.each(["data", "summary"])(
+-  "still toasts a different conflict on %s",
+-  async (tab) => {
+-    open(tab, { detail: OTHER_CONFLICT });
+-    await analysisFailed();
+-    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+-    expect(attempts()).toBe(2);
+-    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+-  },
+-);
+-
+-it("reports an incomplete candidate lookup near the compare controls and keeps a fallback candidate", async () => {
+-  open("data", { read: "candidate" });
+-  await analysisFailed("candidate");
+-  expect(await screen.findByText(NOTE)).toBeVisible();
+-  expect(screen.getByTestId("candidate-select")).toHaveAttribute(
+-    "aria-label",
+-    "Candidate #2A. Change candidate",
+-  );
+-  expect(enqueueSnackbar).not.toHaveBeenCalled();
+-  expect(attempts("candidate")).toBe(1);
+-});
+diff --git a/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx b/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx
+index 88434e7e7..52d674dff 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx
+@@ -9,7 +9,6 @@ import {
+   useLocation,
+ } from "react-router-dom";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+ import {
+   isSurfaceShown,
+   setLaunchOverrideForTest,
+@@ -48,10 +47,8 @@ vi.mock("src/api/develop/develop-detail", () => ({
+     data: [{ datasetId: "d1", name: "Example dataset" }],
+   }),
+ }));
+-vi.mock("src/api/develop/analysis", async (importOriginal) => ({
+-  ...(await importOriginal()),
++vi.mock("src/api/develop/analysis", () => ({
+   useCandidateRunId: () => "b",
+-  useCandidateRunSelection: () => ({ candidateId: "b" }),
+   useRunAnalysis: (...args) => {
+     h.analysis(...args);
+     return { data: undefined, isLoading: false };
+@@ -245,8 +242,7 @@ describe("Results hosts in a launch build", () => {
+           // No expected-column selection is encoded in either host's URL.
+           expectedColumnId: "",
+           enabled: true,
+-          errorHandled:
+-            host === "compare" ? isIncompleteAnalysisEvidence : true,
++          errorHandled: true,
+         },
+       ]);
+       // The orphan Open Results data button is gone; the tab bar is the door.
+diff --git a/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx b/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx
+index e9a50dc9d..06bfc690e 100644
+--- a/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx
++++ b/frontend/src/sections/experiment-detail/iterate/IterateDock.jsx
+@@ -28,7 +28,6 @@ import RunSourceBadge from "src/sections/common/Runs/RunSourceBadge";
+ import { runLabel, runShortName } from "src/sections/common/Runs/runLabel";
+ import { useIterateStore } from "./iterateStore";
+ import useIterateParams from "./useIterateParams";
+-import AnalysisUnavailable from "../AnalysisUnavailable";
+ import useIterateDock, { editsKey } from "./useIterateDock";
+ import {
+   buildIterateBody,
+@@ -136,12 +135,7 @@ function bodyOf(dock, { asIs = false, from } = {}) {
+   });
+ }
+ 
+-const IterateDock = ({
+-  datasetId,
+-  runIds,
+-  baselineId,
+-  reportAnalysisErrors,
+-}) => {
++const IterateDock = ({ datasetId, runIds, baselineId }) => {
+   useIterateParams();
+   const navigate = useNavigate();
+   const queryClient = useQueryClient();
+@@ -156,12 +150,7 @@ const IterateDock = ({
+   const setRun = useIterateStore((s) => s.setRun);
+   const start = useIterateStore((s) => s.start);
+   const patchDraft = useIterateStore((s) => s.patchDraft);
+-  const dock = useIterateDock({
+-    datasetId,
+-    runIds,
+-    baselineId,
+-    reportAnalysisErrors,
+-  });
++  const dock = useIterateDock({ datasetId, runIds, baselineId });
+   // HO S7: the gate door under the dock's Publish reason (the gate RunPane
+   // reads; the same query keys, nothing fetched twice).
+   const ranNow = dock?.draft?.ran ?? null;
+@@ -679,9 +668,6 @@ const IterateDock = ({
+         />
+       ) : null}
+       {header}
+-      {expanded && dock.analysisUnavailable && (
+-        <AnalysisUnavailable sx={{ px: 2, pb: 0.5 }} />
+-      )}
+       {expanded && dock.ready ? (
+         <Stack
+           direction={sidePanel ? "column" : "row"}
+@@ -768,7 +754,6 @@ const IterateDock = ({
+ };
+ 
+ IterateDock.propTypes = {
+-  reportAnalysisErrors: PropTypes.bool,
+   datasetId: PropTypes.string,
+   experimentId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+@@ -779,6 +764,8 @@ IterateDock.propTypes = {
+ };
+ 
+ const LaunchIterateDock = (props) =>
+-  isSurfaceShown("exp.results.iterateDock") ? <IterateDock {...props} /> : null;
++  isSurfaceShown("exp.results.iterateDock") ? (
++    <IterateDock {...props} />
++  ) : null;
+ 
+ export default LaunchIterateDock;
+diff --git a/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx b/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx
+index c6d3aa68f..60414ecb4 100644
+--- a/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx
++++ b/frontend/src/sections/experiment-detail/iterate/IterateResultBanner.jsx
+@@ -32,8 +32,6 @@ import { useRunPaths } from "src/api/develop/r4";
+ import { pathText } from "src/sections/common/Trajectory/pathModel";
+ import Term from "src/sections/common/ux/Term";
+ import { agentVersionOf } from "src/sections/common/Runs/provenanceModel";
+-import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+-import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { useIterateStore } from "./iterateStore";
+ import { bannerPairOf } from "./bannerPair";
+@@ -149,7 +147,6 @@ const IterateResultBanner = ({
+   experimentId,
+   runIds,
+   baselineId,
+-  reportAnalysisErrors = false,
+ }) => {
+   const { pathname, search } = useLocation();
+   const navigate = useNavigate();
+@@ -293,36 +290,29 @@ const IterateResultBanner = ({
+     runIds,
+     baselineId,
+     search,
+-    reportAnalysisErrors,
+   });
+-  // IT-R5 G3 (P4): a new run started → the previous result is stale; the
+-  // dock bar says what is running until its own result arrives.
+-  const stale = Boolean(active?.runId && active.runId !== candId);
+-  const visible =
+-    show && !stale && !dismissed.includes(candId) && s?.rows && base && cand;
+-  const causeId = finished?.cause?.id ?? cand?.cause_id ?? null;
+-  // A finding read is only needed when the banner lacks its target rows.
+-  const needsCause = Boolean(
+-    visible && causeId && finished?.cause?.rows == null,
+-  );
++  // P2: the failure the fix aimed at (its rows), from the run that started
++  // it, else the finding R5 names for the base run.
+   const causes = useRootCauses(
+     { datasetId, runIds, baselineId },
+-    {
+-      enabled:
+-        (runIds ?? []).length > 1 && (reportAnalysisErrors ? needsCause : show),
+-      errorHandled: reportAnalysisErrors
+-        ? isIncompleteAnalysisEvidence
+-        : undefined,
+-    },
++    { enabled: show && (runIds ?? []).length > 1 },
+   );
+-  const analysisUnavailable =
+-    reportAnalysisErrors &&
+-    needsCause &&
+-    isIncompleteAnalysisEvidence(causes.error);
+   const basePaths = useRunPaths(baseId, { enabled: show });
+   const candPaths = useRunPaths(candId, { enabled: show });
+ 
+-  if (!visible) return null;
++  // IT-R5 G3 (P4): a new run started → the previous result is stale; the
++  // dock bar says what is running until its own result arrives.
++  const stale = Boolean(active?.runId && active.runId !== candId);
++  if (
++    !show ||
++    stale ||
++    dismissed.includes(candId) ||
++    !s ||
++    !s.rows ||
++    !base ||
++    !cand
++  )
++    return null;
+ 
+   const baseLabel = runLabel(base);
+   const candLabel = runLabel(cand);
+@@ -372,16 +362,16 @@ const IterateResultBanner = ({
+     const c = cellsById.get(id);
+     return c ? `${triesText(c[baseId])} → ${triesText(c[candId])}` : null;
+   };
++  const causeId = finished?.cause?.id ?? cand.cause_id ?? null;
+   const preset = presetOf(null, causeId);
+   const causeTitle = finished?.cause?.title ?? preset?.cause ?? null;
+   // P2 (a): the rows of the failure the fix aimed at — what the dock ran
+   // (`cause.rows`), else the finding R5 names for the base run.
+-  const finding =
+-    causeId && !analysisUnavailable
+-      ? (causes.data?.causes ?? []).find(
+-          (c) => c.id === causeId && (c.run_id === baseId || !c.run_id),
+-        ) ?? (causes.data?.causes ?? []).find((c) => c.id === causeId)
+-      : null;
++  const finding = causeId
++    ? (causes.data?.causes ?? []).find(
++        (c) => c.id === causeId && (c.run_id === baseId || !c.run_id),
++      ) ?? (causes.data?.causes ?? []).find((c) => c.id === causeId)
++    : null;
+   const target =
+     finished?.cause?.rows ??
+     (finding?.rows ?? []).map((r) => r.row_id).filter(Boolean);
+@@ -1100,7 +1090,6 @@ const IterateResultBanner = ({
+           </IconButton>
+         </CustomTooltip>
+       </Stack>
+-      {analysisUnavailable && <AnalysisUnavailable sx={{ py: 0.5 }} />}
+       <Popover
+         open={Boolean(howAnchor)}
+         anchorEl={howAnchor}
+@@ -1125,7 +1114,6 @@ const IterateResultBanner = ({
+ };
+ 
+ IterateResultBanner.propTypes = {
+-  reportAnalysisErrors: PropTypes.bool,
+   datasetId: PropTypes.string,
+   experimentId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+diff --git a/frontend/src/sections/experiment-detail/iterate/useIterateDock.js b/frontend/src/sections/experiment-detail/iterate/useIterateDock.js
+index fdd1708ce..54c5ac000 100644
+--- a/frontend/src/sections/experiment-detail/iterate/useIterateDock.js
++++ b/frontend/src/sections/experiment-detail/iterate/useIterateDock.js
+@@ -12,7 +12,6 @@ import { useAuthContext } from "src/auth/hooks";
+ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+ import { readR2Params } from "src/sections/common/Analysis/analysisLinks";
+ import { readResultsState } from "../results/useResultsUrlState";
+-import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { runKindOf } from "src/sections/common/Runs/runKind";
+ import { runLabel } from "src/sections/common/Runs/runLabel";
+@@ -198,12 +197,7 @@ export function draftEdits(parent, d) {
+   };
+ }
+ 
+-export default function useIterateDock({
+-  datasetId,
+-  runIds,
+-  baselineId,
+-  reportAnalysisErrors = false,
+-}) {
++export default function useIterateDock({ datasetId, runIds, baselineId }) {
+   const { search } = useLocation();
+   const { role } = useAuthContext();
+   const canEdit = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
+@@ -296,24 +290,11 @@ export default function useIterateDock({
+   const causeId = draft?.causeId ?? null;
+   const rootCauses = useRootCauses(
+     { datasetId, runIds, baselineId },
+-    {
+-      enabled: opened && Boolean(causeId),
+-      errorHandled: reportAnalysisErrors
+-        ? isIncompleteAnalysisEvidence
+-        : undefined,
+-    },
++    { enabled: opened && Boolean(causeId) },
+   );
+-  const analysisUnavailable =
+-    reportAnalysisErrors &&
+-    opened &&
+-    Boolean(causeId) &&
+-    isIncompleteAnalysisEvidence(rootCauses.error);
+   const cause = useMemo(
+-    () =>
+-      analysisUnavailable
+-        ? null
+-        : causeOf(rootCauses.data?.causes, causeId, parentId),
+-    [analysisUnavailable, rootCauses.data, causeId, parentId],
++    () => causeOf(rootCauses.data?.causes, causeId, parentId),
++    [rootCauses.data, causeId, parentId],
+   );
+ 
+   const kind = parent ? runKindOf(parent) : "prompt";
+@@ -326,7 +307,6 @@ export default function useIterateDock({
+     if (!parent || !draft || !sessionReady)
+       return {
+         ready: false,
+-        analysisUnavailable,
+         loading: configs.isLoading || !sessionReady,
+         runs,
+         canEdit,
+@@ -472,7 +452,6 @@ export default function useIterateDock({
+     if (unsupported) blockers.push(unsupported);
+     return {
+       ready: true,
+-      analysisUnavailable,
+       canEdit,
+       runs,
+       parent,
+@@ -534,7 +513,6 @@ export default function useIterateDock({
+     models.data,
+     patchDraft,
+     cause,
+-    analysisUnavailable,
+     pageIds.length,
+     iterableIds.length,
+   ]);
+diff --git a/frontend/src/sections/experiment-detail/matrix/useMatrixData.js b/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
+index eaded455a..2f9d357c2 100644
+--- a/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
++++ b/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
+@@ -4,13 +4,9 @@
+ // started from an earlier one, that experiment's matrix (the Pareto
+ // strip's second sentence).
+ import { useMemo } from "react";
+-import { useQuery } from "@tanstack/react-query";
++import { isServer, useQuery, useQueryClient } from "@tanstack/react-query";
+ import axios, { endpoints } from "src/utils/axios";
+-import {
+-  analysisKey,
+-  analysisParams,
+-  useAnalysisFailureOptions,
+-} from "src/api/develop/analysis";
++import { analysisKey, analysisParams } from "src/api/develop/analysis";
+ import {
+   configKeyOf,
+   matrixPending,
+@@ -43,12 +39,37 @@ export function matrixRunsById(configRuns, matrix) {
+  * for matching errors only.
+  */
+ export function useRootCauses({ datasetId, runIds, baselineId }, opts = {}) {
++  const queryClient = useQueryClient();
+   const params = {
+     ...analysisParams({ runIds, baselineId }),
+     include: "root_causes",
+   };
+   const queryKey = [...analysisKey(datasetId), "root_causes", params];
+-  const failureOptions = useAnalysisFailureOptions(queryKey, opts.errorHandled);
++  const { errorHandled } = opts;
++  let failureOptions = {};
++  if (typeof errorHandled === "function") {
++    const { retry: fallbackRetry } = queryClient.defaultQueryOptions({
++      queryKey,
++    });
++    failureOptions = {
++      meta: {
++        get errorHandled() {
++          // QueryCache calls the global handler after storing the error.
++          const error = queryClient.getQueryState(queryKey)?.error;
++          return error != null && errorHandled(error);
++        },
++      },
++      retry: (count, error) => {
++        if (errorHandled(error)) return false;
++        if (typeof fallbackRetry === "function")
++          return fallbackRetry(count, error);
++        if (typeof fallbackRetry === "boolean") return fallbackRetry;
++        return count < (fallbackRetry ?? (isServer ? 0 : 3));
++      },
++    };
++  } else if (errorHandled) {
++    failureOptions = { meta: { errorHandled: true } };
++  }
+   return useQuery({
+     queryKey,
+     queryFn: () =>
+diff --git a/frontend/src/sections/experiment-detail/paths/usePagePair.js b/frontend/src/sections/experiment-detail/paths/usePagePair.js
+index b9b25bfee..3c6f6239f 100644
+--- a/frontend/src/sections/experiment-detail/paths/usePagePair.js
++++ b/frontend/src/sections/experiment-detail/paths/usePagePair.js
+@@ -6,10 +6,7 @@
+ // banner reads it to know what Paths shows.
+ import { useRunConfigs } from "src/api/develop/r2";
+ import { useDatasetRuns } from "src/api/develop/runs";
+-import {
+-  isIncompleteAnalysisEvidence,
+-  useCandidateRunId,
+-} from "src/api/develop/analysis";
++import { useCandidateRunId } from "src/api/develop/analysis";
+ import { experimentDefaultBaseline } from "../results/useResultsUrlState";
+ import { pageCandidate } from "../results/pageCandidate";
+ 
+@@ -25,7 +22,6 @@ export default function usePagePair({
+   runIds = [],
+   baselineId: baselineProp,
+   search,
+-  reportAnalysisErrors = false,
+ }) {
+   const sp = new URLSearchParams(search ?? "");
+   const { data: cfg } = useRunConfigs(datasetId, {
+@@ -49,7 +45,6 @@ export default function usePagePair({
+         : undefined
+       : baselineId ?? undefined,
+     cand,
+-    errorHandled: reportAnalysisErrors ? isIncompleteAnalysisEvidence : true,
+   });
+   const candidateId = pageCandidate({
+     runs: cfg?.results ?? [],
+diff --git a/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx b/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx
+index 5304f0edb..05daad9ac 100644
+--- a/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx
++++ b/frontend/src/sections/experiment-detail/results/ResultDrawer.jsx
+@@ -37,8 +37,6 @@ import ContextMenu, {
+   useContextMenu,
+ } from "src/sections/common/ux/oneview/ContextMenu";
+ import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
+-import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+-import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { returnedValue } from "../matrix/MatrixHoverCard";
+ import { primaryPassMetric, trialOutcome } from "./resultsSimple";
+@@ -310,15 +308,8 @@ const ResultDrawer = ({
+   );
+   const rootQ = useRootCauses(
+     { datasetId, runIds: runs.map((r) => r.run_id), baselineId },
+-    {
+-      enabled: open,
+-      errorHandled:
+-        mode === "compare" ? isIncompleteAnalysisEvidence : undefined,
+-    },
++    { enabled: open },
+   );
+-  const analysisUnavailable =
+-    mode === "compare" && isIncompleteAnalysisEvidence(rootQ.error);
+-  const recordedCauses = analysisUnavailable ? undefined : rootQ.data;
+   // iterate r3 G3 (P1): opened from a Worse than list, the line is about
+   // the run that got worse here (`Regression in #7B: …`).
+   const regression =
+@@ -359,7 +350,7 @@ const ResultDrawer = ({
+       focusedRunId,
+       baselineId,
+       primaryKey: primary?.key,
+-      causes: recordedCauses?.causes ?? [],
++      causes: rootQ.data?.causes ?? [],
+       regression,
+       defsByKey,
+       trial: url.trial ?? 1,
+@@ -373,7 +364,7 @@ const ResultDrawer = ({
+       focusedRunId,
+       baselineId,
+       primary,
+-      recordedCauses,
++      rootQ.data,
+       regression,
+       defsByKey,
+       url.trial,
+@@ -1094,9 +1085,6 @@ const ResultDrawer = ({
+               primaryInput={findPrimaryInput ?? undefined}
+               onFilterRows={onFilterRows}
+             />
+-            {analysisUnavailable && !blindLock && (
+-              <AnalysisUnavailable sx={{ px: 2, py: 1 }} />
+-            )}
+             {!row ? (
+               <Typography typography="s2" color="text.secondary" sx={{ p: 2 }}>
+                 {isFetching ? "Loading row…" : "This row is not in these runs"}
+diff --git a/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx b/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
+index 6a55c1b41..f938d82ad 100644
+--- a/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
++++ b/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
+@@ -295,7 +295,6 @@ export default function ResultsVerdict({
+     runIds,
+     baselineId,
+     search,
+-    reportAnalysisErrors: mode === "compare",
+   });
+   const leadKey =
+     headerCandidate({
+@@ -430,12 +429,7 @@ export function VerdictStrip({ items, leadKey, after, ship = null }) {
+       {after ? (
+         <Box
+           component="span"
+-          sx={{
+-            display: "inline-flex",
+-            verticalAlign: "middle",
+-            ml: 1,
+-            maxWidth: (t) => `calc(100% - ${t.spacing(1)})`,
+-          }}
++          sx={{ display: "inline-flex", verticalAlign: "middle", ml: 1 }}
+         >
+           {after}
+         </Box>
+diff --git a/frontend/src/sections/experiment-detail/results/RunResultsView.jsx b/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
+index 14c6d1df8..5a2d8d079 100644
+--- a/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
++++ b/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
+@@ -179,7 +179,6 @@ const RunResultsView = ({
+   mode,
+   experimentId,
+   initialRuns,
+-  candidateAnalysisUnavailable = false,
+   onBaselineChange,
+   onRemoveRun,
+   onAddRuns,
+@@ -1854,8 +1853,6 @@ const RunResultsView = ({
+               after={
+                 !retest && !fixBannerShown ? (
+                   <SeeWhyButton
+-                    reportAnalysisErrors={mode === "compare"}
+-                    showAnalysisNotice={!candidateAnalysisUnavailable}
+                     canWhy={Boolean(lead?.worseRows?.length)}
+                     onWhy={() =>
+                       lead && whyFirstWorse(lead.runId, lead.worseRows)
+@@ -2320,7 +2317,6 @@ RunResultsView.propTypes = {
+   mode: PropTypes.oneOf(["experiment", "compare"]).isRequired,
+   experimentId: PropTypes.string,
+   initialRuns: PropTypes.array,
+-  candidateAnalysisUnavailable: PropTypes.bool,
+   onBaselineChange: PropTypes.func.isRequired,
+   onRemoveRun: PropTypes.func,
+   onAddRuns: PropTypes.func,
+diff --git a/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx b/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx
+index b38ccc35e..b192882c3 100644
+--- a/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx
++++ b/frontend/src/sections/experiment-detail/results/SeeWhyButton.jsx
+@@ -12,7 +12,6 @@ import {
+ import { useNavigate } from "react-router-dom";
+ import Iconify from "src/components/iconify";
+ import { fmtCount } from "src/sections/common/format/fmt";
+-import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useWhyFails } from "./WhyFailsStrip";
+ import { causeMethodLabel } from "./causeMethod";
+ 
+@@ -59,16 +58,13 @@ export default function SeeWhyButton({
+   worse = 0,
+   onShowWorse,
+   noun = "row",
+-  showAnalysisNotice = true,
+   ...props
+ }) {
+   const navigate = useNavigate();
+-  const { why, unavailable } = useWhyFails(props);
++  const why = useWhyFails(props);
+   const anchor = useRef(null);
+   const [open, setOpen] = useState(false);
+-  const showNotice = unavailable && showAnalysisNotice;
+-  if (!why && !canWhy && !(worse > 0))
+-    return showNotice ? <AnalysisUnavailable /> : null;
++  if (!why && !canWhy && !(worse > 0)) return null;
+   const items = whyMenuItems({ noun, worse, canWhy, why });
+   const run = (key) => {
+     setOpen(false);
+@@ -79,7 +75,6 @@ export default function SeeWhyButton({
+   };
+   return (
+     <>
+-      {showNotice && <AnalysisUnavailable sx={{ minWidth: 0 }} />}
+       <Button
+         ref={anchor}
+         size="small"
+@@ -179,8 +174,6 @@ export default function SeeWhyButton({
+ }
+ 
+ SeeWhyButton.propTypes = {
+-  reportAnalysisErrors: PropTypes.bool,
+-  showAnalysisNotice: PropTypes.bool,
+   onWhy: PropTypes.func,
+   canWhy: PropTypes.bool,
+   worse: PropTypes.number,
+diff --git a/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx b/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx
+index ab10abc72..4d819eee0 100644
+--- a/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx
++++ b/frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx
+@@ -8,8 +8,6 @@ import {
+   iterateHref,
+   taskCompareHref,
+ } from "src/sections/common/Analysis/analysisLinks";
+-import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+-import AnalysisUnavailable from "../AnalysisUnavailable";
+ import { useRootCauses } from "../matrix/useMatrixData";
+ import { useRunConfigs } from "src/api/develop/r2";
+ import { canIterate } from "../iterate/iterateModel";
+@@ -70,23 +68,14 @@ export function useWhyFails({
+   labelOf,
+   winning,
+   nameOf,
+-  reportAnalysisErrors = false,
+ }) {
+   const { pathname, search } = useLocation();
+   const configs = useRunConfigs(datasetId, { enabled: Boolean(datasetId) });
+   const q = useRootCauses(
+     { datasetId, runIds, baselineId },
+-    {
+-      enabled: (runIds ?? []).length > 1,
+-      errorHandled: reportAnalysisErrors
+-        ? isIncompleteAnalysisEvidence
+-        : undefined,
+-    },
++    { enabled: (runIds ?? []).length > 1 },
+   );
+-  const unavailable =
+-    reportAnalysisErrors && isIncompleteAnalysisEvidence(q.error);
+   const cause = useMemo(() => {
+-    if (unavailable) return null;
+     const causes = (q.data?.causes ?? []).filter((c) =>
+       (runIds ?? []).includes(c.run_id),
+     );
+@@ -98,9 +87,9 @@ export function useWhyFails({
+       if (c) return c;
+     }
+     return null;
+-  }, [unavailable, q.data, runIds, focusRunId, candidateId, baselineId]);
++  }, [q.data, runIds, focusRunId, candidateId, baselineId]);
+   const text = whyFailsText(cause, labelOf, { winning, nameOf });
+-  if (!cause || !text) return { why: null, unavailable };
++  if (!cause || !text) return null;
+   const rows = cause.rows.map((r) => r.row_id).filter(Boolean);
+   const passer =
+     (runIds ?? []).find(
+@@ -133,10 +122,7 @@ export function useWhyFails({
+     rows.length === 1
+       ? "Test a fix on this row"
+       : `Test a fix on these ${rows.length}`;
+-  return {
+-    why: { cause, text, rows, traceHref, fixHref, fixLabel },
+-    unavailable,
+-  };
++  return { cause, text, rows, traceHref, fixHref, fixLabel };
+ }
+ 
+ /**
+@@ -145,8 +131,7 @@ export function useWhyFails({
+  */
+ export default function WhyFailsStrip(props) {
+   const navigate = useNavigate();
+-  const { why, unavailable } = useWhyFails(props);
+-  if (unavailable) return <AnalysisUnavailable />;
++  const why = useWhyFails(props);
+   if (!why) return null;
+   const { text, traceHref, fixHref, fixLabel } = why;
+   return (
+@@ -226,7 +211,6 @@ export default function WhyFailsStrip(props) {
+ }
+ 
+ WhyFailsStrip.propTypes = {
+-  reportAnalysisErrors: PropTypes.bool,
+   datasetId: PropTypes.string,
+   runIds: PropTypes.arrayOf(PropTypes.string),
+   baselineId: PropTypes.string,
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index 1fe2562a4..bae6c7998 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -90,7 +90,6 @@ import { scoreWhy, voiceChangeLine, voiceWhy } from "./whyModel";
+ import TcGraphView from "./TcGraphView";
+ import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
+ import { inspectionOf } from "./laneEvidence";
+-import { isIncompleteAnalysisEvidence } from "src/api/develop/analysis";
+ import { useRootCauses } from "src/sections/experiment-detail/matrix/useMatrixData";
+ import { fixStepHref } from "./fixStepHref";
+ import { canIterate } from "src/sections/experiment-detail/iterate/iterateModel";
+@@ -99,6 +98,16 @@ import { spanIdsByStep } from "src/sections/common/Trajectory/trajectoryMarkers"
+ // The call lens with its audio lanes and 3 transcript turns (IT-R2 G4 P6).
+ const CALL_LENS_MIN = 520;
+ const RAIL_KEY = "fa.taskCompare.railCollapsed";
++// Only the immutable-evidence refusal is shown inline; any other 409 from the
++// analysis read (for example runs with no evaluator in common) still toasts.
++const INCOMPLETE_EVIDENCE = /immutable run evidence is incomplete/i;
++const isIncompleteAnalysisEvidence = (error) =>
++  error?.statusCode === 409 &&
++  INCOMPLETE_EVIDENCE.test(
++    [error?.message, error?.result, error?.detail]
++      .filter((x) => typeof x === "string")
++      .join(" "),
++  );
+ const ls = {
+   get: (k) => {
+     try {
+-- 
+2.43.0
+

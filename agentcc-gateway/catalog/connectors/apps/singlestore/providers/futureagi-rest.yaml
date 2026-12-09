@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "singlestore"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/singlestore/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SingleStore Helios API key"
+      help: "API credential from your SingleStore Helios developer settings."
+      helpUrl: "https://docs.singlestore.com/cloud/reference/management-api/"
+  verify:
+    tool: "list_s2_workspace_groups"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.singlestore.com/cloud/reference/management-api/"
+    format: "openapi-3"
+    sha256: "b597398b31e919aa458d051febc16f28f873a32381fa140f0aa635ec18353106"
+    licence: "Vendor API specification at singlestore.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.singlestore.com/cloud/reference/management-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

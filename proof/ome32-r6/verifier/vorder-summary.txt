@@ -1,0 +1,25 @@
+V-order (order-, overlap- and call-path-dependence of the echo replacer)
+
+The workflow V-order agent (gpt-6.2-sol) was refused twice by that model's content filter before doing any work
+(runs wf_3d93af0f-f23 and wf_8aa9c0c6-21e), so the lead ran this check directly.
+
+Method: zz_vorder_oracle_test.go (this dir), a gated internal test (REDACT_VORDER=1) in package models.
+- oracleEchoes is a slow, literal reading of the rule: every occurrence of every long piece (secret, front, long
+  parts around the marker) at every offset of the ORIGINAL text; then short parts beside a mark (before-parts ending
+  where a mark starts, after-parts starting where one ends), repeated until nothing changes; then one marker per run
+  of covered bytes (overlapping and touching runs merge).
+- 30000 seeded random cases (seed 20261127) over a tiny alphabet with marker pieces (RED, ACT, ED, D, R, TED, REDACT,
+  the marker itself, '#', '/'), 1-5 recorded values (a third holding the marker), messages built from echoes of the
+  values with the marker replaced by another value. Cases that would reach a cap (>8 values, >12 parts) are skipped.
+- Every permutation of each case's recorded list is run through redactSecretEchoes and compared with the oracle;
+  outputs across permutations must be identical.
+
+Results (ids are random case numbers; counts only):
+  tree                         cases   orders   differ  keep-more  order-dependent
+  R5 0c7f99bc                  29921   913378   73      73         1        (harness catches the r5 class)
+  f9913327 (first fix)         29921   913378   0       0          0
+  ce968666 (tip)               29921   913378   0       0          0
+  ce968666 (tip, -race)        29921   913378   0       0          0
+NEW at tip: 0. Order-dependent at tip: 0. The tip's output equals the least fixed point of the rule in every order.
+End-to-end paths (RedactCredentials, RedactCutText, privacy.RedactCredentials) call the same function; they are
+covered by the reds matrix (r5's 105 ids, privacy/models agreement) and the 208 prior-probe cases.

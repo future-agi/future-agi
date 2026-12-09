@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "arduino-cloud"
+version: "1.0.0"
+name: "Arduino Cloud"
+description: "Manage Arduino Cloud Things, synced properties, board provisioning, and OTA sketches."
+vendor:
+  name: "Arduino"
+  domains:
+    - "arduino.cc"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "embedded"
+  - "hardware"
+tags:
+  - "arduino"
+  - "things"
+  - "sketches"
+  - "ota"
+docsUrl: "https://www.arduino.cc/reference/en/iot/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.arduino.cc/reference/en/iot/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

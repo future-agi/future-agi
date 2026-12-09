@@ -1,0 +1,17 @@
+import django
+
+django.setup()
+
+from django.core.management.base import CommandError
+from django.db import connection
+from agentcc.management.commands.hosted_gateway_migrate import Command
+
+print('Running the actual check phase body on a local test-settings connection; '
+      'hosted profile and direct-connection configuration guards are not part of this probe.')
+try:
+    Command().run_phase(connection, 'check', None, {'apply': False})
+except CommandError as error:
+    print('check phase rejected:', error)
+    raise SystemExit(1) from None
+finally:
+    connection.close()

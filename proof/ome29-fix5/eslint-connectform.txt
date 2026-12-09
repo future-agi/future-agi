@@ -1,0 +1,2 @@
+$ npx eslint src/sections/gateway/connectors/components/ConnectForm.jsx src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx
+eslint exit 0

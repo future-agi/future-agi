@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dennemeyer-ip"
+version: "1.0.0"
+name: "Dennemeyer"
+description: "Manage global patent dockets, trademark portfolios, annuity renewals, and filings in Dennemeyer."
+vendor:
+  name: "Dennemeyer Group"
+  domains:
+    - "dennemeyer.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "intellectual-property"
+  - "patents"
+  - "trademarks"
+tags:
+  - "dennemeyer"
+  - "diams"
+  - "annuities"
+  - "dockets"
+docsUrl: "https://www.dennemeyer.com/ip-software/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.dennemeyer.com/ip-software/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

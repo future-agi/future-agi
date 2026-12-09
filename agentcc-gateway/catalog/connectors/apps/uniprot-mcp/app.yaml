@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uniprot-mcp"
+version: "1.0.0"
+name: "UniProt MCP"
+description: "Query curated protein sequences, functional annotations, and GO terms via UniProt MCP."
+vendor:
+  name: "UniProt Consortium"
+  domains:
+    - "uniprot.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "proteomics"
+  - "bioinformatics"
+  - "mcp"
+tags:
+  - "uniprot"
+  - "proteins"
+  - "fasta"
+  - "mcp"
+docsUrl: "https://www.uniprot.org/help/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.uniprot.org/help/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "benzinga"
+version: "1.0.0"
+name: "Benzinga News & Data"
+description: "Real-time breaking market news, Wall Street analyst upgrades/downgrades, and earnings calendars."
+vendor:
+  name: "Benzinga"
+  domains:
+    - "benzinga.com"
+    - "benzinga.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "financial-news"
+  - "market-data"
+  - "capital-markets"
+tags:
+  - "benzinga"
+  - "analyst-ratings"
+  - "earnings"
+  - "fda"
+docsUrl: "https://docs.benzinga.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.benzinga.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

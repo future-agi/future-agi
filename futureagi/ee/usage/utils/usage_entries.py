@@ -1243,32 +1243,29 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             if count < limit:
                 continue
 
-            reset_at: datetime | None = None
-            # The (count - limit)-th oldest call is the one that must leave
-            # before one new call is admitted.  A missing row means a race or
-            # database inconsistency; keep the denial but do not guess.
-            try:
-                oldest_required = list(
-                    calls.order_by("created_at").values_list("created_at", flat=True)[
-                        count - limit : count - limit + 1
-                    ]
-                )
-            except DatabaseError:
-                # Counting already established the denial. A failed timestamp
-                # lookup must not turn it into an allowed call or a guessed
-                # retry time.
-                logger.warning("api_rate_limit_reset_unavailable", window=window)
-                oldest_required = []
-            if oldest_required:
-                reset_at = oldest_required[0] + duration
-            blocked.append(
-                _BlockedWindow(
-                    window=window,
-                    legacy_time=legacy_time,
-                    limit=limit,
-                    reset_at=reset_at,
-                )
-            )
+        if api_calls_made_in_last_minute >= minute_limit:
+            config["time"] = "minutely"
+            config["title"] = " ".join(call_type.split("_"))
+            config["duration"] = "minute"
+            return True, config
+        if api_calls_made_in_last_hour >= hour_limit:
+            config["time"] = "hourly"
+            config["title"] = " ".join(call_type.split("_"))
+            config["duration"] = "hour"
+            config["limit"] = hour_limit
+            return True, config
+        if api_calls_made_in_last_day >= day_limit:
+            config["time"] = "daily"
+            config["title"] = " ".join(call_type.split("_"))
+            config["duration"] = "day"
+            config["limit"] = day_limit
+            return True, config
+        if api_calls_made_in_last_month >= month_limit:
+            config["time"] = "monthly"
+            config["title"] = " ".join(call_type.split("_"))
+            config["duration"] = "month"
+            config["limit"] = month_limit
+            return True, config
 
         if not blocked:
             return False, {}
@@ -1963,6 +1960,9 @@ def deduct_cost_for_request(
         # Free tier limits are enforced by check_usage() in metering.py.
         # Always allow the action; usage tracking handles billing.
         status = APICallStatusChoices.PROCESSING.value
+        # A model endpoint's own token count (input_tokens on a prompt run) is
+        # shown only; it never feeds a charge. If this recorded cost is ever
+        # billed, it is priced on the platform's own count, decided then.
         deducted_cost = 0
 
         # --- Legacy wallet check (deprecated) ---

@@ -171,6 +171,7 @@ def test_views_report_resolution_failure_before_mutation_or_execution(
         id=request_scope.validated_data["dataset_id"],
         organization_id=request_scope.organization.id,
         workspace=request_scope.workspace,
+        dataset_config={},
     )
     column = SimpleNamespace(
         source=run_prompt.SourceChoices.RUN_PROMPT.value, source_id=uuid.uuid4()

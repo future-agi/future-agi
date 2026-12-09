@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://june.so/docs",
+    "sha256": "7132668fc2e2df2ad52007d15c6735088208e6691f1db4353766b2c2b183a4ae"
+  },
+  "tools": [
+    {
+      "name": "list_company_accounts",
+      "title": "List June company accounts",
+      "description": "Retrieve a paginated list of company accounts from June.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum company accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_account",
+      "title": "Get June company account",
+      "description": "Fetch full details for one June company account by company_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/companies/{company_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_account_id": {
+            "type": "string",
+            "description": "June company account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "company_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_company_account",
+      "title": "Create June company account",
+      "description": "Create a new company account record in June.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Company group ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "traits": {
+            "type": "object",
+            "description": "Account attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "group_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_company_account",
+      "title": "Update June company account",
+      "description": "Update fields on an existing June company account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/companies/{company_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_account_id": {
+            "type": "string",
+            "description": "June company account identifier"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Company group ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "traits": {
+            "type": "object",
+            "description": "Account attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "company_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_company_account",
+      "title": "Delete June company account",
+      "description": "Permanently delete a company account from June.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/companies/{company_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_account_id": {
+            "type": "string",
+            "description": "June company account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "company_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_feature_reports",
+      "title": "List June feature reports",
+      "description": "Retrieve a paginated list of feature reports from June.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feature reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feature_report",
+      "title": "Get June feature report",
+      "description": "Fetch full details for one June feature report by feature_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/reports/{feature_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_report_id": {
+            "type": "string",
+            "description": "June feature report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "feature_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feature_report",
+      "title": "Create June feature report",
+      "description": "Create a new feature report record in June.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Report name"
+          },
+          "template": {
+            "type": "string",
+            "description": "active_users, retention, or feature_audit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "name",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feature_report",
+      "title": "Update June feature report",
+      "description": "Update fields on an existing June feature report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/reports/{feature_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_report_id": {
+            "type": "string",
+            "description": "June feature report identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Report name"
+          },
+          "template": {
+            "type": "string",
+            "description": "active_users, retention, or feature_audit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "feature_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tracked_users",
+      "title": "List June tracked users",
+      "description": "Retrieve a paginated list of tracked users from June.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tracked users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tracked_user",
+      "title": "Get June tracked user",
+      "description": "Fetch full details for one June tracked user by tracked_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/users/{tracked_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracked_user_id": {
+            "type": "string",
+            "description": "June tracked user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "tracked_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tracked_user",
+      "title": "Create June tracked user",
+      "description": "Create a new tracked user record in June.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "traits": {
+            "type": "object",
+            "description": "User traits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tracked_user",
+      "title": "Update June tracked user",
+      "description": "Update fields on an existing June tracked user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/users/{tracked_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracked_user_id": {
+            "type": "string",
+            "description": "June tracked user identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "traits": {
+            "type": "object",
+            "description": "User traits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "tracked_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adoption_digests",
+      "title": "List June adoption digests",
+      "description": "Retrieve a paginated list of adoption digests from June.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/digests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adoption digests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adoption_digest",
+      "title": "Get June adoption digest",
+      "description": "Fetch full details for one June adoption digest by adoption_digest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/digests/{adoption_digest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adoption_digest_id": {
+            "type": "string",
+            "description": "June adoption digest identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "adoption_digest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adoption_digest",
+      "title": "Create June adoption digest",
+      "description": "Create a new adoption digest record in June.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/digests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Digest name"
+          },
+          "slack_channel": {
+            "type": "string",
+            "description": "Target Slack channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "name",
+          "slack_channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_june_track",
+      "title": "Ingest June product event",
+      "description": "Record a server-side product usage event linked to user and group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sdk/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "event": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Company group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "user_id",
+          "event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_company_health",
+      "title": "Compute June company health",
+      "description": "Fetch power-user ratio and weekly active status for a company.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/companies/{group_id}/health"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Company group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.june.so",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

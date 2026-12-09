@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.mabl.com/hc/en-us/articles/19077554791956-mabl-API-overview",
+    "sha256": "fda0adbde0405f522b2a6e8b829e31487e911f6b1816144440893bc354163274"
+  },
+  "tools": [
+    {
+      "name": "list_mabl_plans",
+      "title": "List mabl mabl plans",
+      "description": "Retrieve a paginated list of mabl plans from mabl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mabl plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mabl_plan",
+      "title": "Get mabl mabl plan",
+      "description": "Fetch full details for one mabl mabl plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "mabl mabl plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mabl_plan",
+      "title": "Update mabl mabl plan",
+      "description": "Update fields on an existing mabl mabl plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "mabl mabl plan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test plan name"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or paused"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mabl_plan",
+      "title": "Delete mabl mabl plan",
+      "description": "Permanently delete a mabl plan from mabl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "mabl mabl plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mabl_applications",
+      "title": "List mabl mabl applications",
+      "description": "Retrieve a paginated list of mabl applications from mabl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mabl applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mabl_application",
+      "title": "Get mabl mabl application",
+      "description": "Fetch full details for one mabl mabl application by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "mabl mabl application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mabl_application",
+      "title": "Create mabl mabl application",
+      "description": "Create a new mabl application record in mabl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tested application name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Org ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "name",
+          "organization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mabl_application",
+      "title": "Delete mabl mabl application",
+      "description": "Permanently delete a mabl application from mabl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "mabl mabl application identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mabl_environments",
+      "title": "List mabl mabl environments",
+      "description": "Retrieve a paginated list of mabl environments from mabl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mabl environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mabl_environment",
+      "title": "Get mabl mabl environment",
+      "description": "Fetch full details for one mabl mabl environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "mabl mabl environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mabl_environment",
+      "title": "Create mabl mabl environment",
+      "description": "Create a new mabl environment record in mabl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "url": {
+            "type": "string",
+            "description": "Base app URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "name",
+          "application_id",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mabl_environment",
+      "title": "Delete mabl mabl environment",
+      "description": "Permanently delete a mabl environment from mabl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "mabl mabl environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mabl_datatables",
+      "title": "List mabl mabl datatables",
+      "description": "Retrieve a paginated list of mabl datatables from mabl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dataTables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mabl datatables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mabl_datatable",
+      "title": "Get mabl mabl datatable",
+      "description": "Fetch full details for one mabl mabl datatable by table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dataTables/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "mabl mabl datatable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mabl_datatable",
+      "title": "Create mabl mabl datatable",
+      "description": "Create a new mabl datatable record in mabl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dataTables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "DataTable name"
+          },
+          "columns": {
+            "type": "array",
+            "description": "Scenario variable columns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "name",
+          "columns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mabl_datatable",
+      "title": "Delete mabl mabl datatable",
+      "description": "Permanently delete a mabl datatable from mabl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dataTables/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "mabl mabl datatable identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_mabl_deployment",
+      "title": "Trigger mabl deployment test run",
+      "description": "Execute all mabl plans linked to an application and environment on deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/events/deployment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Git commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "environment_id",
+          "application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mabl_exec_result",
+      "title": "Fetch mabl execution result",
+      "description": "Poll detailed pass/fail assertions and browser journeys for a deployment event.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/execution/result/event/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Deployment event ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mabl.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "surrealdb-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/surrealdb-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SurrealDB Cloud API key"
+      help: "API credential from your SurrealDB Cloud developer settings."
+      helpUrl: "https://surrealdb.com/docs/cloud"
+  verify:
+    tool: "list_surreal_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://surrealdb.com/docs/cloud"
+    format: "openapi-3"
+    sha256: "246e0c8533ab2bb0cf8b7b2a6aa20daf60bba31d962dbacbadde462c8fdbf4a7"
+    licence: "Vendor API specification at surrealdb.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://surrealdb.com/docs/cloud"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

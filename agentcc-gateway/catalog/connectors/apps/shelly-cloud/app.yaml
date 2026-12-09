@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shelly-cloud"
+version: "1.0.0"
+name: "Shelly Cloud"
+description: "Control Wi-Fi smart relays, DIN-rail 3-phase energy meters, and roller shutters via Shelly Cloud."
+vendor:
+  name: "Shelly Group"
+  domains:
+    - "shelly.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "energy-monitoring"
+  - "relays"
+tags:
+  - "shelly"
+  - "power-meters"
+  - "relays"
+  - "building-automation"
+docsUrl: "https://shelly-api-docs.shelly.cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://shelly-api-docs.shelly.cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

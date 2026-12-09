@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "forethought"
+version: "1.0.0"
+name: "Forethought"
+description: "Generative AI customer support suite powering Solve deflection, Triage routing, and Assist."
+vendor:
+  name: "Forethought"
+  domains:
+    - "forethought.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ai-support"
+  - "ticket-triage"
+  - "customer-support"
+tags:
+  - "triage"
+  - "solve"
+  - "assist"
+  - "generative-ai"
+docsUrl: "https://docs.forethought.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.forethought.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

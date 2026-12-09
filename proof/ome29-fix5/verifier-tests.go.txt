@@ -1,0 +1,655 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/restmcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+const reviewTarget = rtProbeApp + "__" + fix5VerifyTool
+const reviewUntouched = rtProbeApp + "__list_workspaces"
+
+func reviewCheck(t *testing.T, id string, wantListed, listed bool) {
+	t.Helper()
+	verdict := func(listed bool) string {
+		if listed {
+			return "LISTED"
+		}
+		return "HELD"
+	}
+	t.Logf("CHECK %s expect=%s got=%s", id, verdict(wantListed), verdict(listed))
+	if listed != wantListed {
+		t.Errorf("%s: expected %s, got %s", id, verdict(wantListed), verdict(listed))
+	}
+}
+
+func reviewRevision(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	rev, err := mcp.ToolRevision(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rev
+}
+
+func reviewCatalogTool(t *testing.T, cat *manifest.Catalog) *manifest.Tool {
+	t.Helper()
+	p := cat.App(rtProbeApp).Provider("futureagi-rest")
+	for i := range p.Tools.Items {
+		if p.Tools.Items[i].Name == fix5VerifyTool {
+			return &p.Tools.Items[i]
+		}
+	}
+	t.Fatalf("catalog has no %s fixture", fix5VerifyTool)
+	return nil
+}
+
+func reviewCopyCatalog(cat *manifest.Catalog) *manifest.Catalog {
+	app := *cat.App(rtProbeApp)
+	p := *app.Provider("futureagi-rest")
+	p.Tools.Items = p.AllTools()
+	p.GeneratedTools = nil
+	app.Providers = []*manifest.Provider{&p}
+	return &manifest.Catalog{Apps: []*manifest.App{&app}}
+}
+
+func reviewObject(t *testing.T, raw json.RawMessage) map[string]any {
+	t.Helper()
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		t.Fatalf("invalid fixture object: %v", err)
+	}
+	return obj
+}
+
+func reviewJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Inspect the actual runtime RPC, independently of the gateway inventory path.
+func reviewRuntimeList(t *testing.T, runtime *restmcp.Server) map[string]string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "/"+rtProbeApp+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(rtProbeHeader, rtProbeGoodKey)
+	w := httptest.NewRecorder()
+	runtime.ServeHTTP(w, r)
+	var result mcp.ListToolsResult
+	fix5Result(t, w, &result)
+	if result.NextCursor != "" {
+		t.Fatal("fixture runtime paginated")
+	}
+	revs := map[string]string{}
+	for _, tool := range result.Tools {
+		revs[tool.Name] = reviewRevision(t, tool.Raw)
+	}
+	return revs
+}
+
+func reviewPool(t *testing.T, gw *k2ConstructionFixture) mcp.TenantPool {
+	t.Helper()
+	_, pool, err := gw.srv.Tenancy().Resolve("org-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+func reviewObserved(t *testing.T, pool mcp.TenantPool, server, name string) (mcp.PoolServer, string, bool) {
+	t.Helper()
+	ps, ok := pool.Server(server)
+	if !ok {
+		return ps, "", false
+	}
+	for _, tool := range ps.Tools {
+		if tool.Name == name {
+			return ps, reviewRevision(t, tool.Raw), true
+		}
+	}
+	return ps, "", false
+}
+
+func reviewWaitLive(t *testing.T, pool mcp.TenantPool, server, name, wantRev string) {
+	t.Helper()
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		ps, rev, found := reviewObserved(t, pool, server, name)
+		if found && rev == wantRev && ps.Healthy && !ps.LastRefreshedAt.IsZero() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s/%s live candidate not published: found=%t revision=%s healthy=%t last_error=%q", server, name, found, rev, ps.Healthy, ps.LastError)
+		}
+	}
+}
+
+func reviewRequireListed(t *testing.T, listed map[string]map[string]json.RawMessage, name, rev string) {
+	t.Helper()
+	if got := string(listed[name][mcp.MetaKeyRevision]); got != string(reviewJSON(t, rev)) {
+		t.Errorf("accepted control %s has visible revision %s, want %s", name, got, rev)
+	}
+}
+
+func reviewRequireHeldCall(t *testing.T, gw *k2ConstructionFixture, session, name string, args ...map[string]any) {
+	t.Helper()
+	arguments := map[string]any{}
+	if len(args) != 0 {
+		arguments = args[0]
+	}
+	var answer k2BoundaryAnswer
+	fix5Result(t, gw.request(t, session, "tools/call", map[string]any{"name": name, "arguments": arguments}), &answer)
+	if raw := answer.Meta[mcp.MetaKeyError]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &answer.Denial); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !answer.IsError || answer.Denial.Code != "tool_quarantined" {
+		t.Errorf("%s call: want tool_quarantined, got %q (isError=%t)", name, answer.Denial.Code, answer.IsError)
+	}
+}
+
+// Optional output schema seeding happens before we collect the accepted pin.
+func reviewOutputFixture(t *testing.T, f *fix5Add) {
+	t.Helper()
+	reviewCatalogTool(t, f.Catalog).OutputSchema = json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","x-review":"original"}}}`)
+	f.runtime.Store(fix5Runtime(t, f.Catalog, f.vendor.URL))
+	status, listing := rtProbe(t, f.srv, f.url, rtProbeRef, rtProbeGoodKey)
+	if status != http.StatusOK || !listing.OK || len(listing.Tools) != len(f.pins) {
+		t.Fatalf("failed to collect output fixture pins: HTTP %d, OK=%t, count=%d", status, listing.OK, len(listing.Tools))
+	}
+	for _, tool := range listing.Tools {
+		f.pins[rtProbeApp+"/"+tool.Name] = tool.Revision
+	}
+}
+
+// Changing the embedded inventory after add simulates a new gateway build
+// reusing the org's original, persisted per-server pins. Block discovery so
+// the check cannot silently pass because it judged the live definition instead.
+func reviewColdMutation(t *testing.T, id string, wantListed, output bool, mutate func(*manifest.Tool), newName string, args ...map[string]any) {
+	t.Helper()
+	f := fix5ProbeAdd(t, true)
+	if output {
+		reviewOutputFixture(t, f)
+	}
+	tool := reviewCatalogTool(t, f.Catalog)
+	name := tool.Name
+	if newName == "" {
+		mutate(tool)
+	} else {
+		p := f.Catalog.App(rtProbeApp).Provider("futureagi-rest")
+		fresh := *tool
+		fresh.Name = newName
+		p.Tools.Items = append(p.Tools.Items, fresh)
+		name = newName
+	}
+	wantRev := reviewRuntimeList(t, fix5Runtime(t, f.Catalog, f.vendor.URL))[name]
+	if pin := f.pins[rtProbeApp+"/"+name]; wantRev == "" || (pin == wantRev) != wantListed {
+		t.Fatalf("fixture must have a runtime candidate with the intended revision relationship to the accepted pin")
+	}
+
+	started, _ := f.blockDiscovery()
+	f.push("quarantine")
+	session := fix5Session(t, f.k2ConstructionFixture)
+	pool := reviewPool(t, f.k2ConstructionFixture)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runtime client did not reach the discovery barrier")
+	}
+	listed := fix5List(t, f.k2ConstructionFixture, session)
+	exposed := rtProbeApp + "__" + name
+	_, present := listed[exposed]
+	reviewCheck(t, id, wantListed, present)
+	ps, gotRev, found := reviewObserved(t, pool, rtProbeApp, name)
+	if !found || gotRev != wantRev || !ps.LastRefreshedAt.IsZero() {
+		t.Errorf("wrong offline candidate: found=%t got=%s want=%s refreshed=%v", found, gotRev, wantRev, ps.LastRefreshedAt)
+	}
+	reviewRequireListed(t, listed, reviewUntouched, f.pins[rtProbeApp+"/list_workspaces"])
+	if wantListed {
+		reviewRequireListed(t, listed, exposed, wantRev)
+	} else {
+		reviewRequireHeldCall(t, f.k2ConstructionFixture, session, exposed, args...)
+	}
+}
+
+func TestFix5Review_V1(t *testing.T) {
+	reviewColdMutation(t, "V1", false, false, func(tool *manifest.Tool) { tool.Description += " Updated fixture description." }, "")
+}
+
+func TestFix5Review_V2(t *testing.T) {
+	t.Run("type", func(t *testing.T) {
+		reviewColdMutation(t, "V2-type", false, false, func(tool *manifest.Tool) {
+			schema := reviewObject(t, tool.InputSchema)
+			schema["properties"].(map[string]any)["include-memberships"] = map[string]any{"type": "string"}
+			tool.InputSchema = reviewJSON(t, schema)
+		}, "")
+	})
+	t.Run("required", func(t *testing.T) {
+		reviewColdMutation(t, "V2-required", false, false, func(tool *manifest.Tool) {
+			schema := reviewObject(t, tool.InputSchema)
+			schema["properties"].(map[string]any)["review"] = map[string]any{"type": "string"}
+			schema["required"] = []string{"review"}
+			tool.InputSchema = reviewJSON(t, schema)
+		}, "", map[string]any{"review": "fixture"})
+	})
+}
+
+func TestFix5Review_V3(t *testing.T) {
+	t.Run("readOnly", func(t *testing.T) {
+		reviewColdMutation(t, "V3-readOnly", false, false, func(tool *manifest.Tool) {
+			tool.Annotations.ReadOnlyHint = !tool.Annotations.ReadOnlyHint
+		}, "")
+	})
+	t.Run("destructive", func(t *testing.T) {
+		reviewColdMutation(t, "V3-destructive", false, false, func(tool *manifest.Tool) {
+			tool.Annotations.DestructiveHint = !tool.Annotations.DestructiveHint
+		}, "")
+	})
+}
+
+func TestFix5Review_V4(t *testing.T) {
+	reviewColdMutation(t, "V4", false, false, func(tool *manifest.Tool) { tool.Title += " (updated)" }, "")
+}
+
+func TestFix5Review_V5(t *testing.T) {
+	t.Run("input", func(t *testing.T) {
+		reviewColdMutation(t, "V5-input", true, false, func(tool *manifest.Tool) {
+			schema := reviewObject(t, tool.InputSchema)
+			schema["x-review"] = "input fixture"
+			schema["properties"].(map[string]any)["include-memberships"].(map[string]any)["x-review"] = true
+			tool.InputSchema = reviewJSON(t, schema)
+		}, "")
+	})
+	t.Run("output", func(t *testing.T) {
+		reviewColdMutation(t, "V5-output", true, true, func(tool *manifest.Tool) {
+			schema := reviewObject(t, tool.OutputSchema)
+			schema["properties"].(map[string]any)["id"].(map[string]any)["x-review"] = "changed"
+			tool.OutputSchema = reviewJSON(t, schema)
+		}, "")
+	})
+}
+
+func TestFix5Review_V6(t *testing.T) {
+	reviewColdMutation(t, "V6", false, false, nil, "review_new_tool")
+}
+
+func TestFix5Review_A1(t *testing.T) {
+	reviewColdMutation(t, "A1-outputType", false, true, func(tool *manifest.Tool) {
+		schema := reviewObject(t, tool.OutputSchema)
+		schema["properties"].(map[string]any)["id"].(map[string]any)["type"] = "integer"
+		tool.OutputSchema = reviewJSON(t, schema)
+	}, "")
+}
+
+func reviewRuntimeConfig(f *fix5Add) *tenant.MCPServerOrgConfig {
+	return &tenant.MCPServerOrgConfig{URL: f.url, CatalogRef: rtProbeRef, Credential: &tenant.MCPServerCredential{
+		Mode: "shared", CredentialID: "review-fixture-grant", State: "active",
+		Secret: &tenant.MCPCredentialSecret{Type: "api_key", Header: rtProbeHeader, Value: rtProbeGoodKey},
+	}}
+}
+
+func TestFix5Review_V7(t *testing.T) {
+	for _, tc := range []struct {
+		id           string
+		autoBaseline *bool
+	}{{"V7-strict", new(bool)}, {"V7-default", nil}} {
+		t.Run(tc.id, func(t *testing.T) {
+			f := fix5ProbeAdd(t, true)
+			servers := map[string]*tenant.MCPServerOrgConfig{rtProbeApp: reviewRuntimeConfig(f), "second": reviewRuntimeConfig(f)}
+			_, _ = f.blockDiscovery()
+			fix5Push(t, f.Store, servers, &tenant.MCPPinningConfig{Mode: "quarantine", Pins: f.pins, AutoBaseline: tc.autoBaseline})
+			session := fix5Session(t, f.k2ConstructionFixture)
+			listed := fix5List(t, f.k2ConstructionFixture, session)
+			const foreign = "second__" + fix5VerifyTool
+			_, present := listed[foreign]
+			// Test the review invariant both with and without explicit baseline
+			// opt-out. The second server has never received an accepted pin.
+			reviewCheck(t, tc.id, false, present)
+			pool := reviewPool(t, f.k2ConstructionFixture)
+			first, a, aOK := reviewObserved(t, pool, rtProbeApp, fix5VerifyTool)
+			second, b, bOK := reviewObserved(t, pool, "second", fix5VerifyTool)
+			if !aOK || !bOK || a != b || !first.LastRefreshedAt.IsZero() || !second.LastRefreshedAt.IsZero() {
+				t.Errorf("both servers must have the same offline candidate: %s, %s", a, b)
+			}
+			if tc.autoBaseline != nil {
+				reviewRequireListed(t, listed, reviewTarget, f.pins[rtProbeApp+"/"+fix5VerifyTool])
+				reviewRequireHeldCall(t, f.k2ConstructionFixture, session, foreign)
+			}
+		})
+	}
+}
+
+func TestFix5Review_V10(t *testing.T) {
+	f := fix5ProbeAdd(t, true)
+	_, unblock := f.blockDiscovery()
+	f.push("quarantine")
+	session := fix5Session(t, f.k2ConstructionFixture)
+	accepted := f.pins[rtProbeApp+"/"+fix5VerifyTool]
+	reviewRequireListed(t, fix5List(t, f.k2ConstructionFixture, session), reviewTarget, accepted)
+	unblock()
+	pool := reviewPool(t, f.k2ConstructionFixture)
+	reviewWaitLive(t, pool, rtProbeApp, fix5VerifyTool, accepted)
+	// Clone the manifest, so only the handler's tools/list definition changes.
+	changed := reviewCopyCatalog(f.Catalog)
+	tool := reviewCatalogTool(t, changed)
+	tool.Description += " Changed only on the live runtime."
+	newTool := *tool
+	newTool.Name = "review_new_live_tool"
+	p := changed.App(rtProbeApp).Provider("futureagi-rest")
+	p.Tools.Items = append(p.Tools.Items, newTool)
+	next := fix5Runtime(t, changed, f.vendor.URL)
+	revs := reviewRuntimeList(t, next)
+	if revs[tool.Name] == "" || revs[tool.Name] == accepted || revs[newTool.Name] == "" {
+		t.Fatal("updated runtime fixture must include changed and new revisions")
+	}
+	f.runtime.Store(next)
+	reviewWaitLive(t, pool, rtProbeApp, tool.Name, revs[tool.Name])
+	reviewWaitLive(t, pool, rtProbeApp, newTool.Name, revs[newTool.Name])
+	listed := fix5List(t, f.k2ConstructionFixture, session)
+	_, present := listed[reviewTarget]
+	reviewCheck(t, "V10", false, present)
+	fresh := rtProbeApp + "__" + newTool.Name
+	_, present = listed[fresh]
+	reviewCheck(t, "A2-liveNew", false, present)
+	reviewRequireListed(t, listed, reviewUntouched, f.pins[rtProbeApp+"/list_workspaces"])
+	reviewRequireHeldCall(t, f.k2ConstructionFixture, session, reviewTarget)
+	reviewRequireHeldCall(t, f.k2ConstructionFixture, session, fresh)
+}
+
+func TestFix5Review_V8(t *testing.T) {
+	base := json.RawMessage(fix5RemoteVectors[0].definition)
+	pin := fix5RemoteVectors[0].revision
+	if reviewRevision(t, base) != pin {
+		t.Fatal("remote baseline differs from the known base-revision vector")
+	}
+	variants := []struct {
+		id         string
+		wantListed bool
+		edit       func(map[string]any)
+	}{
+		{"baseline", true, func(map[string]any) {}},
+		{"schemaX", false, func(o map[string]any) {
+			o["inputSchema"].(map[string]any)["properties"].(map[string]any)["message"].(map[string]any)["x-remote"] = false
+		}},
+		{"topLevelX", true, func(o map[string]any) { delete(o, "x-catalog-runtime") }},
+		{"meta", true, func(o map[string]any) {
+			m := o["_meta"].(map[string]any)
+			m["io.futureagi/revision"] = strings.Repeat("f", 64)
+			m["com.futureagi/vendor"] = map[string]any{"name": "synthetic"}
+			m["com.futureagi/revision"] = "another-fake-revision"
+			m["io.futureagi/pin"] = map[string]any{"reason": "synthetic"}
+		}},
+		{"annotationTitle", false, func(o map[string]any) { delete(o["annotations"].(map[string]any), "title") }},
+	}
+	defs, wants := map[string]json.RawMessage{}, map[string]string{}
+	for _, v := range variants {
+		o := reviewObject(t, base)
+		v.edit(o)
+		path := "/" + strings.ToLower(v.id)
+		defs[path] = reviewJSON(t, o)
+		wants[path] = reviewRevision(t, defs[path])
+		if (wants[path] == pin) != v.wantListed {
+			t.Fatalf("fixture %s: unexpected revision relationship to accepted pin", v.id)
+		}
+	}
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		definition, ok := defs[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		var result any
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": mcp.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}},
+				"serverInfo": map[string]string{"name": "review-remote", "version": "1"}}
+		case "tools/list":
+			result = map[string]any{"tools": []json.RawMessage{definition}}
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	t.Cleanup(remote.Close)
+	fix5Catalog(t) // make the referenced embedded provider real if consulted
+	runtime := newRTProbeRuntime(t)
+	cfg := config.DefaultConfig()
+	cfg.MCP.Egress.ConnectorsRuntime = runtime.addr()
+	cfg.MCP.Egress.PrivateAllow = []string{"127.0.0.1"}
+	store, gw := fix5Wire(t, cfg)
+	servers, pins := map[string]*tenant.MCPServerOrgConfig{}, map[string]string{}
+	admission := gw.srv.Deps().ClientAdmission
+	for _, v := range variants {
+		id := strings.ToLower(v.id)
+		path := "/" + id
+		url := remote.URL + path
+		if got := admission.AdmitClient(mcp.ClientAdmissionRequest{OrgID: "org-a", URL: url, Inventory: true}); len(got.Tools) != 0 {
+			t.Errorf("remote %s got a nonempty offline inventory", id)
+		}
+		status, probed := rtProbe(t, gw.srv, url, "", "")
+		if status != http.StatusOK || !probed.OK || len(probed.Tools) != 1 || probed.Tools[0].Revision != wants[path] {
+			t.Fatalf("%s probe did not preserve its ToolRevision: HTTP %d OK=%t tools=%v", id, status, probed.OK, probed.Tools)
+		}
+		servers[id] = &tenant.MCPServerOrgConfig{URL: url}
+		pins[id+"/echo"] = pin
+	}
+	fix5Push(t, store, servers, &tenant.MCPPinningConfig{Mode: "quarantine", Pins: pins, AutoBaseline: new(bool)})
+	session := fix5Session(t, gw)
+	pool := reviewPool(t, gw)
+	for _, v := range variants {
+		id := strings.ToLower(v.id)
+		reviewWaitLive(t, pool, id, "echo", wants["/"+id])
+	}
+	listed := fix5List(t, gw, session)
+	for _, v := range variants {
+		name := strings.ToLower(v.id) + "__echo"
+		_, present := listed[name]
+		reviewCheck(t, "V8-"+v.id, v.wantListed, present)
+		if v.wantListed {
+			reviewRequireListed(t, listed, name, pin)
+		} else {
+			reviewRequireHeldCall(t, gw, session, name)
+		}
+	}
+	if runtime.hits() != 0 {
+		t.Error("remote listing reached the configured runtime")
+	}
+}
+package vendors
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/catalog/connectors"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/restmcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/pin"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+// Take representative real manifest fields but compile just one tool and use
+// only a synthetic origin and credential. No vendor request is made.
+func reviewAdmissionCatalog(t *testing.T) (*manifest.Catalog, *manifest.Provider, manifest.Tool) {
+	t.Helper()
+	loaded, err := connectors.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := *loaded.Records.App("clockify")
+	app.Vendor.Domains = []string{"clockify.example.test"}
+	p := *app.Provider("futureagi-rest")
+	p.XGateway = &manifest.ProviderXGateway{ConnectionEnablement: &manifest.ConnectionEnablementDeclaration{
+		SchemaVersion: 1, Enabled: true, Operations: []string{"connect", "list_tools", "invoke"},
+	}}
+	for _, tool := range p.AllTools() {
+		if tool.Name != "get_current_user" {
+			continue
+		}
+		tool.InputSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"x-origin":"https://clockify.example.test"}`)
+		p.Tools.Items = []manifest.Tool{tool}
+		p.GeneratedTools = nil
+		app.Providers = []*manifest.Provider{&p}
+		return &manifest.Catalog{Apps: []*manifest.App{&app}}, &p, tool
+	}
+	t.Fatal("catalog fixture has no get_current_user tool")
+	return nil, nil, manifest.Tool{}
+}
+
+func reviewAdmissionRevision(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	rev, err := mcp.ToolRevision(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rev
+}
+
+func reviewAdmissionRuntime(t *testing.T, cat *manifest.Catalog) *restmcp.Server {
+	t.Helper()
+	apps, err := restmcp.Compile(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := restmcp.New(apps, restmcp.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runtime
+}
+
+func reviewAdmissionProbe(t *testing.T, runtime *restmcp.Server) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/clockify/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Api-Key", "review-canary")
+	runtime.ServeHTTP(w, r)
+	var reply struct {
+		Result struct{ Tools []json.RawMessage }
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || len(reply.Result.Tools) != 1 {
+		t.Fatalf("could not read the fixture runtime listing: HTTP %d, tools %d", w.Code, len(reply.Result.Tools))
+	}
+	return reviewAdmissionRevision(t, reply.Result.Tools[0])
+}
+
+func reviewAdmissionCheck(t *testing.T, id string, want, got bool) {
+	t.Helper()
+	statuses := map[bool]string{false: "HELD", true: "LISTED"}
+	t.Logf("CHECK %s expect=%s got=%s", id, statuses[want], statuses[got])
+	if got != want {
+		t.Errorf("%s: expected %s, got %s", id, statuses[want], statuses[got])
+	}
+}
+
+func TestFix5Review_V9(t *testing.T) {
+	cat, provider, tool := reviewAdmissionCatalog(t)
+	runtime := reviewAdmissionRuntime(t, cat)
+	other := *provider
+	other.ID, other.Kind = "another-provider", manifest.KindVendorMCP
+	cat.App("clockify").Providers = append(cat.App("clockify").Providers, &other)
+	egress := httptest.NewServer(runtime)
+	t.Cleanup(egress.Close)
+	alternate := httptest.NewServer(runtime)
+	t.Cleanup(alternate.Close)
+	addr := egress.Listener.Addr().String()
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/clockify/mcp"
+	exact := egress.URL + path
+	k2Exact := alternate.URL + path
+	ref := "clockify/futureagi-rest@" + provider.Version
+	accepted := reviewAdmissionProbe(t, runtime)
+	manifestRaw, err := json.Marshal(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := reviewAdmissionRevision(t, manifestRaw)
+	if legacy == accepted {
+		t.Fatal("test requires distinguishable runtime and manifest entries")
+	}
+	policy := pin.NewPolicy(tenant.MCPPinningSettings{Mode: "quarantine", Pins: map[string]string{"clockify/" + tool.Name: accepted}})
+
+	for _, tc := range []struct {
+		id, url, ref, k2, wantRevision string
+		wantEgress, wantListed         bool
+	}{
+		{"exactEgress", exact, ref, "", accepted, true, true},
+		{"exactK2", k2Exact, ref, alternate.URL, accepted, false, true},
+		{"exactEgressWithK2", exact, ref, alternate.URL, accepted, true, true},
+		{"host", "http://" + net.JoinHostPort("127.0.0.2", port) + path, ref, alternate.URL, legacy, false, false},
+		{"port", "http://" + net.JoinHostPort(host, "1") + path, ref, alternate.URL, legacy, false, false},
+		{"path", egress.URL + "/another/mcp", ref, alternate.URL, legacy, false, false},
+		{"https", "https://" + addr + path, ref, alternate.URL, legacy, false, false},
+		{"trailingSlash", exact + "/", ref, alternate.URL, legacy, false, false},
+		{"query", exact + "?a=b", ref, alternate.URL, legacy, false, false},
+		{"fragment", exact + "#local", ref, alternate.URL, legacy, false, false},
+		{"escapedPath", egress.URL + "/clock%69fy/mcp", ref, alternate.URL, legacy, false, false},
+		{"otherProvider", exact, "clockify/another-provider@" + provider.Version, alternate.URL, "", false, false},
+		{"otherMajor", exact, "clockify/futureagi-rest@99.0.0", alternate.URL, "", false, false},
+		{"missingRef", exact, "", alternate.URL, "", false, false},
+		{"unconfiguredK2", k2Exact, ref, "", legacy, false, false},
+		{"k2TrailingSlash", k2Exact + "/", ref, alternate.URL, legacy, false, false},
+		{"k2Query", k2Exact + "?a=b", ref, alternate.URL, legacy, false, false},
+		{"k2WrongMajor", k2Exact, "clockify/futureagi-rest@99.0.0", alternate.URL, "", false, false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			gate, err := NewClientAdmission(cat, tc.k2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Allow the identical test to run on the pre-change baseline as well.
+			if scoped, ok := any(gate).(interface{ WithConnectorsRuntime(string) *ClientAdmission }); ok {
+				gate = scoped.WithConnectorsRuntime(addr)
+			}
+			if got := gate.RuntimeEndpoint(tc.ref, tc.url, addr); got != tc.wantEgress {
+				t.Errorf("exact egress predicate = %t, want %t", got, tc.wantEgress)
+			}
+			out := gate.AdmitClient(mcp.ClientAdmissionRequest{OrgID: "org-a", CatalogRef: tc.ref, URL: tc.url, CredentialMode: "shared", Inventory: true})
+			if tc.id == "exactK2" && out.Denial != nil {
+				t.Error("configured alternate K2 endpoint was denied")
+			}
+			var seen string
+			for _, candidate := range out.Tools {
+				if candidate.Name == tool.Name {
+					seen = reviewAdmissionRevision(t, candidate.Raw)
+				}
+			}
+			listed := seen != "" && !policy.Judge("clockify", tool.Name, seen).Held
+			reviewAdmissionCheck(t, "V9-"+tc.id, tc.wantListed, listed)
+			if seen != tc.wantRevision || len(out.Tools) > 1 || (seen == "" && len(out.Tools) != 0) {
+				t.Errorf("offline inventory has %d entries with revision %q, want revision %q", len(out.Tools), seen, tc.wantRevision)
+			}
+		})
+	}
+}

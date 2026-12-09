@@ -1,0 +1,647 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.goto.com/GoToConnect/",
+    "sha256": "a8fa184d02f2e8e420fd27a5ad1022f5f31b30633978161fa2200880df66d279"
+  },
+  "tools": [
+    {
+      "name": "list_gt_lines",
+      "title": "List GoTo Connect gt lines",
+      "description": "Retrieve a paginated list of gt lines from GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users/v1/lines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt lines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_line",
+      "title": "Get GoTo Connect gt line",
+      "description": "Fetch full details for one GoTo Connect gt line by line_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users/v1/lines/{line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "description": "GoTo Connect gt line identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gt_lines",
+      "title": "Search GoTo Connect gt lines",
+      "description": "Search and filter GoTo Connect gt lines by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users/v1/lines/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gt lines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gt_line",
+      "title": "Update GoTo Connect gt line",
+      "description": "Update fields on an existing GoTo Connect gt line.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/users/v1/lines/{line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "description": "GoTo Connect gt line identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SIP extension line label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_calls",
+      "title": "List GoTo Connect gt calls",
+      "description": "Retrieve a paginated list of gt calls from GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/calls/v2/accounts/{account_key}/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_key": {
+            "type": "string",
+            "description": "GoTo Connect account key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "account_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_call",
+      "title": "Get GoTo Connect gt call",
+      "description": "Fetch full details for one GoTo Connect gt call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/calls/v2/accounts/{account_key}/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_key": {
+            "type": "string",
+            "description": "GoTo Connect account key parameter"
+          },
+          "call_id": {
+            "type": "string",
+            "description": "GoTo Connect gt call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "account_key",
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gt_call",
+      "title": "Create GoTo Connect gt call",
+      "description": "Create a new gt call record in GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/calls/v2/accounts/{account_key}/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_key": {
+            "type": "string",
+            "description": "GoTo Connect account key parameter"
+          },
+          "dial_string": {
+            "type": "string",
+            "description": "Destination phone or ext"
+          },
+          "from_line_id": {
+            "type": "string",
+            "description": "Originating line ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "account_key",
+          "dial_string",
+          "from_line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gt_call",
+      "title": "Delete GoTo Connect gt call",
+      "description": "Permanently delete a gt call from GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/calls/v2/accounts/{account_key}/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_key": {
+            "type": "string",
+            "description": "GoTo Connect account key parameter"
+          },
+          "call_id": {
+            "type": "string",
+            "description": "GoTo Connect gt call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "account_key",
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_messages",
+      "title": "List GoTo Connect gt messages",
+      "description": "Retrieve a paginated list of gt messages from GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/messaging/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_message",
+      "title": "Get GoTo Connect gt message",
+      "description": "Fetch full details for one GoTo Connect gt message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/messaging/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "GoTo Connect gt message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gt_message",
+      "title": "Create GoTo Connect gt message",
+      "description": "Create a new gt message record in GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/messaging/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_phone_number": {
+            "type": "string",
+            "description": "Business SMS number"
+          },
+          "contact_phone_numbers": {
+            "type": "array",
+            "description": "Recipient phones",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string",
+            "description": "Message copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "owner_phone_number",
+          "contact_phone_numbers",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gt_message",
+      "title": "Delete GoTo Connect gt message",
+      "description": "Permanently delete a gt message from GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/messaging/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "GoTo Connect gt message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_call_reports",
+      "title": "List GoTo Connect call reports",
+      "description": "Retrieve a paginated list of call reports from GoTo Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/call-events-report/v1/report-summaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum call reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_call_report",
+      "title": "Get GoTo Connect call report",
+      "description": "Fetch full details for one GoTo Connect call report by conversation_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/call-events-report/v1/report-summaries/{conversation_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_space_id": {
+            "type": "string",
+            "description": "GoTo Connect call report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "conversation_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_call_reports",
+      "title": "Search GoTo Connect call reports",
+      "description": "Search and filter GoTo Connect call reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/call-events-report/v1/report-summaries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for call reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_call_report",
+      "title": "Update GoTo Connect call report",
+      "description": "Update fields on an existing GoTo Connect call report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/call-events-report/v1/report-summaries/{conversation_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_space_id": {
+            "type": "string",
+            "description": "GoTo Connect call report identifier"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "conversation_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_goto_recording_audio",
+      "title": "Get GoTo Connect call recording",
+      "description": "Retrieve authenticated download stream for a recorded GoTo Connect voice call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/recording/v1/recordings/{recording_id}/content"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Recording ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_goto_active_calls",
+      "title": "List active GoTo Connect calls",
+      "description": "Inspect live ongoing phone calls across extensions for supervisor dashboards.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/call-events/v1/accounts/{account_key}/active-calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_key": {
+            "type": "string",
+            "description": "Account key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goto.com",
+        "required": [
+          "account_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

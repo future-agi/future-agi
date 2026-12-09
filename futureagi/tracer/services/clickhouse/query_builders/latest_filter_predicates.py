@@ -30,6 +30,7 @@ from tracer.utils.filter_operators import (
     normalize_span_attribute_filter_type,
     validate_json_map_filter_value,
 )
+from tracer.utils.input_output_search import validate_input_output_search
 
 _MAX_ATTRIBUTE_KEY_UTF8_BYTES = ATTRIBUTE_KEY_MAX_UTF8_BYTES
 _MAX_LEGACY_ASCII_BLOOM_VARIANTS = 256
@@ -273,9 +274,12 @@ _SPAN_COLUMNS = {
     "span_name": ("name", "text", False),
     "trace_name": ("trace_name", "text", True),
     "service_name": ("service_name", "text", False),
+    "environment": ("environment", "text", False),
+    "release": ("release", "text", False),
     "model": ("model", "text", True),
     "provider": ("provider", "text", True),
     "status": ("status", "text", True),
+    "status_message": ("status_message", "text", True),
     "observation_type": ("observation_type", "text", False),
     "span_kind": ("observation_type", "text", False),
     "node_type": ("observation_type", "text", False),
@@ -294,9 +298,12 @@ _TRACE_ANY_SPAN_COLUMNS = {
         "span_id",
         "span_name",
         "service_name",
+        "environment",
+        "release",
         "model",
         "provider",
         "status",
+        "status_message",
         "observation_type",
         "span_kind",
         "node_type",
@@ -689,6 +696,7 @@ def _comparison(
     coerce: Callable[[object], object],
     value_type: str,
     index: int,
+    null_as_empty: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     operation, value = _normalize_value(config, coerce)
     if operation == "is_null":
@@ -698,7 +706,10 @@ def _comparison(
 
     lhs = alias
     if value_type == "text" and operation in {"equals", "not_equals", "in", "not_in"}:
-        lhs = f"lowerUTF8(toString({alias}))"
+        text = f"toString({alias})"
+        if null_as_empty:
+            text = f"ifNull({text}, '')"
+        lhs = f"lowerUTF8({text})"
         if isinstance(value, tuple):
             value = tuple(str(item).lower() for item in value)
         else:
@@ -724,6 +735,7 @@ def _comparison(
             param,
             operation,
             case_insensitive=True,
+            null_as_empty=null_as_empty,
         )
     elif operation in {"between", "not_between"}:
         low_param = f"{param}_low"
@@ -2007,6 +2019,10 @@ def _column_plan(
     alias = f"latest_column_value_{index}"
     aggregate_value = f"tuple({column})" if nullable else column
     suffix = ".1" if nullable else ""
+    # Legacy CDC tables keep these text columns Nullable: read NULL as ''
+    # so negated text matches keep rows without a value (same as the
+    # direct ClickHouseFilterBuilder compiler).
+    null_as_empty = column in ClickHouseFilterBuilder._NULLABLE_LEGACY_TEXT_COLUMNS
     predicate, params = _comparison(
         alias=alias,
         exists_alias=None,
@@ -2014,6 +2030,7 @@ def _column_plan(
         coerce=str if value_type in {"text", "datetime"} else float,
         value_type=value_type,
         index=index,
+        null_as_empty=null_as_empty,
     )
     seed_predicate, seed_params = _comparison(
         alias=column,
@@ -2022,6 +2039,7 @@ def _column_plan(
         coerce=str if value_type in {"text", "datetime"} else float,
         value_type=value_type,
         index=index,
+        null_as_empty=null_as_empty,
     )
     operation = normalize_filter_op(
         str(config.get("filter_op") or config.get("filterOp") or "")
@@ -2134,6 +2152,48 @@ def _expression_plan(
     )
 
 
+def _input_output_plan(config, *, index: int, scope: str) -> LatestFilterPredicate:
+    try:
+        needle = validate_input_output_search(
+            config.get("filter_type") or config.get("filterType"),
+            config.get("filter_op") or config.get("filterOp"),
+            config.get("filter_value", config.get("filterValue")),
+        )
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
+    param = f"input_output_needle_{index}"
+    aliases = (f"latest_input_{index}", f"latest_output_{index}")
+
+    def predicate(columns):
+        return (
+            "("
+            + " OR ".join(
+                build_literal_text_predicate(
+                    column, param, "contains", case_insensitive=True
+                )
+                for column in columns
+            )
+            + ")"
+        )
+
+    raw_predicate = predicate(("input", "output"))
+    return LatestFilterPredicate(
+        # CH25 replay packs these into one physical winner before classification.
+        # Never join the strings: that would admit cross-field matches.
+        aggregates=tuple(
+            f"argMax({column}, _peerdb_version) AS {alias}"
+            for column, alias in zip(("input", "output"), aliases, strict=True)
+        ),
+        predicate=predicate(aliases),
+        seed_predicate=raw_predicate,
+        params={param: needle},
+        scope=scope,
+        raw_witness_predicate=raw_predicate,
+        raw_witness_rank=10,
+        source_metric="input_output",
+    )
+
+
 _NUMERIC_SYSTEM_COLUMNS = {
     "latency_ms",
     "cost",
@@ -2161,6 +2221,10 @@ def _system_metric_plan(
     """
 
     key, config = _parts(item)
+    if key == "input_output":
+        return _input_output_plan(
+            config, index=index, scope="any" if trace_mode else "span"
+        )
     if key in filter_builder_cls._ENDUSER_STRING_COLUMNS:
         raise UnsupportedFilterShapeError(
             "end-user string metric needs residual lookup"
@@ -2206,6 +2270,16 @@ def _system_metric_plan(
             source_metric=key,
         )
 
+    if key in filter_builder_cls.SPAN_ATTR_STR_SYSTEM_MAP:
+        mapped = dict(item)
+        mapped["column_id"] = filter_builder_cls.SPAN_ATTR_STR_SYSTEM_MAP[key]
+        mapped["filter_config"] = {**config, "filter_type": "text"}
+        return _attribute_plan(
+            mapped,
+            index=index,
+            scope="any" if trace_mode else "span",
+        )
+
     if key in filter_builder_cls.VOICE_SYSTEM_METRIC_STR_MAP:
         mapped = dict(item)
         mapped["column_id"] = filter_builder_cls.VOICE_SYSTEM_METRIC_STR_MAP[key]
@@ -2230,6 +2304,15 @@ def _system_metric_plan(
             index=index,
             expression=filter_builder_cls.VOICE_SYSTEM_METRIC_STR_EXPRS[key],
             value_type="text",
+            nullable=True,
+            scope="any" if trace_mode else "span",
+        )
+    if key in filter_builder_cls.SPAN_SYSTEM_METRIC_EXPRS:
+        return _expression_plan(
+            item,
+            index=index,
+            expression=filter_builder_cls.SPAN_SYSTEM_METRIC_EXPRS[key],
+            value_type="number",
             nullable=True,
             scope="any" if trace_mode else "span",
         )

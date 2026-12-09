@@ -90,7 +90,10 @@ LOCAL_ENV = {'STORAGE_BACKEND': 'minio', 'S3_ENDPOINT_URL': 'http://127.0.0.1:90
              'FI_DEAD_LETTER_FILE': '/data/collector/dead_letter.jsonl',
              'FI_OBSERVED_CATALOG_MODE': 'direct', 'FI_OBSERVED_CATALOG_CH_URL': 'http://clickhouse:8123',
              'FI_OBSERVED_CATALOG_SPOOL_DIR': '/data/collector/observed-catalog',
-             'REDIS_HOST': '127.0.0.1', 'REDIS_PORT': '6379', 'FI_AUTH_REDIS_ADDR': '127.0.0.1:6379'}
+             'REDIS_HOST': '127.0.0.1', 'REDIS_PORT': '6379', 'FI_AUTH_REDIS_ADDR': '127.0.0.1:6380'}
+# Installs from releases before the gateway's Redis moved to 6380 (OME-1159)
+# point FI_AUTH_REDIS_ADDR at the in-container Redis on 6379: also local.
+PREVIOUS_ENV = {'FI_AUTH_REDIS_ADDR': '127.0.0.1:6379'}
 MAX_METADATA = 4 * 1024 * 1024
 _LABEL = 'ai.futureagi.cold-backup'
 _ID = re.compile(r'[0-9a-f]{64}')
@@ -364,8 +367,8 @@ def _observe(installation, context, daemon, project, profiles, images, *, runnin
           and {i['Id'] for i in installed} == set(images.values()) and all(i.get('Os') == 'linux' for i in installed))
     image_config = {i['Id']: i['Config'] for i in installed}
     root = str(installation.root)
-    _need(all(model['services']['app']['environment'].get(k, v if k == 'PGBOUNCER_PORT' else None) == v
-              for k, v in LOCAL_ENV.items()))
+    _need(all(model['services']['app']['environment'].get(k, v if k == 'PGBOUNCER_PORT' else None)
+              in (v, PREVIOUS_ENV.get(k, v)) for k, v in LOCAL_ENV.items()))
     _need(set(model.get('volumes', {})) == set(VOLUMES))
     volumes = {}
     for key in VOLUMES:
@@ -460,9 +463,16 @@ def _automatic_layout():
     _need(value.get('schema_version') == 1 and value.get('runtime_activation_contract') == 'standalone-compose-direct-v1'
           and value.get('automatic_profiles') == [] and value.get('compose_file') == 'docker-compose.yml',
           'unsupported_installation')
-    active = {s: entry for s, entry in value['services'].items() if not entry.get('profiles')}
+    unsupported = value.get('automatic_unsupported')
+    _need(isinstance(unsupported, dict) and isinstance(unsupported.get('services'), dict)
+          and isinstance(unsupported.get('volumes'), dict), 'unsupported_installation')
+    # Services and volumes the layout names as not covered yet: the observer refuses an
+    # install that runs such a service, and their volumes take no backup coverage.
+    active = {s: entry for s, entry in value['services'].items()
+              if not entry.get('profiles') and s not in unsupported['services']}
     _need(set(active) == {owner for owner, _ in VOLUMES.values()}
-          and set(value['volumes']) == set(value['backup_coverage']) == set(VOLUMES), 'unsupported_installation')
+          and set(value['volumes']) - set(unsupported['volumes']) == set(value['backup_coverage']) == set(VOLUMES)
+          and not set(unsupported['volumes']) & set(VOLUMES), 'unsupported_installation')
     covered = []
     for key, (owner, target) in VOLUMES.items():
         coverage = value['backup_coverage'][key]

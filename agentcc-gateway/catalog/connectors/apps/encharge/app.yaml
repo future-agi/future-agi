@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "encharge"
+version: "1.0.0"
+name: "Encharge"
+description: "Behavior-based marketing automation for SaaS onboarding, trial conversion, and lifecycle flows."
+vendor:
+  name: "Encharge"
+  domains:
+    - "encharge.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketing-automation"
+  - "saas-email"
+  - "lifecycle"
+tags:
+  - "behavior-email"
+  - "flows"
+  - "saas"
+  - "segments"
+docsUrl: "https://encharge.io/docs/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://encharge.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

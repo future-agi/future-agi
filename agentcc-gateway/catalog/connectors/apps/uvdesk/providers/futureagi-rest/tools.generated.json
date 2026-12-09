@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.uvdesk.com/en/api/",
+    "sha256": "7c05a7535d2e0fd7f4e8f2fa6f8bec6df170b520316e22bed09917feea2adc87"
+  },
+  "tools": [
+    {
+      "name": "list_uv_tickets",
+      "title": "List UVdesk uv tickets",
+      "description": "Retrieve a paginated list of uv tickets from UVdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uv tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uv_ticket",
+      "title": "Get UVdesk uv ticket",
+      "description": "Fetch full details for one UVdesk uv ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets.json/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "UVdesk uv ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uv_ticket",
+      "title": "Create UVdesk uv ticket",
+      "description": "Create a new uv ticket record in UVdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tickets.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "from": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "message": {
+            "type": "string",
+            "description": "Initial inquiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "subject",
+          "from",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uv_ticket",
+      "title": "Update UVdesk uv ticket",
+      "description": "Update fields on an existing UVdesk uv ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets.json/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "UVdesk uv ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "from": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "message": {
+            "type": "string",
+            "description": "Initial inquiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_uv_ticket",
+      "title": "Delete UVdesk uv ticket",
+      "description": "Permanently delete a uv ticket from UVdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tickets.json/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "UVdesk uv ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uv_customers",
+      "title": "List UVdesk uv customers",
+      "description": "Retrieve a paginated list of uv customers from UVdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uv customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uv_customer",
+      "title": "Get UVdesk uv customer",
+      "description": "Fetch full details for one UVdesk uv customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customers.json/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "UVdesk uv customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uv_customer",
+      "title": "Create UVdesk uv customer",
+      "description": "Create a new uv customer record in UVdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/customers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uv_customer",
+      "title": "Update UVdesk uv customer",
+      "description": "Update fields on an existing UVdesk uv customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/customers.json/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "UVdesk uv customer identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_saved_replies",
+      "title": "List UVdesk saved replies",
+      "description": "Retrieve a paginated list of saved replies from UVdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/saved-replies.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved replies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_reply",
+      "title": "Get UVdesk saved reply",
+      "description": "Fetch full details for one UVdesk saved reply by reply_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/saved-replies.json/{reply_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reply_id": {
+            "type": "string",
+            "description": "UVdesk saved reply identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "reply_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_reply",
+      "title": "Create UVdesk saved reply",
+      "description": "Create a new saved reply record in UVdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/saved-replies.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved reply name"
+          },
+          "message": {
+            "type": "string",
+            "description": "Template body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "name",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_reply",
+      "title": "Delete UVdesk saved reply",
+      "description": "Permanently delete a saved reply from UVdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/saved-replies.json/{reply_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reply_id": {
+            "type": "string",
+            "description": "UVdesk saved reply identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "reply_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ticket_types",
+      "title": "List UVdesk ticket types",
+      "description": "Retrieve a paginated list of ticket types from UVdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/ticket-types.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ticket types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ticket_type",
+      "title": "Get UVdesk ticket type",
+      "description": "Fetch full details for one UVdesk ticket type by type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/ticket-types.json/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "UVdesk ticket type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ticket_type",
+      "title": "Create UVdesk ticket type",
+      "description": "Create a new ticket type record in UVdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ticket-types.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Ticket classification code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Type description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ticket_type",
+      "title": "Update UVdesk ticket type",
+      "description": "Update fields on an existing UVdesk ticket type.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/ticket-types.json/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "UVdesk ticket type identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Ticket classification code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Type description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_uvdesk_thread",
+      "title": "Post UVdesk ticket thread reply",
+      "description": "Add a customer reply or collaborator note to a UVdesk ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ticket/{ticket_id}/threads.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Message content"
+          },
+          "thread_type": {
+            "type": "string",
+            "description": "reply or note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "ticket_id",
+          "message",
+          "thread_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "tag_uvdesk_ticket",
+      "title": "Attach tag to UVdesk ticket",
+      "description": "Apply an organizational support tag onto an active UVdesk ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ticket/{ticket_id}/tags.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uvdesk.com",
+        "required": [
+          "ticket_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

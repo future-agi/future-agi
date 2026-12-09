@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "elabnext"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/elabnext/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "eLabNext API key"
+      help: "API credential from your eLabNext developer settings."
+      helpUrl: "https://www.elabnext.com/api-documentation/"
+  verify:
+    tool: "list_elab_samples"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.elabnext.com/api-documentation/"
+    format: "openapi-3"
+    sha256: "5cc62adc7ea81b2b1241f26d137dd35a70b720086ea6417af4f25afbce946b44"
+    licence: "Vendor API specification at elabnext.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.elabnext.com/api-documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

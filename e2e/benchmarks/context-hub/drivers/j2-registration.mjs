@@ -27,7 +27,7 @@ const lock = await Promise.all(['frontend/yarn.lock', 'e2e/yarn.lock'].map(async
 const titles = ['Original refund failure', 'Working chargeback case', 'Working shipping case'];
 const catalog = { skills: Object.keys(input.skills), requests: input.requests, titles };
 input.provenance = {
-  environment: 'gcp', project: 'fagi-omega-staging', vm: process.env.CTXHUB_VM,
+  environment: 'gcp', project: process.env.CTXHUB_GCP_PROJECT || 'ctxhub-gcp-staging', vm: process.env.CTXHUB_VM,
   product_base: process.env.PRODUCT_BASE, product_head: process.env.PRODUCT_HEAD, product_tree: process.env.PRODUCT_TREE,
   sdk_commit: process.env.SDK_COMMIT, dirty: process.env.PRODUCT_DIRTY !== 'false',
   fixture_hash: digest(catalog), runtime_digest: image, package_hashes: wheels, lockfile_hashes: lock,

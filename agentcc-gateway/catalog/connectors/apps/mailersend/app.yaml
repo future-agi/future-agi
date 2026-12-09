@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mailersend"
+version: "1.0.0"
+name: "MailerSend"
+description: "Modern developer transactional email, inbound routing, and SMS API with analytics and templates."
+vendor:
+  name: "The Remote Company"
+  domains:
+    - "mailersend.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "transactional-email"
+  - "sms-api"
+  - "communications"
+tags:
+  - "transactional"
+  - "email-api"
+  - "inbound-routing"
+  - "sms"
+docsUrl: "https://developers.mailersend.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.mailersend.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "timely-app"
+version: "1.0.0"
+name: "Timely"
+description: "Automatic AI time tracking, planned hours, and billable utilization analytics."
+vendor:
+  name: "Memory.ai"
+  domains:
+    - "timelyapp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "time-tracking"
+  - "ai-timesheets"
+  - "capacity"
+tags:
+  - "timely"
+  - "auto-tracking"
+  - "events"
+  - "capacity"
+docsUrl: "https://dev.timelyapp.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.timelyapp.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mend.io/bundle/mend-api-2-0/page/index.html",
+    "sha256": "bf52ffc735b13ec4e32cafafadfdcfedc8b4f01f9ffbb6d4075e1a0f443b2784"
+  },
+  "tools": [
+    {
+      "name": "list_mend_products",
+      "title": "List Mend.io AppSec mend products",
+      "description": "Retrieve a paginated list of mend products from Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_uuid": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mend products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mend_product",
+      "title": "Get Mend.io AppSec mend product",
+      "description": "Fetch full details for one Mend.io AppSec mend product by mend_product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/products/{mend_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_uuid": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "mend_product_id": {
+            "type": "string",
+            "description": "Mend.io AppSec mend product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "mend_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mend_product",
+      "title": "Create Mend.io AppSec mend product",
+      "description": "Create a new mend product record in Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_uuid": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product portfolio name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Product notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mend_product",
+      "title": "Delete Mend.io AppSec mend product",
+      "description": "Permanently delete a mend product from Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/products/{mend_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_uuid": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "mend_product_id": {
+            "type": "string",
+            "description": "Mend.io AppSec mend product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "mend_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mend_projects",
+      "title": "List Mend.io AppSec mend projects",
+      "description": "Retrieve a paginated list of mend projects from Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mend projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mend_project",
+      "title": "Get Mend.io AppSec mend project",
+      "description": "Fetch full details for one Mend.io AppSec mend project by mend_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/projects/{mend_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mend_project_id": {
+            "type": "string",
+            "description": "Mend.io AppSec mend project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "mend_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mend_project",
+      "title": "Create Mend.io AppSec mend project",
+      "description": "Create a new mend project record in Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Repository project name"
+          },
+          "product_uuid": {
+            "type": "string",
+            "description": "Parent product UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "name",
+          "product_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mend_project",
+      "title": "Delete Mend.io AppSec mend project",
+      "description": "Permanently delete a mend project from Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/projects/{mend_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mend_project_id": {
+            "type": "string",
+            "description": "Mend.io AppSec mend project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "mend_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mend_sca_alerts",
+      "title": "List Mend.io AppSec mend sca alerts",
+      "description": "Retrieve a paginated list of mend sca alerts from Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/alerts/security"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mend sca alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mend_sca_alert",
+      "title": "Get Mend.io AppSec mend sca alert",
+      "description": "Fetch full details for one Mend.io AppSec mend sca alert by mend_sca_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/alerts/security/{mend_sca_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM"
+          },
+          "mend_sca_alert_id": {
+            "type": "string",
+            "description": "Mend.io AppSec mend sca alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "mend_sca_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mend_sca_alerts",
+      "title": "Search Mend.io AppSec mend sca alerts",
+      "description": "Search and filter Mend.io AppSec mend sca alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/alerts/security/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mend sca alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mend_license_pols",
+      "title": "List Mend.io AppSec mend license pols",
+      "description": "Retrieve a paginated list of mend license pols from Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/policies/licenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mend license pols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mend_license_pol",
+      "title": "Get Mend.io AppSec mend license pol",
+      "description": "Fetch full details for one Mend.io AppSec mend license pol by mend_license_pol_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/policies/licenses/{mend_license_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "mend_license_pol_id": {
+            "type": "string",
+            "description": "Mend.io AppSec mend license pol identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "mend_license_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mend_license_pol",
+      "title": "Create Mend.io AppSec mend license pol",
+      "description": "Create a new mend license pol record in Mend.io AppSec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/policies/licenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "name": {
+            "type": "string",
+            "description": "License policy name"
+          },
+          "action": {
+            "type": "string",
+            "description": "REJECT/APPROVE/ASSIGN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "name",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mend_license_pol",
+      "title": "Update Mend.io AppSec mend license pol",
+      "description": "Update fields on an existing Mend.io AppSec mend license pol.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/policies/licenses/{mend_license_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "mend_license_pol_id": {
+            "type": "string",
+            "description": "Mend.io AppSec mend license pol identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "License policy name"
+          },
+          "action": {
+            "type": "string",
+            "description": "REJECT/APPROVE/ASSIGN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "mend_license_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ignore_mend_alert",
+      "title": "Ignore Mend Security Alert",
+      "description": "Suppress a non-reachable SCA alert with compliance comments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v2.0/alerts/{alert_uuid}/ignore"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_uuid": {
+            "type": "string",
+            "description": "Alert UUID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Suppression justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "alert_uuid",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mend_reachability",
+      "title": "Check Mend Exploit Reachability",
+      "description": "Query static call-graph reachability for project CVEs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/projects/{project_uuid}/reachability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "project_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_mend_due_diligence",
+      "title": "Generate Mend License Report",
+      "description": "Export open-source license due-diligence report for a product.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/products/{product_uuid}/reports/due-diligence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_uuid": {
+            "type": "string",
+            "description": "Product UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-saas.mend.io",
+        "required": [
+          "product_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

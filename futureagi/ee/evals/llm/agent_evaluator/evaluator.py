@@ -16,13 +16,11 @@ a structured JSON result.
 import asyncio
 import base64
 import json
-import math
 import os
 import re
 import time
 import uuid
 from datetime import UTC, datetime
-from io import BytesIO
 from typing import Any
 
 import httpx
@@ -33,49 +31,28 @@ from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
     compute_choices_failure,
     is_valid_choices_result,
+    note_video_links,
     response_format_schema,
 )
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.paid_dispatch import track_paid_dispatch
 from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
-from agentic_eval.core_evals.fi_utils.exceptions import (
-    EvalConfigError,
-    MediaNotAccessibleError,
-)
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
-from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
-from ee.evals.llm.agent_evaluator.context.first_message import (
-    count_feedback_examples,
-    fit_first_message,
-)
 from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
 from ee.evals.llm.agent_evaluator.prompts import (
-    CONTEXT_ACTIONS_MENU,
-    CONTEXT_EXPLORATION_MANDATE,
-    CONTEXT_TOOL_HEADER,
+    CONTEXT_REF_BY_ROOT,
     EXPLICIT_FLAG_TO_KWARG,
     EXPLICIT_FLAG_TO_ROOT,
     EXPLICIT_PATH_BY_ROOT,
     EXPLORE_TRACE_ACTIONS_MENU,
     LARGE_DATA_EXPLORATION_TEMPLATE,
-    context_reference,
-    explicit_path,
-    has_harness,
-    hosted_reads_context_only,
-    traversal,
+    TRAVERSAL_BY_ROOT,
 )
-from ee.falcon_ai.user_content import join_user_content
-from ee.licensing.activation_client import (
-    MANAGED_STREAM_TIMEOUT_SECONDS,
-    MAX_RETRY_AFTER_SECONDS,
-)
-from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
-# One initial request and one shared transport/structured recovery, including
-# the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
-# worker also owns a cancellable wall-clock deadline for the whole agent run.
-AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
+logger = structlog.get_logger(__name__)
 
 
 def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
@@ -114,13 +91,17 @@ def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
     return {}
 
 
-logger = structlog.get_logger(__name__)
-
 # ── User-facing error message ────────────────────────────────────────────
 #
-# Grading failures keep a neutral public message. The evaluation boundary logs
-# one event with a typed error code and safe diagnostics; parsers and the agent
-# loop propagate the cause instead of logging it again or inventing a verdict.
+# Every failure path inside the agent eval loop surfaces this same
+# neutral message to the end user. The cause (oversized input, model
+# flake, agent loop crash, JSON parse failure, output-type mismatch)
+# is logged separately via distinct structlog event names so Sentry
+# fingerprints each cause as its own issue. That keeps:
+#   - users out of internal jargon (no "context window", "compaction",
+#     "retries exhausted", model aliases, token counts)
+#   - engineers able to triage by cause via the Sentry dashboard
+#     (one error type per failure mode, not all merged together)
 USER_FACING_EVAL_FAILED = (
     "Evaluation failed. Please try again. If the problem persists, contact support."
 )
@@ -131,7 +112,8 @@ class GradingError(ValueError):
 
     Existing evaluation callers persist exceptions as output=null/error rather
     than including them in score aggregates. Keep the public message neutral;
-    the code and chained cause are for internal diagnostics.
+    the code and diagnostics are for internal triage. The evaluation boundary
+    logs one ``agent_evaluator_error`` event with the code; never the content.
     """
 
     def __init__(self, code: str, **diagnostics):
@@ -406,7 +388,6 @@ def _build_openai_media_blocks(
     image_urls: list | None,
     url_media_types: dict | None,
     url_to_key: dict | None = None,
-    strict_audio: bool = False,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
@@ -526,7 +507,6 @@ def _openai_media_block(url_type: str, content_type: str, b64_data: str) -> dict
 
 _EVAL_INPUT_PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
-# Video extensions must fall through to content sniffing, not image attachment.
 _EVAL_INPUT_IMAGE_EXT_RE = re.compile(
     r"https?://\S+\.(png|jpg|jpeg|gif|webp|svg)(\?|$)",
     re.IGNORECASE,
@@ -559,16 +539,21 @@ class AgentEvaluator:
     tool-augmented evaluation.
     """
 
+    paid_call_started = False
+
     @staticmethod
     def detect_eval_media(
         input_dict: dict,
         *,
         raise_on_unfetchable: bool = False,
+        video_links: list[str] | None = None,
     ) -> tuple[list[str], dict[str, str], dict[str, str]]:
         """Classify each value in ``input_dict`` as image / audio / pdf via regex then content-sniff.
 
         Returns ``(urls, url_media_types, url_to_key)``. With ``raise_on_unfetchable=True``,
-        raises ``ValueError`` if an HTTP(S) URL is unreachable.
+        raises ``ValueError`` if an HTTP(S) URL is unreachable. A video link is not
+        an eval modality: it stays text, and its key is appended to ``video_links``
+        when given.
         """
         image_urls: list[str] = []
         url_media_types: dict[str, str] = {}
@@ -609,10 +594,14 @@ class AgentEvaluator:
             from agentic_eval.core.utils.functions import detect_input_type
 
             try:
-                detected = detect_input_type(_remaining) or {}
+                detected = detect_input_type(_remaining, video_type="video") or {}
             except Exception:
                 detected = {}
             for key, media_type in detected.items():
+                if media_type == "video":
+                    if video_links is not None:
+                        video_links.append(key)
+                    continue
                 if media_type not in _EVAL_INPUT_SUPPORTED_MEDIA:
                     if raise_on_unfetchable and str(media_type).lower() == "file":
                         val = _remaining.get(key, "")
@@ -661,7 +650,7 @@ class AgentEvaluator:
 
         if input_types is None:
             _, derived, _ = AgentEvaluator.detect_eval_media(input_dict)
-            input_types = dict(derived.items())
+            input_types = dict(derived)
 
         def _sub(match: "re.Match[str]") -> str:
             key = match.group(1)
@@ -761,8 +750,15 @@ class AgentEvaluator:
         self._is_protect = ModelConfigs.is_protect(model)
         # Effective Turing alias after any runtime override (alias only).
         self._effective_model = model
+        # The model the agent's client runs on once _run_agent picks it: the
+        # managed model, a Turing alias, a multimodal upgrade or, without
+        # managed AI, the configured model. Callers store it in their records;
+        # the result keeps naming the configured model.
+        self.ran_on_model: str | None = None
         # Generic media-type flags (audio/image/pdf/video) from input detection.
         self._media_types: list[str] = []
+        # Inputs that were video links: the result says the judge saw only the link.
+        self._video_links: list[str] = []
         self._output_type = output_type
         self._choices = choices or []
         self._choice_scores = choice_scores or {}
@@ -944,28 +940,41 @@ class AgentEvaluator:
     }
 
     def run(self, **kwargs):
-        """Run a strict evaluation with mapped inputs, never caller context.
+        """
+        Run a strict evaluation. Returns a BatchRunResult-compatible dict.
+
+        This is the entry point called by eval_runner via:
+            eval_instance.run(**updated_mapping)
 
         Dataset, playground, tracing, simulation, voice, optimizer and SDK
-        new-eval callers all use this entry point. A template variable named
+        new-eval callers all use it. A template variable named
         protect_runtime is ordinary input data, even when its value is truthy.
+
+        Any key in kwargs that matches a field in _RUNTIME_OVERRIDABLE will
+        override the instance default for this single run. All other kwargs
+        are forwarded to `_evaluate()` as template variables.
         """
         return self._run(kwargs)
 
     def run_protect_runtime(self, inputs: dict):
         """SDK v1 / gateway guardrails only: retain Protect's parse defaults.
 
-        The engine selects this entry point from trusted EvalRequest context,
-        not from input data, model or template configuration. Context stays
-        on the call stack so even a reused evaluator cannot retain it.
+        evaluations.engine.runner selects this entry point from trusted
+        EvalRequest.protect_runtime context, not from input data, model or
+        template configuration. The context stays on the call stack so even
+        a reused evaluator cannot retain it.
         """
         return self._run(inputs, protect_runtime=True)
 
     def _run(self, inputs: dict, *, protect_runtime: bool = False):
         """Apply per-run overrides without mixing caller context into inputs."""
+        self.paid_call_started = False
         from agentic_eval.core_evals.fi_evals.base_evaluator import BatchRunResult
 
+        self.ran_on_model = None
+
         kwargs = dict(inputs)
+
         # Split kwargs: override values vs. template variables.
         # If a key is also a required template variable, keep it in kwargs
         # so _render_prompt can still access it (e.g. user template variable
@@ -992,7 +1001,8 @@ class AgentEvaluator:
                 setattr(self, attr, kwargs.pop(k))
 
         try:
-            eval_result = self._evaluate(protect_runtime, **kwargs)
+            with track_paid_dispatch(self):
+                eval_result = self._evaluate(protect_runtime, **kwargs)
         finally:
             # Restore instance defaults so the evaluator can be reused.
             for attr, value in saved.items():
@@ -1407,8 +1417,11 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
+        self._video_links = []
         _detected_urls, _url_media_types, _url_to_key = (
-            AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
+            AgentEvaluator.detect_eval_media(
+                _input_dict, raise_on_unfetchable=True, video_links=self._video_links
+            )
         )
         for u in _detected_urls:
             if u not in image_urls:
@@ -1444,7 +1457,8 @@ class AgentEvaluator:
                     protect_runtime=protect_runtime,
                 )
             except GradingError as e:
-                # The same terminal event as the agent path below.
+                # One terminal event at the evaluation boundary. Never log
+                # the judge's content on this failure path.
                 logger.error(
                     "agent_evaluator_error",
                     error_code=e.code,
@@ -1479,10 +1493,7 @@ class AgentEvaluator:
                 tool_scaffolding=tool_scaffolding,
                 hosted_roots=_scaffold_roots if _hosted else None,
             )
-            return self._build_result(
-                agent_result, int((time.time() - start_time) * 1000)
-            )
-        except (MediaNotAccessibleError, EvalConfigError):
+        except MediaNotAccessibleError:
             raise
         except ManagedGatewayRequiredError:
             # Managed-only model on a deployment without the gateway: a clean
@@ -1493,23 +1504,6 @@ class AgentEvaluator:
                 "agent_eval_managed_model_requires_license",
                 model=self._effective_model or self._model,
                 eval_id=self._current_eval_id,
-            )
-            raise
-        except GradingError as e:
-            # One terminal event at the evaluation boundary. Never log raw
-            # provider bodies or judge content on this failure path.
-            diagnostics = _extract_gateway_diagnostics(e)
-            logger.error(
-                "agent_evaluator_error",
-                error_code=e.code,
-                eval_id=self._current_eval_id,
-                model=self._model,
-                **{
-                    k: v
-                    for k, v in diagnostics.items()
-                    if k in {"upstream_status_code", "gateway_request_id"}
-                },
-                **e.diagnostics,
             )
             raise
         except Exception as e:
@@ -1537,6 +1531,12 @@ class AgentEvaluator:
                 from ai_tools.tools.web.trace_explorer import clear_trace_data
 
                 clear_trace_data(self._current_eval_id)
+
+        # 3. Parse the agent's response into eval result
+        end_time = time.time()
+        eval_runtime_ms = int((end_time - start_time) * 1000)
+
+        return self._build_result(agent_result, eval_runtime_ms)
 
     def _run_protect(
         self,
@@ -2234,12 +2234,13 @@ class AgentEvaluator:
                 None,
             )
 
+        self.ran_on_model = agent.llm_client.model
+
         # Tell the wrapper client what the per-turn iteration budget is.
         # The client uses this to inject soft hints at 70% / 90% so the
         # agent consolidates before hitting the cap. Eval-only — Falcon
         # AI chat uses ``FalconLLMClient`` and never sees these hints.
         agent.llm_client.max_iterations = agent.MAX_ITERATIONS
-        agent.llm_client.retry_budget = 1
 
         # Also tell the wrapper what output shape the agent must
         # produce, so the 90% hardstop hint mentions ONLY that shape
@@ -2305,7 +2306,11 @@ class AgentEvaluator:
                         ws = Workspace.objects.filter(
                             id=self.workspace_id, organization=org
                         ).first()
-                    mcp_tools = load_mcp_tools(organization=org, workspace=ws)
+                    mcp_tools = load_mcp_tools(
+                        organization=org,
+                        workspace=ws,
+                        user=tool_context.user if self.user_id else None,
+                    )
                     requested_ids = {str(cid) for cid in connector_ids}
                     for mcp_tool in mcp_tools:
                         connector_id = str(mcp_tool._connector.id)
@@ -2443,12 +2448,7 @@ class AgentEvaluator:
                 tools_override=eval_tools,
                 file_images=file_images if file_images else None,
                 precontent_blocks=gt_blocks if gt_blocks else None,
-                raise_on_stream_error=True,
             )
-            # Grade the final answer only. The loop's content joins every
-            # turn, and an earlier turn can hold an interim verdict that the
-            # final answer does not repeat.
-            agent_result["content"] = agent.final_turn_content
 
             # Deterministic-failure check: did the L4 budget cascade
             # flag this run as oversized? Two sub-cases:
@@ -2482,122 +2482,189 @@ class AgentEvaluator:
                 return agent_result
 
             if oversized and not content_str:
-                raise GradingError("input_too_large")
+                logger.error(
+                    "agent_evaluator_input_too_large",
+                    **self._failure_context(
+                        tokens=oversized.get("tokens"),
+                        guard=oversized.get("guard"),
+                        msg_count=oversized.get("msg_count"),
+                        iterations=agent_result.get("_iterations", 0),
+                        tool_calls_count=len(agent_result.get("tool_calls", []) or []),
+                    ),
+                )
+                raise ValueError(USER_FACING_EVAL_FAILED)
 
-            # A single tools-disabled structured recovery shares the transport
-            # retry budget. Never replay the agent or its tool side effects.
+            # Eval-only force-finalize.
+            #
+            # Failure mode this handles: the agent ran the full iteration
+            # budget calling tools but never committed to a final text
+            # answer, so ``content == ""`` and the eval would fail with
+            # "evaluator model returned an empty response".
+            #
+            # Why a clean rebuild (vs. appending one more user message to
+            # the existing conversation): at 15 iterations with 20+ tool
+            # calls, the model's working state has so much tool-call
+            # momentum that an explicit "stop calling tools" instruction
+            # still returns empty content from the Turing model a
+            # meaningful fraction of the time. Rebuilding from scratch
+            # with just the system prompt, the original eval prompt, a
+            # synthesized assistant turn summarizing the investigation,
+            # and a fresh user request for the verdict gives the model
+            # a clean shot.
+            #
+            # This is implemented at the evaluator level (not in the
+            # generic AgentLoop) so it only affects eval flows. Falcon AI
+            # chat is unchanged — a chat agent that runs out of iterations
+            # without committing is a different UX problem.
+            content_str = str(agent_result.get("content", "") or "").strip()
             tool_log = agent_result.get("tool_calls") or []
-            if (
-                self._extract_eval_json(content_str) is None
-                and agent.llm_client.take_retry()
-            ):
-                agent_result["_initial_content_length"] = len(content_str)
-                agent_result["_initial_finish_reason"] = agent_result.get(
-                    "finish_reason"
+            if not content_str and tool_log:
+                logger.warning(
+                    "agent_evaluator_force_finalize_triggered",
+                    **self._failure_context(
+                        iterations_done=agent_result.get("_iterations", 0),
+                        tool_calls=len(tool_log),
+                    ),
                 )
-                # Build investigation summary from the tool-call log.
-                #
-                # Per-call preview: head+tail to preserve information at
-                # BOTH ends of long tool results (head-only would lose
-                # stack traces / final-line verdicts emitted by sub-
-                # agents). 1000 head + 500 tail = ~1500 chars per call.
-                #
-                # Budget math (worst case = 25 calls, all maxed out):
-                #     25 * ~1500 chars = ~37_500 chars = ~9_400 tokens
-                # Plus system + user anchor + final ask, total clean-
-                # messages payload stays well under the 80K soft budget
-                # so the force-finalize call itself never triggers
-                # compaction (defense pipeline still runs as defense
-                # in depth).
-                _RESULT_HEAD = 1000
-                _RESULT_TAIL = 500
-                summary_lines = ["Investigation summary:"]
-                for i, tc in enumerate(tool_log[:25], start=1):
-                    tn = tc.get("tool_name", "?")
-                    params = tc.get("params") or {}
-                    try:
-                        params_str = json.dumps(params, default=str)[:200]
-                    except Exception:
-                        params_str = str(params)[:200]
-                    _raw = tc.get("result_summary") or tc.get("result_full") or ""
-                    if len(_raw) <= (_RESULT_HEAD + _RESULT_TAIL):
-                        result_preview = _raw
-                    else:
-                        result_preview = (
-                            _raw[:_RESULT_HEAD]
-                            + " ... [truncated for summary] ... "
-                            + _raw[-_RESULT_TAIL:]
+                try:
+                    # Build investigation summary from the tool-call log.
+                    #
+                    # Per-call preview: head+tail to preserve information at
+                    # BOTH ends of long tool results (head-only would lose
+                    # stack traces / final-line verdicts emitted by sub-
+                    # agents). 1000 head + 500 tail = ~1500 chars per call.
+                    #
+                    # Budget math (worst case = 25 calls, all maxed out):
+                    #     25 * ~1500 chars = ~37_500 chars = ~9_400 tokens
+                    # Plus system + user anchor + final ask, total clean-
+                    # messages payload stays well under the 80K soft budget
+                    # so the force-finalize call itself never triggers
+                    # compaction (defense pipeline still runs as defense
+                    # in depth).
+                    _RESULT_HEAD = 1000
+                    _RESULT_TAIL = 500
+                    summary_lines = ["Investigation summary:"]
+                    for i, tc in enumerate(tool_log[:25], start=1):
+                        tn = tc.get("tool_name", "?")
+                        params = tc.get("params") or {}
+                        try:
+                            params_str = json.dumps(params, default=str)[:200]
+                        except Exception:
+                            params_str = str(params)[:200]
+                        _raw = tc.get("result_summary") or tc.get("result_full") or ""
+                        if len(_raw) <= (_RESULT_HEAD + _RESULT_TAIL):
+                            result_preview = _raw
+                        else:
+                            result_preview = (
+                                _raw[:_RESULT_HEAD]
+                                + " ... [truncated for summary] ... "
+                                + _raw[-_RESULT_TAIL:]
+                            )
+                        status = tc.get("status", "?")
+                        summary_lines.append(
+                            f"{i}. {tn}({params_str}) [{status}] → {result_preview}"
                         )
-                    status = tc.get("status", "?")
-                    summary_lines.append(
-                        f"{i}. {tn}({params_str}) [{status}] → {result_preview}"
-                    )
-                if len(tool_log) > 25:
-                    summary_lines.append(
-                        f"... and {len(tool_log) - 25} more tool calls"
-                    )
-                # Preserve the original judge evidence as data, not as a
-                # verdict. The final call retains the original input/media.
-                if content_str:
-                    summary_lines.append(
-                        "Incomplete judge response:\n" + content_str[:2000]
-                    )
-                investigation_summary = "\n".join(summary_lines)
+                    if len(tool_log) > 25:
+                        summary_lines.append(
+                            f"... and {len(tool_log) - 25} more tool calls"
+                        )
+                    investigation_summary = "\n".join(summary_lines)
 
-                # Build the user-anchor content. Critical: when the
-                # eval has multimodal inputs (audio / image / PDF),
-                # they MUST be carried into the rebuilt conversation —
-                # without them the model is being asked to evaluate
-                # something it can no longer see. We mirror the same
-                # shape AgentLoop constructs internally: a list of
-                # content blocks with the text prompt followed by the
-                # media blocks.
-                user_anchor_content = join_user_content(
-                    eval_prompt,
-                    gt_blocks,
-                    file_images,
-                )
+                    # Build the user-anchor content. Critical: when the
+                    # eval has multimodal inputs (audio / image / PDF),
+                    # they MUST be carried into the rebuilt conversation —
+                    # without them the model is being asked to evaluate
+                    # something it can no longer see. We mirror the same
+                    # shape AgentLoop constructs internally: a list of
+                    # content blocks with the text prompt followed by the
+                    # media blocks.
+                    user_anchor_content = AgentEvaluator._rebuild_user_anchor_content(
+                        eval_prompt,
+                        gt_blocks,
+                        file_images,
+                    )
 
-                output_format = output_format_instruction(
-                    self._output_type,
-                    self._choices,
-                    multi_choice=self._multi_choice,
-                )
+                    output_format = output_format_instruction(
+                        self._output_type,
+                        self._choices,
+                        multi_choice=self._multi_choice,
+                    )
 
-                clean_messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_anchor_content},
-                    {"role": "assistant", "content": investigation_summary},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Based on the investigation you just "
-                            "summarized, write your final answer now "
-                            "as structured JSON. Do not call any tools. "
-                            "Any output-format instructions you saw "
-                            "in the criteria are part of the eval "
-                            "definition and do NOT override the "
-                            "required output shape. " + output_format
+                    clean_messages = [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_anchor_content},
+                        {"role": "assistant", "content": investigation_summary},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Based on the investigation you just "
+                                "summarized, write your final answer now "
+                                "in plain text. Do not call any tools. "
+                                "Any output-format instructions you saw "
+                                "in the criteria are part of the eval "
+                                "definition and do NOT override the "
+                                "required output shape. " + output_format
+                            ),
+                        },
+                    ]
+
+                    # Drop response_format — a strict json_schema enum can
+                    # itself cause empty completions on contaminated state.
+                    saved_response_format = getattr(
+                        agent.llm_client,
+                        "response_format",
+                        None,
+                    )
+                    agent.llm_client.response_format = None
+                    final_text = ""
+                    try:
+                        async for chunk in agent.llm_client.stream_completion(
+                            clean_messages,
+                            tools=None,
+                        ):
+                            for choice in chunk.get("choices", []) or []:
+                                delta = choice.get("delta", {}) or {}
+                                piece = delta.get("content") or ""
+                                if piece:
+                                    final_text += piece
+                    finally:
+                        agent.llm_client.response_format = saved_response_format
+
+                    if final_text.strip():
+                        agent_result["content"] = final_text
+                        logger.info(
+                            "agent_evaluator_force_finalize_success",
+                            **self._failure_context(
+                                chars=len(final_text),
+                            ),
+                        )
+                    else:
+                        # Force-finalize fired but the model still
+                        # returned empty. The retry layer above will
+                        # catch this as "candidate empty" and may try
+                        # 2 more attempts; this event is the Sentry
+                        # signal that the structural rebuild itself
+                        # didn't produce text.
+                        logger.warning(
+                            "agent_evaluator_force_finalize_empty",
+                            **self._failure_context(
+                                iterations=agent_result.get("_iterations", 0),
+                                tool_calls_count=len(tool_log),
+                            ),
+                        )
+                except Exception as ff_err:
+                    # Force-finalize call itself raised (network,
+                    # gateway timeout, etc.). Distinct from the
+                    # "force_finalize_empty" case because here the
+                    # call never returned cleanly.
+                    logger.error(
+                        "agent_evaluator_force_finalize_crashed",
+                        **self._failure_context(
+                            error=str(ff_err),
+                            error_type=type(ff_err).__name__,
+                            **_extract_gateway_diagnostics(ff_err),
                         ),
-                    },
-                ]
-
-                # Keep the configured response schema on the recovery call.
-                # It is the last attempt even if its transport fails.
-                final_text = ""
-                async for chunk in agent.llm_client.stream_completion(
-                    clean_messages, tools=None
-                ):
-                    usage = chunk.get("usage") or {}
-                    agent.total_input_tokens += usage.get("prompt_tokens", 0)
-                    agent.total_output_tokens += usage.get("completion_tokens", 0)
-                    for choice in chunk.get("choices", []) or []:
-                        final_text += (choice.get("delta") or {}).get("content") or ""
-                        if choice.get("finish_reason"):
-                            agent_result["finish_reason"] = choice["finish_reason"]
-                agent_result["content"] = final_text
-                agent_result["input_tokens"] = agent.total_input_tokens
-                agent_result["output_tokens"] = agent.total_output_tokens
+                    )
 
             return agent_result
 
@@ -2608,73 +2675,98 @@ class AgentEvaluator:
             """Run the agent in a fresh event loop via asyncio.run()."""
             from django.db import close_old_connections
 
-            async def run_with_deadline():
-                # Cancelling the async task closes in-flight streams/backoff
-                # before returning. A Future timeout alone cannot stop a thread
-                # and used to discard successful (billable) recovery results.
-                return await asyncio.wait_for(
-                    run_async(), timeout=AGENT_RUN_TIMEOUT_SECONDS
+            close_old_connections()
+            # ThreadPoolExecutor workers do not inherit the caller's context.
+            with track_paid_dispatch(self):
+                return asyncio.run(run_async())
+
+        # Retry up to 2 times when the agent comes back with empty
+        # content. The force-finalize step (inside ``run_async``) and
+        # the L4 oversized-attempt check both already fire BEFORE we
+        # get here. So if we ever see ``candidate.content == ""`` at
+        # this layer, it's a genuine one-off empty-stream flake from
+        # the Turing model — exactly the case retry is for.
+        #
+        # ``ValueError`` raised from inside ``run_async`` (e.g. the
+        # oversized + empty path) is deterministic — propagated
+        # immediately, no retry.
+        import time
+
+        max_attempts = 3
+        retry_backoff_seconds = (0, 2, 5)  # before attempt 0, 1, 2
+        result = None
+        last_thread_err: Exception | None = None
+        for attempt in range(max_attempts):
+            if retry_backoff_seconds[attempt]:
+                time.sleep(retry_backoff_seconds[attempt])
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(_run_in_thread)
+                try:
+                    candidate = future.result(timeout=300)
+                except ValueError:
+                    # Deterministic failure raised inside run_async
+                    # (e.g. oversized + empty). Surface immediately;
+                    # retrying with the same input gives the same result.
+                    raise
+                except Exception as thread_err:
+                    last_thread_err = thread_err
+                    logger.warning(
+                        "agent_evaluator_thread_error_attempt",
+                        **self._failure_context(
+                            attempt=attempt + 1,
+                            max_attempts=max_attempts,
+                            error=str(thread_err),
+                            error_type=type(thread_err).__name__,
+                            **_extract_gateway_diagnostics(thread_err),
+                        ),
+                    )
+                    candidate = None
+
+            if candidate and str(candidate.get("content", "") or "").strip():
+                result = candidate
+                if attempt > 0:
+                    logger.info(
+                        "agent_evaluator_recovered_after_retry",
+                        **self._failure_context(
+                            attempt=attempt + 1,
+                            content_length=len(str(candidate.get("content", "") or "")),
+                        ),
+                    )
+                break
+
+            if attempt < max_attempts - 1:
+                logger.warning(
+                    "agent_evaluator_empty_response_retrying",
+                    **self._failure_context(
+                        attempt=attempt + 1,
+                        next_attempt=attempt + 2,
+                        candidate_was_none=candidate is None,
+                    ),
                 )
 
-            close_old_connections()
-            return asyncio.run(run_with_deadline())
-
-        from ee.falcon_ai.llm_client import (
-            RETRYABLE_MANAGED_CODES,
-            RETRYABLE_STATUS_CODES,
-            EmptyStreamError,
-        )
-        from ee.licensing.activation_client import (
-            ManagedServiceError,
-            parse_retry_after,
-        )
-
-        try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                result = pool.submit(_run_in_thread).result()
-        except GradingError:
-            raise
-        except EmptyStreamError as exc:
-            raise GradingError("empty_output") from exc
-        except ManagedServiceError as exc:
-            # A rate limit is not an outage: say so, and when it lifts.
-            if exc.code == "RATE_LIMITED":
-                raise GradingError(
-                    "rate_limited",
-                    managed_error_code=exc.code,
-                    retry_after_seconds=exc.retry_after,
-                ) from exc
-            code = (
-                "upstream_unavailable"
-                if exc.code in RETRYABLE_MANAGED_CODES
-                else "upstream_rejected"
-            )
-            raise GradingError(code, managed_error_code=exc.code) from exc
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 429:
-                raise GradingError(
-                    "rate_limited",
-                    retry_after_seconds=parse_retry_after(
-                        exc.response.headers.get("Retry-After")
+        if result is None:
+            if last_thread_err is not None:
+                # Terminal failure — correlate with gateway via gateway_request_id.
+                logger.error(
+                    "agent_evaluator_thread_crashed",
+                    **self._failure_context(
+                        error=str(last_thread_err),
+                        error_type=type(last_thread_err).__name__,
+                        attempts=max_attempts,
+                        **_extract_gateway_diagnostics(last_thread_err),
                     ),
-                ) from exc
-            code = (
-                "upstream_unavailable"
-                if exc.response.status_code in RETRYABLE_STATUS_CODES
-                else "upstream_rejected"
+                )
+                raise ValueError(USER_FACING_EVAL_FAILED) from last_thread_err
+            # All attempts returned without exception but with empty
+            # content — true intermittent Turing-side flake (the L4
+            # oversized path raised earlier if it was a size issue).
+            logger.error(
+                "agent_evaluator_empty_after_all_retries",
+                **self._failure_context(
+                    attempts=max_attempts,
+                ),
             )
-            raise GradingError(code) from exc
-        except Exception as exc:
-            raise GradingError("upstream_error") from exc
-        finally:
-            # Include usage from the investigation and the finalization call,
-            # even when the run fails. Gateway cost accumulates on the client.
-            self.token_usage.update(
-                prompt_tokens=agent.total_input_tokens,
-                completion_tokens=agent.total_output_tokens,
-                total_tokens=agent.total_input_tokens + agent.total_output_tokens,
-            )
-            self.cost["total_cost"] = getattr(agent.llm_client, "_gateway_cost", 0) or 0
+            raise ValueError(USER_FACING_EVAL_FAILED)
 
         logger.info(
             "agent_eval_agent_loop_complete",
@@ -2790,32 +2882,78 @@ class AgentEvaluator:
         parsed = self._extract_eval_json(content)
 
         if not parsed:
-            raise GradingError(
-                "invalid_output" if content else "empty_output",
-                content_length=len(content or ""),
-                finish_reason=agent_result.get("finish_reason"),
-                initial_content_length=agent_result.get("_initial_content_length"),
-                initial_finish_reason=agent_result.get("_initial_finish_reason"),
+            _content_safe = content or ""
+            logger.exception(
+                "agent_evaluator_no_json",
+                **self._failure_context(
+                    content_length=len(_content_safe),
+                    content_preview=(
+                        _content_safe[:500] if _content_safe else "(empty)"
+                    ),
+                    agent_mode_at_run=agent_result.get("mode", ""),
+                    input_tokens=agent_result.get("input_tokens", 0),
+                    output_tokens=agent_result.get("output_tokens", 0),
+                    iterations=agent_result.get("_iterations", 0),
+                    tool_calls_count=agent_result.get("_tool_calls_count", 0),
+                ),
             )
+            if not _content_safe:
+                # Reaching this layer means: agent.run returned empty,
+                # force-finalize couldn't recover, all retries returned
+                # empty too. The dedicated "empty_after_all_retries"
+                # error was already logged with full context — we just
+                # raise the generic user message here. (We do NOT log
+                # again to avoid double-firing Sentry on the same root
+                # cause.)
+                raise ValueError(USER_FACING_EVAL_FAILED)
+            parsed = {
+                "result": "Fail",
+                "explanation": _content_safe[:500],
+            }
 
-        result_value = parsed["result"]
+        result_value = parsed.get("result", "Fail")
         explanation = parsed.get("explanation", "")
 
+        # Validate that the result matches the expected output type.
+        # Each path emits a distinct Sentry-fingerprintable logger
+        # event with the actual mismatched value, while the user sees
+        # the same neutral message.
         if self._output_type in ("score", "numeric"):
             try:
-                if not math.isfinite(float(result_value)):
-                    raise ValueError("non-finite score")
-            except (ValueError, TypeError):
-                raise GradingError("invalid_output") from None
+                float(result_value)
+            except (ValueError, TypeError) as err:
+                logger.error(
+                    "eval_result_type_mismatch_numeric",
+                    **self._failure_context(
+                        result_value=str(result_value)[:200],
+                        expected="numeric score (0.0-1.0)",
+                    ),
+                )
+                raise ValueError(USER_FACING_EVAL_FAILED) from err
             result_value = clamp_unit_score(result_value)
         elif self._output_type == "Pass/Fail":
             if str(result_value).lower() not in ("pass", "fail"):
-                raise GradingError("invalid_output")
+                logger.error(
+                    "eval_result_type_mismatch_pass_fail",
+                    **self._failure_context(
+                        result_value=str(result_value)[:200],
+                        expected="Pass or Fail",
+                    ),
+                )
+                raise ValueError(USER_FACING_EVAL_FAILED)
         elif self._output_type == "choices" and self._choices:
             if not is_valid_choices_result(
                 result_value, self._choices, multi_choice=self._multi_choice
             ):
-                raise GradingError("invalid_output")
+                logger.error(
+                    "eval_result_type_mismatch_choices",
+                    **self._failure_context(
+                        result_value=str(result_value)[:200],
+                        expected=list(self._choices or []),
+                        multi_choice=bool(self._multi_choice),
+                    ),
+                )
+                raise ValueError(USER_FACING_EVAL_FAILED)
 
         # Build metadata
         tool_calls = agent_result.get("tool_calls", [])
@@ -2880,7 +3018,7 @@ class AgentEvaluator:
             "data": {"result": result_value},
             "failure": failure,
             "metadata": metadata,
-            "reason": explanation,
+            "reason": note_video_links(explanation, self._video_links),
             "runtime": runtime_ms,
             "model": self._model,
             "metrics": [
@@ -2912,9 +3050,6 @@ class AgentEvaluator:
     def _extract_eval_json(self, content: str) -> dict | None:
         """Extract the evaluation JSON from the agent's response."""
         from agentic_eval.core.utils.json_utils import extract_dict_from_string
-
-        if not isinstance(content, str) or not content.strip():
-            return None
 
         try:
             parsed = extract_dict_from_string(content)

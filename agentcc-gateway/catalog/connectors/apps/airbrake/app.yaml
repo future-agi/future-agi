@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "airbrake"
+version: "1.0.0"
+name: "Airbrake"
+description: "Manage Airbrake error groups, deployment tracking, project alert rules, and route performance stats."
+vendor:
+  name: "Airbrake"
+  domains:
+    - "airbrake.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "error-tracking"
+  - "apm"
+  - "observability"
+tags:
+  - "airbrake"
+  - "exceptions"
+  - "deploys"
+  - "performance"
+docsUrl: "https://docs.airbrake.io/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.airbrake.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

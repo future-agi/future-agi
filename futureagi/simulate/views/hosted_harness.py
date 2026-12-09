@@ -264,6 +264,20 @@ class HostedHarnessIngressProxyView(APIView):
     # Reading request.data would consume the original callback bytes before authorization.
     parser_classes = []
     http_method_names = ["get", "post", "put", "patch", "delete", "head", "options"]
+    # Mounted with and without {target_path}; the sub-path route relays to a
+    # path inside the sandbox.
+    swagger_route_operation_ids = {
+        (method, "/simulate/api/harness/ingress/{token}/{target_path}"): (
+            f"simulate_api_harness_ingress_path_{action}"
+        )
+        for method, action in (
+            ("get", "read"),
+            ("post", "create"),
+            ("put", "update"),
+            ("patch", "partial_update"),
+            ("delete", "delete"),
+        )
+    }
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):

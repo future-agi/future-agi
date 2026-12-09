@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "checkmarx"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/checkmarx/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Checkmarx One API key"
+      help: "API credential from your Checkmarx One developer settings."
+      helpUrl: "https://checkmarx.stoplight.io/docs/checkmarx-one-api-reference-guide/"
+  verify:
+    tool: "list_cx_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://checkmarx.stoplight.io/docs/checkmarx-one-api-reference-guide/"
+    format: "openapi-3"
+    sha256: "8566f49a7a50591cc7f9a5912ab3223610a0e97007522fb668f638d533c86b94"
+    licence: "Vendor API specification at checkmarx.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://checkmarx.stoplight.io/docs/checkmarx-one-api-reference-guide/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

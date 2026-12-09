@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "veza"
+version: "1.0.0"
+name: "Veza Identity Security"
+description: "Access graph platform discovering effective permissions across human and non-human identities."
+vendor:
+  name: "Veza"
+  domains:
+    - "veza.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iga"
+  - "iam"
+  - "authorization"
+tags:
+  - "veza"
+  - "access-graph"
+  - "permissions"
+  - "nhi"
+docsUrl: "https://docs.veza.com/reference"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.veza.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

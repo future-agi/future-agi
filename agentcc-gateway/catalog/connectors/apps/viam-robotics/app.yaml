@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "viam-robotics"
+version: "1.0.0"
+name: "Viam"
+description: "Configure smart machines, robot arms, edge vision datasets, and fleet fragments in Viam."
+vendor:
+  name: "Viam"
+  domains:
+    - "viam.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "robotics"
+  - "edge-ai"
+  - "iot"
+tags:
+  - "viam"
+  - "machines"
+  - "ml-models"
+  - "modular-resources"
+docsUrl: "https://docs.viam.com/appendix/apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.viam.com/appendix/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

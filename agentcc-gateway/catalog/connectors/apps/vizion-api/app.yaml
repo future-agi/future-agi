@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vizion-api"
+version: "1.0.0"
+name: "Vizion"
+description: "Normalize global ocean container milestones, transshipments, and predictive vessel ETAs via Vizion."
+vendor:
+  name: "Vizion"
+  domains:
+    - "vizionapi.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "ocean-shipping"
+  - "visibility"
+  - "containers"
+tags:
+  - "vizion"
+  - "containers"
+  - "ais"
+  - "milestones"
+docsUrl: "https://docs.vizionapi.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vizionapi.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

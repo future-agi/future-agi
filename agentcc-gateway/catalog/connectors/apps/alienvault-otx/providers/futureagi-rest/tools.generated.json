@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://otx.alienvault.com/assets/static/external_api.html",
+    "sha256": "8b8f69081b19e956921b6d7365ca2e38f4539c71a1a6a134f96bc346de369c97"
+  },
+  "tools": [
+    {
+      "name": "list_otx_pulses",
+      "title": "List AlienVault OTX otx pulses",
+      "description": "Retrieve a paginated list of otx pulses from AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pulses/subscribed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modified_since": {
+            "type": "string",
+            "description": "ISO-8601 timestamp"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otx pulses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otx_pulse",
+      "title": "Get AlienVault OTX otx pulse",
+      "description": "Fetch full details for one AlienVault OTX otx pulse by otx_pulse_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pulses/subscribed/{otx_pulse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modified_since": {
+            "type": "string",
+            "description": "ISO-8601 timestamp"
+          },
+          "otx_pulse_id": {
+            "type": "string",
+            "description": "AlienVault OTX otx pulse identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "otx_pulse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_otx_pulses",
+      "title": "Search AlienVault OTX otx pulses",
+      "description": "Search and filter AlienVault OTX otx pulses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pulses/subscribed/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modified_since": {
+            "type": "string",
+            "description": "ISO-8601 timestamp"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for otx pulses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_otx_pulse",
+      "title": "Create AlienVault OTX otx pulse",
+      "description": "Create a new otx pulse record in AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pulses/subscribed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modified_since": {
+            "type": "string",
+            "description": "ISO-8601 timestamp"
+          },
+          "name": {
+            "type": "string",
+            "description": "Threat pulse title"
+          },
+          "indicators": {
+            "type": "array",
+            "description": "IOC objects list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tlp": {
+            "type": "string",
+            "description": "TLP color classification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "name",
+          "indicators"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_otx_pulse",
+      "title": "Update AlienVault OTX otx pulse",
+      "description": "Update fields on an existing AlienVault OTX otx pulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/pulses/subscribed/{otx_pulse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modified_since": {
+            "type": "string",
+            "description": "ISO-8601 timestamp"
+          },
+          "otx_pulse_id": {
+            "type": "string",
+            "description": "AlienVault OTX otx pulse identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Threat pulse title"
+          },
+          "indicators": {
+            "type": "array",
+            "description": "IOC objects list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tlp": {
+            "type": "string",
+            "description": "TLP color classification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "otx_pulse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_otx_pulse_groups",
+      "title": "List AlienVault OTX otx pulse groups",
+      "description": "Retrieve a paginated list of otx pulse groups from AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otx pulse groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otx_pulse_group",
+      "title": "Get AlienVault OTX otx pulse group",
+      "description": "Fetch full details for one AlienVault OTX otx pulse group by otx_pulse_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/groups/{otx_pulse_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otx_pulse_group_id": {
+            "type": "string",
+            "description": "AlienVault OTX otx pulse group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "otx_pulse_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_otx_pulse_group",
+      "title": "Create AlienVault OTX otx pulse group",
+      "description": "Create a new otx pulse group record in AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Intel sharing group name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public visibility flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_otx_pulse_group",
+      "title": "Delete AlienVault OTX otx pulse group",
+      "description": "Permanently delete a otx pulse group from AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/groups/{otx_pulse_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otx_pulse_group_id": {
+            "type": "string",
+            "description": "AlienVault OTX otx pulse group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "otx_pulse_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_otx_subscriptions",
+      "title": "List AlienVault OTX otx subscriptions",
+      "description": "Retrieve a paginated list of otx subscriptions from AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/user/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page index"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otx subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otx_subscription",
+      "title": "Get AlienVault OTX otx subscription",
+      "description": "Fetch full details for one AlienVault OTX otx subscription by otx_subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/user/subscriptions/{otx_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page index"
+          },
+          "otx_subscription_id": {
+            "type": "string",
+            "description": "AlienVault OTX otx subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "otx_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_otx_subscription",
+      "title": "Create AlienVault OTX otx subscription",
+      "description": "Create a new otx subscription record in AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/user/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page index"
+          },
+          "username": {
+            "type": "string",
+            "description": "Author handle to follow"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_otx_subscription",
+      "title": "Delete AlienVault OTX otx subscription",
+      "description": "Permanently delete a otx subscription from AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/user/subscriptions/{otx_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page index"
+          },
+          "otx_subscription_id": {
+            "type": "string",
+            "description": "AlienVault OTX otx subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "otx_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_otx_events",
+      "title": "List AlienVault OTX otx events",
+      "description": "Retrieve a paginated list of otx events from AlienVault OTX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Start ISO-8601 timestamp"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otx events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otx_event",
+      "title": "Get AlienVault OTX otx event",
+      "description": "Fetch full details for one AlienVault OTX otx event by otx_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/events/{otx_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Start ISO-8601 timestamp"
+          },
+          "otx_event_id": {
+            "type": "string",
+            "description": "AlienVault OTX otx event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "otx_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_otx_events",
+      "title": "Search AlienVault OTX otx events",
+      "description": "Search and filter AlienVault OTX otx events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Start ISO-8601 timestamp"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for otx events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_otx_indicator",
+      "title": "Lookup OTX Indicator Intel",
+      "description": "Retrieve OTX passive DNS, malware, and pulse hits for an IOC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/indicators/{indicator_type}/{indicator}/general"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "indicator_type": {
+            "type": "string",
+            "description": "IPv4/domain/hostname/file"
+          },
+          "indicator": {
+            "type": "string",
+            "description": "Indicator value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "indicator_type",
+          "indicator"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_otx_url_scan",
+      "title": "Submit URL to OTX Analysis",
+      "description": "Submit a suspicious URL for community reputation and sandbox check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/indicators/submit_url"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Target suspicious URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://otx.alienvault.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

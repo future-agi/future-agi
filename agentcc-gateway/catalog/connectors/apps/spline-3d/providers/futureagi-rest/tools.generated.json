@@ -1,0 +1,739 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.spline.design/",
+    "sha256": "faf213521ba274caaf12191fd9d84dbb25be1c41b3301826552fd29910d5433b"
+  },
+  "tools": [
+    {
+      "name": "list_spline_scenes",
+      "title": "List Spline spline scenes",
+      "description": "Retrieve a paginated list of spline scenes from Spline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spline scenes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spline_scene",
+      "title": "Get Spline spline scene",
+      "description": "Fetch full details for one Spline spline scene by scene_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline spline scene identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spline_scene",
+      "title": "Create Spline spline scene",
+      "description": "Create a new spline scene record in Spline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "3D scene project title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Workspace folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spline_scene",
+      "title": "Update Spline spline scene",
+      "description": "Update fields on an existing Spline spline scene.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/scenes/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline spline scene identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "3D scene project title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Workspace folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spline_scene",
+      "title": "Delete Spline spline scene",
+      "description": "Permanently delete a spline scene from Spline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/scenes/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline spline scene identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scene_variables",
+      "title": "List Spline scene variables",
+      "description": "Retrieve a paginated list of scene variables from Spline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scene variables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scene_variable",
+      "title": "Get Spline scene variable",
+      "description": "Fetch full details for one Spline scene variable by var_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Spline scene variable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scene_variable",
+      "title": "Create Spline scene variable",
+      "description": "Create a new scene variable record in Spline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenes/{scene_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Interactive state variable name"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "number, string, or boolean"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "name",
+          "value_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scene_variable",
+      "title": "Update Spline scene variable",
+      "description": "Update fields on an existing Spline scene variable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/scenes/{scene_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Spline scene variable identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Interactive state variable name"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "number, string, or boolean"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scene_variable",
+      "title": "Delete Spline scene variable",
+      "description": "Permanently delete a scene variable from Spline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/scenes/{scene_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Spline scene variable identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pbr_materials",
+      "title": "List Spline pbr materials",
+      "description": "Retrieve a paginated list of pbr materials from Spline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}/materials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pbr materials per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pbr_material",
+      "title": "Get Spline pbr material",
+      "description": "Fetch full details for one Spline pbr material by material_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}/materials/{material_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "material_id": {
+            "type": "string",
+            "description": "Spline pbr material identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "material_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pbr_material",
+      "title": "Create Spline pbr material",
+      "description": "Create a new pbr material record in Spline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenes/{scene_id}/materials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shader material title"
+          },
+          "roughness": {
+            "type": "number",
+            "description": "Surface roughness 0-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pbr_material",
+      "title": "Update Spline pbr material",
+      "description": "Update fields on an existing Spline pbr material.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/scenes/{scene_id}/materials/{material_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "material_id": {
+            "type": "string",
+            "description": "Spline pbr material identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shader material title"
+          },
+          "roughness": {
+            "type": "number",
+            "description": "Surface roughness 0-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "material_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scene_exports",
+      "title": "List Spline scene exports",
+      "description": "Retrieve a paginated list of scene exports from Spline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scene exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scene_export",
+      "title": "Get Spline scene export",
+      "description": "Fetch full details for one Spline scene export by export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}/exports/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "export_id": {
+            "type": "string",
+            "description": "Spline scene export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scene_export",
+      "title": "Create Spline scene export",
+      "description": "Create a new scene export record in Spline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenes/{scene_id}/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "target": {
+            "type": "string",
+            "description": "splinecode, gltf, or usdz"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id",
+          "target"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_spline_viewer",
+      "title": "Publish Spline interactive embed",
+      "description": "Build and publish a CDN-hosted splinecode viewer URL for web embed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenes/{scene_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          },
+          "compress_textures": {
+            "type": "boolean",
+            "description": "Use KTX2 texture compression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_scene_polycount",
+      "title": "Inspect Spline geometry stats",
+      "description": "Retrieve triangle count, draw calls, and texture memory budget.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenes/{scene_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Spline scene ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spline.design",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://core.telegram.org/bots/api",
+    "sha256": "2664d07bbabb5faddf8297a41a43e0c01579900ec56eaa03a66c73f59cee879d"
+  },
+  "tools": [
+    {
+      "name": "get_me",
+      "title": "Get Telegram bot profile",
+      "description": "Verify bot credentials and return basic Telegram bot info.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bot{token}/getMe"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Telegram bot token"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token"
+        ],
+        "x-origin": "https://api.telegram.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_message",
+      "title": "Send Telegram message",
+      "description": "Send a Markdown or HTML text message to a Telegram chat or channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bot{token}/sendMessage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Bot token"
+          },
+          "chat_id": {
+            "type": "string",
+            "description": "Target chat ID or @channelusername"
+          },
+          "text": {
+            "type": "string",
+            "description": "Message text"
+          },
+          "parse_mode": {
+            "type": "string",
+            "description": "Formatting",
+            "enum": [
+              "MarkdownV2",
+              "HTML"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "chat_id",
+          "text"
+        ],
+        "x-origin": "https://api.telegram.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_document",
+      "title": "Send Telegram document",
+      "description": "Send a file or URL document to a Telegram chat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bot{token}/sendDocument"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Bot token"
+          },
+          "chat_id": {
+            "type": "string",
+            "description": "Chat ID"
+          },
+          "document": {
+            "type": "string",
+            "description": "File ID or HTTPS URL"
+          },
+          "caption": {
+            "type": "string",
+            "description": "Optional caption"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "chat_id",
+          "document"
+        ],
+        "x-origin": "https://api.telegram.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_updates",
+      "title": "Poll Telegram bot updates",
+      "description": "Receive incoming Telegram bot messages via long polling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bot{token}/getUpdates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Bot token"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Update offset"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max updates",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token"
+        ],
+        "x-origin": "https://api.telegram.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chat",
+      "title": "Get Telegram chat info",
+      "description": "Retrieve title, type, and member metadata of a Telegram chat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bot{token}/getChat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Bot token"
+          },
+          "chat_id": {
+            "type": "string",
+            "description": "Chat ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "chat_id"
+        ],
+        "x-origin": "https://api.telegram.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

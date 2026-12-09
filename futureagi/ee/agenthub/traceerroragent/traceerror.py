@@ -3,17 +3,9 @@ import threading
 from datetime import datetime
 from typing import Any
 
+import structlog
 from opentelemetry.trace.status import Status, StatusCode
 
-from ee.agenthub.traceerroragent.analysis_service import (
-    TraceErrorAnalysisService,
-)
-from ee.agenthub.traceerroragent.chauffeur import ChauffeurAgent
-from ee.agenthub.traceerroragent.judge import JudgeAgent
-from ee.agenthub.traceerroragent.memory import EpisodicMemory, SemanticMemory
-import structlog
-
-logger = structlog.get_logger(__name__)
 from agentic_eval.observability.project_registrations import (
     get_user_attributes,
     get_user_id_from_trace,
@@ -21,7 +13,15 @@ from agentic_eval.observability.project_registrations import (
     set_user_attributes,
     toggle_instrumentation,
 )
+from ee.agenthub.traceerroragent.analysis_service import (
+    TraceErrorAnalysisService,
+)
+from ee.agenthub.traceerroragent.chauffeur import ChauffeurAgent
+from ee.agenthub.traceerroragent.judge import JudgeAgent
+from ee.agenthub.traceerroragent.memory import EpisodicMemory, SemanticMemory
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
+
+logger = structlog.get_logger(__name__)
 
 
 class TraceErrorAnalysisAgent:
@@ -251,9 +251,21 @@ class TraceErrorAnalysisAgent:
 
     def _save_agent_memory_notes(self) -> None:
         """Persist compact agent memory notes emitted by the model (if any)."""
-        if not self.enable_memory or not self.errors:
+        from tracer.services.analysis_result_binding import current_attempt
+
+        errors = self.errors
+        if current_attempt() is not None:
+            from ee.agenthub.traceerroragent.background_payload_reports import (
+                validated_errors,
+            )
+
+            validated_errors(self)
+            # V2 schema excludes agent_memory/applicability, so no model notes
+            # can be emitted by this generation-owned path.
             return
-        for err in self.errors:
+        if not self.enable_memory or not errors:
+            return
+        for err in errors:
             note = err.get("agent_memory")
             if not note:
                 continue
@@ -311,7 +323,17 @@ class TraceErrorAnalysisAgent:
                 self.episodic_memory.save_note(self.trace_id, note)
 
     def summarize(self):
+        from tracer.services.analysis_result_binding import legacy_attempt
+
+        if not self.save_to_db:
+            return self._summarize_owned()
+        with legacy_attempt(self.analysis_service.project_id, self.trace_id):
+            return self._summarize_owned()
+
+    def _summarize_owned(self):
         """Main method to run the complete step-by-step trace analysis with memory enhancement and Observe instrumentation"""
+        from tracer.services.analysis_result_binding import current_attempt
+        from tracer.services.analysis_result_completion import IncompleteAnalysis
 
         try:
             tracer_provider = register_project(
@@ -328,6 +350,7 @@ class TraceErrorAnalysisAgent:
             return self._summarize_logic()
 
         tracer = tracer_provider.get_tracer(__name__)
+        analysis_started = False
 
         try:
             toggle_instrumentation(
@@ -345,21 +368,35 @@ class TraceErrorAnalysisAgent:
                     set_user_attributes(span, user_attributes)
                 try:
                     # THIS IS WHERE AGENT IS CALLED
+                    analysis_started = True
                     result = self._summarize_logic()
 
-                    if result:
+                    output = result
+                    if current_attempt() is not None:
+                        from ee.agenthub.traceerroragent.background_payload_reports import (
+                            require_publication,
+                        )
+
+                        output = require_publication(result)
+                    if output:
                         span.set_attribute(
-                            "output.value", json.dumps(result, default=str, indent=2)
+                            "output.value", json.dumps(output, default=str, indent=2)
                         )
                     span.set_status(Status(StatusCode.OK))
                     return result
                 except Exception as e:
                     logger.error(f"Error summarizing trace: {str(e)}")
                     raise
+        except IncompleteAnalysis:
+            # Never restart a failed generation as an instrumentation fallback.
+            raise
         except Exception as e:
             logger.error(
                 f"Error during trace summarization with instrumentation: {str(e)}"
             )
+            if analysis_started and current_attempt() is not None:
+                # A same-generation rerun would reset its evidence/call budget.
+                raise
             return self._summarize_logic()
 
         finally:
@@ -463,11 +500,39 @@ class TraceErrorAnalysisAgent:
         # STEP 1: Chauffeur — read full trace cheaply with Haiku
         logger.info("V2 Step 1: Running Chauffeur (Haiku) to group spans")
         trace_execution = self.create_trace_execution_summary()
-        chauffeur = ChauffeurAgent(trace_execution_summary=trace_execution)
+        from tracer.services.analysis_result_binding import current_attempt
+        from tracer.services.analysis_result_completion import CompletionWitness
+
+        witness = CompletionWitness() if current_attempt() is not None else None
+        if witness is not None:
+            witness.payload_identity = current_attempt()
+        chauffeur = ChauffeurAgent(
+            trace_execution_summary=trace_execution,
+            completion_witness=witness,
+        )
         chauffeur_report = chauffeur.run()
-        chauffeur_failed = not chauffeur_report.get("sub_flows")
+        if witness is not None:
+            from ee.agenthub.traceerroragent.background_payload_reports import (
+                chauffeur_report as checked_chauffeur,
+            )
+            from ee.agenthub.traceerroragent.background_payloads import require_payload
+
+            require_payload(chauffeur_report, witness, "chauffeur")
+            chauffeur_report = checked_chauffeur(
+                chauffeur_report, witness, span_ids=self.span_map
+            )
+        if witness is not None:
+            from ee.agenthub.traceerroragent.background_payload_consumers import (
+                evidence,
+            )
+
+            chauffeur_failed = False  # nonempty complete report already proved
+            flow_count = len(evidence(chauffeur_report, witness, "chauffeur").sub_flows)
+        else:
+            chauffeur_failed = not chauffeur_report.get("sub_flows")
+            flow_count = len(chauffeur_report.get("sub_flows", []))
         logger.info(
-            f"Chauffeur found {len(chauffeur_report.get('sub_flows', []))} sub-flows"
+            f"Chauffeur found {flow_count} sub-flows"
             + (" (FAILED — Judge will read spans directly)" if chauffeur_failed else "")
         )
 
@@ -489,7 +554,11 @@ class TraceErrorAnalysisAgent:
             span_map=self.span_map,
             parent_map=parent_map,
             chauffeur=chauffeur if not chauffeur_failed else None,
+            completion_witness=witness,
         )
+        if witness is not None:
+            witness.max_calls = judge.max_turns
+            judge.completion_witness = witness
         result = judge.run(
             trace_outline=trace_outline,
             chauffeur_report=chauffeur_report,
@@ -499,14 +568,26 @@ class TraceErrorAnalysisAgent:
             user_query=user_query,
             chauffeur_failed=chauffeur_failed,
         )
+        validated_result = result
+        if witness is not None:
+            from ee.agenthub.traceerroragent.background_payloads import require_payload
+
+            result = require_payload(validated_result, witness, "judge")
+            witness.require()
+            self._validated_model_result = validated_result
 
         self.errors = result["errors"]
         self.scores = result["scores"]
         summary = result["summary"]
 
+        overall_score = (
+            evidence(validated_result, witness, "judge").summary.overall_score
+            if witness is not None
+            else summary.get("overall_score", 0)
+        )
         logger.info(
             f"V2 analysis complete. Found {len(self.errors)} errors, "
-            f"overall score: {summary.get('overall_score', 0)}"
+            f"overall score: {overall_score}"
         )
 
         # Build final result (same format as v1)
@@ -530,17 +611,28 @@ class TraceErrorAnalysisAgent:
             except Exception as e:
                 logger.error(f"Error adding memory context to v2 result: {str(e)}")
 
-        # Save to DB
+        # Save to DB: the consumer accepts only the generation-bound capability.
+        publication = final_result
+        if witness is not None:
+            from ee.agenthub.traceerroragent.background_payload_reports import (
+                publication_result,
+            )
+
+            publication = publication_result(final_result, validated_result, witness)
         if self.save_to_db and self.analysis_service:
             try:
                 saved_analysis = self.analysis_service.save_analysis_result(
-                    self.trace_id, final_result
+                    self.trace_id, publication
                 )
                 final_result["analysis_id"] = str(saved_analysis.id)
                 logger.info(
                     f"Saved v2 analysis to database with ID: {saved_analysis.id}"
                 )
             except Exception as e:
+                if witness is not None:
+                    from ee.agenthub.traceerroragent.background_payloads import refuse
+
+                    refuse(witness)
                 logger.error(f"Error saving v2 analysis to database: {str(e)}")
                 final_result["analysis_id"] = None
 
@@ -576,17 +668,31 @@ class TraceErrorAnalysisAgent:
             f"V2 token usage — Chauffeur: {chauffeur_tokens}, Judge: {judge_tokens}"
         )
 
+        if witness is not None:
+            return publication_result(final_result, validated_result, witness)
         return final_result
 
     def save_error_patterns_to_memory(self):
         """Save current error patterns to semantic memory for learning with new structure"""
-        if not self.enable_memory or not self.semantic_memory or not self.errors:
+        from tracer.services.analysis_result_binding import current_attempt
+
+        background = current_attempt() is not None
+        errors = self.errors
+        if background:
+            from ee.agenthub.traceerroragent.background_payload_reports import (
+                validated_errors,
+            )
+
+            errors = validated_errors(self)
+        if not self.enable_memory or not self.semantic_memory or not errors:
             return
 
         try:
-            for error in self.errors:
+            for error in errors:
                 # Parse category path to extract components
-                category_path = error.get("category", "")
+                category_path = (
+                    error.category if background else error.get("category", "")
+                )
                 category_parts = category_path.split(" > ")
 
                 if len(category_parts) >= 3:
@@ -602,11 +708,29 @@ class TraceErrorAnalysisAgent:
                     specific_error = None
 
                 # Create or update unique pattern (idempotent)
-                pattern_description = error.get("description", "")
-                recommendation = error.get("recommendation", "")
-                immediate_fix = error.get("immediate_fix", "")
-                evidence = error.get("evidence_snippets", [])
-                root_causes = error.get("root_causes", [])
+                pattern_description = (
+                    error.description if background else error.get("description", "")
+                )
+                recommendation = (
+                    error.recommendation
+                    if background
+                    else error.get("recommendation", "")
+                )
+                immediate_fix = (
+                    error.immediate_fix
+                    if background
+                    else error.get("immediate_fix", "")
+                )
+                evidence = (
+                    list(error.evidence_snippets)
+                    if background
+                    else error.get("evidence_snippets", [])
+                )
+                root_causes = (
+                    list(error.root_causes)
+                    if background
+                    else error.get("root_causes", [])
+                )
 
                 defaults = {
                     "pattern_type": "error_pattern",
@@ -615,12 +739,26 @@ class TraceErrorAnalysisAgent:
                     "root_causes": root_causes,
                     "confidence_score": 0.5,
                     "metadata": {
-                        "error_id": error.get("error_id", ""),
+                        "error_id": (
+                            error.error_id if background else error.get("error_id", "")
+                        ),
                         "trace_id": self.trace_id,
                         "evidence_snippets": evidence,
-                        "impact": error.get("impact", "MEDIUM"),
-                        "urgency_to_fix": error.get("urgency_to_fix", "HIGH"),
-                        "span_locations": error.get("location_spans", []),
+                        "impact": (
+                            error.impact
+                            if background
+                            else error.get("impact", "MEDIUM")
+                        ),
+                        "urgency_to_fix": (
+                            error.urgency_to_fix
+                            if background
+                            else error.get("urgency_to_fix", "HIGH")
+                        ),
+                        "span_locations": (
+                            list(error.location_spans)
+                            if background
+                            else error.get("location_spans", [])
+                        ),
                     },
                 }
 

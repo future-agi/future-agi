@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "docker-hub"
+version: "1.0.0"
+name: "Docker Hub"
+description: "Manage Docker Hub container repositories, image tags, organization access tokens, and webhooks."
+vendor:
+  name: "Docker"
+  domains:
+    - "hub.docker.com"
+    - "docker.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "container-registry"
+  - "containers"
+  - "devops"
+tags:
+  - "docker"
+  - "images"
+  - "tags"
+  - "oci"
+docsUrl: "https://docs.docker.com/reference/api/hub/latest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.docker.com/reference/api/hub/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

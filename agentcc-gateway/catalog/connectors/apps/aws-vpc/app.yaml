@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-vpc"
+version: "1.0.0"
+name: "Amazon VPC"
+description: "Configure Amazon VPC networks, subnets, route tables, NAT gateways, and peering connections."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "networking"
+  - "aws"
+  - "infrastructure"
+tags:
+  - "aws"
+  - "vpc"
+  - "subnets"
+  - "transit-gateway"
+docsUrl: "https://docs.aws.amazon.com/vpc/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/vpc/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

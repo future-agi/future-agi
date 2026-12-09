@@ -1,28 +1,20 @@
 import json
+import math
 import re
 import uuid
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Any
 
 import structlog
-from django.core.cache import cache
-from django.db import IntegrityError, transaction
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError, IntegrityError, InterfaceError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
-from tracer.utils.content_attributes import content_attribute
-from tracer.utils.normalization import (
-    CONTRACT,
-    normalize_span,
-    requires_immutable_admission,
-)
-from tracer.utils.normalization.details import store_details
-
-logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import StatusType
@@ -40,11 +32,19 @@ from tracer.services.simulation_project import (
     ReservedProjectNameError,
     agent_id_in_simulation_project_name,
 )
+from tracer.utils.media_offload import offload_span_media
 from tracer.utils.helper import (
     get_default_project_version_config,
     get_default_trace_config,
 )
+from tracer.utils.normalization import (
+    CONTRACT,
+    normalize_span,
+    requires_immutable_admission,
+)
+from tracer.utils.normalization.details import store_details
 from tracer.utils.semantic_conventions import (
+    AttributeAliases,
     AttributeRegistry,
     detect_semconv,
     get_attribute,
@@ -54,6 +54,8 @@ try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_resource_request
 except ImportError:
     log_and_deduct_cost_for_resource_request = None
+
+logger = structlog.get_logger(__name__)
 
 
 class OtelSpan:
@@ -168,6 +170,7 @@ class SpanAttributes:
     COST_TOTAL = "gen_ai.cost.total"
     COST_CACHE_READ = "gen_ai.cost.cache_read"
     COST_CACHE_WRITE = "gen_ai.cost.cache_write"
+    COST_REASONING = "gen_ai.cost.reasoning"
 
     # Error
     ERROR_TYPE = "error.type"
@@ -628,6 +631,17 @@ class FiLLMProviderValues(Enum):
     VERTEXAI = "vertexai"
 
 
+def _finite_json_float(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("JSON number is not finite")
+    return number
+
+
+def _reject_json_constant(text: str):
+    raise ValueError(f"JSON constant {text} is not finite")
+
+
 class AttributeDecoder:
     @staticmethod
     def get_nested_value(attributes: dict[str, Any], key: str) -> Any:
@@ -714,11 +728,17 @@ class AttributeDecoder:
             # Handle strings that might be JSON
             if isinstance(data, str):
                 try:
-                    parsed = json.loads(data)
+                    # A number that is not finite ("1e309", "NaN") cannot be
+                    # stored in a JSON column: such a string stays a string.
+                    parsed = json.loads(
+                        data,
+                        parse_float=_finite_json_float,
+                        parse_constant=_reject_json_constant,
+                    )
                     return AttributeDecoder.parse_nested_json(
                         parsed
                     )  # Recursively parse the result
-                except json.JSONDecodeError:
+                except ValueError:
                     return data  # Return original string if not valid JSON
 
             # Return other types as-is
@@ -812,6 +832,18 @@ class ResourceLimitError(Exception):
 
 
 DECODER = AttributeDecoder()
+_SAMPLING_RATIO = "fi.sampling.ratio"
+_VALIDATED_SAMPLING_RATIO = "fi.sampling.ratio.validated"
+
+
+def _parse_span_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
+    parsed = DECODER.parse_nested_json(attributes)
+    # process_attributes drops nonnumeric wire ratios and any sender's marker.
+    # Stamp *after* decoding: old Python writers turned the string "true" into
+    # a JSON boolean, which lives in a different ClickHouse map.
+    if _SAMPLING_RATIO in attributes:
+        parsed[_VALIDATED_SAMPLING_RATIO] = "true"
+    return parsed
 
 
 def convert_otel_span_to_observation_span(
@@ -826,11 +858,29 @@ def convert_otel_span_to_observation_span(
     """
     try:
         normalize_span(otel_span)
+        # A span that names no trace is unreadable; no trace is made up for it.
+        if not otel_span.get("trace_id"):
+            raise ValueError("A span needs a trace_id.")
         if requires_immutable_admission(otel_span["attributes"]):
             raise ValueError(CONTRACT["admission_error"])
         store_details(otel_span)
+        project_name = otel_span.get("project_name")
+        project_type = otel_span.get("project_type")
+        project = get_or_create_project(
+            project_name,
+            organization_id,
+            project_type,
+            user_id,
+            workspace_id,
+        )
         attributes = process_attributes(
-            otel_span.get("attributes", {}), org_id=organization_id
+            otel_span.get("attributes", {}),
+            org_id=organization_id,
+            workspace_id=getattr(project, "workspace_id", None),
+            project_name=project_name,
+            project_type=project_type,
+            trace_id=otel_span.get("trace_id"),
+            span_id=otel_span.get("span_id"),
         )
 
         # Detect semantic convention source
@@ -851,15 +901,8 @@ def convert_otel_span_to_observation_span(
         decoder = AttributeDecoder()
         # Get common data
         eval_tags = otel_span.get("eval_tags")
-        project = get_or_create_project(
-            otel_span.get("project_name"),
-            organization_id,
-            otel_span.get("project_type"),
-            user_id,
-            workspace_id,
-        )
-        if project is None:
-            raise ValueError("Project not found for span")
+        # Large base64 media leaves span I/O for object storage (hide_io: none).
+        attributes = offload_span_media(attributes, project)
         metadata = otel_span.get("metadata") or attributes.get(SpanAttributes.METADATA)
         project_version_id = otel_span.get("project_version_id")
         project_version = get_or_create_project_version(
@@ -916,60 +959,77 @@ def convert_otel_span_to_observation_span(
         completion_tokens = get_attribute(attributes, "output_tokens")
         total_tokens = get_attribute(attributes, "total_tokens")
 
+        # Extract resource attributes if present (for OTLP format)
+        resource_attributes = otel_span.get("resource", {}).get("attributes", {})
+
         # Use AttributeRegistry for model name (supports multiple conventions)
         model = get_attribute(attributes, "model_name")
-        cost = calculate_cost(
-            attributes=attributes,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            model=model,
-            organization_id=organization_id,
-            project_type=project.trace_type,
+        from tfc.middleware.workspace_context import workspace_context, workspace_scope_is_empty
+
+        # The resolved project, not a worker's ambient context, owns the price.
+        # Invalid/denied ownership must disable custom lookup, not broaden it to
+        # the organization. Catalog and producer-reported costs remain usable.
+        pricing_workspace = getattr(project, "workspace", None)
+        pricing_organization_id = (
+            organization_id
+            if organization_id is not None
+            and not workspace_scope_is_empty()
+            and getattr(pricing_workspace, "id", None) is not None
+            and str(getattr(project, "organization_id", None)) == str(organization_id)
+            and str(getattr(pricing_workspace, "organization_id", None)) == str(organization_id)
+            else None
         )
-        user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
-            "llm.cost.prompt"
-        )
-        user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
-            "llm.cost.completion"
-        )
-        if cost is not None:
-            try:
-                cost = float(cost)
-            except (ValueError, TypeError):
-                cost = 0
-        elif user_cost_input is not None or user_cost_output is not None:
-            try:
-                cost = float(user_cost_input or 0) + float(user_cost_output or 0)
-            except (ValueError, TypeError):
-                cost = 0
-        else:
-            cost = calculate_cost_from_tokens(
+        span_start = otel_span_start(otel_span)
+        with workspace_context(pricing_workspace):
+            cost = calculate_cost(
+                attributes=attributes,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 model=model,
-                organization_id=organization_id,
-                project_type=project.trace_type,
+                organization_id=pricing_organization_id,
+                resource_attributes=resource_attributes,
+                span_time=span_start,
             )
+            user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
+                "llm.cost.prompt"
+            )
+            user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
+                "llm.cost.completion"
+            )
+            if cost is not None:
+                try:
+                    cost = float(cost)
+                except (ValueError, TypeError):
+                    cost = 0
+            elif user_cost_input is not None or user_cost_output is not None:
+                try:
+                    cost = float(user_cost_input or 0) + float(user_cost_output or 0)
+                except (ValueError, TypeError):
+                    cost = 0
+            else:
+                cost = calculate_cost_from_tokens(
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    model=model,
+                    organization_id=pricing_organization_id,
+                    via_openrouter=_is_openrouter(attributes, resource_attributes),
+                    span_time=span_start,
+                )
 
         # Use AttributeRegistry for provider (supports multiple conventions)
         provider = attributes.get(SpanAttributes.PROVIDER_NAME) or get_attribute(
             attributes, "provider"
         )
 
-        # Extract resource attributes if present (for OTLP format)
-        resource_attributes = otel_span.get("resource", {}).get("attributes", {})
-
         # Parse attributes once for both fields (backward compatibility)
-        parsed_attributes = decoder.parse_nested_json(attributes)
+        parsed_attributes = _parse_span_attributes(attributes)
 
         observation_span = {
             "id": span_id,
             "name": otel_span.get("name", ""),
             "observation_type": get_observation_type(span_kind),
             "operation_name": operation_name,
-            "start_time": timezone.make_aware(
-                datetime.fromtimestamp(otel_span.get("start_time", 0) / 1e9)
-            ),
+            "start_time": span_start,
             "end_time": timezone.make_aware(
                 datetime.fromtimestamp(otel_span.get("end_time", 0) / 1e9)
             ),
@@ -977,7 +1037,10 @@ def convert_otel_span_to_observation_span(
             "output": output_val,
             "model": model,
             "model_parameters": decoder.parse_json_string(
-                attributes.get(SpanAttributes.REQUEST_PARAMETERS)
+                attributes.get(
+                    SpanAttributes.REQUEST_PARAMETERS,
+                    attributes.get(SpanAttributes.LLM_INVOCATION_PARAMETERS),
+                )
             ),
             "latency_ms": latency,
             "org_id": organization_id,
@@ -1002,6 +1065,10 @@ def convert_otel_span_to_observation_span(
             "span_attributes": parsed_attributes,
             "eval_attributes": parsed_attributes,  # Deprecated: same as span_attributes
             "eval_status": StatusType.NOT_STARTED.value,
+            # A reported amount (zero included) or an estimate. With no price
+            # this is 0, as in the batch writer, and a qualified span's
+            # fi.cost.kind reads "unknown".
+            "cost": cost,
             "resource_attributes": resource_attributes,
             "semconv_source": semconv_source,
         }
@@ -1022,7 +1089,9 @@ def convert_otel_span_to_observation_span(
             ),
         }
 
-    except ResourceLimitError:
+    except (ResourceLimitError, DatabaseError, InterfaceError):
+        # A limit, or a database that cannot answer, is not a bad span: each
+        # keeps its own type so the caller can answer it by kind.
         raise
     except Exception as e:
         raise ValueError(
@@ -1053,26 +1122,76 @@ def filter_eval_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
     return attributes
 
 
-def upload_content_to_s3(content: Any, content_type: str, org_id=None) -> str:
+_TRACE_IMAGE_USAGE_NS = uuid.UUID("00bbfe7b-8aa5-4efa-a562-02d398fc613e")
+
+
+def _trace_image_usage_id(
+    org_id, workspace_id, project_name, project_type, trace_id, span_id, attribute_key
+):
+    if not (org_id and workspace_id and project_name and trace_id and span_id):
+        return None
+    try:
+        trace_key = uuid.UUID(str(trace_id)).hex
+    except ValueError:
+        return None
+    # Project allocation can roll back after upload. Use the project lookup
+    # identity, including the resolved workspace, rather than the project row ID.
+    name = json.dumps(
+        [
+            str(org_id),
+            str(workspace_id),
+            str(project_name),
+            _get_project_type(project_type),
+            trace_key,
+            str(span_id),
+            attribute_key,  # Includes the flattened attachment index.
+        ]
+    )
+    return str(uuid.uuid5(_TRACE_IMAGE_USAGE_NS, name))
+
+
+def upload_content_to_s3(
+    content: Any, content_type: str, org_id=None, *, usage_event_id=None
+) -> str:
     if content_type not in ["audio", "image", "video"]:
         raise ValueError(
             f"Invalid content_type: {content_type}. Must be 'audio', 'image' or 'video'"
         )
 
     if content_type == "image":
-        return upload_image_to_s3(content, org_id=org_id)
+        return upload_image_to_s3(content, org_id=org_id, usage_event_id=usage_event_id)
     elif content_type == "audio":
         return upload_audio_to_s3(content, org_id=org_id)
     elif content_type == "video":
         return upload_video_to_s3(content, thumbnail=True, org_id=org_id)
 
 
-def process_attributes(attributes: dict[str, Any], org_id=None) -> dict[str, Any]:
+def process_attributes(
+    attributes: dict[str, Any],
+    org_id=None,
+    *,
+    workspace_id=None,
+    project_name=None,
+    project_type=None,
+    trace_id=None,
+    span_id=None,
+) -> dict[str, Any]:
     pattern = re.compile(
         rf"^(?:{SpanAttributes.OUTPUT_MESSAGES}|{SpanAttributes.INPUT_MESSAGES}).*\.({MessageContentAttributes.MESSAGE_CONTENT_IMAGE}|{MessageContentAttributes.MESSAGE_CONTENT_AUDIO}|{MessageContentAttributes.MESSAGE_CONTENT_VIDEO})$"
     )
 
     updated_attributes = attributes.copy()
+    # Also sanitize the legacy PG/CDC ingest path before span_attributes is
+    # persisted. The numeric bounds reject NaN/Inf without coercing strings or
+    # booleans into probabilities; v2's adapter validates direct/backfill writes.
+    updated_attributes.pop(_VALIDATED_SAMPLING_RATIO, None)
+    ratio = attributes.get(_SAMPLING_RATIO)
+    if not (
+        isinstance(ratio, (int, float))
+        and not isinstance(ratio, bool)
+        and 0 < ratio <= 1
+    ):
+        updated_attributes.pop(_SAMPLING_RATIO, None)
 
     for key in attributes.keys():
         match = pattern.match(key)
@@ -1091,6 +1210,19 @@ def process_attributes(attributes: dict[str, Any], org_id=None) -> dict[str, Any
                             updated_attributes[thumbnail_key] = thumbnail_url
                     else:
                         updated_attributes[key] = result
+                elif content_type == "image":
+                    event_id = _trace_image_usage_id(
+                        org_id,
+                        workspace_id,
+                        project_name,
+                        project_type,
+                        trace_id,
+                        span_id,
+                        key,
+                    )
+                    updated_attributes[key] = upload_content_to_s3(
+                        content, content_type, org_id=org_id, usage_event_id=event_id
+                    )
                 else:
                     url = upload_content_to_s3(content, content_type, org_id=org_id)
                     updated_attributes[key] = url
@@ -1127,7 +1259,9 @@ def _deduct_project_creation_cost(
         or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
     ):
         raise ResourceLimitError(
-            "Trace creation not allowed due to plan limits or insufficient credits."
+            # PROPOSED copy; keep in sync with INSUFFICIENT_CREDITS.
+            "This request could not be completed. Try again later; "
+            "if it keeps happening, contact your administrator."
         )
 
     return call_log_row
@@ -1165,7 +1299,7 @@ def get_or_create_project(
 
         workspace = None
         if workspace_id:
-            workspace = Workspace.objects.get(id=workspace_id)
+            workspace = Workspace.objects.get(id=workspace_id, organization=organization)
 
         if not workspace:
             workspace = Workspace.objects.get(
@@ -1200,17 +1334,28 @@ def get_or_create_project(
                     source=source,
                 )
                 return project
-        except IntegrityError:
-            # Another worker created it first — just fetch it
-            return Project.no_workspace_objects.get(
-                name=project_name,
-                trace_type=project_type,
-                organization=organization,
-                workspace=workspace,
-            )
+        except (IntegrityError, ValidationError) as refused:
+            # Another worker created it first, so read it again. Project.save
+            # runs full_clean: a rival committed before this create meets the
+            # unique constraint there, as a ValidationError, and one that
+            # commits during the INSERT meets it as an IntegrityError. If no
+            # such project exists, the create failed for its own reason.
+            try:
+                return Project.no_workspace_objects.get(
+                    name=project_name,
+                    trace_type=project_type,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except Project.DoesNotExist:
+                raise refused from None
 
+    except (DatabaseError, InterfaceError):
+        # A database that cannot answer is not a bad project name: callers
+        # answer it by kind, and its text stays out of their responses.
+        raise
     except Exception as e:
-        raise Exception(f"Failed to create or get project: {str(e)}")
+        raise Exception(f"Failed to create or get project: {str(e)}") from e
 
 
 def _get_eval_template(eval_template_name, project):
@@ -1413,7 +1558,7 @@ def get_or_create_project_version(
             )
             return project_version
 
-    except Project.DoesNotExist:
+    except (Project.DoesNotExist, DatabaseError, InterfaceError):
         raise
     except Exception as e:
         raise Exception(f"Failed to create project version: {str(e)}")  # noqa: B904
@@ -1504,8 +1649,25 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     if requires_immutable_admission(otel_span["attributes"]):
         raise ValueError(CONTRACT["admission_error"])
     store_details(otel_span)
+    # Link Project and Version
+    project_name = otel_span.get("project_name")
+    project_type = otel_span.get("project_type")
+    project = projects.get((project_name, organization_id, project_type))
+    image_usage_span_id = otel_span.get("span_id")
+    # OTLP protobuf IDs arrive as decoded hex, while old JSON could use
+    # uppercase hex. Canonicalize those bytes only for the OTLP image key.
+    if isinstance(image_usage_span_id, str) and re.fullmatch(
+        r"[0-9a-fA-F]{16}", image_usage_span_id
+    ):
+        image_usage_span_id = image_usage_span_id.lower()
     attributes = process_attributes(
-        otel_span.get("attributes", {}), org_id=organization_id
+        otel_span.get("attributes", {}),
+        org_id=organization_id,
+        workspace_id=getattr(project, "workspace_id", None),
+        project_name=project_name,
+        project_type=project_type,
+        trace_id=otel_span.get("trace_id"),
+        span_id=image_usage_span_id,
     )
 
     # Detect semantic convention source
@@ -1522,10 +1684,8 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     # Extract operation_name (what the span DOES, separate from span kind)
     operation_name = get_attribute(attributes, "operation_name")
 
-    # Link Project and Version
-    project_name = otel_span.get("project_name")
-    project_type = otel_span.get("project_type")
-    project = projects.get((project_name, organization_id, project_type))
+    # Large base64 media leaves span I/O for object storage (hide_io: none).
+    attributes = offload_span_media(attributes, project)
 
     project_version = None
     if project:
@@ -1539,8 +1699,34 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
         )
 
     # Process Input/Output
-    input_val = content_attribute(attributes, "input", DECODER.parse_nested_json)
-    output_val = content_attribute(attributes, "output", DECODER.parse_nested_json)
+    input_val = attributes.get("fi.llm.input") or attributes.get(
+        SpanAttributes.INPUT_VALUE
+    )
+    if (
+        input_val in [None, "", "[]", []]
+        and attributes.get(SpanAttributes.RAW_INPUT) is not None
+    ):
+        input_val = attributes.get(SpanAttributes.RAW_INPUT)
+    if input_val in [None, "", "[]", []]:
+        input_val = attributes.get("gen_ai.input.messages")
+    if input_val in [None, "", "[]", []]:
+        # OTel GenAI execute_tool: arguments only (fi-collector parity).
+        input_val = attributes.get("gen_ai.tool.call.arguments")
+    input_val = DECODER.parse_nested_json(input_val) if input_val else None
+
+    output_val = attributes.get("fi.llm.output") or attributes.get(
+        SpanAttributes.OUTPUT_VALUE
+    )
+    if (
+        output_val in [None, "", "[]", []]
+        and attributes.get(SpanAttributes.RAW_OUTPUT) is not None
+    ):
+        output_val = attributes.get(SpanAttributes.RAW_OUTPUT)
+    if output_val in [None, "", "[]", []]:
+        output_val = attributes.get("gen_ai.output.messages")
+    if output_val in [None, "", "[]", []]:
+        output_val = attributes.get("gen_ai.tool.call.result")
+    output_val = DECODER.parse_nested_json(output_val) if output_val else None
 
     # Prepare End User data
     end_user = None
@@ -1580,60 +1766,80 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     completion_tokens = get_attribute(attributes, "output_tokens")
     total_tokens = get_attribute(attributes, "total_tokens")
 
+    # Extract resource attributes if present (for OTLP format)
+    resource_attributes = otel_span.get("resource", {}).get("attributes", {})
+
     # Use AttributeRegistry for model name (supports multiple conventions)
     model = get_attribute(attributes, "model_name")
-    cost = calculate_cost(
-        attributes=attributes,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        model=model,
-        organization_id=organization_id,
-        project_type=project.trace_type,
+    from tfc.middleware.workspace_context import workspace_context, workspace_scope_is_empty
+
+    # The async activity supplies server-resolved projects, but has no ambient
+    # workspace. Bind only while pricing to retain default/legacy-NULL visibility.
+    pricing_workspace = getattr(project, "workspace", None)
+    pricing_organization_id = (
+        organization_id
+        if organization_id is not None
+        and not workspace_scope_is_empty()
+        and getattr(pricing_workspace, "id", None) is not None
+        and str(getattr(project, "organization_id", None)) == str(organization_id)
+        and str(getattr(pricing_workspace, "organization_id", None)) == str(organization_id)
+        else None
     )
-    user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
-        "llm.cost.prompt"
-    )
-    user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
-        "llm.cost.completion"
-    )
-    if cost is not None:
-        try:
-            cost = float(cost)
-        except (ValueError, TypeError):
-            cost = 0
-    elif user_cost_input is not None or user_cost_output is not None:
-        try:
-            cost = float(user_cost_input or 0) + float(user_cost_output or 0)
-        except (ValueError, TypeError):
-            cost = 0
-    else:
-        cost = calculate_cost_from_tokens(
+    openrouter_resource = otel_span.get("_openrouter_resource", False)
+    # Parsers without a raw model alias (e.g. Langfuse) use the adapted name.
+    pricing_model = otel_span.get("_pricing_model") or model
+    span_start = otel_span_start(otel_span)
+    with workspace_context(pricing_workspace):
+        cost = calculate_cost(
+            span_time=span_start,
+            openrouter_resource=openrouter_resource,
+            attributes=attributes,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            model=model,
-            organization_id=organization_id,
-            project_type=project.trace_type,
+            model=pricing_model,
+            organization_id=pricing_organization_id,
+            resource_attributes=resource_attributes,
         )
+        user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
+            "llm.cost.prompt"
+        )
+        user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
+            "llm.cost.completion"
+        )
+        if cost is not None:
+            try:
+                cost = float(cost)
+            except (ValueError, TypeError):
+                cost = 0
+        elif user_cost_input is not None or user_cost_output is not None:
+            try:
+                cost = float(user_cost_input or 0) + float(user_cost_output or 0)
+            except (ValueError, TypeError):
+                cost = 0
+        else:
+            cost = calculate_cost_from_tokens(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                model=pricing_model,
+                organization_id=pricing_organization_id,
+                via_openrouter=openrouter_resource or _is_openrouter(attributes, resource_attributes),
+                span_time=span_start,
+            )
 
     # Use AttributeRegistry for provider (supports multiple conventions)
     provider = attributes.get(SpanAttributes.PROVIDER_NAME) or get_attribute(
         attributes, "provider"
     )
 
-    # Extract resource attributes if present (for OTLP format)
-    resource_attributes = otel_span.get("resource", {}).get("attributes", {})
-
     # Parse attributes once for both fields (backward compatibility)
-    parsed_attributes = DECODER.parse_nested_json(attributes)
+    parsed_attributes = _parse_span_attributes(attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),
         "name": otel_span.get("name", ""),
         "observation_type": get_observation_type(span_kind),
         "operation_name": operation_name,
-        "start_time": timezone.make_aware(
-            datetime.fromtimestamp(otel_span.get("start_time", 0) / 1e9)
-        ),
+        "start_time": span_start,
         "end_time": timezone.make_aware(
             datetime.fromtimestamp(otel_span.get("end_time", 0) / 1e9)
         ),
@@ -1641,7 +1847,10 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
         "output": output_val,
         "model": model,
         "model_parameters": DECODER.parse_json_string(
-            attributes.get(SpanAttributes.REQUEST_PARAMETERS)
+            attributes.get(
+                SpanAttributes.REQUEST_PARAMETERS,
+                attributes.get(SpanAttributes.LLM_INVOCATION_PARAMETERS),
+            )
         ),
         "latency_ms": latency,
         "org_id": organization_id,
@@ -1687,7 +1896,7 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
 
 
 def bulk_convert_otel_spans_to_observation_spans(
-    otel_spans, organization_id=None, user_id=None, workspace_id=None
+    otel_spans, organization_id=None, user_id=None, workspace_id=None, *, projects=None
 ):
     """
     Converts a list of OTel span dictionaries to ObservationSpan objects with mapped fields in bulk.
@@ -1699,8 +1908,10 @@ def bulk_convert_otel_spans_to_observation_spans(
             otel_spans, organization_id, user_id, workspace_id
         )
 
-        # 2. Bulk fetch or create all necessary related objects
-        projects = _bulk_get_or_create_projects(project_keys)
+        # Reuse the exact project objects whose privacy policies were applied.
+        # Other callers retain the existing resolution path.
+        if projects is None:
+            projects = _bulk_get_or_create_projects(project_keys)
         project_versions = _bulk_get_or_create_project_versions(
             version_keys, projects, organization_id
         )
@@ -1723,165 +1934,734 @@ def bulk_convert_otel_spans_to_observation_spans(
         )
         raise ValueError(
             f"Error converting OTel spans to Observation spans in bulk: {str(e)}"
-        )
+        ) from e
+
+
+def _is_openrouter(attributes, resource_attributes=None, *, metadata_keys=None):
+    """Provider aliases are span-local; Broadcast metadata applies resource-wide."""
+    provider_keys = (
+        "gen_ai.provider.name",
+        "llm.system",
+        "gen_ai.system",
+        "llm.vendor",
+        "llm.provider",  # Legacy collector alias, not a display-provider alias.
+    )
+    for key in provider_keys:
+        value = attributes.get(key)
+        if isinstance(value, str) and value.casefold() == "openrouter":
+            return True
+    service_name = (resource_attributes or {}).get("service.name")
+    if isinstance(service_name, str) and service_name.casefold() == "openrouter":
+        return True
+    # Keep the collector's case-sensitive prefix semantics, including
+    # openrouter_generation and openrouter_cost_allocation attributes.
+    return any(
+        isinstance(key, str)
+        and key.startswith(("trace.metadata.openrouter", "span.metadata.openrouter"))
+        for key in (attributes if metadata_keys is None else metadata_keys)
+    )
+
+
+def _usage_cost_number(raw) -> float | None:
+    """Match the collector's typed-number map and firstNumber string fallback."""
+    if isinstance(raw, float):
+        return raw if math.isfinite(raw) else None
+    if type(raw) is int:  # OTLP booleans are a separate type, even when false.
+        return float(raw) if -(2**53) <= raw <= 2**53 else None
+    if not isinstance(raw, str):
+        return None
+
+    # Go trims Unicode whitespace, but not Python's four extra C0 separators.
+    text = raw.strip()
+    if not text.isascii() or any(char in raw for char in "\x1c\x1d\x1e\x1f"):
+        return None
+    unsigned = text.lstrip("+-").lower()
+    try:
+        if unsigned.startswith("0x"):
+            return _go_hex_float(text)
+        value = float(text)
+    except (ValueError, OverflowError):
+        return None
+    # ParseFloat accepts NaN and infinities, but a non-finite cost bills nothing.
+    return value if math.isfinite(value) else None
+
+
+def _go_hex_float(text: str) -> float | None:
+    """Go ParseFloat hex syntax; None if invalid, OverflowError if out of range."""
+    # ParseFloat requires a binary exponent; fromhex alone accepts bare hex and
+    # rejects Go's legal digit separators.
+    digits = r"[0-9a-f](?:_?[0-9a-f])*"
+    if not re.fullmatch(
+        rf"[+-]?0x(?:_?{digits}(?:\.(?:{digits})?)?|\.{digits})p[+-]?[0-9](?:_?[0-9])*",
+        text, re.IGNORECASE,
+    ):
+        return None
+    return float.fromhex(text.replace("_", ""))
+
+
+def _cost_is_absent(raw) -> bool:
+    """Values the collector never reads as a cost: typed numbers outside its
+    numeric map (non-finite doubles, integers beyond 2**53) and strings that
+    ParseFloat reads as non-finite (NaN, Inf, Infinity, range errors)."""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return _usage_cost_number(raw) is None
+    if isinstance(raw, str):
+        text = raw.strip()
+        try:
+            if text.lstrip("+-").lower().startswith("0x"):
+                _go_hex_float(text)
+                return False
+            return not math.isfinite(float(text))
+        except OverflowError:
+            return True  # a ParseFloat range error, like "1e500"
+        except ValueError:
+            return False
+    return False
+
+
+def _conventional_cost(attributes: dict, keys) -> object:
+    """Walk aliases like the collector's firstNumber: the first alias that
+    parses wins and an absent-equivalent value is skipped. Without a parseable
+    alias, a malformed value keeps the legacy coercion (see calculate_cost)."""
+    malformed = None
+    for key in keys:
+        raw = attributes.get(key)
+        if raw is None or _cost_is_absent(raw):
+            continue
+        value = _usage_cost_number(raw)
+        if value is not None:
+            return value
+        if malformed is None:
+            malformed = raw
+    return malformed
+
+
+def _finite_float(value) -> float | None:
+    # A bool is not an amount: float(True) would read as a $1.00 charge.
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+# The cost a sender charged, in USD (OpenRouter Broadcast). Read only when no
+# gen_ai.cost.* / llm.cost.* key holds a usable amount, as in the collector.
+_SENDER_COST_TOTAL_KEYS = ("gen_ai.usage.total_cost",)
+_SENDER_COST_INPUT_KEYS = ("gen_ai.usage.input_cost",)
+_SENDER_COST_OUTPUT_KEYS = ("gen_ai.usage.output_cost",)
+
+# Separately billed cache/reasoning units: a qualified span that reports any
+# of them without a billed amount has an unknown price (see
+# calculate_cost_with_availability), so adapters must keep them on the span.
+DETAILED_USAGE_KEYS = (
+    "gen_ai.usage.cache_read_tokens",
+    "gen_ai.usage.cache_write_tokens",
+    "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.cache_write.input_tokens",
+    "gen_ai.usage.output_tokens.reasoning",
+    "gen_ai.usage.reasoning.output_tokens",
+)
+
+
+def _alias_values(attributes: dict, key: str):
+    """The flat value of key, then its nested-dict value."""
+    if key in attributes:
+        yield attributes[key]
+    current: Any = attributes
+    for part in key.split("."):
+        if not isinstance(current, dict):
+            return
+        current = current.get(part)
+        if current is None:
+            return
+    yield current
+
+
+def _first_finite_cost(attributes: dict, keys) -> float | None:
+    """The first finite, nonnegative charge. Within one alias an unusable flat
+    value does not hide a usable nested one."""
+    for key in keys:
+        for value in _alias_values(attributes, key):
+            number = _finite_float(value)
+            if number is not None and number >= 0:
+                return number
+    return None
+
+
+def _reported_cost(
+    attributes: dict, total_keys, input_keys, output_keys
+) -> float | None:
+    """Prefer a usable total, then the finite sum of usable components.
+    None when no key of the set holds a usable amount; an explicit 0 is kept.
+    """
+    total = _first_finite_cost(attributes, total_keys)
+    if total is not None:
+        return total
+    cost_in = _first_finite_cost(attributes, input_keys)
+    cost_out = _first_finite_cost(attributes, output_keys)
+    if cost_in is None and cost_out is None:
+        return None
+    summed = (cost_in or 0.0) + (cost_out or 0.0)
+    return summed if math.isfinite(summed) else None
 
 
 def calculate_cost(
     attributes: dict,
-    prompt_tokens: Optional[int],
-    completion_tokens: Optional[int],
-    model: Optional[str],
-    organization_id: Optional[str] = None,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    model: str | None,
+    organization_id: str | None = None,
     *,
-    project_type: str = "",
+    resource_attributes: dict | None = None,
+    openrouter_resource: bool = False,
+    span_time=None,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
     (gen_ai.cost.total, gen_ai.cost.input, gen_ai.cost.output and their
     OpenInference equivalents), then falls back to token-based calculation.
     """
+    return calculate_cost_with_availability(
+        attributes,
+        prompt_tokens,
+        completion_tokens,
+        model,
+        organization_id,
+        project_type=project_type,
+        workspace=workspace,
+    )[0]
+
+
+def calculate_cost_with_availability(
+    attributes: dict,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    model: str | None,
+    organization_id: str | None = None,
+    *,
+    project_type: str = "",
+    workspace: Workspace | None = None,
+) -> tuple[float, bool]:
+    """calculate_cost, plus whether a price is known: a reported amount (an
+    explicit zero included) or a finite token estimate at a configured rate.
+    The zero returned when no price is available is not a price. For a
+    qualified span fi.cost.kind names the source of the amount returned,
+    whatever label the span arrived with.
+
+    ``workspace`` is the span's own project workspace, as stored: only a custom
+    rate visible from it applies.
+    """
     if attributes.get("fi.usage.contribution") == "none":
         attributes["fi.cost.kind"] = "unknown"
-        return 0
+        return 0, False
 
     # Producer qualification enables cost provenance, not immutable admission.
     track_cost = bool(attributes.get("fi.normalization.profile"))
 
-    # Check user-provided cost attributes (uses AttributeRegistry aliasing
-    # to support gen_ai.cost.* and llm.cost.* conventions automatically)
-    user_cost_total = get_attribute(attributes, "cost_total")
-    user_cost_input = get_attribute(attributes, "cost_input")
-    user_cost_output = get_attribute(attributes, "cost_output")
-
-    if user_cost_total is not None:
-        try:
-            value = float(user_cost_total)
+    # A user-provided gen_ai.cost.* / llm.cost.* amount wins, then a sender's
+    # billed gen_ai.usage.*_cost. Malformed, non-finite, negative or boolean
+    # values, and component sums that overflow, count as absent.
+    for keys in (
+        (
+            AttributeAliases.COST_TOTAL,
+            AttributeAliases.COST_INPUT,
+            AttributeAliases.COST_OUTPUT,
+        ),
+        (
+            _SENDER_COST_TOTAL_KEYS,
+            _SENDER_COST_INPUT_KEYS,
+            _SENDER_COST_OUTPUT_KEYS,
+        ),
+    ):
+        reported = _reported_cost(attributes, *keys)
+        if reported is not None:
             if track_cost:
-                attributes.setdefault("fi.cost.kind", "provider_reported")
-            return value
-        except (ValueError, TypeError):
-            return 0
+                attributes["fi.cost.kind"] = "provider_reported"
+            return reported, True
 
-    if user_cost_input is not None or user_cost_output is not None:
-        try:
-            value = float(user_cost_input or 0) + float(user_cost_output or 0)
-            if track_cost:
-                attributes.setdefault("fi.cost.kind", "provider_reported")
-            return value
-        except (ValueError, TypeError):
-            return 0
+    # Cache/reasoning units are billed at their own rates: price each
+    # exclusive bucket from the catalog entry, like the collector's Pricer.
+    details = _detail_usage_details(attributes)
+    cache_read, cache_write, reasoning = (count for count, _ in details)
+    if cache_read + cache_write + reasoning > 0:
+        value, ok = _detailed_cost(
+            attributes,
+            prompt_tokens,
+            completion_tokens,
+            cache_read,
+            cache_write,
+            reasoning,
+            model,
+            organization_id,
+            via_openrouter=openrouter_resource
+            or _is_openrouter(attributes, resource_attributes),
+            families=tuple(family for _, family in details),
+            span_time=span_time,
+        )
+        if track_cost:
+            attributes["fi.cost.kind"] = "estimated" if ok else "unknown"
+        return value, ok
 
-    # Cache/reasoning units may have different billing rates. A two-count
-    # fallback is not a valid estimate for a qualified producer that reports
-    # these units without a billed USD amount. Keep usage, but mark coverage
-    # unknown rather than writing a manufactured monetary total.
-    detailed_usage = (
-        "gen_ai.usage.cache_read_tokens",
-        "gen_ai.usage.cache_write_tokens",
-        "gen_ai.usage.cache_read.input_tokens",
-        "gen_ai.usage.cache_write.input_tokens",
-        "gen_ai.usage.output_tokens.reasoning",
-        "gen_ai.usage.reasoning.output_tokens",
-    )
-    if track_cost and any(key in attributes for key in detailed_usage):
-        attributes["fi.cost.kind"] = "unknown"
-        return 0
-
-    # Legacy tables cannot distinguish a missing price from a free model.
-    # Never promote that ambiguous zero into a verified provider charge.
     value = calculate_cost_from_tokens(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         model=model,
         organization_id=organization_id,
+        via_openrouter=openrouter_resource or _is_openrouter(attributes, resource_attributes),
+        span_time=span_time,
         project_type=project_type,
+        workspace=workspace,
+        unavailable=None,
     )
+    # A finite rate can still overflow (a huge rate times many tokens): an
+    # estimate that is not a finite amount is no price.
+    if value is not None and not math.isfinite(value):
+        value = None
     if track_cost:
-        attributes.setdefault("fi.cost.kind", "estimated" if value else "unknown")
-    return value
+        attributes["fi.cost.kind"] = "estimated" if value is not None else "unknown"
+    return (0, False) if value is None else (value, True)
+
+
+def _custom_price_pattern_matches(pattern, model):
+    """Match only '*', without regex backtracking on untrusted model names."""
+    parts = pattern.split("*")
+    if len(parts) == 1:
+        return pattern == model
+    if not model.startswith(parts[0]) or not model.endswith(parts[-1]):
+        return False
+    position = len(parts[0])
+    end = len(model) - len(parts[-1])
+    for literal in parts[1:-1]:
+        position = model.find(literal, position, end)
+        if position < 0:
+            return False
+        position += len(literal)
+    return position <= end
+
+
+def _select_custom_pricing_model(organization_id, model, *, include_patterns=True):
+    """Scoped custom pricing: exact, priority, literal prefix, age, UUID.
+
+    Only '*' is special; unlike fnmatch, '?' and character classes are literals.
+    Keep the pre-pattern manager's workspace and soft-delete filtering.
+    """
+    if not isinstance(model, str):
+        return None
+    candidates = CustomAIModel.objects.filter(organization_id=organization_id)
+
+    def rank(candidate):
+        return (
+            -candidate.match_priority,
+            -len(candidate.match_pattern.split("*", 1)[0]),
+            candidate.created_at,
+            str(candidate.id),
+        )
+
+    exact = min(candidates.filter(user_model_id=model), key=rank, default=None)
+    if exact is not None or not include_patterns:
+        return exact
+    matches = (
+        candidate
+        for candidate in candidates.exclude(match_pattern="")
+        if candidate.match_pattern
+        and _custom_price_pattern_matches(candidate.match_pattern, model)
+    )
+    return min(matches, key=rank, default=None)
+
+
+def _catalog_pricing_model(model, via_openrouter=False):
+    """Resolve the same catalog keys, in the same order, as the Go Pricer."""
+    if via_openrouter:
+        router_model = model if model.startswith("openrouter/") else f"openrouter/{model}"
+        if router_model in model_cost:
+            return router_model
+    if model in model_cost:
+        return model
+    prefix, separator, name = model.partition("/")
+    if separator and prefix and name and model_cost.get(name, {}).get("litellm_provider") == prefix:
+        return name
+    return None
+
+
+# Detail-count aliases, in the collector's firstNumber order.
+_CACHE_READ_TOKEN_KEYS = (
+    "gen_ai.usage.cache_read_tokens",
+    "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.cache_read_input_tokens",
+    "llm.token_count.prompt_details.cache_read",
+)
+_CACHE_WRITE_TOKEN_KEYS = (
+    "gen_ai.usage.cache_write_tokens",
+    "gen_ai.usage.cache_write.input_tokens",
+    "gen_ai.usage.cache_creation.input_tokens",
+    "gen_ai.usage.cache_creation_input_tokens",
+    "llm.token_count.prompt_details.cache_write",
+)
+_REASONING_TOKEN_KEYS = (
+    "gen_ai.usage.output_tokens.reasoning",
+    "gen_ai.usage.reasoning.output_tokens",
+    "gen_ai.usage.reasoning_tokens",
+    "llm.token_count.completion_details.reasoning",
+)
+
+# Mirrors fi-collector adapter.providerKeys; ProviderIs checks every alias.
+_PROVIDER_KEYS = (
+    "gen_ai.provider.name",
+    "llm.system",
+    "gen_ai.system",
+    "llm.vendor",
+    "llm.provider",
+)
+# Providers whose prompt count already excludes cached tokens.
+_EXCLUSIVE_INPUT_PROVIDERS = frozenset({"anthropic"})
+# Providers whose completion count already excludes reasoning tokens.
+_EXCLUSIVE_OUTPUT_PROVIDERS = frozenset(
+    {"gemini", "google", "vertex_ai", "gcp.gemini", "gcp.vertex_ai", "gcp.gen_ai"}
+)
+# Hosts whose Claude models report Anthropic-shaped usage (prompt without the
+# cache), as in the collector's usage.InputExcludesCache.
+_BEDROCK_PROVIDERS = frozenset(
+    {"aws.bedrock", "bedrock", "aws_bedrock", "bedrock_converse"}
+)
+_VERTEX_PROVIDERS = frozenset({"vertex_ai", "gcp.vertex_ai"})
+
+# Detail-name families (collector usage.KeyFamily). The standard OTel GenAI
+# and OpenInference names define the detail count as part of the
+# prompt/completion count; provider-native and legacy names follow the
+# provider rule.
+_FAMILY_STANDARD = "standard"
+_FAMILY_OPENINFERENCE = "openinference"
+_FAMILY_NATIVE = "native"
+_STANDARD_DETAIL_KEYS = frozenset(
+    {
+        "gen_ai.usage.cache_read.input_tokens",
+        "gen_ai.usage.cache_creation.input_tokens",
+        "gen_ai.usage.reasoning.output_tokens",
+    }
+)
+_PART_OF_TOTAL_FAMILIES = frozenset({_FAMILY_STANDARD, _FAMILY_OPENINFERENCE})
+
+# float64 counts exactly up to 2**53; the collector caps detail counts there.
+_MAX_DETAIL_COUNT = 2**53
+
+# Long-context tiers, ascending, as in the collector's Table.Cost.
+_CATALOG_TIERS = (
+    (100_000, "100k"),
+    (128_000, "128k"),
+    (200_000, "200k"),
+    (256_000, "256k"),
+    (272_000, "272k"),
+    (512_000, "512k"),
+)
+
+
+def _provider_is_any(attributes, providers) -> bool:
+    """Go adapter.ProviderIs over a set of lowercase provider names."""
+    for key in _PROVIDER_KEYS:
+        value = attributes.get(key)
+        if isinstance(value, str) and value and value.lower() in providers:
+            return True
+    return False
+
+
+def _key_family(key) -> str | None:
+    """Collector usage.KeyFamily: the naming family of a detail-count key."""
+    if not key:
+        return None
+    if key in _STANDARD_DETAIL_KEYS:
+        return _FAMILY_STANDARD
+    if key.startswith("llm.token_count."):
+        return _FAMILY_OPENINFERENCE
+    return _FAMILY_NATIVE
+
+
+def _detail_count(attributes, keys) -> tuple[int, str | None]:
+    """(count, family) of the first alias with a finite number (collector
+    detailCount); a negative count is 0, a huge float is capped at 2**53.
+    An int outside +-2**53 is skipped, as the collector's Split moves it to
+    overflow, out of detailCount's reach."""
+    for key in keys:
+        value = _usage_cost_number(attributes.get(key))
+        if value is not None:
+            return int(min(max(value, 0.0), float(_MAX_DETAIL_COUNT))), _key_family(key)
+    return 0, None
+
+
+def _detail_usage_details(attributes) -> tuple[tuple[int, str | None], ...]:
+    """(count, family) for cache_read, cache_write and reasoning."""
+    return (
+        _detail_count(attributes, _CACHE_READ_TOKEN_KEYS),
+        _detail_count(attributes, _CACHE_WRITE_TOKEN_KEYS),
+        _detail_count(attributes, _REASONING_TOKEN_KEYS),
+    )
+
+
+def _detail_usage_counts(attributes) -> tuple[int, int, int]:
+    """(cache_read, cache_write, reasoning) token counts."""
+    return tuple(count for count, _ in _detail_usage_details(attributes))
+
+
+def _claude_model(model) -> bool:
+    if not isinstance(model, str):
+        return False
+    lowered = model.lower()
+    return "claude" in lowered or "anthropic." in lowered
+
+
+def _input_excludes_cache(attributes, model) -> bool:
+    """Collector usage.InputExcludesCache: Anthropic, and Claude on Bedrock
+    or Vertex, report a prompt count without the cache."""
+    if _provider_is_any(attributes, _EXCLUSIVE_INPUT_PROVIDERS):
+        return True
+    return _claude_model(model) and _provider_is_any(
+        attributes, _BEDROCK_PROVIDERS | _VERTEX_PROVIDERS
+    )
+
+
+def _output_excludes_reasoning(attributes, model) -> bool:
+    """Collector usage.OutputExcludesReasoning: Gemini's completion count
+    leaves out thinking; Claude on Vertex counts it, like Anthropic."""
+    exclusive = _provider_is_any(attributes, _EXCLUSIVE_OUTPUT_PROVIDERS)
+    return exclusive and not _claude_model(model)
+
+
+def _normalize_detail_buckets(
+    attributes,
+    prompt_tokens,
+    completion_tokens,
+    cache_read,
+    cache_write,
+    reasoning,
+    *,
+    model=None,
+    families=(_FAMILY_NATIVE, _FAMILY_NATIVE, _FAMILY_NATIVE),
+) -> dict:
+    """Split reported counts into exclusive billing buckets (collector
+    NormalizeDetailedUsage). A detail count is part of its side's total when
+    its family says so or, for native names, unless the provider's count
+    excludes it; those counts are subtracted unless they exceed the total."""
+    # Negative counts are 0, as in the collector's NormalizeUsage.
+    prompt_tokens, completion_tokens = max(prompt_tokens, 0), max(completion_tokens, 0)
+    read_family, write_family, reasoning_family = families
+    input_exclusive = _input_excludes_cache(attributes, model)
+    output_exclusive = _output_excludes_reasoning(attributes, model)
+
+    def contained(family, exclusive):
+        return family in _PART_OF_TOTAL_FAMILIES or not exclusive
+
+    in_prompt = (cache_read if contained(read_family, input_exclusive) else 0) + (
+        cache_write if contained(write_family, input_exclusive) else 0
+    )
+    input_tokens = prompt_tokens
+    if in_prompt <= prompt_tokens:
+        input_tokens = prompt_tokens - in_prompt
+    output_tokens = completion_tokens
+    if contained(reasoning_family, output_exclusive) and reasoning <= completion_tokens:
+        output_tokens = completion_tokens - reasoning
+    return {
+        "input": input_tokens,
+        "cache_read": cache_read,
+        "cache_write": cache_write,
+        "output": output_tokens,
+        "reasoning": reasoning,
+    }
+
+
+def _catalog_rate(entry, key) -> float:
+    value = entry.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value)
+
+
+def _catalog_tier_rates(entry, prompt_tokens) -> tuple[float, float]:
+    """Input/output rates with the collector's strict above-threshold tiers."""
+    in_rate = _catalog_rate(entry, "input_cost_per_token")
+    out_rate = _catalog_rate(entry, "output_cost_per_token")
+    for threshold, suffix in _CATALOG_TIERS:
+        if prompt_tokens <= threshold:
+            break
+        tier_in = _catalog_rate(entry, f"input_cost_per_token_above_{suffix}_tokens")
+        tier_out = _catalog_rate(entry, f"output_cost_per_token_above_{suffix}_tokens")
+        if tier_in != 0:
+            in_rate = tier_in
+        if tier_out != 0:
+            out_rate = tier_out
+    return in_rate, out_rate
+
+
+def _catalog_detail_rates(entry, prompt_total) -> dict:
+    """Per-bucket rates; a zero or absent detail rate uses the base side rate."""
+    in_rate, out_rate = _catalog_tier_rates(entry, prompt_total)
+
+    def cache_rate(base_key):
+        rate = _catalog_rate(entry, base_key)
+        if prompt_total > 200_000:
+            above = _catalog_rate(entry, f"{base_key}_above_200k_tokens")
+            if above != 0:
+                rate = above
+        return rate if rate != 0 else in_rate
+
+    reasoning_rate = _catalog_rate(entry, "output_cost_per_reasoning_token")
+    return {
+        "input": in_rate,
+        "cache_read": cache_rate("cache_read_input_token_cost"),
+        "cache_write": cache_rate("cache_creation_input_token_cost"),
+        "output": out_rate,
+        "reasoning": reasoning_rate if reasoning_rate != 0 else out_rate,
+    }
+
+
+def _custom_detail_rates(price) -> dict:
+    """Per-bucket USD/1M rates of a custom price; a NULL cache rate uses the
+    input rate and a NULL reasoning rate the output rate (0 stays 0)."""
+    in_rate = float(price.input_token_cost or 0)
+    out_rate = float(price.output_token_cost or 0)
+
+    def detail(value, base):
+        return base if value is None else float(value)
+
+    return {
+        "input": in_rate,
+        "cache_read": detail(price.cache_read_token_cost, in_rate),
+        "cache_write": detail(price.cache_write_token_cost, in_rate),
+        "output": out_rate,
+        "reasoning": detail(price.reasoning_token_cost, out_rate),
+    }
+
+
+def _detailed_cost(
+    attributes,
+    prompt_tokens,
+    completion_tokens,
+    cache_read,
+    cache_write,
+    reasoning,
+    model,
+    organization_id,
+    *,
+    via_openrouter=False,
+    families=(_FAMILY_NATIVE, _FAMILY_NATIVE, _FAMILY_NATIVE),
+    span_time=None,
+) -> tuple[float, bool]:
+    """Price exclusive buckets; returns (cost, priced)."""
+    if not isinstance(model, str) or not model:
+        return 0, False
+    prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
+    completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
+    buckets = _normalize_detail_buckets(
+        attributes,
+        prompt_tokens,
+        completion_tokens,
+        cache_read,
+        cache_write,
+        reasoning,
+        model=model,
+        families=families,
+    )
+    prompt_total = buckets["input"] + buckets["cache_read"] + buckets["cache_write"]
+    completion_total = buckets["output"] + buckets["reasoning"]
+
+    catalog_model = _catalog_pricing_model(model, via_openrouter)
+    if organization_id is not None:
+        custom_model = _select_custom_pricing_model(
+            organization_id, model, include_patterns=catalog_model is None,
+        )
+        if custom_model is not None:
+            price_at = getattr(custom_model, "price_at", None)
+            if price_at is None:
+                # A rule without price history: two-count math on its columns.
+                value = (
+                    prompt_total * (float(custom_model.input_token_cost or 0) / 1_000_000)
+                    + completion_total * (float(custom_model.output_token_cost or 0) / 1_000_000)
+                )
+                return value, bool(value)
+            # The price effective at the span's start; only the total is
+            # returned (no per-bucket cost attributes on the custom path).
+            rates = _custom_detail_rates(price_at(span_time))
+            costs = {name: buckets[name] * (rates[name] / 1_000_000) for name in buckets}
+            value = (
+                (((costs["input"] + costs["cache_read"]) + costs["cache_write"]) + costs["output"])
+                + costs["reasoning"]
+            )
+            return value, bool(value)
+    if catalog_model is None:
+        return 0, False
+
+    rates = _catalog_detail_rates(model_cost[catalog_model], prompt_total)
+    costs = {name: buckets[name] * rates[name] for name in buckets}
+    total = (
+        (((costs["input"] + costs["cache_read"]) + costs["cache_write"]) + costs["output"])
+        + costs["reasoning"]
+    )
+    for name, key in (
+        ("cache_read", SpanAttributes.COST_CACHE_READ),
+        ("cache_write", SpanAttributes.COST_CACHE_WRITE),
+        ("reasoning", SpanAttributes.COST_REASONING),
+    ):
+        # A sender's own bucket cost is kept: set only if absent.
+        if buckets[name] > 0 and key not in attributes:
+            attributes[key] = costs[name]
+    return total, True
+
+
+def otel_span_start(otel_span):
+    """The span's start as an aware datetime, in nanoseconds on the wire.
+
+    A span without a start time is priced now (the collector does the same),
+    not at the epoch, which would pick the earliest custom price."""
+    nanos = otel_span.get("start_time")
+    if not nanos:
+        return timezone.now()
+    return timezone.make_aware(datetime.fromtimestamp(nanos / 1e9))
 
 
 def calculate_cost_from_tokens(
-    prompt_tokens: Optional[int],
-    completion_tokens: Optional[int],
-    model: Optional[str],
-    organization_id: Optional[str] = None,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    model: str | None,
+    organization_id: str | None = None,
     *,
+    via_openrouter: bool = False,
+    span_time=None,
     project_type: str = "",
+    workspace: Workspace | None = None,
+    unavailable: float | None = 0.0,
 ):
-    """
-    Calculates the cost of a model call based on the number of prompt and completion tokens.
+    """Price scoped exact custom names, then catalog/route aliases, then patterns.
+
+    A custom model is priced at its price effective at ``span_time`` (default
+    now). ``workspace`` is the span's project workspace: only a custom rate
+    visible from it applies. Returns ``unavailable`` when usage or pricing is
+    missing.
     """
     prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
     completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
-    cost = 0
-    if model and (prompt_tokens > 0 or completion_tokens > 0):
-        model_cost_obj = model_cost.get(model)
-        if model_cost_obj:
-            prompt_tokens_cost_usd_dollar, completion_tokens_cost_usd_dollar = (
-                cost_per_token(
-                    model=model,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                )
+    if not isinstance(model, str) or not model or (prompt_tokens <= 0 and completion_tokens <= 0):
+        return unavailable
+
+    catalog_model = _catalog_pricing_model(model, via_openrouter)
+    # Workers (and admin writes) need not share a cache. Read committed rules
+    # through the scoped manager; a catalog hit needs only the exact lookup.
+    if organization_id is not None:
+        custom_model = _select_custom_pricing_model(
+            organization_id, model, include_patterns=catalog_model is None,
+        )
+        if custom_model is not None:
+            price_at = getattr(custom_model, "price_at", None)
+            price = price_at(span_time) if price_at is not None else custom_model
+            return (
+                prompt_tokens * (float(price.input_token_cost or 0) / 1_000_000)
+                + completion_tokens * (float(price.output_token_cost or 0) / 1_000_000)
             )
-            cost = prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
-        else:
-            if organization_id is not None:
-                cache_key = f"custom_model_pricing:{organization_id}:{model}"
-                custom_pricing = cache.get(cache_key)
-                if custom_pricing is None:
-                    try:
-                        custom_model = CustomAIModel.objects.get(
-                            organization_id=organization_id, user_model_id=model
-                        )
-                        input_cost = (
-                            custom_model.input_token_cost
-                            if custom_model.input_token_cost is not None
-                            else 0.0
-                        )
-                        output_cost = (
-                            custom_model.output_token_cost
-                            if custom_model.output_token_cost is not None
-                            else 0.0
-                        )
-
-                        # Ensure costs are floats for consistent calculations
-                        if not isinstance(input_cost, float):
-                            input_cost = float(input_cost)
-
-                        if not isinstance(output_cost, float):
-                            output_cost = float(output_cost)
-
-                        custom_pricing = {
-                            "input_cost": input_cost,
-                            "output_cost": output_cost,
-                        }
-                        cache.set(cache_key, custom_pricing, 86400)  # 24 hours
-                    except CustomAIModel.DoesNotExist:
-                        logger.warning(
-                            f"Custom model pricing not found for org_id={organization_id}, model={model}"
-                        )
-                        cache.set(cache_key, {"not_found": True}, 86400)  # 24 hours
-                        cost = 0
-                        return cost
-
-                if custom_pricing.get("not_found"):
-                    cost = 0
-                else:
-                    # input_cost/output_cost are entered in the UI as price per
-                    # million tokens ("Input/Output Token Cost Per Million
-                    # Tokens"). Keep the existing unit outside Observe.
-                    unit = 1_000_000 if project_type == "observe" else 1_000
-                    prompt_tokens_cost_usd_dollar = prompt_tokens * (
-                        custom_pricing["input_cost"] / unit
-                    )
-                    completion_tokens_cost_usd_dollar = completion_tokens * (
-                        custom_pricing["output_cost"] / unit
-                    )
-                    cost = (
-                        prompt_tokens_cost_usd_dollar
-                        + completion_tokens_cost_usd_dollar
-                    )
-
-    return cost
+    if catalog_model is not None:
+        input_cost, output_cost = cost_per_token(
+            model=catalog_model,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
+        return input_cost + output_cost
+    return unavailable

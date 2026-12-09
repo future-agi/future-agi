@@ -1,0 +1,2 @@
+P3(a) RED at the old *types.Var check (declared-in-body only), redact_echo_work_test.go otherwise as committed: TestEchoWorkSourceFailsOnUncountedWork FAIL; 6 of 6 new func-var cases: got error <nil> (generation succeeded, so the call was uncounted). With notLocalClosure: PASS.
+Review fix RED at 72a16e79's check (range-assign and selector checks disabled): 2 of 2 new cases got error <nil>: 'local closure assigned by a range loop', 'local closure reset by a pointer-receiver method'. With the fix: PASS.

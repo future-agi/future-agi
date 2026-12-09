@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "spendesk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/spendesk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Spendesk API key"
+      help: "API credential from your Spendesk developer settings."
+      helpUrl: "https://developer.spendesk.com/reference/introduction"
+  verify:
+    tool: "list_sdk_payables"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.spendesk.com/reference/introduction"
+    format: "openapi-3"
+    sha256: "a1493e92692318bc711e6539cf2a14f929786aa1f4ee5054e70911822f201fe6"
+    licence: "Vendor API specification at spendesk.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.spendesk.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "getty-images"
+version: "1.0.0"
+name: "Getty Images"
+description: "Search editorial news photography, creative imagery, and license media from Getty Images."
+vendor:
+  name: "Getty Images"
+  domains:
+    - "gettyimages.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "stock-media"
+  - "editorial"
+  - "photography"
+tags:
+  - "getty"
+  - "editorial"
+  - "boards"
+  - "licensing"
+docsUrl: "https://developers.gettyimages.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.gettyimages.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

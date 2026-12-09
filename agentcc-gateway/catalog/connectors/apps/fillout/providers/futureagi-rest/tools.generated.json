@@ -1,0 +1,634 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.fillout.com/help/fillout-rest-api",
+    "sha256": "116660d20cc0c83aaf936d1a0233aef1d99d2d9bca49d2dae6c1fc65a5023772"
+  },
+  "tools": [
+    {
+      "name": "list_fillout_forms",
+      "title": "List Fillout fillout forms",
+      "description": "Retrieve a paginated list of fillout forms from Fillout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fillout forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fillout_form",
+      "title": "Get Fillout fillout form",
+      "description": "Fetch full details for one Fillout fillout form by fillout_form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/{fillout_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fillout_form_id": {
+            "type": "string",
+            "description": "Fillout fillout form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "fillout_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fillout_forms",
+      "title": "Search Fillout fillout forms",
+      "description": "Search and filter Fillout fillout forms by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fillout forms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_form_submissions",
+      "title": "List Fillout form submissions",
+      "description": "Retrieve a paginated list of form submissions from Fillout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/{form_id}/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum form submissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_form_submission",
+      "title": "Get Fillout form submission",
+      "description": "Fetch full details for one Fillout form submission by form_submission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/{form_id}/submissions/{form_submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "form_submission_id": {
+            "type": "string",
+            "description": "Fillout form submission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "form_submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_form_submission",
+      "title": "Create Fillout form submission",
+      "description": "Create a new form submission record in Fillout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/forms/{form_id}/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "questions": {
+            "type": "array",
+            "description": "Question ID and value pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "questions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_form_submission",
+      "title": "Update Fillout form submission",
+      "description": "Update fields on an existing Fillout form submission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/api/forms/{form_id}/submissions/{form_submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "form_submission_id": {
+            "type": "string",
+            "description": "Fillout form submission identifier"
+          },
+          "questions": {
+            "type": "array",
+            "description": "Question ID and value pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "form_submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_form_submission",
+      "title": "Delete Fillout form submission",
+      "description": "Permanently delete a form submission from Fillout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/forms/{form_id}/submissions/{form_submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "form_submission_id": {
+            "type": "string",
+            "description": "Fillout form submission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "form_submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fillout_webhooks",
+      "title": "List Fillout fillout webhooks",
+      "description": "Retrieve a paginated list of fillout webhooks from Fillout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/webhook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fillout webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fillout_webhook",
+      "title": "Get Fillout fillout webhook",
+      "description": "Fetch full details for one Fillout fillout webhook by fillout_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/webhook/{fillout_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fillout_webhook_id": {
+            "type": "string",
+            "description": "Fillout fillout webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "fillout_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fillout_webhook",
+      "title": "Create Fillout fillout webhook",
+      "description": "Create a new fillout webhook record in Fillout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/webhook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "url": {
+            "type": "string",
+            "description": "Webhook destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fillout_webhook",
+      "title": "Delete Fillout fillout webhook",
+      "description": "Permanently delete a fillout webhook from Fillout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/webhook/{fillout_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fillout_webhook_id": {
+            "type": "string",
+            "description": "Fillout fillout webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "fillout_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scheduling_events",
+      "title": "List Fillout scheduling events",
+      "description": "Retrieve a paginated list of scheduling events from Fillout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/{form_id}/scheduling"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Scheduling form ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scheduling events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scheduling_event",
+      "title": "Get Fillout scheduling event",
+      "description": "Fetch full details for one Fillout scheduling event by scheduling_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/{form_id}/scheduling/{scheduling_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Scheduling form ID"
+          },
+          "scheduling_event_id": {
+            "type": "string",
+            "description": "Fillout scheduling event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "scheduling_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_scheduling_events",
+      "title": "Search Fillout scheduling events",
+      "description": "Search and filter Fillout scheduling events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/{form_id}/scheduling/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Scheduling form ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for scheduling events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prefilled_link",
+      "title": "Create Fillout prefilled link",
+      "description": "Generate a signed form URL with pre-populated hidden fields.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/forms/{form_id}/prefill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "url_parameters": {
+            "type": "object",
+            "description": "Prefill parameter map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id",
+          "url_parameters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_fillout_csv",
+      "title": "Export Fillout submissions CSV",
+      "description": "Export filtered form responses as a downloadable CSV payload.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/forms/{form_id}/submissions/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "after_date": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fillout.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

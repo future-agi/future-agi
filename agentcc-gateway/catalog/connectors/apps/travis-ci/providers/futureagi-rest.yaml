@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "travis-ci"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/travis-ci/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "token "
+      secret: true
+      label: "Travis CI API key"
+      help: "API credential from your Travis CI developer settings."
+      helpUrl: "https://docs.travis-ci.com/api/"
+  verify:
+    tool: "list_travis_builds"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.travis-ci.com/api/"
+    format: "openapi-3"
+    sha256: "b3a94305ba37d1c8728d6a559d9462fba97045d53da0c8d5931976d0f0b2f7f0"
+    licence: "Vendor API specification at travis-ci.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.travis-ci.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

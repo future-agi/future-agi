@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jbhunt-360"
+version: "1.0.0"
+name: "J.B. Hunt 360"
+description: "Quote and tender domestic intermodal rail-truck and brokerage freight on J.B. Hunt 360."
+vendor:
+  name: "J.B. Hunt Transport"
+  domains:
+    - "jbhunt.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "freight"
+  - "intermodal"
+  - "truckload"
+tags:
+  - "jbhunt"
+  - "intermodal"
+  - "drayage"
+  - "spot-rates"
+docsUrl: "https://developer.jbhunt.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.jbhunt.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

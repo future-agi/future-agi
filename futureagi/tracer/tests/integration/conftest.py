@@ -309,7 +309,7 @@ def integration_setup(django_db_setup, django_db_blocker, ch_schema):
             user=user,
             workspace=ws,
             defaults={
-                "role": "Workspace Owner",
+                "role": "workspace_admin",
                 "level": Level.OWNER,
                 "is_active": True,
                 "organization_membership": org_membership,

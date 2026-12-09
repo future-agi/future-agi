@@ -1,0 +1,782 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://deploy.equinix.com/developers/api/metal/",
+    "sha256": "484ab635c7ad2b3109e1a6cc8320fd47848e589293d5800cc8fe8e436e97321f"
+  },
+  "tools": [
+    {
+      "name": "list_metal_devices",
+      "title": "List Equinix Metal metal devices",
+      "description": "Retrieve a paginated list of metal devices from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/projects/{project_id}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metal devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metal_device",
+      "title": "Get Equinix Metal metal device",
+      "description": "Fetch full details for one Equinix Metal metal device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/projects/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Equinix Metal metal device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metal_device",
+      "title": "Create Equinix Metal metal device",
+      "description": "Create a new metal device record in Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/metal/v1/projects/{project_id}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Bare metal hostname"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Hardware plan (e.g. c3.small.x86)"
+          },
+          "metro": {
+            "type": "string",
+            "description": "Metro code (e.g. sv)"
+          },
+          "operating_system": {
+            "type": "string",
+            "description": "OS slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "hostname",
+          "plan",
+          "metro",
+          "operating_system"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metal_device",
+      "title": "Update Equinix Metal metal device",
+      "description": "Update fields on an existing Equinix Metal metal device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/metal/v1/projects/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Equinix Metal metal device identifier"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Bare metal hostname"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Hardware plan (e.g. c3.small.x86)"
+          },
+          "metro": {
+            "type": "string",
+            "description": "Metro code (e.g. sv)"
+          },
+          "operating_system": {
+            "type": "string",
+            "description": "OS slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_metal_device",
+      "title": "Delete Equinix Metal metal device",
+      "description": "Permanently delete a metal device from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/metal/v1/projects/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Equinix Metal metal device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metal_vlans",
+      "title": "List Equinix Metal metal vlans",
+      "description": "Retrieve a paginated list of metal vlans from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/projects/{project_id}/virtual-networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metal vlans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metal_vlan",
+      "title": "Get Equinix Metal metal vlan",
+      "description": "Fetch full details for one Equinix Metal metal vlan by vlan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/projects/{project_id}/virtual-networks/{vlan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "vlan_id": {
+            "type": "string",
+            "description": "Equinix Metal metal vlan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "vlan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metal_vlan",
+      "title": "Create Equinix Metal metal vlan",
+      "description": "Create a new metal vlan record in Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/metal/v1/projects/{project_id}/virtual-networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "metro": {
+            "type": "string",
+            "description": "Metro code"
+          },
+          "vxlan": {
+            "type": "integer",
+            "description": "VLAN tag number"
+          },
+          "description": {
+            "type": "string",
+            "description": "VLAN label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "metro"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_metal_vlan",
+      "title": "Delete Equinix Metal metal vlan",
+      "description": "Permanently delete a metal vlan from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/metal/v1/projects/{project_id}/virtual-networks/{vlan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "vlan_id": {
+            "type": "string",
+            "description": "Equinix Metal metal vlan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "vlan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metal_bgp_sessions",
+      "title": "List Equinix Metal metal bgp sessions",
+      "description": "Retrieve a paginated list of metal bgp sessions from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/devices/{device_id}/bgp/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Bare metal device UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metal bgp sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metal_bgp_session",
+      "title": "Get Equinix Metal metal bgp session",
+      "description": "Fetch full details for one Equinix Metal metal bgp session by bgp_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/devices/{device_id}/bgp/sessions/{bgp_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Bare metal device UUID"
+          },
+          "bgp_session_id": {
+            "type": "string",
+            "description": "Equinix Metal metal bgp session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "device_id",
+          "bgp_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metal_bgp_session",
+      "title": "Create Equinix Metal metal bgp session",
+      "description": "Create a new metal bgp session record in Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/metal/v1/devices/{device_id}/bgp/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Bare metal device UUID"
+          },
+          "address_family": {
+            "type": "string",
+            "description": "ipv4 or ipv6"
+          },
+          "default_route": {
+            "type": "boolean",
+            "description": "Advertise default route"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "device_id",
+          "address_family"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_metal_bgp_session",
+      "title": "Delete Equinix Metal metal bgp session",
+      "description": "Permanently delete a metal bgp session from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/metal/v1/devices/{device_id}/bgp/sessions/{bgp_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Bare metal device UUID"
+          },
+          "bgp_session_id": {
+            "type": "string",
+            "description": "Equinix Metal metal bgp session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "device_id",
+          "bgp_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metal_ip_blocks",
+      "title": "List Equinix Metal metal ip blocks",
+      "description": "Retrieve a paginated list of metal ip blocks from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/projects/{project_id}/ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metal ip blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metal_ip_block",
+      "title": "Get Equinix Metal metal ip block",
+      "description": "Fetch full details for one Equinix Metal metal ip block by ip_reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/metal/v1/projects/{project_id}/ips/{ip_reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "ip_reservation_id": {
+            "type": "string",
+            "description": "Equinix Metal metal ip block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "ip_reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metal_ip_block",
+      "title": "Create Equinix Metal metal ip block",
+      "description": "Create a new metal ip block record in Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/metal/v1/projects/{project_id}/ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "type": {
+            "type": "string",
+            "description": "public_ipv4 or global_ipv4"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Address block size"
+          },
+          "metro": {
+            "type": "string",
+            "description": "Metro code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "type",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_metal_ip_block",
+      "title": "Delete Equinix Metal metal ip block",
+      "description": "Permanently delete a metal ip block from Equinix Metal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/metal/v1/projects/{project_id}/ips/{ip_reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Equinix project UUID"
+          },
+          "ip_reservation_id": {
+            "type": "string",
+            "description": "Equinix Metal metal ip block identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "project_id",
+          "ip_reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "perform_metal_power_action",
+      "title": "Perform Equinix Metal power action",
+      "description": "Execute power_on, power_off, or reboot on an Equinix Metal server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/metal/v1/devices/{device_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Device UUID"
+          },
+          "type": {
+            "type": "string",
+            "description": "Power action type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "device_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "convert_metal_port_mode",
+      "title": "Convert Equinix Metal port to Layer 2",
+      "description": "Switch a bare metal NIC bond between Layer 3 and Layer 2 VLAN mode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/metal/v1/ports/{port_id}/convert/layer-2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "description": "Hardware port UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.equinix.com",
+        "required": [
+          "port_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

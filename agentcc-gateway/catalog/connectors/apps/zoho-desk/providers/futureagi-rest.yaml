@@ -1,0 +1,71 @@
+schema: "connector-manifest/v1#provider"
+app: "zoho-desk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zoho-desk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Zoho Desk OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://accounts.zoho.com/oauth/v2/auth"
+    tokenUrl: "https://accounts.zoho.com/oauth/v2/token"
+    scopes:
+      - "Desk.tickets.ALL"
+      - "Desk.contacts.READ"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "list_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://desk.zoho.com/DeskAPIDocument"
+    format: "openapi-3"
+    sha256: "d7ac85b5d9fc74f23ae96c00a361a7874bffed93feb3266d33d979abb9c8e96d"
+    licence: "Vendor API specification at desk.zoho.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://desk.zoho.com/DeskAPIDocument"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://desk.zoho.com/DeskAPIDocument"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://desk.zoho.com/DeskAPIDocument"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://desk.zoho.com/DeskAPIDocument"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

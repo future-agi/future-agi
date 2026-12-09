@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "netskope"
+version: "1.0.0"
+name: "Netskope SSE"
+description: "Security Service Edge combining CASB, next-gen SWG, ZTNA, and AI-powered DLP controls."
+vendor:
+  name: "Netskope"
+  domains:
+    - "netskope.com"
+    - "goskope.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "sse"
+  - "casb"
+  - "dlp"
+tags:
+  - "netskope"
+  - "zero-trust"
+  - "dlp"
+  - "cloud-security"
+docsUrl: "https://docs.netskope.com/en/rest-api-v2-overview-312207/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.netskope.com/en/rest-api-v2-overview-312207/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

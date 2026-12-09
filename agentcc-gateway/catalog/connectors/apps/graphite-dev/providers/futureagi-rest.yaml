@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "graphite-dev"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/graphite-dev/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Graphite API key"
+      help: "API credential from your Graphite developer settings."
+      helpUrl: "https://graphite.dev/docs/graphite-api"
+  verify:
+    tool: "list_gt_stacks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://graphite.dev/docs/graphite-api"
+    format: "openapi-3"
+    sha256: "d92d418dd4c235b902553d9414877fd746b38157dd0b4a86a6f249ad692287a1"
+    licence: "Vendor API specification at graphite.dev"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://graphite.dev/docs/graphite-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

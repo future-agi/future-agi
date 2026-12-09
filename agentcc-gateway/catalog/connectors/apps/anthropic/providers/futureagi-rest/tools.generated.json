@@ -1,0 +1,236 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.anthropic.com/en/api/getting-started",
+    "sha256": "bb79c8b463465f932d8c945608361b3240329ff209f94e87ac93b4c23af6dd59"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List Anthropic models",
+      "description": "List available models on the Anthropic API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anthropic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_message",
+      "title": "Create Anthropic Message",
+      "description": "Generate a completion or tool-use turn via Anthropic POST /v1/messages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "description": "Max output tokens",
+            "minimum": 1,
+            "maximum": 64000
+          },
+          "messages": {
+            "type": "array",
+            "description": "Message turns",
+            "items": {
+              "type": "object"
+            }
+          },
+          "system": {
+            "type": "string",
+            "description": "Optional system prompt"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "max_tokens",
+          "messages"
+        ],
+        "x-origin": "https://api.anthropic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "count_tokens",
+      "title": "Count Anthropic message tokens",
+      "description": "Accurately count input tokens for a messages payload before inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages/count_tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Message turns",
+            "items": {
+              "type": "object"
+            }
+          },
+          "system": {
+            "type": "string",
+            "description": "Optional system prompt"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "messages"
+        ],
+        "x-origin": "https://api.anthropic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_message_batches",
+      "title": "List Anthropic Message Batches",
+      "description": "List asynchronous Message Batch jobs and processing counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anthropic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_message_batch",
+      "title": "Get Anthropic Message Batch",
+      "description": "Inspect status and results_url of an Anthropic Message Batch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/batches/{message_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_batch_id": {
+            "type": "string",
+            "description": "Batch ID (msgbatch_...)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "message_batch_id"
+        ],
+        "x-origin": "https://api.anthropic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_message_batch",
+      "title": "Cancel Anthropic Message Batch",
+      "description": "Cancel an in-progress Anthropic Message Batch job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages/batches/{message_batch_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_batch_id": {
+            "type": "string",
+            "description": "Batch ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "message_batch_id"
+        ],
+        "x-origin": "https://api.anthropic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

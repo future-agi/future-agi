@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.voyageai.com",
+    "sha256": "e8be0d253fb163989d797ea2e923c798a8f91fb6f3f04b4dcaf32ff12c88f016"
+  },
+  "tools": [
+    {
+      "name": "list_voyage_models",
+      "title": "List Voyage AI voyage models",
+      "description": "Retrieve a paginated list of voyage models from Voyage AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum voyage models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_voyage_model",
+      "title": "Get Voyage AI voyage model",
+      "description": "Fetch full details for one Voyage AI voyage model by voyage_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{voyage_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voyage_model_id": {
+            "type": "string",
+            "description": "Voyage AI voyage model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "voyage_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_voyage_models",
+      "title": "Search Voyage AI voyage models",
+      "description": "Search and filter Voyage AI voyage models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for voyage models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_embedding_batches",
+      "title": "List Voyage AI embedding batches",
+      "description": "Retrieve a paginated list of embedding batches from Voyage AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum embedding batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_embedding_batch",
+      "title": "Get Voyage AI embedding batch",
+      "description": "Fetch full details for one Voyage AI embedding batch by embedding_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{embedding_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "embedding_batch_id": {
+            "type": "string",
+            "description": "Voyage AI embedding batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "embedding_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_embedding_batch",
+      "title": "Create Voyage AI embedding batch",
+      "description": "Create a new embedding batch record in Voyage AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_file_id": {
+            "type": "string",
+            "description": "Uploaded texts file ID"
+          },
+          "model": {
+            "type": "string",
+            "description": "voyage-3-large or voyage-code-3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "input_file_id",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_embedding_batch",
+      "title": "Update Voyage AI embedding batch",
+      "description": "Update fields on an existing Voyage AI embedding batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/batches/{embedding_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "embedding_batch_id": {
+            "type": "string",
+            "description": "Voyage AI embedding batch identifier"
+          },
+          "input_file_id": {
+            "type": "string",
+            "description": "Uploaded texts file ID"
+          },
+          "model": {
+            "type": "string",
+            "description": "voyage-3-large or voyage-code-3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "embedding_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_embedding_batch",
+      "title": "Delete Voyage AI embedding batch",
+      "description": "Permanently delete a embedding batch from Voyage AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/batches/{embedding_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "embedding_batch_id": {
+            "type": "string",
+            "description": "Voyage AI embedding batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "embedding_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_voyage_files",
+      "title": "List Voyage AI voyage files",
+      "description": "Retrieve a paginated list of voyage files from Voyage AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum voyage files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_voyage_file",
+      "title": "Get Voyage AI voyage file",
+      "description": "Fetch full details for one Voyage AI voyage file by voyage_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{voyage_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voyage_file_id": {
+            "type": "string",
+            "description": "Voyage AI voyage file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "voyage_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_voyage_file",
+      "title": "Create Voyage AI voyage file",
+      "description": "Create a new voyage file record in Voyage AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "JSONL file name"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "batch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "filename",
+          "purpose"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_voyage_file",
+      "title": "Delete Voyage AI voyage file",
+      "description": "Permanently delete a voyage file from Voyage AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{voyage_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voyage_file_id": {
+            "type": "string",
+            "description": "Voyage AI voyage file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "voyage_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_usage_reports",
+      "title": "List Voyage AI usage reports",
+      "description": "Retrieve a paginated list of usage reports from Voyage AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum usage reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_usage_report",
+      "title": "Get Voyage AI usage report",
+      "description": "Fetch full details for one Voyage AI usage report by usage_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage/{usage_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "usage_report_id": {
+            "type": "string",
+            "description": "Voyage AI usage report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "usage_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_usage_reports",
+      "title": "Search Voyage AI usage reports",
+      "description": "Search and filter Voyage AI usage reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for usage reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_voyage_embeddings",
+      "title": "Create Voyage text embeddings",
+      "description": "Generate domain-tuned dense or binary embeddings for documents.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/embeddings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Voyage embedding model"
+          },
+          "input": {
+            "type": "array",
+            "description": "Strings to embed",
+            "items": {
+              "type": "string"
+            }
+          },
+          "input_type": {
+            "type": "string",
+            "description": "query or document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "model",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rerank_voyage_documents",
+      "title": "Rerank documents with Voyage",
+      "description": "Re-score retrieved RAG candidates using Voyage cross-encoder rerank-2.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rerank"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "rerank-2 or rerank-2-lite"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "documents": {
+            "type": "array",
+            "description": "Candidate strings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "model",
+          "query",
+          "documents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "embed_multimodal_inputs",
+      "title": "Create Voyage multimodal embeddings",
+      "description": "Embed interleaved text and image inputs into a shared vector space.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/multimodalembeddings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "voyage-multimodal-3"
+          },
+          "inputs": {
+            "type": "array",
+            "description": "Multimodal content blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.voyageai.com",
+        "required": [
+          "model",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

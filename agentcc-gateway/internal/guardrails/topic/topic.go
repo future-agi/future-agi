@@ -5,16 +5,14 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 )
 
 // TopicGuardrail restricts conversations to allowed topics or blocks forbidden topics.
 type TopicGuardrail struct {
-	allowedTopics   []topicMatcher
-	forbiddenTopics []topicMatcher
-	configErr       error
+	allowedTopics    []topicMatcher
+	forbiddenTopics  []topicMatcher
 }
 
 type topicMatcher struct {
@@ -24,7 +22,7 @@ type topicMatcher struct {
 
 // New creates a TopicGuardrail from rule config.
 func New(cfg map[string]interface{}) *TopicGuardrail {
-	g := &TopicGuardrail{configErr: validateConfig(cfg)}
+	g := &TopicGuardrail{}
 	if cfg == nil {
 		return g
 	}
@@ -39,47 +37,7 @@ func New(cfg map[string]interface{}) *TopicGuardrail {
 	return g
 }
 
-// ValidateConfig reports constructor-time topic shape errors for selected
-// policies. Validation is opt-in; legacy Check still skips malformed entries.
-func (g *TopicGuardrail) ValidateConfig() error { return g.configErr }
-
-func validateConfig(cfg map[string]interface{}) error {
-	for _, key := range []string{"allowed_topics", "forbidden_topics"} {
-		value, present := cfg[key]
-		if !present {
-			continue
-		}
-		list, ok := value.([]interface{})
-		if !ok {
-			return fmt.Errorf("topic-restriction %s must be an array of topic objects", key)
-		}
-		// Empty outer arrays intentionally impose no topic restriction.
-		for _, item := range list {
-			entry, ok := item.(map[string]interface{})
-			if !ok {
-				return fmt.Errorf("topic-restriction %s must contain only topic objects", key)
-			}
-			if name, present := entry["name"]; present {
-				if _, ok := name.(string); !ok {
-					return fmt.Errorf("topic-restriction %s topic name must be a string", key)
-				}
-			}
-			keywords, ok := entry["keywords"].([]interface{})
-			if !ok || len(keywords) == 0 {
-				return fmt.Errorf("topic-restriction %s keywords must be a nonempty array of strings", key)
-			}
-			for _, keyword := range keywords {
-				text, ok := keyword.(string)
-				if !ok || !utf8.ValidString(text) {
-					return fmt.Errorf("topic-restriction %s keywords must contain only valid text strings", key)
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func (g *TopicGuardrail) Name() string            { return "topic-restriction" }
+func (g *TopicGuardrail) Name() string           { return "topic-restriction" }
 func (g *TopicGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // ChecksRequestTextOnly marks that Check reads only request messages.
@@ -91,7 +49,7 @@ func (g *TopicGuardrail) Check(ctx context.Context, input *guardrails.CheckInput
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	text := extractAllText(input)
+	text := extractAllText(ctx, input)
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -167,14 +125,17 @@ func parseTopics(v interface{}) []topicMatcher {
 	return topics
 }
 
-func extractAllText(input *guardrails.CheckInput) string {
+func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
-		for _, m := range input.Request.Messages {
-			if t, ok := guardrails.ExtractContentText(m.Content); ok {
+		// Each message's text and its tool calls' arguments
+		// (guardrails.MessageText).
+		for i := range input.Request.Messages {
+			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}
 		}
 	}
 	return strings.Join(parts, " ")
 }
+

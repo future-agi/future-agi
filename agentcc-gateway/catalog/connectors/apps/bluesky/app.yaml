@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bluesky"
+version: "1.0.0"
+name: "Bluesky"
+description: "Decentralized AT Protocol social network API for posts, feeds, starter packs, and profiles."
+vendor:
+  name: "Bluesky Social"
+  domains:
+    - "bsky.app"
+    - "bsky.social"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-network"
+  - "atproto"
+  - "microblogging"
+tags:
+  - "atproto"
+  - "bluesky"
+  - "feeds"
+  - "social"
+docsUrl: "https://docs.bsky.app/docs/category/http-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.bsky.app/docs/category/http-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

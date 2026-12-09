@@ -365,6 +365,31 @@ class BackupTests(unittest.TestCase):
                 self.daemon.model = copy.deepcopy(original)
                 self.daemon.containers = saved
 
+    def test_local_env_is_the_shipped_compose_app_environment(self):
+        lines = (ROOT / 'docker-compose.yml').read_text().split('\n')
+        app = lines[lines.index('  app:') + 1:]
+        app = app[:next(i for i, line in enumerate(app) if line.startswith('  ') and not line.startswith('   '))]
+        shipped = {}
+        for line in app:
+            key, sep, value = line.strip().partition(': ')
+            if sep and key in backup.LOCAL_ENV:
+                value = value.strip('"')
+                shipped[key] = value[value.index(':-') + 2:-1] if value.startswith('${') else value
+        self.assertEqual(shipped, backup.LOCAL_ENV)
+
+    def test_previous_release_auth_redis_address_is_local_but_others_refuse(self):
+        environment = self.daemon.model['services']['app']['environment']
+        container = self.daemon.containers['1' * 64]['Config']
+        for value, accepted in (('127.0.0.1:6379', True), ('redis:6379', False), ('127.0.0.1:6381', False)):
+            environment['FI_AUTH_REDIS_ADDR'] = value
+            container['Env'] = [k + '=' + v for k, v in environment.items()]
+            with self.subTest(value=value):
+                if accepted:
+                    self.capture()
+                else:
+                    with self.assertRaisesRegex(backup.BackupError, 'unsupported_backup_layout'):
+                        self.capture()
+
     def test_profiles_are_quiesced_and_must_own_no_additional_mounts(self):
         self.daemon = Daemon(self.root, ('ml', 'sandbox'))
         self.install.runner = self.daemon
@@ -491,6 +516,55 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(backup.BackupError):
             self.run_backup()
         self.assertFalse(self.mutation_calls())
+
+
+class AutomaticLayoutTests(unittest.TestCase):
+    """The backup consumes the gate-owned layout; services and volumes it names as not covered get no backup."""
+
+    def layout(self, mutate=None):
+        raw = (ROOT / 'deploy/update/automatic-layout.json').read_bytes()
+        if mutate:
+            value = json.loads(raw)
+            mutate(value)
+            raw = json.dumps(value).encode()
+
+        class LayoutPath:
+            def __init__(self, *args):
+                pass
+
+            def with_name(self, name):
+                assert name == 'automatic-layout.json'
+                return self
+
+            def open(self, mode):
+                assert mode == 'rb'
+                return io.BytesIO(raw)
+
+        with mock.patch.object(backup, 'Path', LayoutPath):
+            return backup._automatic_layout()
+
+    def test_shipped_layout_names_hub_and_its_volumes_and_backs_up_exactly_three_volumes(self):
+        value = json.loads((ROOT / 'deploy/update/automatic-layout.json').read_bytes())
+        self.assertTrue({'hub-checker', 'hub-runner'} <= set(value['automatic_unsupported']['services']))
+        self.assertEqual(set(value['backup_coverage']), set(backup.VOLUMES))
+        self.assertFalse(set(value['automatic_unsupported']['volumes']) & set(backup.VOLUMES))
+        self.assertEqual(self.layout(), hashlib.sha256((ROOT / 'deploy/update/automatic-layout.json').read_bytes()).hexdigest())
+
+    def test_layout_without_the_not_covered_list_refuses(self):
+        with self.assertRaises(backup.BackupError):
+            self.layout(lambda value: value.pop('automatic_unsupported'))
+
+    def test_not_covered_list_cannot_claim_a_backed_up_volume(self):
+        def claim(value):
+            value['automatic_unsupported']['volumes']['app-data'] = 'Would drop the object store from the backup'
+        with self.assertRaises(backup.BackupError):
+            self.layout(claim)
+
+    def test_a_not_covered_volume_given_backup_coverage_refuses(self):
+        def cover(value):
+            value['backup_coverage']['hub-runner-data'] = copy.deepcopy(value['backup_coverage']['app-data'])
+        with self.assertRaises(backup.BackupError):
+            self.layout(cover)
 
 
 class ArchiveTests(unittest.TestCase):

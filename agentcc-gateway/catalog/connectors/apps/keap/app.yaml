@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "keap"
+version: "1.0.0"
+name: "Keap"
+description: "Small business CRM and sales automation with tag triggers, quotes, and referrals."
+vendor:
+  name: "Keap"
+  domains:
+    - "keap.com"
+    - "infusionsoft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales-automation"
+  - "smb"
+tags:
+  - "crm"
+  - "infusionsoft"
+  - "tags"
+  - "referrals"
+docsUrl: "https://developer.infusionsoft.com/docs/restv2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.infusionsoft.com/docs/restv2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

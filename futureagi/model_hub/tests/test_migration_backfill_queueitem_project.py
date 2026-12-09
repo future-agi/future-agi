@@ -13,6 +13,7 @@ from unittest import mock
 
 import pytest
 from django.apps import apps as django_apps
+from django.db import connection
 
 from accounts.models.organization import Organization
 from model_hub.models.annotation_queues import (
@@ -35,7 +36,7 @@ SESSION_FIELDS = (
 
 
 def _run_backfill():
-    _migration.backfill_queueitem_project(django_apps, None)
+    _migration.backfill_queueitem_project(django_apps, connection.schema_editor())
 
 
 def _make_project(*, organization, workspace, name="backfill-proj"):

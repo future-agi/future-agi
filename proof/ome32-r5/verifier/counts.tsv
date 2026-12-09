@@ -1,0 +1,9 @@
+set	NEW	FIXED	EXISTING	OK	NA
+cls-v1-models	0	30	2	40	0
+cls-v1-privacy	0	3	0	1	0
+cls-v2-models	0	7	4	44	54
+cls-v2-privacy	0	0	0	5	0
+cls-v3-models	0	4	5	42	0
+cls-v3-privacy	0	0	0	4	0
+cls-v4-models	7	4	2	30	0
+cls-v4-perm	8	-	-	-	-

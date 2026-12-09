@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "conga-clm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/conga-clm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Conga CLM API key"
+      help: "API credential from your Conga CLM developer settings."
+      helpUrl: "https://documentation.conga.com/clm"
+  verify:
+    tool: "list_conga_agreements"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://documentation.conga.com/clm"
+    format: "openapi-3"
+    sha256: "baae4f97645b71781dfe409838b15144f5fec9fe4a0a1c203566ae506ff0918e"
+    licence: "Vendor API specification at conga.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://documentation.conga.com/clm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

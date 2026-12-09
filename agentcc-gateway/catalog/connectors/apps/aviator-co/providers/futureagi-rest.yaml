@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aviator-co"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aviator-co/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Aviator API key"
+      help: "API credential from your Aviator developer settings."
+      helpUrl: "https://docs.aviator.co/reference/api-reference"
+  verify:
+    tool: "list_av_pulls"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aviator.co/reference/api-reference"
+    format: "openapi-3"
+    sha256: "afb3c71406472d511a7fe0f80c9ba7f86b8a2f37cb3399b11322824e7ca7d27e"
+    licence: "Vendor API specification at aviator.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aviator.co/reference/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

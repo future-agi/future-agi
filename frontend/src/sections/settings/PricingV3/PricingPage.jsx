@@ -1,64 +1,82 @@
 /**
- * Plans & Pricing V3 — 2 tiers + add-ons (Phase 7b)
+ * Settings › Plans
  *
- * Customer-facing positioning:
- * - 2 tiers: Free / Pay-as-you-go
- * - 3 add-ons: Boost ($250), Scale ($750), Enterprise ($2K)
- * - Feature comparison matrix
- * - Usage-based pricing tiers
- * - Live cost calculator
+ * Answers one question: "which plan should I be on?"
+ *
+ * - Calm header: "Plans", an honest subtitle built only from API fields, and a
+ *   Monthly | Annual toggle.
+ * - Four plan cards: price, one plain sentence, four bullets, one button.
+ * - Add-ons (Security Pack, Dedicated Warm Pool) sit under the plan cards.
+ * - Every plan change that can charge money goes through a confirmation step
+ *   before any request is sent.
+ * - "Compare plans" (collapsed) lists only what differs between plans; full
+ *   metered rates live in the "All usage rates" drawer.
  */
 
-import PageHeader from "src/components/page-header";
 import React, { useState, useCallback, useEffect } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  usePlansAndAddons,
-  PLANS_QUERY_KEY,
-} from "src/hooks/use-plans-and-addons";
-import {
-  Box,
-  Typography,
-  Stack,
-  Paper,
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
+  Box,
   Button,
   Chip,
+  DialogContent,
   Divider,
-  Switch,
-  FormControlLabel,
+  Drawer,
+  IconButton,
+  Link,
+  Paper,
   Skeleton,
+  Stack,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  alpha,
-  DialogContent,
-  List,
-  ListItem,
-  ListItemIcon,
-  ListItemText,
-  Tooltip,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
 } from "@mui/material";
+import PageHeader from "src/components/page-header";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import LoadFailedState from "src/components/load-failed-state";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
-
+import {
+  usePlansAndAddons,
+  PLANS_QUERY_KEY,
+} from "src/hooks/use-plans-and-addons";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import { fCurrency } from "src/utils/format-number";
+import { BILLING_SETTINGS_QUERY_KEY } from "src/hooks/use-billing-settings";
+import { formatExactMoney } from "src/sections/common/format/money";
+import { paths } from "src/routes/paths";
 import { canonicalEntries } from "src/utils/utils";
+
+import HostedSandboxesPricingSection from "./HostedSandboxesPricingSection";
 import {
-  FEATURE_LABELS,
-  ADDON_ICONS,
-  ADDON_DESCRIPTIONS,
-  getFeatureGroups,
-  SKIP_FEATURE_PREFIXES,
+  PLAN_ALIAS_MAP,
+  PLAN_RANK,
+  UNIFIED_COMPARISON_GROUPS,
 } from "./constants";
+import { UNIFIED_PLANS, UNIFIED_PLAN_LIST } from "./hostedSandboxPricing";
+import { resolveSecurityPack } from "./securityPack";
+import AddOnsSection, { AddOnDialog } from "./AddOnsSection";
+import { useRawBillingSettings } from "src/sections/settings/BillingV2/useRawBillingSettings";
+
+const TABULAR = { fontVariantNumeric: "tabular-nums" };
+
+const PAGE_TITLE = "Plans";
+const SALES_HREF =
+  "mailto:sales@futureagi.com?subject=Future%20AGI%20Enterprise%20Plan";
+
+// ── Formatting helpers ─────────────────────────────────────────────────────
 
 function formatCompact(n) {
   if (n == null) return "—";
@@ -68,234 +86,225 @@ function formatCompact(n) {
   return n.toLocaleString();
 }
 
-// Constants imported from ./constants.js
-
-// ── Tier Card (Free / PAYG) ────────────────────────────────────────────────
-
-function TierCard({ tier, isCurrent, onUpgrade }) {
-  const isFree = tier.key === "free";
-
-  return (
-    <Section
-      variant="panel"
-      sx={{
-        p: 3,
-        flex: 1,
-        position: "relative",
-        borderColor: isCurrent ? "text.primary" : "divider",
-      }}
-    >
-      {isCurrent && (
-        <Chip
-          label="Current"
-          size="small"
-          color="primary"
-          sx={{ position: "absolute", top: 12, right: 12 }}
-        />
-      )}
-
-      <Typography variant="h6" fontWeight={600} mb={0.5}>
-        {tier.display_name}
-      </Typography>
-
-      <Typography variant="body2" color="text.secondary" mb={2}>
-        {isFree
-          ? "Get started with core observability, evaluations, and dashboards. Usage capped at free tier limits."
-          : "Everything in Free, with no usage caps. Pay only for what you use beyond the free allowance."}
-      </Typography>
-
-      {!isCurrent && (
-        <Button
-          variant={isFree ? "outlined" : "contained"}
-          fullWidth
-          onClick={() => onUpgrade(tier.key)}
-        >
-          {isFree ? "Switch to Free" : "Upgrade to PAYG"}
-        </Button>
-      )}
-      {isCurrent && (
-        <Button variant="outlined" fullWidth disabled>
-          Current plan
-        </Button>
-      )}
-    </Section>
-  );
+function fPlanPrice(value) {
+  return formatExactMoney(value, {
+    grouping: true,
+    minimumFractionDigits: 2,
+    missing: value == null ? "" : "—",
+  });
 }
 
-TierCard.propTypes = {
-  tier: PropTypes.shape({
-    key: PropTypes.string,
-    display_name: PropTypes.string,
-  }).isRequired,
-  isCurrent: PropTypes.bool,
-  onUpgrade: PropTypes.func.isRequired,
-};
+function fUsd(value) {
+  return `$${Number(value).toLocaleString("en-US")}`;
+}
 
-// ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
+// Formats an API date ("2027-01-01" or an ISO timestamp) as "Jan 1, 2027".
+// Read in UTC so a date-only value never shifts a day in western timezones.
+// Returns null for anything unparseable — the page never invents a date.
+function formatApiDate(value) {
+  if (!value || typeof value !== "string") return null;
+  const date = new Date(
+    /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value,
+  );
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
 
-const ADDON_ELIGIBLE_PLANS = ["payg", "boost", "scale", "enterprise"];
+// Price shown on a card / in the confirm dialog for the chosen interval.
+// Annual copy is derived from the amount actually billed for the year.
+function planPriceView(plan, annual) {
+  if (plan.key === "developer") {
+    return {
+      amount: "Free",
+      suffix: "",
+      caption: "",
+      summary: plan.cardSummary,
+    };
+  }
+  if (plan.key === "enterprise") {
+    return {
+      amount: "Custom",
+      suffix: "",
+      caption: "",
+      summary: plan.cardSummary,
+    };
+  }
+  if (annual) {
+    return {
+      amount: fUsd(plan.annualMonthlyEquivUsd),
+      suffix: "/mo",
+      caption: `${fUsd(plan.annualTotalUsd)}/yr, billed annually`,
+      summary: `Includes ${fUsd(plan.annualTotalUsd)} of usage a year. Unlimited members.`,
+    };
+  }
+  return {
+    amount: fUsd(plan.monthlyMinUsd),
+    suffix: "/mo",
+    caption: "Billed monthly",
+    summary: plan.cardSummary,
+  };
+}
 
-function AddonCard({
-  addon,
+// ── Plan Card ──────────────────────────────────────────────────────────────
+
+function PlanCard({
+  plan,
+  annual,
   isCurrent,
-  isIncluded,
-  isAnnual,
-  currentPlan,
-  pendingCancel,
-  cancelAt,
-  onAdd,
-  onRemove,
-  onReinstate,
+  currentRank,
+  onSelectPlan,
+  intervalDiffers,
 }) {
-  const iconName = ADDON_ICONS[addon.key] || "solar:star-bold";
-  const monthlyFee = addon.platform_fee_monthly;
-  const annualFee = monthlyFee * 12 * 0.8; // 20% discount for annual
-  const displayFee = isAnnual ? annualFee / 12 : monthlyFee;
-  const canPurchase = ADDON_ELIGIBLE_PLANS.includes(currentPlan);
-  const disabledReason =
-    currentPlan === "custom"
-      ? "Custom plans manage add-ons separately — contact support."
-      : "Upgrade to Pay-as-you-go to enable add-ons.";
+  const rank = PLAN_RANK[plan.key] ?? 0;
+  const isEnterprise = plan.key === "enterprise";
+  const isRecommended = plan.key === "team";
+  const isUpgrade = rank > currentRank;
+  const price = planPriceView(plan, annual);
 
   return (
     <Section
       variant="panel"
+      data-testid={`unified-plan-card-${plan.key}`}
       sx={{
-        p: 2.5,
-        flex: 1,
-        minHeight: 280,
+        p: 0,
         position: "relative",
         display: "flex",
         flexDirection: "column",
-        borderColor: isCurrent ? "text.primary" : "divider",
+        height: "100%",
+        borderRadius: "12px",
+        borderColor: isCurrent ? "primary.main" : "divider",
+        borderWidth: 1,
+        boxShadow: (theme) =>
+          isCurrent ? `0 0 0 1px ${theme.palette.primary.main}` : "none",
+        transition: "border-color 150ms ease, box-shadow 150ms ease",
+        "& > :last-child": {
+          p: 2.5,
+          flexGrow: 1,
+          display: "flex",
+          flexDirection: "column",
+        },
       }}
     >
-      {isCurrent && (
-        <Chip
-          label={pendingCancel ? "Cancelling" : "Active"}
-          size="small"
-          color={pendingCancel ? "warning" : "primary"}
-          sx={{
-            position: "absolute",
-            top: 12,
-            right: 12,
-          }}
-        />
-      )}
-
-      <Stack direction="row" alignItems="center" spacing={1.5} mb={1.5}>
-        <Box
-          sx={{
-            width: 40,
-            height: 40,
-            borderRadius: 1,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: "action.hover",
-          }}
-        >
-          <Iconify icon={iconName} width={20} sx={{ color: "primary.main" }} />
-        </Box>
-        <Box>
-          <Typography variant="subtitle1" fontWeight={600}>
-            {addon.display_name}
-          </Typography>
-          <Stack direction="row" alignItems="baseline" spacing={0.5}>
-            <Typography variant="h5" fontWeight={600}>
-              {fCurrency(displayFee)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              /mo {isAnnual && "(billed annually)"}
-            </Typography>
-          </Stack>
-        </Box>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1}
+        mb={1.5}
+        sx={{ minHeight: 24 }}
+      >
+        <Typography variant="subtitle1" fontWeight={600}>
+          {plan.name}
+        </Typography>
+        {isRecommended && !isCurrent && (
+          <Chip
+            label="Most popular"
+            size="small"
+            variant="outlined"
+            color="primary"
+          />
+        )}
       </Stack>
 
-      {ADDON_DESCRIPTIONS[addon.key] && (
-        <Box
-          component="ul"
+      <Stack direction="row" alignItems="baseline" spacing={0.5}>
+        <Typography
+          component="p"
           sx={{
-            m: 0,
-            mb: 1.5,
-            pl: 2.5,
-            flexGrow: 1,
-            listStyle: "disc",
-            textAlign: "left",
-            "& li::marker": { fontSize: "1.2em" },
+            ...TABULAR,
+            fontSize: 24,
+            lineHeight: 1.15,
+            fontWeight: 600,
+            letterSpacing: -0.4,
           }}
         >
-          {ADDON_DESCRIPTIONS[addon.key].map((item) => (
-            <Typography
-              key={item}
-              component="li"
-              variant="body2"
-              color="text.secondary"
-              sx={{ py: 0.3, lineHeight: 1.8 }}
-            >
+          {price.amount}
+        </Typography>
+        {price.suffix && (
+          <Typography variant="body2" color="text.secondary">
+            {price.suffix}
+          </Typography>
+        )}
+      </Stack>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ ...TABULAR, display: "block", minHeight: 18, mb: 1 }}
+      >
+        {price.caption}
+      </Typography>
+
+      <Typography
+        variant="body2"
+        color="text.primary"
+        sx={{ minHeight: 40, mb: 2 }}
+      >
+        {price.summary}
+      </Typography>
+
+      <Divider sx={{ mb: 2 }} />
+
+      <Box
+        component="ul"
+        sx={{
+          m: 0,
+          mb: 2.5,
+          p: 0,
+          flexGrow: 1,
+          listStyle: "none",
+          display: "flex",
+          flexDirection: "column",
+          gap: 1,
+        }}
+      >
+        {plan.cardFeatures.map((item) => (
+          <Box
+            key={item}
+            component="li"
+            sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}
+          >
+            <Iconify
+              icon="solar:check-circle-linear"
+              width={16}
+              sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
+            />
+            <Typography variant="body2" color="text.secondary">
               {item}
             </Typography>
-          ))}
-        </Box>
-      )}
+          </Box>
+        ))}
+      </Box>
 
       <Box sx={{ mt: "auto" }}>
-        {isCurrent ? (
-          pendingCancel ? (
-            <Stack spacing={1}>
-              <Typography variant="caption" color="warning.main">
-                {cancelAt
-                  ? `Inactive on ${new Date(cancelAt).toLocaleDateString()}`
-                  : "Scheduled to cancel at period end"}
-              </Typography>
-              <Button
-                variant="outlined"
-                color="primary"
-                size="small"
-                fullWidth
-                onClick={() => onReinstate(addon.key)}
-              >
-                Reinstate add-on
-              </Button>
-            </Stack>
-          ) : (
-            <Button
-              variant="outlined"
-              color="error"
-              size="small"
-              fullWidth
-              onClick={() => onRemove(addon.key)}
-            >
-              Remove add-on
-            </Button>
-          )
-        ) : isIncluded ? (
-          <Button variant="outlined" size="small" fullWidth disabled>
-            Included in your plan
-          </Button>
-        ) : !canPurchase ? (
-          <Tooltip title={disabledReason}>
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                size="small"
-                fullWidth
-                disabled
-              >
-                Add {addon.display_name}
-              </Button>
-            </span>
-          </Tooltip>
-        ) : (
+        {isCurrent && intervalDiffers ? (
           <Button
-            variant="contained"
-            color="primary"
+            variant="outlined"
             size="small"
             fullWidth
-            onClick={() => onAdd(addon.key)}
+            onClick={() => onSelectPlan(plan.key)}
           >
-            Add {addon.display_name}
+            {annual ? "Switch to annual billing" : "Switch to monthly billing"}
+          </Button>
+        ) : isCurrent ? (
+          <Button variant="outlined" size="small" fullWidth disabled>
+            Current plan
+          </Button>
+        ) : isEnterprise ? (
+          <Button variant="outlined" size="small" fullWidth href={SALES_HREF}>
+            Contact sales
+          </Button>
+        ) : (
+          <Button
+            variant={isRecommended && isUpgrade ? "contained" : "outlined"}
+            size="small"
+            fullWidth
+            onClick={() => onSelectPlan(plan.key)}
+          >
+            {isUpgrade ? `Upgrade to ${plan.name}` : `Switch to ${plan.name}`}
           </Button>
         )}
       </Box>
@@ -303,231 +312,88 @@ function AddonCard({
   );
 }
 
-AddonCard.propTypes = {
-  addon: PropTypes.shape({
-    key: PropTypes.string,
-    display_name: PropTypes.string,
-    platform_fee_monthly: PropTypes.number,
-  }).isRequired,
+PlanCard.propTypes = {
+  plan: PropTypes.object.isRequired,
+  annual: PropTypes.bool,
   isCurrent: PropTypes.bool,
-  isIncluded: PropTypes.bool,
-  isAnnual: PropTypes.bool,
-  currentPlan: PropTypes.string,
-  pendingCancel: PropTypes.bool,
-  cancelAt: PropTypes.string,
-  onAdd: PropTypes.func.isRequired,
-  onRemove: PropTypes.func.isRequired,
-  onReinstate: PropTypes.func.isRequired,
+  currentRank: PropTypes.number,
+  onSelectPlan: PropTypes.func.isRequired,
+  intervalDiffers: PropTypes.bool,
 };
 
-// ── Boolean Feature List (shared by add/remove dialogs) ───────────────────
+// ── Compare plans matrix ───────────────────────────────────────────────────
 
-// FEATURE_LABELS imported from ./constants
+// Rows whose value is the same on every plan don't help anyone choose.
+const DIFFERING_GROUPS = UNIFIED_COMPARISON_GROUPS.map((group) => ({
+  name: group.name,
+  rows: group.rows.filter((row) => new Set(row.values).size > 1),
+})).filter((group) => group.rows.length > 0);
 
-function BooleanFeatureList({ features, isRemove }) {
-  // Show boolean features that are true + numeric features that are > 0
-  const seenLabels = new Set();
-  const displayFeatures = canonicalEntries(features)
-    .filter(([key, v]) => {
-      if (SKIP_FEATURE_PREFIXES.some((p) => key.startsWith(p))) return false;
-      if (typeof v === "boolean") return v === true;
-      if (typeof v === "number") return v > 0 && FEATURE_LABELS[key];
-      return false;
-    })
-    .map(([key, v]) => ({
-      key,
-      label: FEATURE_LABELS[key] || key,
-      value:
-        typeof v === "number"
-          ? v === -1
-            ? "Unlimited"
-            : formatCompact(v)
-          : null,
-    }))
-    .filter(({ label }) => {
-      if (seenLabels.has(label)) return false;
-      seenLabels.add(label);
-      return true;
-    });
-
-  if (!displayFeatures.length) return null;
-
-  const midpoint = Math.ceil(displayFeatures.length / 2);
-  const leftCol = displayFeatures.slice(0, midpoint);
-  const rightCol = displayFeatures.slice(midpoint);
-
-  const renderCol = (items) => (
-    <List dense disablePadding sx={{ flex: 1 }}>
-      {items.map(({ key, label, value }) => (
-        <ListItem key={key} disableGutters sx={{ py: 0.25 }}>
-          <ListItemIcon sx={{ minWidth: 28 }}>
-            <Iconify
-              icon={isRemove ? "solar:close-linear" : "solar:check-linear"}
-              width={16}
-              sx={{ color: isRemove ? "error.main" : "success.main" }}
-            />
-          </ListItemIcon>
-          <ListItemText
-            primary={value ? `${label} (${value})` : label}
-            primaryTypographyProps={{ variant: "body2" }}
-          />
-        </ListItem>
-      ))}
-    </List>
-  );
-
-  return (
-    <>
-      <Typography variant="body2" color="text.secondary" mb={1.5}>
-        {isRemove
-          ? "You\u2019ll lose access to these features at the end of your billing period:"
-          : "You\u2019ll get access to these features:"}
-      </Typography>
-      <Stack direction="row" spacing={1}>
-        {renderCol(leftCol)}
-        {rightCol.length > 0 && renderCol(rightCol)}
-      </Stack>
-    </>
-  );
-}
-
-BooleanFeatureList.propTypes = {
-  features: PropTypes.object,
-  isRemove: PropTypes.bool,
-};
-
-// ── Feature Matrix ─────────────────────────────────────────────────────────
-
-// FEATURE_GROUPS built from constants.js via getFeatureGroups(formatCompact)
-const FEATURE_GROUPS = getFeatureGroups(formatCompact);
-
-function formatNumericEntitlement(val) {
-  if (val == null) return "—";
-  if (val === -1) return "Unlimited";
-  if (val === 0) return "—";
-  return formatCompact(val);
-}
-
-function FeatureMatrix({ plansData }) {
-  const plans = ["free", "payg", "boost", "scale", "enterprise"];
-  const planLabels = {
-    free: "Free",
-    payg: "PAYG",
-    boost: "+Boost",
-    scale: "+Scale",
-    enterprise: "+Enterprise",
-  };
-
+function ComparePlansMatrix() {
   return (
     <TableContainer
       component={Paper}
       variant="outlined"
-      sx={{ borderRadius: 2, "& td, & th": { borderBottomStyle: "solid" } }}
+      sx={{
+        overflowX: "auto",
+        borderRadius: "10px",
+        "& td, & th": { borderBottomStyle: "solid" },
+      }}
     >
-      <Table size="small">
+      <Table size="small" sx={{ minWidth: 640 }}>
         <TableHead>
-          <TableRow sx={{ bgcolor: "background.neutral" }}>
-            <TableCell
-              sx={{ fontWeight: 600, minWidth: 200, py: 2, fontSize: "1rem" }}
-            >
-              Feature
-            </TableCell>
-            {plans.map((p) => (
-              <TableCell
-                key={p}
-                align="center"
-                sx={{ fontWeight: 600, minWidth: 100, py: 2, fontSize: "1rem" }}
-              >
-                {planLabels[p]}
+          <TableRow>
+            <TableCell sx={{ minWidth: 210 }}>Feature</TableCell>
+            {UNIFIED_PLAN_LIST.map((p) => (
+              <TableCell key={p.key} align="center" sx={{ minWidth: 120 }}>
+                {p.name}
               </TableCell>
             ))}
           </TableRow>
         </TableHead>
         <TableBody>
-          {FEATURE_GROUPS.map((group) => (
+          {DIFFERING_GROUPS.map((group) => (
             <React.Fragment key={group.name}>
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={5}
                   sx={{
                     bgcolor: "action.hover",
                     fontWeight: 600,
                     fontSize: "0.75rem",
-                    textTransform: "none",
-                    letterSpacing: 0.5,
                     py: 1,
                   }}
                 >
                   {group.name}
                 </TableCell>
               </TableRow>
-              {group.features.map((feat) => (
-                <TableRow key={feat.key || feat.label} hover>
-                  <TableCell sx={{ fontSize: "0.813rem" }}>
-                    {feat.label}
+              {group.rows.map((row) => (
+                <TableRow key={row.label} data-testid="compare-plans-row">
+                  <TableCell sx={{ fontSize: "0.813rem", fontWeight: 500 }}>
+                    {row.label}
+                    {row.label === "Trace history" && (
+                      <Link
+                        href={paths.dashboard.settings.billing}
+                        underline="hover"
+                        variant="caption"
+                        display="block"
+                        sx={{ fontWeight: 400, mt: 0.25 }}
+                      >
+                        Change retention in Billing →
+                      </Link>
+                    )}
                   </TableCell>
-                  {plans.map((p) => {
-                    const planFeatures = plansData?.[p]?.features || {};
-                    const val = planFeatures[feat.key];
-
-                    if (feat.allPlans) {
-                      return (
-                        <TableCell key={p} align="center">
-                          <Iconify
-                            icon="solar:check-linear"
-                            width={20}
-                            sx={{ color: "success.main" }}
-                          />
-                        </TableCell>
-                      );
-                    }
-
-                    if (feat.type === "bool") {
-                      return (
-                        <TableCell key={p} align="center">
-                          {val ? (
-                            <Iconify
-                              icon="solar:check-linear"
-                              width={20}
-                              sx={{ color: "success.main" }}
-                            />
-                          ) : (
-                            <Iconify
-                              icon="solar:close-linear"
-                              width={16}
-                              sx={{ color: "error.main", opacity: 0.7 }}
-                            />
-                          )}
-                        </TableCell>
-                      );
-                    }
-
-                    if (feat.type === "numeric") {
-                      return (
-                        <TableCell key={p} align="center">
-                          <Typography variant="body2">
-                            {formatNumericEntitlement(val)}
-                          </Typography>
-                        </TableCell>
-                      );
-                    }
-
-                    if (feat.type === "custom" && feat.format) {
-                      return (
-                        <TableCell key={p} align="center">
-                          <Typography variant="body2">
-                            {val != null ? feat.format(val) : "—"}
-                          </Typography>
-                        </TableCell>
-                      );
-                    }
-
-                    return (
-                      <TableCell key={p} align="center">
-                        <Typography variant="caption">—</Typography>
-                      </TableCell>
-                    );
-                  })}
+                  {row.values.map((val, idx) => (
+                    <TableCell
+                      key={`${row.label}-${idx}`}
+                      align="center"
+                      sx={TABULAR}
+                    >
+                      <Typography variant="body2" color="text.secondary">
+                        {val}
+                      </Typography>
+                    </TableCell>
+                  ))}
                 </TableRow>
               ))}
             </React.Fragment>
@@ -538,23 +404,308 @@ function FeatureMatrix({ plansData }) {
   );
 }
 
-FeatureMatrix.propTypes = {
-  plansData: PropTypes.object,
+// ── Metered allowances (inside the "All usage rates" drawer) ───────────────
+
+const DIVIDER_LEFT = { borderLeft: "1px solid", borderLeftColor: "divider" };
+
+function MeteredAllowancesTable({ pricing }) {
+  return (
+    <Box data-testid="metered-allowances">
+      <Typography variant="subtitle2" fontWeight={600} mb={0.5}>
+        Metered allowances
+      </Typography>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        display="block"
+        mb={1.5}
+      >
+        Usage first draws down what your plan includes, then bills at these
+        rates.
+      </Typography>
+      <TableContainer
+        component={Paper}
+        variant="outlined"
+        sx={{
+          overflowX: "auto",
+          borderRadius: "10px",
+          "& td, & th": { borderBottomStyle: "solid" },
+        }}
+      >
+        <Table size="small" sx={{ minWidth: 520 }}>
+          <TableHead>
+            <TableRow>
+              <TableCell sx={{ width: 220 }}>Meter</TableCell>
+              <TableCell sx={DIVIDER_LEFT}>Usage range</TableCell>
+              <TableCell sx={DIVIDER_LEFT}>Price per unit</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {canonicalEntries(pricing).map(([dimKey, dim]) => {
+              const isSingleTier = dim.tiers.length === 1;
+              return dim.tiers.map((tier, i) => (
+                <TableRow key={`${dimKey}-${i}`}>
+                  {i === 0 ? (
+                    <TableCell
+                      rowSpan={dim.tiers.length}
+                      sx={{
+                        fontWeight: 600,
+                        verticalAlign: "top",
+                        borderRight: "1px solid",
+                        borderRightColor: "divider",
+                      }}
+                    >
+                      {dim.display_name}
+                    </TableCell>
+                  ) : null}
+                  <TableCell sx={DIVIDER_LEFT}>
+                    {isSingleTier
+                      ? "Flat rate"
+                      : tier.price_per_unit === 0
+                        ? `First ${formatCompact(tier.up_to || 0)} ${dim.display_unit} (free)`
+                        : tier.up_to
+                          ? `${formatCompact(dim.tiers[i - 1]?.up_to || 0)} – ${formatCompact(tier.up_to)} ${dim.display_unit}`
+                          : `${formatCompact(dim.tiers[i - 1]?.up_to || 0)}+ ${dim.display_unit}`}
+                  </TableCell>
+                  <TableCell sx={{ ...DIVIDER_LEFT, ...TABULAR }}>
+                    {tier.price_per_unit === 0 ? (
+                      <Chip
+                        label="Free"
+                        size="small"
+                        color="success"
+                        variant="outlined"
+                      />
+                    ) : (
+                      <Stack
+                        direction="row"
+                        alignItems="baseline"
+                        spacing={0.5}
+                      >
+                        <Typography variant="body2" fontWeight={500}>
+                          {fPlanPrice(tier.price_per_unit)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          per {dim.display_unit}
+                        </Typography>
+                      </Stack>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ));
+            })}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </Box>
+  );
+}
+
+MeteredAllowancesTable.propTypes = {
+  pricing: PropTypes.object.isRequired,
 };
 
-// ── Main Page ──────────────────────────────────────────────────────────────
+function UsageRatesDrawer({ open, onClose, pricing }) {
+  const hasPricing = pricing && Object.keys(pricing).length > 0;
+  return (
+    <Drawer
+      anchor="right"
+      open={open}
+      onClose={onClose}
+      PaperProps={{
+        "data-testid": "usage-rates-drawer",
+        "aria-labelledby": "usage-rates-title",
+        sx: { width: { xs: "100%", sm: 640, md: 760 }, maxWidth: "100%" },
+      }}
+    >
+      <Stack
+        direction="row"
+        alignItems="flex-start"
+        justifyContent="space-between"
+        spacing={2}
+        sx={{
+          px: 3,
+          py: 2.25,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          position: "sticky",
+          top: 0,
+          zIndex: 1,
+          bgcolor: "background.paper",
+        }}
+      >
+        <Box>
+          <Typography
+            id="usage-rates-title"
+            component="h2"
+            variant="subtitle1"
+            fontWeight={600}
+          >
+            Usage rates
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            What usage costs once your plan&apos;s included usage is used up.
+          </Typography>
+        </Box>
+        <IconButton aria-label="Close usage rates" onClick={onClose} edge="end">
+          <Iconify icon="solar:close-linear" width={20} />
+        </IconButton>
+      </Stack>
+      <Stack spacing={3} sx={{ p: 3 }}>
+        <HostedSandboxesPricingSection />
+        {hasPricing && <MeteredAllowancesTable pricing={pricing} />}
+      </Stack>
+    </Drawer>
+  );
+}
+
+UsageRatesDrawer.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  pricing: PropTypes.object,
+};
+
+// ── Plan change confirmation ───────────────────────────────────────────────
+
+function PlanChangeDialog({
+  target,
+  annual,
+  currentPlanName,
+  isUpgrade,
+  hasSecurityPack,
+  loading,
+  onClose,
+  onConfirm,
+}) {
+  const plan = target ? UNIFIED_PLANS[target] : null;
+  const price = plan ? planPriceView(plan, annual) : null;
+  const verb = isUpgrade ? "Upgrade" : "Switch";
+  const samePlan = Boolean(plan) && currentPlanName === plan.name;
+  const intervalWord = annual ? "annual" : "monthly";
+  const losesSecurityPack =
+    hasSecurityPack && target !== "business" && target !== "enterprise";
+
+  return (
+    <CustomDialog
+      open={Boolean(plan)}
+      onClose={onClose}
+      title={
+        !plan
+          ? ""
+          : samePlan
+            ? `Switch ${plan.name} to ${intervalWord} billing?`
+            : `${verb} to ${plan.name}?`
+      }
+      actionButton={isUpgrade ? "Confirm upgrade" : "Confirm switch"}
+      onClickAction={onConfirm}
+      loading={loading}
+      preTitleIcon="solar:card-linear"
+    >
+      {plan && (
+        <DialogContent sx={{ px: 0 }} data-testid="plan-change-dialog">
+          <Box
+            sx={{
+              p: 2,
+              mb: 2,
+              borderRadius: "10px",
+              border: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            {currentPlanName && (
+              <Typography variant="caption" color="text.secondary">
+                {samePlan
+                  ? `${plan.name} · ${annual ? "monthly → annual" : "annual → monthly"} billing`
+                  : `${currentPlanName} → ${plan.name}`}
+              </Typography>
+            )}
+            <Stack direction="row" alignItems="baseline" spacing={0.5}>
+              <Typography sx={{ ...TABULAR, fontSize: 20, fontWeight: 600 }}>
+                {price.amount}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {price.suffix}
+              </Typography>
+            </Stack>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              sx={TABULAR}
+            >
+              {price.caption}
+            </Typography>
+            <Typography variant="body2" mt={1}>
+              {price.summary}
+            </Typography>
+          </Box>
+          <Typography variant="body2" color="text.secondary">
+            If a card is on file, your plan changes as soon as you confirm. If
+            not, you&apos;ll add one in secure checkout first.
+          </Typography>
+          {losesSecurityPack && (
+            <Typography variant="body2" color="text.secondary" mt={1}>
+              The Security Pack add-on is only available on Business.
+            </Typography>
+          )}
+        </DialogContent>
+      )}
+    </CustomDialog>
+  );
+}
+
+PlanChangeDialog.propTypes = {
+  target: PropTypes.string,
+  annual: PropTypes.bool,
+  currentPlanName: PropTypes.string,
+  isUpgrade: PropTypes.bool,
+  hasSecurityPack: PropTypes.bool,
+  loading: PropTypes.bool,
+  onClose: PropTypes.func.isRequired,
+  onConfirm: PropTypes.func.isRequired,
+};
+
+// ── Header subtitle (API data only) ────────────────────────────────────────
+
+function PlanSubtitle({ data, hasSecurityPack }) {
+  const planKey = PLAN_ALIAS_MAP[data?.current_plan];
+  if (!planKey) return null;
+  const planName = UNIFIED_PLANS[planKey].name;
+  const endsOn =
+    data?.pending_cancel === true ? formatApiDate(data?.cancel_at) : null;
+  const contractEnds = endsOn
+    ? null
+    : formatApiDate(data?.customDetails?.contract_end_date);
+
+  return (
+    <Box component="span" data-testid="plan-subtitle">
+      You&apos;re on{" "}
+      <Box component="strong" sx={{ color: "text.primary", fontWeight: 600 }}>
+        {planName}
+      </Box>
+      {hasSecurityPack && " with Security Pack"}
+      {data?.billing_interval === "annual" && " · billed annually"}
+      {endsOn && ` · ends ${endsOn}`}
+      {contractEnds && ` · contract ends ${contractEnds}`}
+    </Box>
+  );
+}
+
+PlanSubtitle.propTypes = {
+  data: PropTypes.object,
+  hasSecurityPack: PropTypes.bool,
+};
+
+// ── Main page ──────────────────────────────────────────────────────────────
 
 export default function PricingPage() {
-  const [isAnnual, setIsAnnual] = useState(false);
-  const [addonDialog, setAddonDialog] = useState({
-    open: false,
-    plan: null,
-    action: null,
-  });
+  const [annual, setAnnual] = useState(false);
+  const [annualTouched, setAnnualTouched] = useState(false);
+  const [addonRequest, setAddonRequest] = useState(null);
+  const [planTarget, setPlanTarget] = useState(null);
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+  const [ratesOpen, setRatesOpen] = useState(false);
   const queryClient = useQueryClient();
 
-  // Handle Stripe Checkout redirect (upgrade=success&session_id=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const upgrade = params.get("upgrade");
@@ -564,8 +715,8 @@ export default function PricingPage() {
       axios
         .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
         .then(() => {
-          enqueueSnackbar("Upgraded to Pay-as-you-go!", { variant: "success" });
-          queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+          enqueueSnackbar("Plan updated successfully!", { variant: "success" });
+          refreshBilling();
         })
         .catch((err) => {
           enqueueSnackbar(
@@ -574,7 +725,6 @@ export default function PricingPage() {
           );
         })
         .finally(() => {
-          // Clean URL params
           window.history.replaceState({}, "", window.location.pathname);
         });
     } else if (upgrade === "cancelled") {
@@ -583,78 +733,90 @@ export default function PricingPage() {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data, isLoading } = usePlansAndAddons();
-
-  const closeDialog = () =>
-    setAddonDialog({ open: false, plan: null, action: null });
+  // Read only for the Security Pack fallback (see resolveSecurityPack), so
+  // Plans and Billing name the same add-on state.
+  const { data: rawBillingSettings } = useRawBillingSettings();
+  const { data, isLoading, isError, refetch, isRefetching } = usePlansAndAddons(
+    true,
+    { errorHandled: true },
+  );
 
   const upgradeMutation = useMutation({
-    mutationFn: async () => {
-      const res = await axios.post(endpoints.settings.v2.upgradeToPayg, {});
+    mutationFn: async ({ planKey, interval }) => {
+      const res = await axios.post(endpoints.settings.v2.upgradeToPayg, {
+        plan: planKey,
+        billing_interval: interval,
+      });
       const checkoutUrl = res.data?.result?.checkout_url;
-      if (!checkoutUrl) throw new Error("Failed to create checkout session");
-      // Redirect to Stripe Checkout — user enters card on Stripe's hosted page
-      window.location.href = checkoutUrl;
+      if (checkoutUrl) {
+        window.location.href = checkoutUrl;
+        return { redirected: true, planKey };
+      }
+      return { redirected: false, planKey };
     },
-    onError: (err) =>
-      enqueueSnackbar(err?.message || "Upgrade failed", { variant: "error" }),
+    onSuccess: ({ redirected, planKey }) => {
+      if (redirected) return;
+      setPlanTarget(null);
+      refreshBilling();
+      enqueueSnackbar(
+        `Switched to ${UNIFIED_PLANS[planKey]?.name || planKey} plan`,
+        { variant: "success" },
+      );
+    },
+    onError: (err) => {
+      setPlanTarget(null);
+      enqueueSnackbar(
+        err?.response?.data?.result || err?.message || "Plan update failed",
+        { variant: "error" },
+      );
+    },
   });
+
+  // Everything a plan or add-on change moves: Plans, Billing's plan card and
+  // estimate, the billing settings (add-ons, hard cap) and Usage's plan line.
+  const refreshBilling = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: BILLING_SETTINGS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  }, [queryClient]);
 
   const addonMutation = useMutation({
-    mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
-    onSuccess: (res) => {
-      enqueueSnackbar(`${res.data?.result?.plan} add-on activated!`, {
-        variant: "success",
-      });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-      closeDialog();
-    },
-    onError: () => {
-      enqueueSnackbar("Failed to add add-on", { variant: "error" });
-      closeDialog();
-    },
-  });
-
-  const removeMutation = useMutation({
-    mutationFn: (plan) =>
-      axios.post(endpoints.settings.v2.removeAddon, { plan }),
-    onSuccess: () => {
-      enqueueSnackbar("Add-on will be removed at end of billing period", {
-        variant: "info",
-      });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
-      closeDialog();
-    },
-    onError: () => {
-      enqueueSnackbar("Failed to remove add-on", { variant: "error" });
-      closeDialog();
-    },
-  });
-
-  const reinstateMutation = useMutation({
-    mutationFn: () => axios.put(endpoints.settings.v2.reinstateAddon),
-    onSuccess: () => {
-      enqueueSnackbar("Add-on reinstated. Your plan stays active.", {
-        variant: "success",
-      });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
-    },
-    onError: (err) =>
-      enqueueSnackbar(
-        err?.response?.data?.result || "Failed to reinstate add-on",
-        { variant: "error" },
+    mutationFn: ({ addon, action }) =>
+      axios.post(
+        action === "add"
+          ? endpoints.settings.v2.addAddon
+          : endpoints.settings.v2.removeAddon,
+        addon === "security_pack"
+          ? { plan: "security_pack" }
+          : { addon, quantity: 1 },
       ),
+    onSuccess: (_, { addon, action }) => {
+      const name =
+        addon === "security_pack" ? "Security Pack" : "Dedicated Warm Pool";
+      enqueueSnackbar(action === "add" ? `${name} added` : `${name} removed`, {
+        variant: "success",
+      });
+      refreshBilling();
+      setAddonRequest(null);
+    },
+    onError: (err, { addon }) => {
+      const name =
+        addon === "security_pack" ? "Security Pack" : "Dedicated Warm Pool";
+      const reason = err?.response?.data?.result ?? err?.result;
+      enqueueSnackbar(
+        typeof reason === "string" ? reason : `Failed to update ${name}`,
+        { variant: "error" },
+      );
+      setAddonRequest(null);
+    },
   });
 
   const downgradeMutation = useMutation({
     mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
     onSuccess: () => {
-      enqueueSnackbar("Downgraded to Free plan", { variant: "success" });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+      enqueueSnackbar("Switched to Developer plan", { variant: "success" });
+      refreshBilling();
     },
     onError: (err) =>
       enqueueSnackbar(err?.response?.data?.result || "Downgrade failed", {
@@ -662,81 +824,122 @@ export default function PricingPage() {
       }),
   });
 
-  const handleUpgrade = (plan) => {
-    if (plan === "payg") {
-      upgradeMutation.mutate();
-    } else if (plan === "free") {
+  // Every paid plan change opens a confirmation first; nothing is sent until
+  // the user confirms in the dialog.
+  const handleSelectPlan = useCallback((planKey) => {
+    if (planKey === "developer") {
       setDowngradeOpen(true);
+    } else {
+      setPlanTarget(planKey);
     }
-  };
-
-  const handleDowngradeConfirm = () => {
-    if (currentPlan !== "free" && currentPlan !== "payg") {
-      removeMutation.mutate(currentPlan);
-    } else if (currentPlan === "payg") {
-      downgradeMutation.mutate();
-    }
-    setDowngradeOpen(false);
-  };
-
-  const handleAddAddon = useCallback((plan) => {
-    setAddonDialog({ open: true, plan, action: "add" });
   }, []);
-
-  const handleRemoveAddon = useCallback((plan) => {
-    setAddonDialog({ open: true, plan, action: "remove" });
-  }, []);
-
-  const handleReinstateAddon = useCallback(() => {
-    reinstateMutation.mutate();
-  }, [reinstateMutation]);
-
-  const handleDialogConfirm = useCallback(() => {
-    const { plan, action } = addonDialog;
-    if (action === "add") {
-      addonMutation.mutate(plan);
-    } else if (action === "remove") {
-      removeMutation.mutate(plan);
-    }
-  }, [addonDialog.plan, addonDialog.action]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (isLoading) {
     return (
-      <Box p={3}>
-        <Skeleton variant="text" width={300} height={40} />
-        <Stack direction="row" spacing={2} mt={3}>
-          <Skeleton variant="rounded" height={250} sx={{ flex: 1 }} />
-          <Skeleton variant="rounded" height={250} sx={{ flex: 1 }} />
-        </Stack>
+      <Box>
+        <PageHeader title={PAGE_TITLE} sx={{ mb: 3 }} />
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "1fr",
+              sm: "repeat(2, 1fr)",
+              lg: "repeat(4, 1fr)",
+            },
+            gap: 2,
+          }}
+        >
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton
+              key={i}
+              variant="rounded"
+              height={380}
+              sx={{ borderRadius: "12px" }}
+            />
+          ))}
+        </Box>
       </Box>
     );
   }
 
-  const currentPlan = data?.current_plan || "free";
-  const isCustomPricing =
-    data?.isCustomPricing ?? data?.is_custom_pricing ?? false;
+  if (isError && !data) {
+    return (
+      <Box>
+        <PageHeader title={PAGE_TITLE} sx={{ mb: 3 }} />
+        <LoadFailedState
+          title="Plans couldn't be loaded"
+          detail="Your current plan and available tiers are not shown until they load."
+          onRetry={refetch}
+          retrying={isRefetching}
+        />
+      </Box>
+    );
+  }
+
+  const normalizedPlan = PLAN_ALIAS_MAP[data?.current_plan] || "developer";
+  const currentRank = PLAN_RANK[normalizedPlan] ?? 0;
+  const hasSecurityPack = resolveSecurityPack({
+    plan: data?.current_plan,
+    plansData: data,
+    billingSettings: rawBillingSettings,
+  });
   const planChangeLocked =
     data?.planChangeLocked ?? data?.plan_change_locked ?? false;
   const planChangeLockedReason =
     data?.planChangeLockedReason ?? data?.plan_change_locked_reason ?? "";
-  const customDetails = data?.customDetails ?? data?.custom_details ?? null;
-  const tiers = data?.tiers || [];
-  const addons = data?.addons || [];
-  const currentAddon = addons.find((a) => a.key === currentPlan);
-  const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
-  const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
 
-  // Build plan data map for feature matrix
-  const plansData = {};
-  [...tiers, ...addons].forEach((p) => {
-    plansData[p.key] = p;
-  });
+  const warmPoolsRaw = Number(
+    data?.warm_pools ??
+      data?.burst_packs ??
+      rawBillingSettings?.addons?.warm_pools ??
+      rawBillingSettings?.addons?.concurrency_burst_packs,
+  );
+  const warmPools =
+    Number.isInteger(warmPoolsRaw) && warmPoolsRaw > 0 ? warmPoolsRaw : 0;
+  const storedAnnual = data?.billing_interval === "annual";
+  // Until the user touches the toggle it shows the org's own interval.
+  const showAnnual = annualTouched ? annual : storedAnnual;
 
   return (
-    <Box>
+    <Box sx={{ minWidth: 0 }}>
       <PageHeader
-        title="Plans & pricing"
-        description="Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits."
+        title={PAGE_TITLE}
+        description={
+          <PlanSubtitle data={data} hasSecurityPack={hasSecurityPack} />
+        }
+        actions={
+          planChangeLocked ? null : (
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={showAnnual ? "annual" : "monthly"}
+              onChange={(_, value) => {
+                if (value !== null) {
+                  setAnnual(value === "annual");
+                  setAnnualTouched(true);
+                }
+              }}
+              aria-label="Billing interval"
+              data-testid="billing-interval-toggle"
+            >
+              <ToggleButton value="monthly">Monthly</ToggleButton>
+              <ToggleButton value="annual">
+                Annual
+                <Box
+                  component="span"
+                  sx={{
+                    ml: 0.75,
+                    color: "success.main",
+                    fontSize: "0.75rem",
+                    fontWeight: 600,
+                  }}
+                >
+                  Save 10%
+                </Box>
+              </ToggleButton>
+            </ToggleButtonGroup>
+          )
+        }
         sx={{ mb: 3 }}
       />
 
@@ -746,527 +949,145 @@ export default function PricingPage() {
         </Alert>
       )}
 
-      {/* Custom pricing banner + details */}
-      {isCustomPricing && (
-        <>
-          <Alert
-            severity="info"
-            icon={false}
-            sx={{ mb: 3, "& .MuiAlert-message": { width: 1 } }}
+      {!planChangeLocked && (
+        <Stack spacing={3}>
+          <Box
+            data-testid="unified-plan-ladder"
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "minmax(0, 1fr)",
+                sm: "repeat(2, minmax(0, 1fr))",
+                lg: "repeat(4, minmax(0, 1fr))",
+              },
+              gap: 2,
+              alignItems: "stretch",
+            }}
           >
-            <Stack direction="row" alignItems="center" spacing={2}>
-              <Iconify
-                icon="mdi:diamond"
-                width={28}
-                sx={{ color: "info.main" }}
+            {UNIFIED_PLAN_LIST.map((plan) => (
+              <PlanCard
+                key={plan.key}
+                plan={plan}
+                annual={showAnnual}
+                isCurrent={normalizedPlan === plan.key}
+                intervalDiffers={
+                  normalizedPlan === plan.key &&
+                  PLAN_ALIAS_MAP[data?.current_plan] !== undefined &&
+                  plan.key !== "developer" &&
+                  plan.key !== "enterprise" &&
+                  showAnnual !== storedAnnual
+                }
+                currentRank={currentRank}
+                onSelectPlan={handleSelectPlan}
               />
-              <Box>
-                <Typography variant="subtitle1" fontWeight={600}>
-                  Custom Pricing
-                  {customDetails?.platform_fee > 0 && (
-                    <Chip
-                      label={`${fCurrency(customDetails.per_charge_amount)}/${
-                        { 1: "mo", 3: "qtr", 6: "half", 12: "yr" }[
-                          customDetails.platform_fee_billing_cycle
-                        ] || "mo"
-                      }`}
-                      size="small"
-                      sx={{ ml: 1 }}
-                    />
-                  )}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  You&apos;re on a custom pricing plan. Please reach out to
-                  FutureAGI support for any queries or changes.
-                </Typography>
-              </Box>
-            </Stack>
-          </Alert>
+            ))}
+          </Box>
 
-          {/* Custom plan features */}
-          {customDetails?.features && (
-            <>
-              <Typography variant="subtitle1" fontWeight={600} mb={2}>
-                Your plan features
-              </Typography>
-              <Section variant="panel" sx={{ p: 0, mb: 3, overflow: "hidden" }}>
-                <Table size="small">
-                  <TableBody>
-                    {canonicalEntries(customDetails.features)
-                      .filter(
-                        ([key]) =>
-                          !SKIP_FEATURE_PREFIXES.some((p) => key.startsWith(p)),
-                      )
-                      .filter(
-                        ([key, v]) =>
-                          FEATURE_LABELS[key] &&
-                          (typeof v === "boolean" ||
-                            (typeof v === "number" && v !== 0)),
-                      )
-                      .map(([key, v]) => (
-                        <TableRow key={key}>
-                          <TableCell sx={{ py: 1 }}>
-                            <Typography variant="body2">
-                              {FEATURE_LABELS[key] || key}
-                            </Typography>
-                          </TableCell>
-                          <TableCell
-                            align="right"
-                            sx={{ fontVariantNumeric: "tabular-nums", py: 1 }}
-                          >
-                            {typeof v === "boolean" ? (
-                              <Iconify
-                                icon={
-                                  v
-                                    ? "solar:check-linear"
-                                    : "solar:close-linear"
-                                }
-                                width={20}
-                                sx={{
-                                  color: v ? "success.main" : "error.main",
-                                }}
-                              />
-                            ) : (
-                              <Typography variant="body2" fontWeight={600}>
-                                {v === -1 ? "Unlimited" : v.toLocaleString()}
-                              </Typography>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                  </TableBody>
-                </Table>
-              </Section>
-            </>
-          )}
+          <AddOnsSection
+            plan={normalizedPlan}
+            securityPackActive={hasSecurityPack}
+            warmPools={warmPools}
+            onRequest={setAddonRequest}
+          />
 
-          {/* Custom pricing tiers */}
-          {customDetails?.pricing &&
-            Object.keys(customDetails.pricing).length > 0 && (
-              <>
-                <Typography variant="subtitle1" fontWeight={600} mb={1}>
-                  Your pricing tiers
-                </Typography>
-                <Typography variant="body2" color="text.secondary" mb={2}>
-                  Custom rates negotiated for your organization.
-                </Typography>
-                <TableContainer
-                  component={Paper}
-                  variant="outlined"
-                  sx={{ borderRadius: 2, mb: 3 }}
-                >
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow sx={{ "& th": { py: 2 } }}>
-                        <TableCell sx={{ fontWeight: 600 }}>
-                          Dimension
-                        </TableCell>
-                        <TableCell
-                          sx={{
-                            fontWeight: 600,
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          Tier Range
-                        </TableCell>
-                        <TableCell
-                          sx={{
-                            fontWeight: 600,
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          Price per Unit
-                        </TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {canonicalEntries(customDetails.pricing).flatMap(
-                        ([dimKey, dim]) =>
-                          dim.tiers.map((tier, idx) => (
-                            <TableRow key={`${dimKey}-${idx}`}>
-                              {idx === 0 && (
-                                <TableCell
-                                  rowSpan={dim.tiers.length}
-                                  sx={{ fontWeight: 600, verticalAlign: "top" }}
-                                >
-                                  {dim.display_name}
-                                </TableCell>
-                              )}
-                              <TableCell
-                                sx={{
-                                  fontVariantNumeric: "tabular-nums",
-                                  borderLeft: "1px solid",
-                                  borderLeftColor: "divider",
-                                }}
-                              >
-                                {tier.start.toLocaleString()} -{" "}
-                                {tier.end ? tier.end.toLocaleString() : "+"}{" "}
-                                {dim.display_unit}
-                              </TableCell>
-                              <TableCell
-                                sx={{
-                                  borderLeft: "1px solid",
-                                  borderLeftColor: "divider",
-                                }}
-                              >
-                                {fCurrency(tier.rate, true)} per{" "}
-                                {dim.display_unit}
-                              </TableCell>
-                            </TableRow>
-                          )),
-                      )}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              </>
-            )}
-        </>
-      )}
-
-      {/* Current plan status */}
-      {currentPlan !== "free" && !isCustomPricing && !planChangeLocked && (
-        <Alert
-          severity="success"
-          icon={false}
-          sx={{ mb: 3, "& .MuiAlert-message": { width: 1 } }}
-        >
-          <Stack direction="row" alignItems="center" spacing={2}>
-            <Iconify
-              icon="solar:check-circle-bold"
-              width={24}
-              sx={{ color: "success.main" }}
-            />
-            <Box>
-              <Typography variant="subtitle2" fontWeight={600}>
-                Current: {currentAddon?.display_name || "Pay-as-you-go"}
-                {currentAddon && (
-                  <Chip
-                    label={`${fCurrency(currentAddon.platform_fee_monthly)}/mo`}
-                    size="small"
-                    sx={{ ml: 1 }}
-                  />
-                )}
-              </Typography>
-              {data?.billing_interval && (
-                <Typography variant="caption" color="text.secondary">
-                  Billed {data.billing_interval}
-                  {data?.billing_period_end &&
-                    ` \u00b7 Renews ${data.billing_period_end}`}
-                </Typography>
-              )}
-            </Box>
-          </Stack>
-        </Alert>
-      )}
-
-      {/* Tiers: Free / PAYG (hidden for custom pricing) */}
-      {!isCustomPricing && !planChangeLocked && (
-        <>
-          <Typography variant="subtitle1" fontWeight={600} mb={1.5}>
-            Choose your tier
-          </Typography>
-          <Stack direction="row" spacing={2} mb={4}>
-            {tiers.map((tier) => {
-              // PAYG shows as current for any paid plan (payg, boost, scale, enterprise)
-              const isActiveTier =
-                tier.key === "free"
-                  ? currentPlan === "free"
-                  : currentPlan !== "free";
-              return (
-                <TierCard
-                  key={tier.key}
-                  tier={tier}
-                  isCurrent={isActiveTier}
-                  onUpgrade={handleUpgrade}
-                />
-              );
-            })}
-          </Stack>
-        </>
-      )}
-
-      {/* Add-ons: Boost / Scale / Enterprise (hidden for custom pricing) */}
-      {!isCustomPricing && !planChangeLocked && (
-        <Stack direction="column" mb={1.5}>
-          <Stack
-            direction="row"
-            justifyContent="space-between"
-            alignItems="center"
-            mb={2}
+          <Accordion
+            disableGutters
+            elevation={0}
+            data-testid="compare-plans-accordion"
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "12px !important",
+              bgcolor: "background.paper",
+              "&:before": { display: "none" },
+              overflow: "hidden",
+            }}
           >
-            <Typography variant="subtitle1" fontWeight={600}>
-              Add-ons
+            <AccordionSummary
+              expandIcon={
+                <Iconify icon="solar:alt-arrow-down-linear" width={18} />
+              }
+              sx={{ px: { xs: 2, sm: 2.5 } }}
+            >
+              <Typography variant="subtitle2" fontWeight={600}>
+                Compare plans
+              </Typography>
+            </AccordionSummary>
+            <AccordionDetails sx={{ px: { xs: 2, sm: 2.5 }, pt: 0, pb: 2.5 }}>
+              <ComparePlansMatrix />
+            </AccordionDetails>
+          </Accordion>
+
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            alignItems={{ xs: "flex-start", sm: "center" }}
+            justifyContent="space-between"
+            spacing={1}
+          >
+            <Typography variant="body2" color="text.secondary">
+              Usage beyond what your plan includes is billed at list rates.
             </Typography>
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={isAnnual}
-                  onChange={(e) => setIsAnnual(e.target.checked)}
-                />
-              }
-              label={
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography variant="body2" fontWeight={500}>
-                    Annual billing
-                  </Typography>
-                  <Chip
-                    label="Save 20%"
-                    size="small"
-                    sx={{
-                      bgcolor: "success.lighter",
-                      color: "success.dark",
-                    }}
-                  />
-                </Stack>
-              }
-            />
-          </Stack>
-          <Stack direction="row" spacing={2} mb={4}>
-            {addons.map((addon) => {
-              const planOrder = {
-                free: 0,
-                payg: 1,
-                boost: 2,
-                scale: 3,
-                enterprise: 4,
-              };
-              const currentRank = planOrder[currentPlan] || 0;
-              const addonRank = planOrder[addon.key] || 0;
-              return (
-                <AddonCard
-                  key={addon.key}
-                  addon={addon}
-                  isCurrent={currentPlan === addon.key}
-                  isIncluded={addonRank < currentRank}
-                  isAnnual={isAnnual}
-                  currentPlan={currentPlan}
-                  pendingCancel={
-                    currentPlan === addon.key && !!data?.pending_cancel
-                  }
-                  cancelAt={data?.cancel_at}
-                  onAdd={handleAddAddon}
-                  onRemove={handleRemoveAddon}
-                  onReinstate={handleReinstateAddon}
-                />
-              );
-            })}
+            <Button
+              size="small"
+              variant="text"
+              data-testid="all-usage-rates-link"
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+              onClick={() => setRatesOpen(true)}
+              sx={{ flexShrink: 0 }}
+            >
+              All usage rates
+            </Button>
           </Stack>
         </Stack>
       )}
 
-      {/* Feature comparison (hidden for custom pricing) */}
-      {!isCustomPricing && !planChangeLocked && (
-        <>
-          <Divider sx={{ my: 3 }} />
-          <Typography variant="subtitle1" fontWeight={600} mb={2}>
-            Feature comparison
-          </Typography>
-          <FeatureMatrix plansData={plansData} />
+      <UsageRatesDrawer
+        open={ratesOpen}
+        onClose={() => setRatesOpen(false)}
+        pricing={data?.pricing}
+      />
 
-          {/* Usage-based pricing */}
-          <Divider sx={{ my: 3 }} />
-          <Typography variant="subtitle1" fontWeight={600} mb={1}>
-            Usage-based pricing
-          </Typography>
-          <Typography variant="body2" color="text.secondary" mb={2}>
-            All plans include free usage allowances. You only pay for what
-            exceeds the free tier.
-          </Typography>
+      <PlanChangeDialog
+        target={planTarget}
+        annual={showAnnual}
+        currentPlanName={
+          PLAN_ALIAS_MAP[data?.current_plan]
+            ? UNIFIED_PLANS[normalizedPlan].name
+            : ""
+        }
+        isUpgrade={(PLAN_RANK[planTarget] ?? 0) > currentRank}
+        hasSecurityPack={hasSecurityPack}
+        // Stay busy while the browser navigates to checkout so a second
+        // click can't open a second checkout session.
+        loading={
+          upgradeMutation.isPending || Boolean(upgradeMutation.data?.redirected)
+        }
+        onClose={() => setPlanTarget(null)}
+        onConfirm={() =>
+          upgradeMutation.mutate({
+            planKey: planTarget,
+            interval: showAnnual ? "annual" : "monthly",
+          })
+        }
+      />
 
-          {data?.pricing && (
-            <TableContainer
-              component={Paper}
-              variant="outlined"
-              sx={{
-                borderRadius: 2,
-                "& td, & th": { borderBottomStyle: "solid" },
-              }}
-            >
-              <Table size="small">
-                <TableHead>
-                  <TableRow sx={{ "& th": { py: 2 } }}>
-                    <TableCell
-                      sx={{ fontWeight: 600, width: 200, fontSize: "1rem" }}
-                    >
-                      Dimension
-                    </TableCell>
-                    <TableCell
-                      sx={{
-                        fontWeight: 600,
-                        fontSize: "1rem",
-                        borderLeft: "1px solid",
-                        borderLeftColor: "divider",
-                      }}
-                    >
-                      Tier Range
-                    </TableCell>
-                    <TableCell
-                      sx={{
-                        fontWeight: 600,
-                        fontSize: "1rem",
-                        borderLeft: "1px solid",
-                        borderLeftColor: "divider",
-                      }}
-                    >
-                      Price per Unit
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {canonicalEntries(data.pricing).map(([dimKey, pricing]) => {
-                    const isSingleTier = pricing.tiers.length === 1;
-                    return pricing.tiers.map((tier, i) => (
-                      <TableRow key={`${dimKey}-${i}`}>
-                        {i === 0 ? (
-                          <TableCell
-                            rowSpan={pricing.tiers.length}
-                            sx={{
-                              fontWeight: 600,
-                              verticalAlign: "top",
-                              borderRight: "1px solid",
-                              borderRightColor: "divider",
-                            }}
-                          >
-                            {pricing.display_name}
-                          </TableCell>
-                        ) : null}
-                        <TableCell
-                          sx={{
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          {isSingleTier
-                            ? "Flat rate (non-tiered)"
-                            : tier.price_per_unit === 0
-                              ? `First ${formatCompact(tier.up_to || 0)} ${pricing.display_unit} (free)`
-                              : tier.up_to
-                                ? `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)} – ${formatCompact(tier.up_to)} ${pricing.display_unit}`
-                                : `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)}+ ${pricing.display_unit}`}
-                        </TableCell>
-                        <TableCell
-                          sx={{
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          <Stack
-                            direction="row"
-                            justifyContent="space-between"
-                            alignItems="center"
-                          >
-                            {tier.price_per_unit === 0 ? (
-                              <Chip
-                                label="Free"
-                                size="small"
-                                color="success"
-                                variant="outlined"
-                              />
-                            ) : (
-                              <Typography variant="body2" fontWeight={500}>
-                                {fCurrency(tier.price_per_unit, true)}
-                              </Typography>
-                            )}
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                            >
-                              per {pricing.display_unit}
-                            </Typography>
-                          </Stack>
-                        </TableCell>
-                      </TableRow>
-                    ));
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </>
-      )}
-
-      {/* Add / Remove add-on confirmation dialog */}
-      <CustomDialog
-        open={addonDialog.open}
-        onClose={closeDialog}
-        title={
-          addonDialog.action === "add"
-            ? `Add ${dialogAddon?.display_name || ""} Add-on`
-            : `Remove ${dialogAddon?.display_name || ""}?`
-        }
-        actionButton={
-          addonDialog.action === "add"
-            ? `Add for ${fCurrency(dialogAddon?.platform_fee_monthly || 0)}/mo`
-            : "Remove"
-        }
-        color={addonDialog.action === "remove" ? "error" : "primary"}
-        onClickAction={handleDialogConfirm}
-        loading={isDialogLoading}
-        preTitleIcon={
-          ADDON_ICONS[addonDialog.plan] ||
-          (addonDialog.action === "add"
-            ? "solar:add-circle-linear"
-            : "solar:danger-circle-linear")
-        }
-      >
-        <DialogContent sx={{ px: 0 }}>
-          {addonDialog.action === "add" && (
-            <Box
-              sx={{
-                borderRadius: "4px",
-                bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
-                border: (theme) =>
-                  `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
-                p: 1,
-                my: 2,
-              }}
-            >
-              <Typography
-                typography="s2_1"
-                color="text.secondary"
-                fontWeight={"500"}
-              >
-                The balance amount will be adjusted in your next billing cycle
-              </Typography>
-            </Box>
-          )}
-          {addonDialog.action === "remove" && (
-            <Box
-              sx={{
-                borderRadius: "4px",
-                bgcolor: (theme) => alpha(theme.palette.warning.main, 0.06),
-                border: (theme) =>
-                  `1px solid ${alpha(theme.palette.warning.main, 0.12)}`,
-                p: 1,
-                my: 2,
-              }}
-            >
-              <Typography
-                typography="s2_1"
-                color="text.secondary"
-                fontWeight={"500"}
-              >
-                Your add-on will remain active until the end of the current
-                billing period
-              </Typography>
-            </Box>
-          )}
-          {dialogAddon && (
-            <BooleanFeatureList
-              features={dialogAddon.features}
-              isRemove={addonDialog.action === "remove"}
-            />
-          )}
-        </DialogContent>
-      </CustomDialog>
+      <AddOnDialog
+        request={addonRequest}
+        plan={normalizedPlan}
+        warmPools={warmPools}
+        loading={addonMutation.isPending}
+        onClose={() => setAddonRequest(null)}
+        onConfirm={() => addonRequest && addonMutation.mutate(addonRequest)}
+      />
 
       <ConfirmDowngrade
         open={downgradeOpen}
         onClose={() => setDowngradeOpen(false)}
-        onConfirm={handleDowngradeConfirm}
-        isLoading={removeMutation.isPending || downgradeMutation.isPending}
+        onConfirm={() => {
+          downgradeMutation.mutate();
+          setDowngradeOpen(false);
+        }}
+        isLoading={downgradeMutation.isPending}
       />
     </Box>
   );

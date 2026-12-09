@@ -1,0 +1,73 @@
+files completed: base 256 (248/563 agentcc), tip 248 (240/565 agentcc); completed at both trees: 246
+base arm (files completed at both): total=6430 passed=6357 failed=29 error=13 skipped=31
+tip arm  (files completed at both): total=6418 passed=6337 failed=36 error=14 skipped=31
+timeouts (300 s) base: ['accounts/tests/test_hard_erase_sql_source.py', 'agentcc/tests/test_auto_reload_disabled_credit.py', 'agentcc/tests/test_auto_reload_events.py', 'agentcc/tests/test_auto_reload_intent_exclusion.py', 'agentcc/tests/test_auto_reload_intent_migration.py', 'agentcc/tests/test_auto_reload_trigger.py', 'agentcc/tests/test_cua_authority_primary_db.py', 'agentcc/tests/test_dispatch_claims.py', 'agentcc/tests/test_empty_landing_key_creation.py', 'agentcc/tests/test_gateway_push_refusal_atomic.py', 'agentcc/tests/test_gateway_push_refusal_sweep.py', 'agentcc/tests/test_guardrail_write_paths.py', 'model_hub/tests/test_encrypt_model_hub_keys_migration.py']
+timeouts (300 s) tip:  ['accounts/tests/test_hard_erase_sql_source.py', 'agentcc/tests/test_auto_reload_disabled_credit.py', 'agentcc/tests/test_auto_reload_events.py', 'agentcc/tests/test_auto_reload_intent_exclusion.py', 'agentcc/tests/test_auto_reload_intent_migration.py', 'agentcc/tests/test_auto_reload_trigger.py', 'agentcc/tests/test_auto_reload_trigger_money_r1.py', 'agentcc/tests/test_cua_authority_primary_db.py', 'agentcc/tests/test_dispatch_claims.py', 'agentcc/tests/test_empty_landing_key_creation.py', 'agentcc/tests/test_gateway_push_refusal_atomic.py', 'agentcc/tests/test_gateway_push_refusal_sweep.py', 'agentcc/tests/test_guardrail_write_paths.py', 'model_hub/tests/test_encrypt_model_hub_keys_migration.py']
+P2F by id (passed at base, failed/error/missing at tip): 20
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_enabled_concurrent_clicks_and_retry_queue_one_event -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_enabled_trigger_queues_through_ledger_and_checkout -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_no_consent_refuses_without_a_queued_charge -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_reload_amount_is_exactly_the_recorded_configuration -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_request_money_and_target_are_refused[injected0] -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_request_money_and_target_are_refused[injected1] -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_request_money_and_target_are_refused[injected2] -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_request_money_and_target_are_refused[injected3] -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_request_money_and_target_are_refused[injected4] -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p1_request_money_and_target_are_refused[injected5] -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p2_concurrent_triggers_and_retry_queue_exactly_once -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p3_threshold_epoch_deduplicates_and_rearms_without_cooldown -> missing
+   agentcc/tests/test_auto_reload_trigger_money_r1.py::::test_p4_exactly_one_audit_names_trigger_actor_not_consent_actor -> missing
+   agentcc/tests/test_gateway_membership_733.py::::test_733_empty_real_org_still_has_a_bulk_snapshot -> failed
+   agentcc/tests/test_gateway_membership_733.py::::test_733_ineligible_person_cannot_issue_load_or_be_adopted[deleted_membership] -> failed
+   agentcc/tests/test_gateway_membership_733.py::::test_733_ineligible_person_cannot_issue_load_or_be_adopted[inactive_membership] -> failed
+   agentcc/tests/test_gateway_membership_733.py::::test_733_ineligible_person_cannot_issue_load_or_be_adopted[inactive_user] -> failed
+   agentcc/tests/test_gateway_membership_733.py::::test_733_live_membership_in_another_org_cannot_restore_person_key[deleted_membership] -> failed
+   agentcc/tests/test_gateway_membership_733.py::::test_733_live_membership_in_another_org_cannot_restore_person_key[inactive_membership] -> failed
+   agentcc/tests/test_gateway_membership_733.py::::test_733_personal_key_issue_bulk_and_restore_on_real_org -> failed
+base-only failures (fail/error at base, pass at tip): 0
+failing at both: 42
+   accounts/tests/test_hard_erase_sql_source.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_auto_reload_disabled_credit.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_auto_reload_events.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_auto_reload_intent_exclusion.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_auto_reload_intent_migration.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_auto_reload_trigger.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_conftest_union_offline.py::ConftestUnionTests::test_root_client_identity_survives_scoped_conftest_collection
+   agentcc/tests/test_cua_authority_primary_db.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_dispatch_claims.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_empty_landing_key_creation.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_gateway_key_transition.py::::test_transition_inventory_matches_every_encrypted_model_field
+   agentcc/tests/test_gateway_key_transition.py::::test_transition_new_stores_round_trip_without_source_residue[AgentccMCPConnectState-fields4]
+   agentcc/tests/test_gateway_key_transition.py::::test_transition_new_stores_round_trip_without_source_residue[AgentccMCPVendorBinding-fields0]
+   agentcc/tests/test_gateway_key_transition.py::::test_transition_new_stores_round_trip_without_source_residue[AgentccMCPVendorCleanup-fields2]
+   agentcc/tests/test_gateway_key_transition.py::::test_transition_new_stores_round_trip_without_source_residue[AgentccMCPVendorConnection-fields1]
+   agentcc/tests/test_gateway_key_transition.py::::test_transition_new_stores_round_trip_without_source_residue[AgentccSIEMDestination-fields3]
+   agentcc/tests/test_gateway_push_refusal_atomic.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_gateway_push_refusal_sweep.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_guardrail_write_paths.py::<COLLECT-OR-TIMEOUT>
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_readiness_rechecks_url_without_cached_success[both-signals]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_readiness_rechecks_url_without_cached_success[profile-cloud-false]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_readiness_rechecks_url_without_cached_success[profile-only]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_configured_url_is_healthy[both-signals]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_configured_url_is_healthy[profile-cloud-false]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_configured_url_is_healthy[profile-only]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_invalid_url_refuses[both-signals-http://gateway.example.com]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_invalid_url_refuses[both-signals-https://127.1]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_invalid_url_refuses[profile-cloud-false-http://gateway.example.com]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_invalid_url_refuses[profile-cloud-false-https://127.1]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_invalid_url_refuses[profile-only-http://gateway.example.com]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_invalid_url_refuses[profile-only-https://127.1]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[both-signals-blank]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[both-signals-empty]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[both-signals-unset]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[profile-cloud-false-blank]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[profile-cloud-false-empty]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[profile-cloud-false-unset]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[profile-only-blank]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[profile-only-empty]
+   agentcc/tests/test_hosted_gateway_url.py::::test_hosted_signals_missing_url_boots_and_fails_readiness[profile-only-unset]
+   agentcc/tests/test_hosted_seed_install.py::::test_hosted_empty_install_seeds_signup_and_rerun
+   model_hub/tests/test_encrypt_model_hub_keys_migration.py::<COLLECT-OR-TIMEOUT>
+ids only at tip: 1; not passed: ['agentcc/tests/test_auto_reload_trigger_money_r1.py::<COLLECT-OR-TIMEOUT>']
+NOT REACHED at tip (agentcc files not run before the deadline): 325
+NOT REACHED at base: 315

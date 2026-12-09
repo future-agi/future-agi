@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "openfda"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/openfda/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "openFDA API key"
+      help: "API credential from your openFDA developer settings."
+      helpUrl: "https://open.fda.gov/apis/"
+  verify:
+    tool: "list_faers_events"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://open.fda.gov/apis/"
+    format: "openapi-3"
+    sha256: "462cb19317819e50678abab07a7e5f0b8e893ea575bf3f9fb62c84109e2d5c51"
+    licence: "Vendor API specification at fda.gov"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://open.fda.gov/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

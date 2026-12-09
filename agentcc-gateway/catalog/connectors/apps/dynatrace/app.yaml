@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dynatrace"
+version: "1.0.0"
+name: "Dynatrace"
+description: "Query Dynatrace Davis AI problems, monitored entities, SLOs, synthetic monitors, and ActiveGates."
+vendor:
+  name: "Dynatrace"
+  domains:
+    - "dynatrace.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "apm"
+  - "observability"
+  - "synthetic-monitoring"
+tags:
+  - "dynatrace"
+  - "davis-ai"
+  - "slo"
+  - "traces"
+docsUrl: "https://docs.dynatrace.com/docs/dynatrace-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dynatrace.com/docs/dynatrace-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

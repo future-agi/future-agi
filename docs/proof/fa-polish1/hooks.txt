@@ -1,0 +1,30 @@
+## check-staged-safety.mjs (staged: frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx)
+exit 0
+## lint-staged-frontend.mjs frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx
+src/sections/omega/sandboxes/list/ListRecoveryOff.jsx 102ms (unchanged)
+src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx 26ms (unchanged)
+exit 0
+## check-staged-safety.mjs (staged: frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx)
+exit 0
+## lint-staged-frontend.mjs frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx
+src/sections/omega/sandboxes/list/ListRecoveryOff.jsx 111ms (unchanged)
+src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx 36ms (unchanged)
+exit 0
+## check-staged-safety.mjs (staged: frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx)
+exit 0
+## lint-staged-frontend.mjs frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx
+src/sections/omega/sandboxes/list/ListRecoveryOff.jsx 109ms (unchanged)
+src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx 36ms (unchanged)
+exit 0
+## check-staged-safety.mjs (staged: frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx)
+exit 0
+## lint-staged-frontend.mjs frontend/src/sections/omega/sandboxes/list/ListRecoveryOff.jsx frontend/src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx
+src/sections/omega/sandboxes/list/ListRecoveryOff.jsx 107ms (unchanged)
+src/sections/omega/sandboxes/__tests__/GuideRemovedFocus.test.jsx 46ms (unchanged)
+exit 0
+## check-staged-safety.mjs (staged: futureagi/model_hub/tests/test_code_eval_sandbox_policy.py)
+exit 0
+## lint-staged-python.sh futureagi/model_hub/tests/test_code_eval_sandbox_policy.py
+All checks passed!
+1 file left unchanged
+exit 0

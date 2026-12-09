@@ -1,0 +1,626 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.api.nvidia.com",
+    "sha256": "555b927ba8271f87d5da100f06d147142b408662a86855530a6d1e855a916f57"
+  },
+  "tools": [
+    {
+      "name": "list_nim_models",
+      "title": "List NVIDIA NIM nim models",
+      "description": "Retrieve a paginated list of nim models from NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nim models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nim_model",
+      "title": "Get NVIDIA NIM nim model",
+      "description": "Fetch full details for one NVIDIA NIM nim model by nim_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{nim_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nim_model_id": {
+            "type": "string",
+            "description": "NVIDIA NIM nim model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "nim_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nim_models",
+      "title": "Search NVIDIA NIM nim models",
+      "description": "Search and filter NVIDIA NIM nim models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nim models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nim_fine_tunes",
+      "title": "List NVIDIA NIM nim fine tunes",
+      "description": "Retrieve a paginated list of nim fine tunes from NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customization/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nim fine tunes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nim_fine_tune",
+      "title": "Get NVIDIA NIM nim fine tune",
+      "description": "Fetch full details for one NVIDIA NIM nim fine tune by nim_fine_tune_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customization/jobs/{nim_fine_tune_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nim_fine_tune_id": {
+            "type": "string",
+            "description": "NVIDIA NIM nim fine tune identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "nim_fine_tune_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nim_fine_tune",
+      "title": "Create NVIDIA NIM nim fine tune",
+      "description": "Create a new nim fine tune record in NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customization/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_model": {
+            "type": "string",
+            "description": "Base NIM model"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Training dataset ID"
+          },
+          "lora_rank": {
+            "type": "integer",
+            "description": "LoRA adapter rank"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "base_model",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nim_fine_tune",
+      "title": "Update NVIDIA NIM nim fine tune",
+      "description": "Update fields on an existing NVIDIA NIM nim fine tune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customization/jobs/{nim_fine_tune_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nim_fine_tune_id": {
+            "type": "string",
+            "description": "NVIDIA NIM nim fine tune identifier"
+          },
+          "base_model": {
+            "type": "string",
+            "description": "Base NIM model"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Training dataset ID"
+          },
+          "lora_rank": {
+            "type": "integer",
+            "description": "LoRA adapter rank"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "nim_fine_tune_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nim_fine_tune",
+      "title": "Delete NVIDIA NIM nim fine tune",
+      "description": "Permanently delete a nim fine tune from NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customization/jobs/{nim_fine_tune_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nim_fine_tune_id": {
+            "type": "string",
+            "description": "NVIDIA NIM nim fine tune identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "nim_fine_tune_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nim_evaluations",
+      "title": "List NVIDIA NIM nim evaluations",
+      "description": "Retrieve a paginated list of nim evaluations from NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluations/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nim evaluations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nim_evaluation",
+      "title": "Get NVIDIA NIM nim evaluation",
+      "description": "Fetch full details for one NVIDIA NIM nim evaluation by nim_evaluation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluations/jobs/{nim_evaluation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nim_evaluation_id": {
+            "type": "string",
+            "description": "NVIDIA NIM nim evaluation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "nim_evaluation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nim_evaluation",
+      "title": "Create NVIDIA NIM nim evaluation",
+      "description": "Create a new nim evaluation record in NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/evaluations/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_model": {
+            "type": "string",
+            "description": "Evaluated model ID"
+          },
+          "benchmark": {
+            "type": "string",
+            "description": "MMLU, GSM8K, or custom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "target_model",
+          "benchmark"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nim_evaluation",
+      "title": "Update NVIDIA NIM nim evaluation",
+      "description": "Update fields on an existing NVIDIA NIM nim evaluation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/evaluations/jobs/{nim_evaluation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nim_evaluation_id": {
+            "type": "string",
+            "description": "NVIDIA NIM nim evaluation identifier"
+          },
+          "target_model": {
+            "type": "string",
+            "description": "Evaluated model ID"
+          },
+          "benchmark": {
+            "type": "string",
+            "description": "MMLU, GSM8K, or custom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "nim_evaluation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nim_guardrail_configs",
+      "title": "List NVIDIA NIM nim guardrail configs",
+      "description": "Retrieve a paginated list of nim guardrail configs from NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/guardrails/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nim guardrail configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nim_guardrail_config",
+      "title": "Get NVIDIA NIM nim guardrail config",
+      "description": "Fetch full details for one NVIDIA NIM nim guardrail config by nim_guardrail_config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/guardrails/configs/{nim_guardrail_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nim_guardrail_config_id": {
+            "type": "string",
+            "description": "NVIDIA NIM nim guardrail config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "nim_guardrail_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nim_guardrail_config",
+      "title": "Create NVIDIA NIM nim guardrail config",
+      "description": "Create a new nim guardrail config record in NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/guardrails/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "NeMo Guardrails config name"
+          },
+          "rails_yaml": {
+            "type": "string",
+            "description": "Colang/YAML policy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "name",
+          "rails_yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_nim_chat",
+      "title": "Invoke NVIDIA NIM chat",
+      "description": "Run TensorRT-LLM accelerated chat inference via NVIDIA NIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "NIM model identifier"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Messages array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rerank_nemo_retriever",
+      "title": "Rerank via NeMo Retriever",
+      "description": "Score query-passage relevance using NVIDIA NeMo Retriever reranking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/retrieval/nvidia/reranking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "NeMo reranker model"
+          },
+          "query": {
+            "type": "object",
+            "description": "Query object"
+          },
+          "passages": {
+            "type": "array",
+            "description": "Passage texts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrate.api.nvidia.com",
+        "required": [
+          "model",
+          "query",
+          "passages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

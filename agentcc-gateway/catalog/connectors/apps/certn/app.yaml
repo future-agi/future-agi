@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "certn"
+version: "1.0.0"
+name: "Certn"
+description: "Run instant global criminal record checks, Softcheck credit, and digital references via Certn."
+vendor:
+  name: "Certn"
+  domains:
+    - "certn.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "background-screening"
+  - "tenant-screening"
+  - "hr-compliance"
+tags:
+  - "certn"
+  - "rcmp"
+  - "credit-check"
+  - "references"
+docsUrl: "https://docs.certn.co/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.certn.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

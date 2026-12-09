@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "deepinfra"
+version: "1.0.0"
+name: "DeepInfra"
+description: "Serverless GPU inference for open-weight LLMs, embeddings, and rerankers."
+vendor:
+  name: "DeepInfra"
+  domains:
+    - "deepinfra.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "serverless-ai"
+  - "embeddings"
+tags:
+  - "deepinfra"
+  - "open-models"
+  - "inference"
+  - "serverless"
+docsUrl: "https://deepinfra.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://deepinfra.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

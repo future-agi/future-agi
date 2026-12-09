@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "dev-to"
+version: "1.0.0"
+name: "DEV Community"
+description: "Forem and DEV Community publishing API for developer articles, comments, podcasts, and tags."
+vendor:
+  name: "Forem"
+  domains:
+    - "dev.to"
+    - "forem.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "developer-community"
+  - "blogging"
+  - "publishing"
+tags:
+  - "forem"
+  - "dev-to"
+  - "articles"
+  - "community"
+docsUrl: "https://developers.forem.com/api/v1"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.forem.com/api/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

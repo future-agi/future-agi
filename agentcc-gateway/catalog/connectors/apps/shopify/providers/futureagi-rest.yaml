@@ -1,0 +1,91 @@
+# FutureAGI's own Shopify connector: the agentcc-connectors runtime serves two
+# tools over MCP and calls each customer's own shop host
+# (https://<shop>.myshopify.com/admin/api/2026-10/graphql.json) with their
+# Admin API access token in the X-Shopify-Access-Token header. Shopify
+# publishes no OpenAPI document for the Admin GraphQL API, so the spec pinned
+# below is AUTHORED from the documentation (not vendor-published): one
+# operation, POST /graphql.json, body {query, variables}. One tool runs only
+# GraphQL queries and the other only mutations; the runtime reads the document's
+# operation types and refuses the wrong kind before any request is made.
+# Vendor pages (fetched 2026-11-22, saved under /tmp/shop/), sha256:
+#   admin-graphql (endpoint, X-Shopify-Access-Token)  1f9443799c414ca81d134b17e009d49cf0eec519d16a33c82788931224c66df0
+#   usage/versioning (2026-10 is the latest stable)   c74231b34c1c392b256dc6ed3d38e9373f582453ffb327c8929d554624b3e5d2
+#   generate-app-access-tokens-admin (custom app token) d859ee5b136d94acf47011bc7144307fbb3f051081206128c02e2056f08913eb
+#   authored spec (fixtures/spec/shopify-admin-graphql-2026-10.json, decompressed) 06b937a6a32893e729547fe7fcdfe4351bf65f47be14489bb959cf9400f173aa
+# Only myshopify.com addresses are accepted as the shop host; a shop on its
+# custom domain still has its myshopify.com address. The API version in the
+# path is pinned to 2026-10.
+schema: "connector-manifest/v1#provider"
+app: shopify
+id: futureagi-rest
+version: 1.1.1
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/shopify/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: X-Shopify-Access-Token
+      secret: true
+      label: Admin API access token
+      help: "The Admin API access token of a custom app installed on your store (it starts with shpat_)."
+      helpUrl: https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens/generate-app-access-tokens-admin
+    - in: header
+      name: X-Shopify-Shop-URL
+      secret: false
+      source: customer
+      kind: host_selector
+      hosts: [myshopify.com]
+      hostMatch: subdomain
+      placeholder: https://your-store.myshopify.com
+      label: Shop domain
+      help: "your-store.myshopify.com, written as https://your-store.myshopify.com. Only myshopify.com addresses are accepted."
+      helpUrl: https://shopify.dev/docs/api/admin-graphql
+  # A key is checked at add with the read-only query tool and this one
+  # query, sent to the shop host the customer chose.
+  verify:
+    tool: shopify_graphql_query
+    arguments: { body: { query: "{ shop { name } }" } }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: vendor_plan }
+upstream:
+  spec:
+    url: https://shopify.dev/docs/api/admin-graphql
+    format: openapi-3
+    sha256: 06b937a6a32893e729547fe7fcdfe4351bf65f47be14489bb959cf9400f173aa
+    licence: "authored here from Shopify's documentation; no vendor OpenAPI exists"
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://shopify.dev/docs/api/admin-graphql
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://shopify.dev/docs/api/admin-graphql
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens/generate-app-access-tokens-admin
+    fetchedAt: 2026-11-22
+  - fact: tools
+    url: https://shopify.dev/docs/api/usage/versioning
+    fetchedAt: 2026-11-22
+  - fact: upstream.spec
+    url: https://shopify.dev/docs/api/admin-graphql
+    fetchedAt: 2026-11-22
+x-omega: { ee: exclude, oss: exclude }
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

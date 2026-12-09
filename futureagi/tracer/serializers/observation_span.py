@@ -3,7 +3,6 @@ import re
 from datetime import UTC
 from typing import cast
 
-from django.db.models import Q
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_aware
 from rest_framework import serializers
@@ -257,77 +256,25 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        request = self.context.get("request")
-        if not request:
-            return
+        from tracer.serializers.relation_scope import scope_relations
 
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
+        scope_relations(
+            self,
+            {
+                "project": ("organization", "workspace"),
+                "trace": ("project__organization", "project__workspace"),
+                "project_version": ("project__organization", "project__workspace"),
+                "custom_eval_config": ("project__organization", "project__workspace"),
+                "prompt_version": (
+                    "original_template__organization",
+                    "original_template__workspace",
+                ),
+            },
         )
-        if not organization:
-            return
-
-        workspace = getattr(request, "workspace", None)
-        project_scope = Q(organization=organization)
-        related_project_scope = Q(project__organization=organization)
-
-        if workspace:
-            if getattr(workspace, "is_default", False):
-                project_workspace_scope = (
-                    Q(workspace=workspace)
-                    | Q(
-                        workspace__is_default=True, workspace__organization=organization
-                    )
-                    | Q(workspace__isnull=True)
-                )
-                related_workspace_scope = (
-                    Q(project__workspace=workspace)
-                    | Q(
-                        project__workspace__is_default=True,
-                        project__workspace__organization=organization,
-                    )
-                    | Q(project__workspace__isnull=True)
-                )
-            else:
-                project_workspace_scope = Q(workspace=workspace)
-                related_workspace_scope = Q(project__workspace=workspace)
-
-            project_scope &= project_workspace_scope
-            related_project_scope &= related_workspace_scope
-
-        project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-        trace_manager = getattr(Trace, "no_workspace_objects", Trace.objects)
-        version_manager = getattr(
-            ProjectVersion, "no_workspace_objects", ProjectVersion.objects
-        )
-
-        self.fields["project"].queryset = project_manager.filter(
-            project_scope, deleted=False
-        )
-        self.fields["trace"].queryset = trace_manager.using("default").filter(
-            related_project_scope, deleted=False
-        )
-        self.fields["project_version"].queryset = version_manager.filter(
-            related_project_scope, deleted=False
-        )
-        # Prompt versions carry no organization of their own; match the
-        # ingestion lookup, which resolves them through their template.
-        prompt_versions = PromptVersion.no_workspace_objects.filter(
-            original_template__organization=organization
-        )
-        prompt_field = cast(
-            serializers.PrimaryKeyRelatedField, self.fields["prompt_version"]
-        )
-        prompt_field.queryset = prompt_versions
-        # Eval configs carry no organization of their own; they belong to the
-        # request organization through their project.
-        configs = CustomEvalConfig.no_workspace_objects.filter(
-            related_project_scope, deleted=False
-        )
-        config_field = cast(
-            serializers.PrimaryKeyRelatedField, self.fields["custom_eval_config"]
-        )
-        config_field.queryset = configs
+        # Resolve the span's trace on the primary: a trace written just before
+        # this span may not have reached the replica yet.
+        trace_field = self.fields["trace"]
+        trace_field.queryset = trace_field.queryset.using("default")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -564,6 +511,11 @@ class SubmitFeedbackActionTypeSerializer(serializers.Serializer):
     )
     custom_eval_config_id = serializers.UUIDField(required=True)
     feedback_id = serializers.UUIDField(required=True)
+    # Optional so the existing action-only flow preserves the saved feedback.
+    value = serializers.CharField(required=False, trim_whitespace=False)
+    explanation = serializers.CharField(
+        required=False, max_length=5000, allow_blank=True, trim_whitespace=False
+    )
 
 
 class SubmitFeedbackSerializer(serializers.Serializer):

@@ -6,6 +6,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import allows_no_organization
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -17,11 +18,15 @@ from accounts.serializers.contracts import (
     OrganizationSwitchRequestSerializer,
     OrganizationSwitchResponseSerializer,
 )
-from accounts.services.default_workspace import get_or_create_default_workspace
+from accounts.services.hard_erase_issuance_entry import issuance_entry
+from accounts.services.identity_issuance import issue_membership
+from accounts.services.selection_preferences import save_switch_preferences
+from accounts.services.workspace_landing import resolve_user_workspace
 from accounts.services.workspace_membership import resolve_org_membership
 from tfc.constants.roles import RoleMapping
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.tenant_scope import has_membership_rows
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +40,13 @@ def _validate_uuid(value):
         return False
 
 
+def _was_part_of(user, organization):
+    """Recognize membership history or the legacy FK, without granting access."""
+    return has_membership_rows(user, organization) or str(
+        getattr(user, "organization_id", None)
+    ) == str(organization.pk)
+
+
 def _saml_scope_allows(request, organization_id):
     """Keep SAML sessions inside their signing organization before any write."""
 
@@ -42,6 +54,7 @@ def _saml_scope_allows(request, organization_id):
     return auth_scope is None or str(auth_scope.org_id) == str(organization_id)
 
 
+@allows_no_organization
 class OrganizationSelectionView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -64,21 +77,21 @@ class OrganizationSelectionView(APIView):
                     "You don't have access to this organization"
                 )
 
-            try:
-                selected_org = Organization.objects.get(id=organization_id)
-            except Organization.DoesNotExist:
+            # An organization the caller cannot use answers like one that
+            # does not exist.
+            selected_org = Organization.objects.filter(id=organization_id).first()
+            if selected_org is None or not request.user.can_access_organization(
+                selected_org
+            ):
                 return self._gm.bad_request("Organization not found")
 
-            if not request.user.can_access_organization(selected_org):
-                return self._gm.forbidden_response(
-                    "You don't have access to this organization"
-                )
-
-            # Update config with new key, and the legacy key for backward compat
-            request.user.update_config(
-                currentOrganizationId=str(selected_org.id),
-                selected_organization_id=str(selected_org.id),
-            )
+            # Update config with new key
+            if not request.user.config:
+                request.user.config = {}
+            request.user.config["currentOrganizationId"] = str(selected_org.id)
+            # Keep legacy key for backward compat
+            request.user.config["selected_organization_id"] = str(selected_org.id)
+            request.user.save(update_fields=["config"])
 
             return self._gm.success_response(
                 {
@@ -211,6 +224,7 @@ class OrganizationSelectionView(APIView):
             return self._gm.bad_request("Failed to get organizations")
 
 
+@allows_no_organization
 class SwitchOrganizationView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -237,14 +251,17 @@ class SwitchOrganizationView(APIView):
                     "You don't have access to this organization"
                 )
 
-            try:
-                selected_org = Organization.objects.get(id=organization_id)
-            except Organization.DoesNotExist:
-                return self._gm.bad_request("Organization not found")
-
             user = request.user
 
+            selected_org = Organization.objects.filter(id=organization_id).first()
+            if selected_org is None:
+                return self._gm.bad_request("Organization not found")
+
             if not user.can_access_organization(selected_org):
+                # Never-associated organizations answer as unknown; former
+                # organizations retain their access-denied response.
+                if not _was_part_of(user, selected_org):
+                    return self._gm.bad_request("Organization not found")
                 return self._gm.forbidden_response(
                     "You don't have access to this organization"
                 )
@@ -260,17 +277,9 @@ class SwitchOrganizationView(APIView):
             # Get workspace role
             ws_role = user.get_workspace_role(workspace) if workspace else None
 
-            # Update user config (keeping the legacy key for backward compat)
-            changes: dict[str, object] = {
-                "currentOrganizationId": str(selected_org.id),
-                "selected_organization_id": str(selected_org.id),
-            }
-            if workspace:
-                org_workspace_map = dict((user.config or {}).get("orgWorkspaceMap", {}))
-                org_workspace_map[str(selected_org.id)] = str(workspace.id)
-                changes["currentWorkspaceId"] = str(workspace.id)
-                changes["orgWorkspaceMap"] = org_workspace_map
-            user.update_config(**changes)
+            save_switch_preferences(
+                user, selected_org, workspace, switch_organization=True
+            )
 
             response_data = {
                 "organization": {
@@ -299,43 +308,53 @@ class SwitchOrganizationView(APIView):
             return self._gm.bad_request("Failed to switch organization")
 
     def _resolve_workspace_for_org(self, user, organization):
-        """Resolve the best workspace for the given org."""
-        # 1. Check orgWorkspaceMap
-        org_workspace_map = user.config.get("orgWorkspaceMap", {})
-        last_ws_id = org_workspace_map.get(str(organization.id))
+        """Resolve landing, retaining bootstrap only for an unprovisioned org."""
+        workspace = resolve_user_workspace(user, organization)
+        if workspace is not None:
+            return workspace
+        if (
+            WorkspaceMembership._base_manager.filter(
+                user=user, workspace__organization=organization
+            ).exists()
+            or Workspace.objects.filter(
+                organization=organization, is_default=True, is_active=True
+            ).exists()
+        ):
+            return None
 
-        if last_ws_id:
-            try:
-                ws = Workspace.objects.get(
-                    id=last_ws_id, organization=organization, is_active=True
-                )
-                if user.can_access_workspace(ws):
-                    return ws
-            except (Workspace.DoesNotExist, ValueError):
-                pass
+        # Switching/selection is account recovery; provisioning is not. Only a
+        # live global org role can bootstrap, never an ordinary unjoined member.
+        if not user.has_global_workspace_access(organization):
+            return None
 
-        # 2. Org's default workspace, created if missing. A concurrent first
-        # login may create it first; the helper then returns that workspace.
+        # Keep the existing empty-org provisioning flow separate from selection.
         try:
-            ws, created = get_or_create_default_workspace(organization, created_by=user)
-            if not created:
-                return ws
-            # Ensure workspace membership
-            org_role = user.get_organization_role(organization)
-            ws_role = RoleMapping.get_workspace_role(org_role or "Member")
-            WorkspaceMembership.no_workspace_objects.get_or_create(
-                workspace=ws,
-                user=user,
-                defaults={
-                    "role": ws_role,
-                    "invited_by": user,
-                    "is_active": True,
-                    "organization_membership": resolve_org_membership(
-                        user, organization
-                    ),
-                },
-            )
-            return ws
+            with issuance_entry(organizations=[organization.pk], people=[user.pk]):
+                ws = Workspace.objects.create(
+                    name="Default Workspace",
+                    organization=organization,
+                    is_default=True,
+                    is_active=True,
+                    created_by=user,
+                )
+                # Ensure workspace membership
+                org_role = user.get_organization_role(organization)
+                ws_role = RoleMapping.get_workspace_role(org_role or "Member")
+                issue_membership(
+                    WorkspaceMembership.no_workspace_objects,
+                    "get_or_create",
+                    workspace=ws,
+                    user=user,
+                    defaults={
+                        "role": ws_role,
+                        "invited_by": user,
+                        "is_active": True,
+                        "organization_membership": resolve_org_membership(
+                            user, organization
+                        ),
+                    },
+                )
+                return resolve_user_workspace(user, organization)
         except Exception as e:
             logger.error(f"Failed to create default workspace: {e}")
             return None

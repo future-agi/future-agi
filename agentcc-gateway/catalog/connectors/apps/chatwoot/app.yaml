@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "chatwoot"
+version: "1.0.0"
+name: "Chatwoot"
+description: "Open-source omnichannel customer engagement suite for self-hosted live chat and support inboxes."
+vendor:
+  name: "Chatwoot"
+  domains:
+    - "chatwoot.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "open-source-support"
+  - "live-chat"
+  - "helpdesk"
+tags:
+  - "chatwoot"
+  - "omnichannel"
+  - "inboxes"
+  - "open-source"
+docsUrl: "https://www.chatwoot.com/developers/api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.chatwoot.com/developers/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

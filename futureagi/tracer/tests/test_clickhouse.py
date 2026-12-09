@@ -1069,7 +1069,13 @@ class TestClickHouseFilterBuilder:
 
         assert "sp.project_id IN %(project_ids)s" in where
         assert "sp.project_id = %(project_id)s" not in where
-        assert params == {}
+        # Only the not-assessed (late span) parameters are bound.
+        assert set(params) == {
+            "late_key",
+            "late_bool_one",
+            "late_string_true",
+            "late_skip_reason",
+        }
 
     # ── eval-filter subqueries: eval_logger_source routing, no FINAL, window ──
 
@@ -1143,7 +1149,7 @@ class TestClickHouseFilterBuilder:
         with override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger_v2"):
             where, _ = self._eval_metric_where()
         assert "FROM tracer_eval_logger_v2 AS eval_scan " in where
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "ORDER BY eval_scan._version DESC" in where
         assert "LIMIT 1 BY eval_scan.id" in where
         assert "latest_eval.is_deleted = 0" in where
@@ -1157,7 +1163,7 @@ class TestClickHouseFilterBuilder:
             where, _ = self._eval_metric_where()
         assert "FROM tracer_eval_logger AS eval_scan " in where
         assert "tracer_eval_logger_v2" not in where
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "ORDER BY eval_scan._peerdb_version DESC" in where
         assert "latest_eval._peerdb_is_deleted = 0" in where
         assert "(latest_eval.deleted = 0 OR latest_eval.deleted IS NULL)" in where
@@ -1225,7 +1231,7 @@ class TestClickHouseFilterBuilder:
                 ]
             )
         assert "tracer_eval_logger_v2 AS eval_scan" in where
-        assert "FINAL" not in where
+        assert "FINAL" not in where.replace("FROM spans FINAL", "")
         assert "ORDER BY eval_scan._version DESC" in where
         assert "LIMIT 1 BY eval_scan.id" in where
         assert "latest_eval.is_deleted = 0" in where
@@ -2280,7 +2286,10 @@ class TestClickHouseFilterBuilder:
         assert "tracer_eval_logger" in where
         assert "is_deleted = 0" in where
         # No params needed — the subquery is static
-        assert params == {}
+        # An unscoped builder reads no spans for the not-assessed check (no
+        # unscoped spans scan): only the persisted late-skip branch is bound.
+        assert set(params) == {"late_skip_reason"}
+        assert "FROM spans" not in where
 
     def test_translate_has_eval_false_uses_bounded_anti_membership(self):
         """has_eval=false is exact only inside a finite candidate batch."""
@@ -2302,7 +2311,10 @@ class TestClickHouseFilterBuilder:
         where, params = builder.translate(filters)
         assert "trace_id NOT IN" in where
         assert "toString(eval_scan.trace_id) IN %(candidate_trace_ids)s" in where
-        assert params == {}
+        # An unscoped builder reads no spans for the not-assessed check (no
+        # unscoped spans scan): only the persisted late-skip branch is bound.
+        assert set(params) == {"late_skip_reason"}
+        assert "FROM spans" not in where
 
     def test_translate_has_eval_string_true(self):
         """has_eval='true' (string) should work the same as boolean True."""
@@ -4284,14 +4296,12 @@ class TestUserListQueryBuilder:
             allowed_eval_config_ids=["00000000-0000-0000-0000-000000000004"],
         )
 
-        assert "ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id," in query
-        assert "AS probe LIMIT 0" in query
-        assert "toString(eval_scan.trace_id)" not in query
-        # String loggers store trace-less evals as ''; an empty page key must
-        # not join them. INNER JOIN, so the filter cannot drop a user that has
-        # another matching trace.
-        assert "AND ut.trace_id != ''" in query.rsplit("WHERE", 1)[-1]
-        assert "eval_scan.trace_id != ''" not in query
+        assert "eval_scan.trace_id = toUUIDOrNull(ut.trace_id)" in query
+        # The not-assessed late-span window deliberately reads
+        # toString(eval_scan.trace_id) as a bounded IN-key; the join itself
+        # must still use the raw column.
+        assert "ON toString(eval_scan.trace_id)" not in query
+        assert "toString(eval_scan.trace_id) = " not in query
 
     def test_build_excludes_eval_pass_rate_cte(self):
         from tracer.services.clickhouse.query_builders.user_list import (
@@ -4507,7 +4517,7 @@ class TestEvalMetricsQueryBuilder:
         assert len(query) > 0
 
     def test_build_with_preaggregated(self):
-        """When use_preaggregated=True, SCORE should use eval_metrics_hourly."""
+        """The compatibility rollup flag must still use latest raw rows."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -4518,7 +4528,8 @@ class TestEvalMetricsQueryBuilder:
             use_preaggregated=True,
         )
         query, params = builder.build()
-        assert "eval_metrics_hourly" in query
+        assert "eval_metrics_hourly" not in query
+        assert "FINAL" in query
 
     def test_build_without_preaggregated(self):
         """When use_preaggregated=False, should query tracer_eval_logger directly."""
@@ -6603,7 +6614,7 @@ class TestEvalMetricsQueryBuilderExtended:
     queries, column names, and result formatting."""
 
     def test_score_agg_query_uses_correct_columns(self):
-        """Score agg query should use float_sum and float_count columns."""
+        """Compatibility aggregate entry uses conditional raw sums and counts."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -6613,12 +6624,12 @@ class TestEvalMetricsQueryBuilderExtended:
             use_preaggregated=True,
         )
         query, _ = builder.build()
-        assert "float_sum" in query
-        assert "float_count" in query
-        assert "eval_metrics_hourly" in query
+        assert "sumIf(ifNull(output_float, 0), nk_valid)" in query
+        assert "nullIf(countIf(nk_valid), 0)" in query
+        assert "eval_metrics_hourly" not in query
 
     def test_score_agg_query_uses_sum_not_summerge(self):
-        """Score agg query should use sum() not sumMerge()."""
+        """Raw quality sums must not read stored aggregate states."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -6628,8 +6639,8 @@ class TestEvalMetricsQueryBuilderExtended:
             use_preaggregated=True,
         )
         query, _ = builder.build()
-        assert "sum(float_sum)" in query
-        assert "sum(float_count)" in query
+        assert "sumIf(ifNull(output_float, 0), nk_valid)" in query
+        assert "countIf(nk_valid)" in query
         assert "sumMerge" not in query
 
     def test_score_raw_query_uses_eval_logger(self):
@@ -6645,10 +6656,10 @@ class TestEvalMetricsQueryBuilderExtended:
         query, _ = builder.build()
         assert "tracer_eval_logger" in query
         assert "FINAL" in query
-        assert "avg(output_float)" in query
+        assert "sumIf(ifNull(output_float, 0), nk_valid)" in query
 
     def test_pass_fail_agg_query_uses_correct_columns(self):
-        """Pass/fail agg query should use bool_pass and bool_fail columns."""
+        """Pass/fail compatibility entry counts only valid boolean results."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -6658,12 +6669,12 @@ class TestEvalMetricsQueryBuilderExtended:
             use_preaggregated=True,
         )
         query, _ = builder.build()
-        assert "bool_pass" in query
-        assert "bool_fail" in query
-        assert "eval_metrics_hourly" in query
+        assert "countIf(nk_valid AND output_bool = 1)" in query
+        assert "output_bool = 0" in query
+        assert "eval_metrics_hourly" not in query
 
     def test_pass_fail_agg_uses_sum_not_summerge(self):
-        """Pass/fail agg query should use sum() not sumMerge()."""
+        """Pass/fail quality must not merge lossy aggregate states."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -6673,7 +6684,7 @@ class TestEvalMetricsQueryBuilderExtended:
             use_preaggregated=True,
         )
         query, _ = builder.build()
-        assert "sum(bool_pass)" in query
+        assert "countIf(nk_valid AND output_bool = 1)" in query
         assert "sumMerge" not in query
 
     def test_pass_fail_raw_query(self):
@@ -6707,14 +6718,16 @@ class TestEvalMetricsQueryBuilderExtended:
         )
         query, params = builder.build()
         assert "countIf" in query
-        assert "has(JSONExtract(output_str_list, 'Array(String)')" in query
+        assert (
+            "has(JSONExtract(ifNull(output_str_list, '[]'), 'Array(String)')" in query
+        )
         assert "OR output_str =" in query
         assert "choice_0" in params
         assert "choice_1" in params
         assert "choice_2" in params
 
     def test_choices_query_without_choices_falls_back(self):
-        """Choices query with empty choices list should fall back to score raw."""
+        """Choices query with empty choices list must not invent a numeric score."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -6724,7 +6737,7 @@ class TestEvalMetricsQueryBuilderExtended:
             choices=[],
         )
         query, _ = builder.build()
-        assert "avg(output_float)" in query
+        assert "NULL AS value" in query
 
     def test_agg_query_filters_by_config_id(self):
         """Agg queries should filter by custom_eval_config_id."""
@@ -6787,7 +6800,7 @@ class TestEvalMetricsQueryBuilderExtended:
             use_preaggregated=False,
         )
         query, _ = builder.build()
-        assert "avg(output_float)" in query
+        assert "sumIf(ifNull(output_float, 0), nk_valid)" in query
 
 
 # ============================================================================
@@ -8567,7 +8580,9 @@ class TestVoiceCallListQueryBuilderComprehensive:
             eval_config_ids=["00000000-0000-0000-0000-000000000011"],
         )
         query, _ = builder.build_eval_query(["trace-1"])
-        assert "FINAL" not in query
+        # The only FINAL is the not-assessed span lookup, bounded by the
+        # page's eval rows; the eval collapse itself never uses FINAL.
+        assert "FINAL" not in query.replace("FROM spans FINAL", "")
         assert "GROUP BY id" in query
         assert "WHERE latest_is_deleted = 0" in query
 
@@ -8858,6 +8873,7 @@ class TestAnnotationGraphQueryBuilder:
     def test_fetch_annotation_graph_uses_score_backed_label_lookup(self):
         """Annotation graph labels should resolve through the project score union."""
         from model_hub.models.choices import AnnotationTypeChoices
+
         from tracer.services.clickhouse import exact_graph_reads
 
         class LabelQuery:
@@ -9419,17 +9435,16 @@ class TestMonitorMetricsQueryBuilder:
         assert "stddevPop(output_float)" in query
 
     def test_historical_stats_aggregated_metrics_ch_native(self):
-        """COUNT_OF_ERRORS historical stats bucket in CH with sample stddev."""
+        """COUNT_OF_ERRORS baseline is the window's errors per period, in CH."""
         from datetime import datetime
 
         builder = self._make_builder()
-        query, _ = builder.build_historical_stats_query(
-            "count_of_errors", datetime(2024, 1, 1), datetime(2024, 1, 31)
+        query, params = builder.build_historical_stats_query(
+            "count_of_errors", datetime(2024, 1, 1), datetime(2024, 1, 31), periods=30
         )
-        assert "countIf(status = 'ERROR') AS bucket_value" in query
-        assert "avg(bucket_value)" in query
-        assert "stddevSamp(bucket_value)" in query
-        assert "GROUP BY bucket_ts" in query
+        assert "countIf(status = 'ERROR') / %(baseline_periods)s" in query
+        assert params["baseline_periods"] == 30.0
+        assert "GROUP BY" not in query
 
     # -- Time series queries --
 

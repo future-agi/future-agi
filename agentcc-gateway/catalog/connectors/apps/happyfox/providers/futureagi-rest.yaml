@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "happyfox"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/happyfox/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "HappyFox API key"
+      help: "API credential from your HappyFox developer settings."
+      helpUrl: "https://support.happyfox.com/kb/article/242-api-for-happyfox/"
+  verify:
+    tool: "list_happyfox_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.happyfox.com/kb/article/242-api-for-happyfox/"
+    format: "openapi-3"
+    sha256: "8c1c6fde7d63fce3536b26bb3df0d08faa9d61d80b532d409e87ad51e0c5ced3"
+    licence: "Vendor API specification at happyfox.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.happyfox.com/kb/article/242-api-for-happyfox/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1737,7 +1737,7 @@ def _second_org_client():
         user=member,
         workspace=ws,
         defaults={
-            "role": "Workspace Owner",
+            "role": "workspace_admin",
             "level": Level.OWNER,
             "is_active": True,
             "organization_membership": org_mem,

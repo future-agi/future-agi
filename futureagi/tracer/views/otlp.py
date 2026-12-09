@@ -152,16 +152,20 @@ class OTLPTraceView(APIView):
         The request body contains an ExportTraceServiceRequest with resource spans.
         """
         try:
-            # Validate user and organization
-            user = request.user
-            if not hasattr(user, "organization") or not user.organization:
+            # The authenticated request, not the user's legacy profile, owns
+            # both sides of the scope carried across the async boundary.
+            organization = getattr(request, "organization", None)
+            workspace = getattr(request, "workspace", None)
+            if (
+                organization is None or workspace is None
+                or workspace.organization_id != organization.id
+            ):
                 return self._error_response(
-                    request,
-                    "User has no organization",
-                    status.HTTP_403_FORBIDDEN,
+                    request, "An authorized workspace is required", status.HTTP_403_FORBIDDEN
                 )
 
-            organization_id = str(user.organization.id)
+            organization_id = str(organization.id)
+            workspace_id = str(workspace.id)
 
             # Ingestion rate limit check
             try:
@@ -179,9 +183,7 @@ class OTLPTraceView(APIView):
             except ImportError:
                 pass
 
-            user_id = str(user.id)
-            workspace = getattr(request, "workspace", None)
-            workspace_id = str(workspace.id) if workspace else None
+            user_id = str(request.user.id)
 
             # Parse the OTLP request
             otlp_request, error = self._parse_request(request)

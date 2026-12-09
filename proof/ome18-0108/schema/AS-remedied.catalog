@@ -1,0 +1,13 @@
+upstream client constraints
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_|f|c|a|s|t|t|t|FOREIGN KEY (app_organization_id) REFERENCES accounts_organization(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+agentcc_mcp_upstream_client_pkey|p| | | |f|f|t|PRIMARY KEY (id)
+upstream client indexes
+public|agentcc_mcp_upstream_client|agentcc_mcp_upstream_client_app_organization_id_c23b4713|CREATE INDEX agentcc_mcp_upstream_client_app_organization_id_c23b4713 ON public.agentcc_mcp_upstream_client USING btree (app_organization_id)
+public|agentcc_mcp_upstream_client|agentcc_mcp_upstream_client_one_per_app|CREATE UNIQUE INDEX agentcc_mcp_upstream_client_one_per_app ON public.agentcc_mcp_upstream_client USING btree (issuer, redirect_uri, app_organization_id) WHERE (app_organization_id IS NOT NULL)
+public|agentcc_mcp_upstream_client|agentcc_mcp_upstream_client_one_per_issuer|CREATE UNIQUE INDEX agentcc_mcp_upstream_client_one_per_issuer ON public.agentcc_mcp_upstream_client USING btree (issuer, redirect_uri) WHERE (app_organization_id IS NULL)
+public|agentcc_mcp_upstream_client|agentcc_mcp_upstream_client_pkey|CREATE UNIQUE INDEX agentcc_mcp_upstream_client_pkey ON public.agentcc_mcp_upstream_client USING btree (id)
+internal RI triggers belonging to the app_organization FK (without names or OIDs)
+accounts_organization|"RI_FKey_cascade_del"|9|f|f
+accounts_organization|"RI_FKey_noaction_upd"|17|t|t
+agentcc_mcp_upstream_client|"RI_FKey_check_ins"|5|t|t
+agentcc_mcp_upstream_client|"RI_FKey_check_upd"|17|t|t

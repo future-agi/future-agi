@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: docsend
+version: 1.0.0
+name: DocSend
+description: "Find, read and analyze shared documents, Spaces, contacts and visit activity in Dropbox DocSend."
+vendor:
+  name: Dropbox DocSend
+  domains: [docsend.com]
+eeCategory: productivity
+group: other
+categories: [productivity, storage]
+tags: [files, documents]
+docsUrl: https://help.dropbox.com/integrations/connect-docsend-mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://help.dropbox.com/integrations/connect-docsend-mcp-server
+    fetchedAt: 2026-11-21

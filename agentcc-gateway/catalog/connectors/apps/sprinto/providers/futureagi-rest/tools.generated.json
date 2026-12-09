@@ -1,0 +1,641 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.sprinto.com/api-reference",
+    "sha256": "bb5d530a6a568107f618abd6adeee3822ea33d42036d511331c6202ab6dad806"
+  },
+  "tools": [
+    {
+      "name": "list_sprinto_checks",
+      "title": "List Sprinto sprinto checks",
+      "description": "Retrieve a paginated list of sprinto checks from Sprinto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PASSING/FAILING/DUE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprinto checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprinto_check",
+      "title": "Get Sprinto sprinto check",
+      "description": "Fetch full details for one Sprinto sprinto check by sprinto_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checks/{sprinto_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PASSING/FAILING/DUE"
+          },
+          "sprinto_check_id": {
+            "type": "string",
+            "description": "Sprinto sprinto check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "sprinto_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sprinto_checks",
+      "title": "Search Sprinto sprinto checks",
+      "description": "Search and filter Sprinto sprinto checks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PASSING/FAILING/DUE"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sprinto checks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sprinto_risks",
+      "title": "List Sprinto sprinto risks",
+      "description": "Retrieve a paginated list of sprinto risks from Sprinto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/risks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by treatment status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprinto risks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprinto_risk",
+      "title": "Get Sprinto sprinto risk",
+      "description": "Fetch full details for one Sprinto sprinto risk by sprinto_risk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/risks/{sprinto_risk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by treatment status"
+          },
+          "sprinto_risk_id": {
+            "type": "string",
+            "description": "Sprinto sprinto risk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "sprinto_risk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprinto_risk",
+      "title": "Create Sprinto sprinto risk",
+      "description": "Create a new sprinto risk record in Sprinto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/risks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by treatment status"
+          },
+          "title": {
+            "type": "string",
+            "description": "Risk register title"
+          },
+          "impact": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "likelihood": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "title",
+          "impact",
+          "likelihood"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sprinto_risk",
+      "title": "Delete Sprinto sprinto risk",
+      "description": "Permanently delete a sprinto risk from Sprinto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/risks/{sprinto_risk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by treatment status"
+          },
+          "sprinto_risk_id": {
+            "type": "string",
+            "description": "Sprinto sprinto risk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "sprinto_risk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sprinto_staff_checks",
+      "title": "List Sprinto sprinto staff checks",
+      "description": "Retrieve a paginated list of sprinto staff checks from Sprinto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/staff-compliance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compliant": {
+            "type": "boolean",
+            "description": "Filter compliant staff"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprinto staff checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprinto_staff_check",
+      "title": "Get Sprinto sprinto staff check",
+      "description": "Fetch full details for one Sprinto sprinto staff check by sprinto_staff_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/staff-compliance/{sprinto_staff_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compliant": {
+            "type": "boolean",
+            "description": "Filter compliant staff"
+          },
+          "sprinto_staff_check_id": {
+            "type": "string",
+            "description": "Sprinto sprinto staff check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "sprinto_staff_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sprinto_staff_checks",
+      "title": "Search Sprinto sprinto staff checks",
+      "description": "Search and filter Sprinto sprinto staff checks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/staff-compliance/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compliant": {
+            "type": "boolean",
+            "description": "Filter compliant staff"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sprinto staff checks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sprinto_sec_policies",
+      "title": "List Sprinto sprinto sec policies",
+      "description": "Retrieve a paginated list of sprinto sec policies from Sprinto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprinto sec policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprinto_sec_policy",
+      "title": "Get Sprinto sprinto sec policy",
+      "description": "Fetch full details for one Sprinto sprinto sec policy by sprinto_sec_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/{sprinto_sec_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published policies"
+          },
+          "sprinto_sec_policy_id": {
+            "type": "string",
+            "description": "Sprinto sprinto sec policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "sprinto_sec_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprinto_sec_policy",
+      "title": "Create Sprinto sprinto sec policy",
+      "description": "Create a new sprinto sec policy record in Sprinto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published policies"
+          },
+          "title": {
+            "type": "string",
+            "description": "Security policy title"
+          },
+          "review_cycle_months": {
+            "type": "integer",
+            "description": "Review cadence months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sprinto_sec_policy",
+      "title": "Delete Sprinto sprinto sec policy",
+      "description": "Permanently delete a sprinto sec policy from Sprinto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/policies/{sprinto_sec_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published policies"
+          },
+          "sprinto_sec_policy_id": {
+            "type": "string",
+            "description": "Sprinto sprinto sec policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "sprinto_sec_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_sprinto_check",
+      "title": "Sync Sprinto Compliance Check",
+      "description": "Force immediate evidence re-collection on a Sprinto check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checks/{check_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Sprinto check ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_sprinto_audit_pack",
+      "title": "Export Sprinto Audit Package",
+      "description": "Compile auditor-ready compliance evidence bundle for a framework.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/audits/{audit_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "Audit cycle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "acknowledge_sprinto_risk",
+      "title": "Accept Sprinto Residual Risk",
+      "description": "Record formal executive acceptance of a residual security risk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/risks/{risk_id}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_id": {
+            "type": "string",
+            "description": "Risk UUID"
+          },
+          "approver_email": {
+            "type": "string",
+            "description": "Approver email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sprinto.com",
+        "required": [
+          "risk_id",
+          "approver_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ab-tasty"
+version: "1.0.0"
+name: "AB Tasty"
+description: "Conversion optimization, Flagship feature experiments, and Bayesian reporting MCP."
+vendor:
+  name: "AB Tasty"
+  domains:
+    - "abtasty.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "experimentation"
+  - "cro"
+  - "personalization"
+tags:
+  - "ab-tasty"
+  - "flagship"
+  - "experiments"
+  - "cro"
+docsUrl: "https://developers.abtasty.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.abtasty.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

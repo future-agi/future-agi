@@ -321,6 +321,13 @@ def render_reference(data: dict, ref: str = "main") -> str:
         header,
         comment,
         "## In this page",
+        "> **Self-hosted tracing:** Set `FI_BASE_URL` to this install's API address and `FI_TRACES_URL` to its trace collector before or together with `FI_API_KEY` and `FI_SECRET_KEY`.\n"
+        ">\n"
+        "> Give both addresses without a path, for example `http://localhost:8000` and `http://localhost:4318` on the Compose host. Otherwise, trace content and both keys go to Future AGI cloud.\n"
+        ">\n"
+        "> fi-instrumentation-otel 1.5.0 and later and @traceai/fi-core 1.4.0 and later send spans to `FI_TRACES_URL` and API calls, such as evals, to `FI_BASE_URL`. Omega and earlier traceAI versions read only `FI_BASE_URL`, so for them set `FI_BASE_URL` to the collector.\n"
+        ">\n"
+        "> By default, Compose publishes ports 8000 and 4318 only on loopback; containers and remote clients need addresses they can reach.",
         data["intro"],
         f"<TLDR>\n{data['tldr'].strip()}\n</TLDR>",
         "## How configuration works",

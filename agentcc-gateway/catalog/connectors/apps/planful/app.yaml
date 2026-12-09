@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "planful"
+version: "1.0.0"
+name: "Planful"
+description: "Enterprise FPM platform for continuous financial planning, close, and consolidation."
+vendor:
+  name: "Planful"
+  domains:
+    - "planful.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "consolidation"
+  - "finance"
+tags:
+  - "planful"
+  - "host-analytics"
+  - "budgeting"
+  - "reporting"
+docsUrl: "https://developer.planful.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.planful.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

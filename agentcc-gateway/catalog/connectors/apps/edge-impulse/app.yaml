@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "edge-impulse"
+version: "1.0.0"
+name: "Edge Impulse"
+description: "Train TinyML sensor models, manage edge datasets, and build C++/TensorRT libraries on Edge Impulse."
+vendor:
+  name: "Qualcomm Edge Impulse"
+  domains:
+    - "edgeimpulse.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "edge-ai"
+  - "tinyml"
+  - "iot"
+tags:
+  - "edge-impulse"
+  - "tinyml"
+  - "dsp"
+  - "npu"
+docsUrl: "https://docs.edgeimpulse.com/reference/remote-mgmt"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.edgeimpulse.com/reference/remote-mgmt"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

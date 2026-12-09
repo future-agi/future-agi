@@ -1,0 +1,640 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.swaggerhub.com/apis/abnormal-security/abx/",
+    "sha256": "f2d799bdfa50f7f195e25baf49fd9cb2043a9a03cc2d7d0791d70804ba5a8707"
+  },
+  "tools": [
+    {
+      "name": "list_abnormal_threats",
+      "title": "List Abnormal Security abnormal threats",
+      "description": "Retrieve a paginated list of abnormal threats from Abnormal Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Received time filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abnormal threats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abnormal_threat",
+      "title": "Get Abnormal Security abnormal threat",
+      "description": "Fetch full details for one Abnormal Security abnormal threat by abnormal_threat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threats/{abnormal_threat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Received time filter"
+          },
+          "abnormal_threat_id": {
+            "type": "string",
+            "description": "Abnormal Security abnormal threat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "abnormal_threat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_abnormal_threats",
+      "title": "Search Abnormal Security abnormal threats",
+      "description": "Search and filter Abnormal Security abnormal threats by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threats/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Received time filter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for abnormal threats"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_abnormal_ato_cases",
+      "title": "List Abnormal Security abnormal ato cases",
+      "description": "Retrieve a paginated list of abnormal ato cases from Abnormal Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by case severity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abnormal ato cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abnormal_ato_case",
+      "title": "Get Abnormal Security abnormal ato case",
+      "description": "Fetch full details for one Abnormal Security abnormal ato case by abnormal_ato_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{abnormal_ato_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by case severity"
+          },
+          "abnormal_ato_case_id": {
+            "type": "string",
+            "description": "Abnormal Security abnormal ato case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "abnormal_ato_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_abnormal_ato_case",
+      "title": "Create Abnormal Security abnormal ato case",
+      "description": "Create a new abnormal ato case record in Abnormal Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by case severity"
+          },
+          "action": {
+            "type": "string",
+            "description": "acknowledge/action_required/resolve"
+          },
+          "analyst_note": {
+            "type": "string",
+            "description": "SOC triage comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_abnormal_ato_case",
+      "title": "Update Abnormal Security abnormal ato case",
+      "description": "Update fields on an existing Abnormal Security abnormal ato case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cases/{abnormal_ato_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by case severity"
+          },
+          "abnormal_ato_case_id": {
+            "type": "string",
+            "description": "Abnormal Security abnormal ato case identifier"
+          },
+          "action": {
+            "type": "string",
+            "description": "acknowledge/action_required/resolve"
+          },
+          "analyst_note": {
+            "type": "string",
+            "description": "SOC triage comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "abnormal_ato_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_abnormal_abuse_msgs",
+      "title": "List Abnormal Security abnormal abuse msgs",
+      "description": "Retrieve a paginated list of abnormal abuse msgs from Abnormal Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/abusecampaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Time range filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abnormal abuse msgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abnormal_abuse_msg",
+      "title": "Get Abnormal Security abnormal abuse msg",
+      "description": "Fetch full details for one Abnormal Security abnormal abuse msg by abnormal_abuse_msg_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/abusecampaigns/{abnormal_abuse_msg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Time range filter"
+          },
+          "abnormal_abuse_msg_id": {
+            "type": "string",
+            "description": "Abnormal Security abnormal abuse msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "abnormal_abuse_msg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_abnormal_abuse_msgs",
+      "title": "Search Abnormal Security abnormal abuse msgs",
+      "description": "Search and filter Abnormal Security abnormal abuse msgs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/abusecampaigns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Time range filter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for abnormal abuse msgs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_abnormal_vendor_risks",
+      "title": "List Abnormal Security abnormal vendor risks",
+      "description": "Retrieve a paginated list of abnormal vendor risks from Abnormal Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "high/medium/low"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abnormal vendor risks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abnormal_vendor_risk",
+      "title": "Get Abnormal Security abnormal vendor risk",
+      "description": "Fetch full details for one Abnormal Security abnormal vendor risk by abnormal_vendor_risk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors/{abnormal_vendor_risk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "high/medium/low"
+          },
+          "abnormal_vendor_risk_id": {
+            "type": "string",
+            "description": "Abnormal Security abnormal vendor risk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "abnormal_vendor_risk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_abnormal_vendor_risks",
+      "title": "Search Abnormal Security abnormal vendor risks",
+      "description": "Search and filter Abnormal Security abnormal vendor risks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "high/medium/low"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for abnormal vendor risks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remediate_abnormal_threat",
+      "title": "Remediate Abnormal Threat",
+      "description": "Soft-delete or quarantine all messages in an Abnormal threat campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/threats/{threat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threat_id": {
+            "type": "string",
+            "description": "Abnormal threat UUID"
+          },
+          "action": {
+            "type": "string",
+            "description": "remediate or un_remediate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "threat_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_abnormal_employee_profile",
+      "title": "Fetch Employee Risk Genome",
+      "description": "Retrieve Abnormal behavioral risk profile for an employee email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employee/{email_address}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "Employee email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_abnormal_inquiry",
+      "title": "Submit Abnormal Threat Inquiry",
+      "description": "Submit a missed or misclassified email to Abnormal threat research.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inquiry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reporter": {
+            "type": "string",
+            "description": "Analyst email"
+          },
+          "report_type": {
+            "type": "string",
+            "description": "false-positive or false-negative"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "reporter",
+          "report_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_abnormal_safelist",
+      "title": "Delete Abnormal Safelist Entry",
+      "description": "Remove a previously safelisted sender domain from Abnormal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/safelist/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Safelist entry UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abnormalplatform.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

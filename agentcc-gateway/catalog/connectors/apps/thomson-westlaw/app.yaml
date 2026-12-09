@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "thomson-westlaw"
+version: "1.0.0"
+name: "Thomson Reuters Westlaw"
+description: "Premier legal research database with KeyCite citator, Practical Law templates, and case authorities."
+vendor:
+  name: "Thomson Reuters"
+  domains:
+    - "legal.thomsonreuters.com"
+    - "westlaw.com"
+    - "thomsonreuters.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "legal-research"
+  - "case-law"
+  - "legal"
+tags:
+  - "westlaw"
+  - "keycite"
+  - "practical-law"
+  - "cocounsel"
+docsUrl: "https://developerportal.thomsonreuters.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developerportal.thomsonreuters.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

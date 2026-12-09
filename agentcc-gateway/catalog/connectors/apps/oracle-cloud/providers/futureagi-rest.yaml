@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "oracle-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/oracle-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Oracle Cloud Infrastructure API key"
+      help: "API credential from your Oracle Cloud Infrastructure developer settings."
+      helpUrl: "https://docs.oracle.com/en-us/iaas/api/"
+  verify:
+    tool: "list_oci_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.oracle.com/en-us/iaas/api/"
+    format: "openapi-3"
+    sha256: "ab09f6d1bb555656d358e91e62c97d0139e943704eb4f2d619a00f66c110b105"
+    licence: "Vendor API specification at oracle.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.oracle.com/en-us/iaas/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

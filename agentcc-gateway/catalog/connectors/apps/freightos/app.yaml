@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "freightos"
+version: "1.0.0"
+name: "Freightos"
+description: "Compare global ocean FCL/LCL and air cargo spot freight rates and FBX indices via Freightos."
+vendor:
+  name: "Freightos"
+  domains:
+    - "freightos.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "freight"
+  - "pricing"
+  - "air-cargo"
+tags:
+  - "freightos"
+  - "fbx"
+  - "webcargo"
+  - "spot-rates"
+docsUrl: "https://developer.freightos.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.freightos.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

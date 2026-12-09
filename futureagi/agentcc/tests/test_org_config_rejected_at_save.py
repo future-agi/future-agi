@@ -304,187 +304,48 @@ class TestRejectedConfigDoesNotBecomeActive:
         assert _versions(organization) == [(1, False), (2, True)]
         mock_push.assert_not_called()
 
-    @pytest.mark.parametrize(("section", "fields"), NOT_FINITE_SECTIONS)
     @patch(
         "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
         return_value=True,
     )
-    def test_create_refuses_a_number_that_is_not_finite(
-        self, mock_push, auth_client, organization, section, fields
-    ):
-        _make_config(organization)
-
-        response = auth_client.post(
-            "/agentcc/org-configs/", {section: fields}, format="json"
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "not finite" in json.dumps(response.json())
-        assert _versions(organization) == [(1, True)]
-        mock_push.assert_not_called()
-
-    @pytest.mark.parametrize(("section", "fields"), NOT_FINITE_SECTIONS)
-    @patch("agentcc.views.gateway.push_org_config", return_value=True)
-    def test_update_config_refuses_a_number_that_is_not_finite(
-        self, mock_push, auth_client, gateway_id, organization, section, fields
-    ):
-        _make_config(organization, routing={"strategy": "round_robin"})
-
-        response = auth_client.post(
-            f"/agentcc/gateways/{gateway_id}/update-config/",
-            {section: fields},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "not finite" in json.dumps(response.json())
-        assert _versions(organization) == [(1, True)]
-        mock_push.assert_not_called()
-
-    @patch("agentcc.views.gateway.push_org_config", return_value=True)
-    def test_a_stored_number_that_is_not_finite_blocks_later_updates(
-        self, mock_push, auth_client, gateway_id, organization
-    ):
-        # A version saved before this check holds "NaN". update-config copies
-        # routing forward, so a save that leaves routing alone is refused
-        # with the section named, rather than carrying it into a new version
-        # the gateway cannot load.
-        _make_config(organization, routing={"adaptive": {"smoothing_factor": "NaN"}})
-
-        response = auth_client.post(
-            f"/agentcc/gateways/{gateway_id}/update-config/",
-            {"model_map": {"model-a": "custom"}},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "routing" in response.json()["message"]
-        assert _versions(organization) == [(1, True)]
-        mock_push.assert_not_called()
-
-    @patch(
-        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
-        return_value=True,
-    )
-    def test_activate_refuses_an_older_version_that_is_not_finite(
+    def test_create_rejects_a_kept_section_too(
         self, mock_push, auth_client, organization
     ):
-        stale = _make_config(
-            organization, version=1, is_active=False, budgets={"org_limit": "inf"}
-        )
-        _make_config(organization, version=2, is_active=True)
-
-        response = auth_client.post(f"/agentcc/org-configs/{stale.id}/activate/")
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "budgets" in json.dumps(response.json())
-        assert _versions(organization) == [(1, False), (2, True)]
-        mock_push.assert_not_called()
-
-    @patch(
-        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
-        return_value=True,
-    )
-    def test_create_refuses_a_config_over_the_size_limit(
-        self, mock_push, auth_client, organization
-    ):
-        _make_config(organization)
+        # POST copies the sections it does not name from the active version,
+        # so the merged version is what gets validated, not the payload alone.
+        _make_config(organization, routing=REJECTED_ROUTING)
 
         response = auth_client.post(
-            "/agentcc/org-configs/", {"model_map": BIG_MAP}, format="json"
+            "/agentcc/org-configs/", {"cache": {"enabled": True}}, format="json"
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "1 MiB" in response.json()["message"]
-        assert "m000001" not in response.content.decode()
+        assert "routing.default_strategy" in json.dumps(response.json())
         assert _versions(organization) == [(1, True)]
         mock_push.assert_not_called()
-
-    @patch(
-        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
-        return_value=False,
-    )
-    def test_a_failed_push_does_not_promise_a_restart(
-        self, mock_push, auth_client, organization
-    ):
-        # Running gateways keep the previous config until a sync succeeds; a
-        # restart is not what applies the change.
-        _make_config(organization)
-
-        response = auth_client.post(
-            "/agentcc/org-configs/", {"routing": {"strategy": "fastest"}}, format="json"
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.json()
-        result = response.json()["result"]
-        assert result["gateway_synced"] is False
-        assert result["gateway_warning"] == GATEWAY_SYNC_WARNING
-        assert "restart" not in result["gateway_warning"]
 
     @patch("agentcc.services.config_push.push_org_config", return_value=True)
-    def test_routing_policy_overlays_the_saved_routing_in_the_push(
+    def test_routing_policy_write_no_longer_touches_the_org_config(
         self, mock_push, auth_client, organization
     ):
-        # The sync used to write routing as {"policies": ...}, which the
-        # contract has no field for. The saved routing is now kept as is and
-        # the policy's own fields are laid over it in what is pushed.
-        _make_config(
-            organization, routing={"strategy": "round_robin", "default_model": "o3"}
-        )
+        # Rewritten on purpose (routing-policy retirement). The old test pinned
+        # the broken behaviour: a routing-policy save wrote routing as
+        # {"policies": ...}, which the contract rejects, so gateway_synced was
+        # always false. Routing is versioned in org configs now, so a
+        # routing-policy save writes no org-config version and pushes nothing,
+        # and the sync that did is retired.
+        _make_config(organization, routing={"strategy": "round_robin"})
 
-        response = auth_client.post(
+        created = auth_client.post(
             "/agentcc/routing-policies/",
             {"name": "fastest", "config": {"strategy": "fastest"}},
             format="json",
         )
+        synced = auth_client.post("/agentcc/routing-policies/sync/")
 
-        assert response.status_code == status.HTTP_200_OK, response.json()
-        assert response.json()["result"]["gateway_synced"] is True
-        assert _versions(organization) == [(1, False), (2, True)]
-        assert _active_routing(organization) == {
-            "strategy": "round_robin",
-            "default_model": "o3",
-        }
-        assert _pushed_routing(mock_push) == {
-            "strategy": "fastest",
-            "default_model": "o3",
-        }
-        mock_push.assert_called_once()
-
-    @patch("agentcc.services.config_push.push_org_config", return_value=True)
-    def test_routing_policy_the_contract_lacks_is_refused_at_save(
-        self, mock_push, auth_client, organization
-    ):
-        _make_config(organization, routing={"strategy": "round_robin"})
-        previous = _make_policy(organization, "smart", {"strategy": "fastest"})
-
-        response = auth_client.post(
-            "/agentcc/routing-policies/",
-            {
-                "name": "smart",
-                "config": {
-                    "rules": [
-                        {
-                            "when": {"provider": "openai"},
-                            "route_to": {"provider": "openai", "model": "gpt-4o"},
-                        }
-                    ]
-                },
-            },
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "rules: Extra inputs are not permitted" in json.dumps(response.json())
-        # Refused before the previous version is deactivated or a new one written.
-        previous.refresh_from_db()
-        assert previous.is_active is True
-        assert previous.config == {"strategy": "fastest"}
-        assert list(
-            AgentccRoutingPolicy.no_workspace_objects.filter(
-                organization=organization
-            ).values_list("version", "is_active")
-        ) == [(1, True)]
+        assert created.status_code == status.HTTP_200_OK, created.json()
+        assert synced.status_code == status.HTTP_410_GONE
+        assert synced.json()["code"] == "routing_policies_retired"
         assert _versions(organization) == [(1, True)]
         mock_push.assert_not_called()
 

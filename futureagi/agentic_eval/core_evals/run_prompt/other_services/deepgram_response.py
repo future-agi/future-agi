@@ -25,20 +25,24 @@ Speech-to-Text (STT):
 - EagerEOT: Optional faster response with eager_eot_threshold (0.3-0.9)
 """
 
+import io
+import json
 import math
-import requests
+import os
+import ssl
+import threading
 import time
+from urllib.parse import urlencode
+
+import certifi
+import requests
 import structlog
+import websocket
+
 from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
+from tfc.utils.storage import audio_bytes_from_url_or_base64
 
 logger = structlog.get_logger(__name__)
-import json
-import ssl
-import websocket
-import threading
-import io
-from tfc.utils.storage import audio_bytes_from_url_or_base64
-from urllib.parse import urlencode
 
 # Matches the default ``min_duration_seconds`` of
 # ``tfc.utils.storage.audio_bytes_from_url_or_base64`` — Deepgram audio used to
@@ -315,7 +319,7 @@ def _load_and_convert_audio(run_prompt_instance):
         raise
     except Exception as e:
         logger.error(f"Audio conversion failed: {e}")
-        raise Exception(f"Failed to convert audio for Deepgram Flux: {e}")
+        raise Exception(f"Failed to convert audio for Deepgram Flux: {e}") from e
 
 
 def _build_flux_websocket_url(cfg):
@@ -342,6 +346,15 @@ def _build_flux_websocket_url(cfg):
     return f"wss://api.deepgram.com/v2/listen?{query_string}"
 
 
+def _ca_bundle_path():
+    """Prefer operator-configured private CA bundles before falling back to certifi."""
+    for env_var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+        configured = os.environ.get(env_var)
+        if configured and os.path.isfile(configured):
+            return configured
+    return certifi.where()
+
+
 def _transcribe_via_websocket(deepgram_url, audio_bytes, api_key):
     """
     Connects to Deepgram Flux via WebSocket and transcribes audio.
@@ -353,7 +366,11 @@ def _transcribe_via_websocket(deepgram_url, audio_bytes, api_key):
         ws = websocket.create_connection(
             deepgram_url,
             header=[f"Authorization: Token {api_key}"],
-            sslopt={"cert_reqs": ssl.CERT_NONE},
+            sslopt={
+                "cert_reqs": ssl.CERT_REQUIRED,
+                "ca_certs": _ca_bundle_path(),
+                "check_hostname": True,
+            },
         )
         logger.info("Connected to Deepgram Flux")
 

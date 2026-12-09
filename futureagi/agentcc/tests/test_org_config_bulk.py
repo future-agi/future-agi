@@ -1,13 +1,7 @@
 """Bulk org-config sync endpoint: admin-token gating and envelope shape."""
 
-import json
-import os
-import time
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
-from threading import Barrier
-from unittest.mock import call, patch
-from uuid import uuid4
+import secrets
+from unittest.mock import patch
 
 import pytest
 from django.conf import settings
@@ -30,13 +24,8 @@ from agentcc.services.config_push import (
 from agentcc.views import org_config_bulk as bulk
 from integrations.services.credentials import CredentialManager
 
-ADMIN_TOKEN = "agentcc-admin-secret"
-BULK_URL = "/agentcc/org-configs/bulk/"
-PUSH_LOGGER = "agentcc.services.config_push.logger"
-
-# A built payload JSON cannot hold, and one over the 1 MiB one org may use.
-NAN_ROUTING = {"routing": {"adaptive": {"smoothing_factor": float("nan")}}}
-BIG_MODEL_MAP = {"model_map": {f"m{i:06d}": "p" * 100 for i in range(12000)}}
+# Generated per run: a published literal would now be refused (agentcc/admin_token.py).
+ADMIN_TOKEN = secrets.token_hex(32)
 
 
 @pytest.fixture(autouse=True)
@@ -148,8 +137,10 @@ class TestOrgConfigBulk:
         with patch(
             "agentcc.views.org_config_bulk._build_payload",
             side_effect=_fail_for_first_org,
-        ):
+        ) as build_payload:
             response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert build_payload.call_count == 2
 
         assert response.status_code == status.HTTP_200_OK
         body = response.json()

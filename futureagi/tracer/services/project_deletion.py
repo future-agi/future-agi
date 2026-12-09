@@ -24,6 +24,7 @@ from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
@@ -32,7 +33,7 @@ from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
-from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
+from tracer.utils.media_offload import soft_delete_media
 
 logger = structlog.get_logger(__name__)
 
@@ -124,6 +125,9 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             EvalLogger.objects.filter(custom_eval_config__in=eval_configs)
         )
         eval_configs.update(deleted=True, deleted_at=now)
+        soft_delete_media(
+            ObserveMedia.no_workspace_objects.filter(project__in=projects), now
+        )
         projects.update(deleted=True, deleted_at=now)
         if deleted_ids:
             AgentDefinition.no_workspace_objects.filter(

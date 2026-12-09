@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.tines.com/api/overview",
+    "sha256": "55f05990837a35bdb59b90c6ff9a18681d11826b71ae0ef3fb770ac78208f271"
+  },
+  "tools": [
+    {
+      "name": "list_tines_stories",
+      "title": "List Tines tines stories",
+      "description": "Retrieve a paginated list of tines stories from Tines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tines stories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tines_story",
+      "title": "Get Tines tines story",
+      "description": "Fetch full details for one Tines tines story by tines_story_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stories/{tines_story_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tines_story_id": {
+            "type": "string",
+            "description": "Tines tines story identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tines_story",
+      "title": "Create Tines tines story",
+      "description": "Create a new tines story record in Tines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/stories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Automation story name"
+          },
+          "team_id": {
+            "type": "integer",
+            "description": "Owning team ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "name",
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tines_story",
+      "title": "Delete Tines tines story",
+      "description": "Permanently delete a tines story from Tines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/stories/{tines_story_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tines_story_id": {
+            "type": "string",
+            "description": "Tines tines story identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tines_actions",
+      "title": "List Tines tines actions",
+      "description": "Retrieve a paginated list of tines actions from Tines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tines actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tines_action",
+      "title": "Get Tines tines action",
+      "description": "Fetch full details for one Tines tines action by tines_action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/actions/{tines_action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tines_action_id": {
+            "type": "string",
+            "description": "Tines tines action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tines_action",
+      "title": "Create Tines tines action",
+      "description": "Create a new tines action record in Tines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Action block name"
+          },
+          "action_type": {
+            "type": "string",
+            "description": "HTTPRequest or EventTransform"
+          },
+          "story_id": {
+            "type": "integer",
+            "description": "Parent story ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "name",
+          "action_type",
+          "story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tines_action",
+      "title": "Delete Tines tines action",
+      "description": "Permanently delete a tines action from Tines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/actions/{tines_action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tines_action_id": {
+            "type": "string",
+            "description": "Tines tines action identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tines_credentials",
+      "title": "List Tines tines credentials",
+      "description": "Retrieve a paginated list of tines credentials from Tines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/user_credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "integer",
+            "description": "Filter by team"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tines credentials per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tines_credential",
+      "title": "Get Tines tines credential",
+      "description": "Fetch full details for one Tines tines credential by tines_credential_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/user_credentials/{tines_credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "integer",
+            "description": "Filter by team"
+          },
+          "tines_credential_id": {
+            "type": "string",
+            "description": "Tines tines credential identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tines_credential",
+      "title": "Create Tines tines credential",
+      "description": "Create a new tines credential record in Tines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/user_credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "integer",
+            "description": "Filter by team"
+          },
+          "name": {
+            "type": "string",
+            "description": "Credential name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "TEXT/JWT/OAUTH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "name",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tines_credential",
+      "title": "Delete Tines tines credential",
+      "description": "Permanently delete a tines credential from Tines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/user_credentials/{tines_credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "integer",
+            "description": "Filter by team"
+          },
+          "tines_credential_id": {
+            "type": "string",
+            "description": "Tines tines credential identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tines_cases",
+      "title": "List Tines tines cases",
+      "description": "Retrieve a paginated list of tines cases from Tines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tines cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tines_case",
+      "title": "Get Tines tines case",
+      "description": "Fetch full details for one Tines tines case by tines_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases/{tines_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "tines_case_id": {
+            "type": "string",
+            "description": "Tines tines case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tines_case",
+      "title": "Create Tines tines case",
+      "description": "Create a new tines case record in Tines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "name": {
+            "type": "string",
+            "description": "SOC case title"
+          },
+          "priority": {
+            "type": "string",
+            "description": "URGENT/HIGH/MEDIUM/LOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "name",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tines_case",
+      "title": "Update Tines tines case",
+      "description": "Update fields on an existing Tines tines case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/cases/{tines_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "tines_case_id": {
+            "type": "string",
+            "description": "Tines tines case identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SOC case title"
+          },
+          "priority": {
+            "type": "string",
+            "description": "URGENT/HIGH/MEDIUM/LOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "tines_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_tines_webhook",
+      "title": "Trigger Tines Story Webhook",
+      "description": "Emit a JSON event payload into a Tines webhook action.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/webhooks/{story_slug}/{secret_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "story_slug": {
+            "type": "string",
+            "description": "Webhook story slug"
+          },
+          "secret_path": {
+            "type": "string",
+            "description": "Webhook path token"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Event payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "story_slug",
+          "secret_path",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_tines_story",
+      "title": "Export Tines Story Spec",
+      "description": "Download the portable JSON blueprint of a Tines automation story.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stories/{story_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "story_id": {
+            "type": "string",
+            "description": "Story ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tines.com",
+        "required": [
+          "story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

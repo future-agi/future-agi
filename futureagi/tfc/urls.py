@@ -27,6 +27,13 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
+from agentcc.readiness import readiness
+from agentcc.views.hosted_connect_client import (
+    app_client_document,
+    app_logo,
+    app_mark,
+)
+from agentcc.views.mcp_connect import connect_callback
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
 from tfc.utils.api_schema_access import APISchemaAccess
@@ -101,7 +108,8 @@ urlpatterns = [
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
-    path("workspace-config/", include("workspace_config.urls")),
+    path("omega-hub/", include("omega_hub.urls")),
+    path("omega-rollout/", include("omega_rollout.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
         _cache_public_schema(schema_view.without_ui),
@@ -127,9 +135,26 @@ urlpatterns = [
         name="api-public-ingestion",
     ),
     path("integrations/", include("integrations.urls")),
+    path("webhooks/", include("webhooks.urls")),
     path("agentcc/", include("agentcc.urls")),
+    # An end user's hosted sign-in, as a vendor sees it: the neutral callback
+    # (the same view as /agentcc/mcp/connect/callback/), the app's client
+    # metadata document, its mark and its logo.
+    path("connect/callback/", connect_callback, name="connect-callback"),
+    path(
+        "connect/clients/<str:signed>.json",
+        app_client_document,
+        name="connect-app-client",
+    ),
+    path("connect/app-mark/<str:signed>.svg", app_mark, name="connect-app-mark"),
+    path("connect/app-logo/<str:signed>.png", app_logo, name="connect-app-logo"),
+    # OAuth and MCP discovery documents must sit at /.well-known/.
+    path("", include("agentcc.urls_mcp_wellknown")),
     path("ai-tools/", include("ai_tools.urls")),
     path("mcp/", include("mcp_server.urls")),
+    # Webhooks operations, staff only (webhooks DESIGN.md section 13.2). Kept apart from the API's "webhooks/" line
+    # so the two branches merge without a conflict; that include has no "ops/" route, so either order resolves.
+    path("webhooks/ops/", include("webhooks.ops_urls")),
     path(
         "falcon-ai/",
         include(
@@ -146,6 +171,7 @@ urlpatterns = [
     path("saml2_auth/", include("saml2_auth.urls")),
     path("call-websocket/", CallWebsocketView.as_view(), name="call-websocket"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    path("readyz/", readiness, name="hosted-readiness"),
     path(
         "api/health/clickhouse/",
         ClickHouseHealthView.as_view(),

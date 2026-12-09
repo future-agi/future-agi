@@ -15,7 +15,10 @@ from datetime import datetime
 from itertools import chain
 
 from django.db import transaction
-from django.db.models import Case, CharField, Value, When
+from uuid import uuid4
+
+from django.db.models import Case, CharField, F, Func, JSONField, Value, When
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from tfc.routers import primary_required
@@ -124,12 +127,37 @@ class EvalTaskRevisionChanged(RuntimeError):
     """A concurrent task/config edit invalidated a buffered CH proof."""
 
 
+def _session_cursor_ceiling(task: EvalTask, cursor_ceiling: datetime) -> datetime:
+    """Retain in-flight session arrivals in both row and group sampling paths."""
+    if (
+        isinstance(task, EvalTask)
+        and task.row_type == RowType.SESSIONS
+        and task.run_type == RunType.CONTINUOUS
+    ):
+        # A new turn seen while its entry is RUNNING cannot be requeued yet.
+        # Retain that arrival window until the run finishes, even if the call
+        # lasts longer than the normal overlap. Capture BEFORE walking entries
+        # so a completion during this pass cannot consume the window unseen.
+        oldest_run = (
+            EvalLogger.objects.filter(
+                eval_task_id=str(task.id), status=EvalEntryStatus.RUNNING
+            )
+            .order_by("updated_at")
+            .values_list("updated_at", flat=True)
+            .first()
+        )
+        if oldest_run is not None:
+            cursor_ceiling = min(cursor_ceiling, oldest_run)
+    return cursor_ceiling
+
+
 def _apply_resolved(
     task: EvalTask,
     *,
     resolved: ResolvedRowSet,
     now: datetime,
 ) -> ReconcileResult:
+    cursor_ceiling = _session_cursor_ceiling(task, resolved.covered_through or now)
     before = _live_count(task)
     if resolved.trace_filter_witnesses:
         materialize_pending(
@@ -144,13 +172,14 @@ def _apply_resolved(
         result = ReconcileResult(created=created)
     else:
         requeued, dropped = _requeue_and_drop(task, resolved=resolved)
+        requeued += _requeue_spend_skipped(task, resolved=resolved)
         result = ReconcileResult(created=created, requeued=requeued, dropped=dropped)
     if result.created or result.requeued:
         _stamp_last_run(task, now)
     # Candidate overflow catch-up may prove only a strict prefix of the frozen
     # arrival window. Advance from that exact proof ceiling, in this same DB
     # transaction, never from the later wall-clock ceiling the pass requested.
-    _advance_continuous_cursor(task, resolved.covered_through or now)
+    _advance_continuous_cursor(task, cursor_ceiling)
     if resolved.full_state:
         _stamp_reclassified_revision(task)
     return result
@@ -199,6 +228,51 @@ def _advance_continuous_cursor(task: EvalTask, now: datetime) -> None:
     EvalTask.objects.filter(id=task.id).update(continuous_cursor=parked)
 
 
+def _requeue_spend_skipped(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
+    """Put the entries the weekly spend cap skipped back to pending once the
+    cap no longer blocks the task (limit raised above this week's recorded
+    spend, or removed). Entries skipped for any other reason stay skipped, and
+    so do entries of an eval no longer on the task or of a row this pass
+    proved out of scope: requeueing those would pay for work the task no
+    longer wants."""
+    from tracer.services.eval_tasks.gates import SPEND_REASON, spend_gate
+
+    if spend_gate(task) is not None:
+        return 0
+    desired = set(resolved.matched_ids)
+    candidates = set(resolved.candidate_ids)
+    entries = EvalLogger.objects.using("default").filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.SKIPPED,
+        skipped_reason=SPEND_REASON,
+        custom_eval_config_id__in=[cfg.id for cfg in task.evals.all()],
+    )
+    ids = []
+    for entry in entries.iterator():
+        identity = _entry_identity(entry, task.row_type)
+        in_scope = (
+            identity in desired
+            if resolved.full_state
+            else identity in desired or identity not in candidates
+        )
+        if in_scope:
+            ids.append(entry.id)
+    requeued = 0
+    for chunk_start in range(0, len(ids), _REQUEUE_CHUNK):
+        requeued += EvalLogger.objects.filter(
+            id__in=ids[chunk_start : chunk_start + _REQUEUE_CHUNK],
+            status=EvalEntryStatus.SKIPPED,
+            skipped_reason=SPEND_REASON,
+        ).update(
+            status=EvalEntryStatus.PENDING,
+            next_attempt_at=None,
+            error=False,
+            error_message=None,
+            skipped_reason=None,
+        )
+    return requeued
+
+
 def _live_count(task: EvalTask) -> int:
     # Primary, on the reconcile transaction's own connection: the count must
     # include the entries this pass just inserted (uncommitted) and any a
@@ -213,12 +287,29 @@ def _requeue_and_drop(
     resolved: ResolvedRowSet,
     scope_to_candidates: bool = False,
 ) -> tuple[int, int]:
-    hashes = {cfg.id: resolved_config_hash(cfg) for cfg in task.evals.all()}
+    configs = list(task.evals.all())
+    hashes = {cfg.id: resolved_config_hash(cfg) for cfg in configs}
     current_eval_ids = set(hashes)
     desired = set(resolved.matched_ids)
     candidates = set(resolved.candidate_ids)
 
     requeue_by_cfg: dict[object, list] = defaultdict(list)
+    # Read each matching conversation once per pass for payload-only mappings.
+    # Other mappings retain row-change retries: this hash cannot prove that
+    # span attributes or session metadata are unchanged.
+    session_revisions: dict[str, str] = {}
+    continuous_sessions = (
+        task.row_type == RowType.SESSIONS and task.run_type == RunType.CONTINUOUS
+    )
+    conversation_eval_ids = set()
+    if continuous_sessions:
+        from tracer.utils.eval import session_mapping_uses_conversation_revision
+
+        conversation_eval_ids = {
+            cfg.id
+            for cfg in configs
+            if session_mapping_uses_conversation_revision(cfg.mapping)
+        }
     drop_ids: list = []
     full_state = resolved.full_state
     # Floor of the arrival/change window this delta proved — the resolver's
@@ -243,6 +334,42 @@ def _requeue_and_drop(
         identity = _entry_identity(entry, task.row_type)
         in_desired_read = identity in desired
         affected = full_state or identity in candidates
+        conversation_changed = False
+        previous = None
+        if (
+            cfg_id in conversation_eval_ids
+            and in_desired_read
+            and entry.status
+            in (
+                EvalEntryStatus.COMPLETED,
+                EvalEntryStatus.ERRORED,
+                EvalEntryStatus.SKIPPED,
+            )
+        ):
+            from tracer.models.trace_session import TraceSession
+            from tracer.services.clickhouse.v2.eval_loader import eval_read_source
+            from tracer.utils.eval import (
+                SESSION_CONVERSATION_REVISION_KEY,
+                session_conversation_revision,
+            )
+
+            if identity not in session_revisions:
+                with eval_read_source("clickhouse"):
+                    session_revisions[identity] = session_conversation_revision(
+                        TraceSession(id=identity, project_id=task.project_id)
+                    )
+            metadata = (
+                entry.output_metadata if isinstance(entry.output_metadata, dict) else {}
+            )
+            previous = metadata.get(SESSION_CONVERSATION_REVISION_KEY)
+            # Old completed entries without a revision get one complete rerun.
+            # Unmapped failures have no source proof; retain their legacy retry
+            # policy instead of re-running them on every unchanged overlap.
+            conversation_changed = (
+                previous != session_revisions[identity]
+                if previous or entry.status == EvalEntryStatus.COMPLETED
+                else False
+            )
 
         if (
             current_eval
@@ -254,7 +381,9 @@ def _requeue_and_drop(
             # all history. A cursor-less continuous reconcile is a full-state
             # pass; a normal delta must not requeue an old entity that may no
             # longer satisfy the current task filters.
-            if entry.config_hash and entry.config_hash != hashes[cfg_id]:
+            if conversation_changed or (
+                entry.config_hash and entry.config_hash != hashes[cfg_id]
+            ):
                 requeue_by_cfg[cfg_id].append(entry.id)
         elif (
             current_eval
@@ -293,6 +422,8 @@ def _requeue_and_drop(
                 and entry.updated_at is not None
                 and entry.updated_at < window_floor
             )
+            if cfg_id in conversation_eval_ids and previous:
+                row_changed = conversation_changed
             if stale or row_changed:
                 requeue_by_cfg[cfg_id].append(entry.id)
         elif (
@@ -328,6 +459,18 @@ def _requeue_and_drop(
             requeued += EvalLogger.objects.filter(id__in=chunk).update(
                 status=EvalEntryStatus.PENDING,
                 config_hash=hash_case,
+                # A new execution does not inherit an upstream wait.
+                next_attempt_at=None,
+                # Only a source/config-driven requeue starts a new logical
+                # execution. Reaper/activity retries retain this JSON token.
+                # Merge in SQL so unrelated selection/result metadata survives.
+                output_metadata=Func(
+                    Coalesce(F("output_metadata"), Value({}, output_field=JSONField())),
+                    Value({"_execution_generation": str(uuid4())}, output_field=JSONField()),
+                    template="(%(expressions)s)",
+                    arg_joiner=" || ",
+                    output_field=JSONField(),
+                ),
                 error=False,
                 # ``error_message`` goes with ``error``: a pending entry that
                 # still carries the previous run's message describes a run that

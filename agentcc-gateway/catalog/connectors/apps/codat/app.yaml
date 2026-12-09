@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "codat"
+version: "1.0.0"
+name: "Codat"
+description: "Universal API for SMB accounting, commerce, and banking data sync across 25+ ERPs."
+vendor:
+  name: "Codat"
+  domains:
+    - "codat.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "accounting-api"
+  - "fintech"
+  - "data"
+tags:
+  - "codat"
+  - "unified-accounting"
+  - "underwriting"
+  - "sync"
+docsUrl: "https://docs.codat.io/platform-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.codat.io/platform-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

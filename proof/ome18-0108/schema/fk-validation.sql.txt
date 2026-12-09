@@ -1,0 +1,3 @@
+SELECT conname, contype, convalidated, pg_get_constraintdef(oid)
+FROM pg_constraint
+WHERE conrelid = 'public.agentcc_mcp_upstream_client'::regclass AND contype = 'f';

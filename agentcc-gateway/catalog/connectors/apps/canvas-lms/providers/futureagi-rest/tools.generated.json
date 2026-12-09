@@ -1,0 +1,793 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://canvas.instructure.com/doc/api/",
+    "sha256": "4a23fc9983cf1691e664a986d56be6b4fb108fd82180f51a64b279ad11b7f0e5"
+  },
+  "tools": [
+    {
+      "name": "list_lms_courses",
+      "title": "List Canvas LMS lms courses",
+      "description": "Retrieve a paginated list of lms courses from Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lms courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lms_course",
+      "title": "Get Canvas LMS lms course",
+      "description": "Fetch full details for one Canvas LMS lms course by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas LMS lms course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lms_courses",
+      "title": "Search Canvas LMS lms courses",
+      "description": "Search and filter Canvas LMS lms courses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for lms courses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lms_course",
+      "title": "Create Canvas LMS lms course",
+      "description": "Create a new lms course record in Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Academic course title"
+          },
+          "course_code": {
+            "type": "string",
+            "description": "Catalog code e.g. CS101"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "name",
+          "course_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lms_course",
+      "title": "Update Canvas LMS lms course",
+      "description": "Update fields on an existing Canvas LMS lms course.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas LMS lms course identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Academic course title"
+          },
+          "course_code": {
+            "type": "string",
+            "description": "Catalog code e.g. CS101"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lms_assignments",
+      "title": "List Canvas LMS lms assignments",
+      "description": "Retrieve a paginated list of lms assignments from Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/{course_id}/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lms assignments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lms_assignment",
+      "title": "Get Canvas LMS lms assignment",
+      "description": "Fetch full details for one Canvas LMS lms assignment by assignment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/{course_id}/assignments/{assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "assignment_id": {
+            "type": "string",
+            "description": "Canvas LMS lms assignment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lms_assignment",
+      "title": "Create Canvas LMS lms assignment",
+      "description": "Create a new lms assignment record in Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/courses/{course_id}/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Assignment title"
+          },
+          "points_possible": {
+            "type": "number",
+            "description": "Maximum point score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "name",
+          "points_possible"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lms_assignment",
+      "title": "Delete Canvas LMS lms assignment",
+      "description": "Permanently delete a lms assignment from Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/courses/{course_id}/assignments/{assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "assignment_id": {
+            "type": "string",
+            "description": "Canvas LMS lms assignment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_modules",
+      "title": "List Canvas LMS course modules",
+      "description": "Retrieve a paginated list of course modules from Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/{course_id}/modules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum course modules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_course_module",
+      "title": "Get Canvas LMS course module",
+      "description": "Fetch full details for one Canvas LMS course module by module_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/{course_id}/modules/{module_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "module_id": {
+            "type": "string",
+            "description": "Canvas LMS course module identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "module_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_course_module",
+      "title": "Create Canvas LMS course module",
+      "description": "Create a new course module record in Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/courses/{course_id}/modules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Weekly syllabus module heading"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_course_module",
+      "title": "Update Canvas LMS course module",
+      "description": "Update fields on an existing Canvas LMS course module.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/courses/{course_id}/modules/{module_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "module_id": {
+            "type": "string",
+            "description": "Canvas LMS course module identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Weekly syllabus module heading"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "module_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_course_module",
+      "title": "Delete Canvas LMS course module",
+      "description": "Permanently delete a course module from Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/courses/{course_id}/modules/{module_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "module_id": {
+            "type": "string",
+            "description": "Canvas LMS course module identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "module_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_enrollments",
+      "title": "List Canvas LMS course enrollments",
+      "description": "Retrieve a paginated list of course enrollments from Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/{course_id}/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum course enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_course_enrollment",
+      "title": "Get Canvas LMS course enrollment",
+      "description": "Fetch full details for one Canvas LMS course enrollment by enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/courses/{course_id}/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "enrollment_id": {
+            "type": "string",
+            "description": "Canvas LMS course enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_course_enrollment",
+      "title": "Create Canvas LMS course enrollment",
+      "description": "Create a new course enrollment record in Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/courses/{course_id}/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Canvas student or TA user ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "StudentEnrollment or TeacherEnrollment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "user_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_course_enrollment",
+      "title": "Delete Canvas LMS course enrollment",
+      "description": "Permanently delete a course enrollment from Canvas LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/courses/{course_id}/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Canvas course ID"
+          },
+          "enrollment_id": {
+            "type": "string",
+            "description": "Canvas LMS course enrollment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "grade_student_submission",
+      "title": "Post Canvas assignment grade",
+      "description": "Submit a score, rubric assessment, and instructor feedback for a student.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/courses/{course_id}/assignments/{assignment_id}/submissions/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Course ID"
+          },
+          "assignment_id": {
+            "type": "string",
+            "description": "Assignment ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Student user ID"
+          },
+          "posted_grade": {
+            "type": "string",
+            "description": "Numeric or letter grade"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "assignment_id",
+          "user_id",
+          "posted_grade"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_course_announcement",
+      "title": "Publish Canvas course announcement",
+      "description": "Broadcast a syllabus or exam reminder announcement to enrolled students.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/courses/{course_id}/discussion_topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Course ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Announcement headline"
+          },
+          "message": {
+            "type": "string",
+            "description": "HTML body text"
+          },
+          "is_announcement": {
+            "type": "boolean",
+            "description": "Mark as announcement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canvas.instructure.com",
+        "required": [
+          "course_id",
+          "title",
+          "message",
+          "is_announcement"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

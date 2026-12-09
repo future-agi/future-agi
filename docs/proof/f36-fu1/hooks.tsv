@@ -1,0 +1,14 @@
+frontend/src/sections/projects/LLMTracing/CursorGridPagination.jsx	check-staged-safety.mjs	passed
+frontend/src/sections/projects/LLMTracing/CursorGridPagination.jsx	lint-staged-frontend.mjs	passed
+frontend/src/sections/projects/LLMTracing/SpanGrid.jsx	check-staged-safety.mjs	passed
+frontend/src/sections/projects/LLMTracing/SpanGrid.jsx	lint-staged-frontend.mjs	passed
+frontend/src/sections/projects/LLMTracing/TraceGrid.jsx	check-staged-safety.mjs	passed
+frontend/src/sections/projects/LLMTracing/TraceGrid.jsx	lint-staged-frontend.mjs	passed
+frontend/src/sections/projects/LLMTracing/useTraceGridHeight.js	check-staged-safety.mjs	passed
+frontend/src/sections/projects/LLMTracing/useTraceGridHeight.js	lint-staged-frontend.mjs	passed
+frontend/src/sections/projects/LLMTracing/__tests__/useTraceGridHeight.aboveContent.test.js	check-staged-safety.mjs	passed
+frontend/src/sections/projects/LLMTracing/__tests__/useTraceGridHeight.aboveContent.test.js	lint-staged-frontend.mjs	passed
+frontend/src/sections/projects/LLMTracing/__tests__/useTraceGridHeight.test.js	check-staged-safety.mjs	passed
+frontend/src/sections/projects/LLMTracing/__tests__/useTraceGridHeight.test.js	lint-staged-frontend.mjs	passed
+frontend/src/sections/projects/LLMTracing/__tests__/ome953-pager-footprint.test.jsx	check-staged-safety.mjs	passed
+frontend/src/sections/projects/LLMTracing/__tests__/ome953-pager-footprint.test.jsx	lint-staged-frontend.mjs	passed

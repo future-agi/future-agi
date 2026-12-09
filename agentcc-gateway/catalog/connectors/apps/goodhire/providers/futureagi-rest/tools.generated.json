@@ -1,0 +1,622 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.goodhire.com/",
+    "sha256": "f4125bcd38814dabe5b5d43a36d1d69e448462c4177d43e90b04ad3a45bbc71d"
+  },
+  "tools": [
+    {
+      "name": "list_gh_reports",
+      "title": "List GoodHire gh reports",
+      "description": "Retrieve a paginated list of gh reports from GoodHire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_report",
+      "title": "Get GoodHire gh report",
+      "description": "Fetch full details for one GoodHire gh report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "GoodHire gh report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gh_reports",
+      "title": "Search GoodHire gh reports",
+      "description": "Search and filter GoodHire gh reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gh reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gh_report",
+      "title": "Create GoodHire gh report",
+      "description": "Create a new gh report record in GoodHire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_email": {
+            "type": "string",
+            "description": "Applicant email for FCRA consent"
+          },
+          "package_code": {
+            "type": "string",
+            "description": "Basic, Standard, or Pro package"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "candidate_email",
+          "package_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gh_report",
+      "title": "Delete GoodHire gh report",
+      "description": "Permanently delete a gh report from GoodHire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "GoodHire gh report identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gh_packages",
+      "title": "List GoodHire gh packages",
+      "description": "Retrieve a paginated list of gh packages from GoodHire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/packages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_package",
+      "title": "Get GoodHire gh package",
+      "description": "Fetch full details for one GoodHire gh package by package_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/packages/{package_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package_code": {
+            "type": "string",
+            "description": "GoodHire gh package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "package_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gh_packages",
+      "title": "Search GoodHire gh packages",
+      "description": "Search and filter GoodHire gh packages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/packages/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gh packages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gh_adverse_notices",
+      "title": "List GoodHire gh adverse notices",
+      "description": "Retrieve a paginated list of gh adverse notices from GoodHire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adverse-actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh adverse notices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_adverse_notice",
+      "title": "Get GoodHire gh adverse notice",
+      "description": "Fetch full details for one GoodHire gh adverse notice by notice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adverse-actions/{notice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notice_id": {
+            "type": "string",
+            "description": "GoodHire gh adverse notice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "notice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gh_adverse_notice",
+      "title": "Create GoodHire gh adverse notice",
+      "description": "Create a new gh adverse notice record in GoodHire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/adverse-actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "GoodHire report UUID"
+          },
+          "notice_type": {
+            "type": "string",
+            "description": "PRE_ADVERSE or FINAL_ADVERSE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "report_id",
+          "notice_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gh_adverse_notice",
+      "title": "Update GoodHire gh adverse notice",
+      "description": "Update fields on an existing GoodHire gh adverse notice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/adverse-actions/{notice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notice_id": {
+            "type": "string",
+            "description": "GoodHire gh adverse notice identifier"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "GoodHire report UUID"
+          },
+          "notice_type": {
+            "type": "string",
+            "description": "PRE_ADVERSE or FINAL_ADVERSE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "notice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gh_webhooks",
+      "title": "List GoodHire gh webhooks",
+      "description": "Retrieve a paginated list of gh webhooks from GoodHire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_webhook",
+      "title": "Get GoodHire gh webhook",
+      "description": "Fetch full details for one GoodHire gh webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "GoodHire gh webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gh_webhook",
+      "title": "Create GoodHire gh webhook",
+      "description": "Create a new gh webhook record in GoodHire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_url": {
+            "type": "string",
+            "description": "Status notification HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "target_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gh_webhook",
+      "title": "Delete GoodHire gh webhook",
+      "description": "Permanently delete a gh webhook from GoodHire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "GoodHire gh webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_gh_report_pdf",
+      "title": "Download GoodHire screening PDF",
+      "description": "Retrieve the certified PDF copy of a completed background check report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/{report_id}/pdf"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "GoodHire report UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_county_addon",
+      "title": "Add GoodHire county check add-on",
+      "description": "Append an employment, education, or MVR verification to an open order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reports/{report_id}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "GoodHire report UUID"
+          },
+          "addon_code": {
+            "type": "string",
+            "description": "MVR or EDU_VERIFY code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodhire.com",
+        "required": [
+          "report_id",
+          "addon_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

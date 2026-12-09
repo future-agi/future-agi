@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: agentmail
+version: 1.0.0
+name: AgentMail
+description: "Give agents email inboxes: read, send and draft messages and manage threads."
+vendor:
+  name: AgentMail
+  domains: [agentmail.to]
+eeCategory: communication
+group: other
+categories: [communication, email]
+tags: [inbox, agents]
+docsUrl: https://docs.agentmail.to/integrations/mcp.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.agentmail.to/integrations/mcp.md
+    fetchedAt: 2026-11-21

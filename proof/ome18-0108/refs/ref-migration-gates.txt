@@ -1,0 +1,141 @@
++ unique hosted_migrations.py, hosted_gateway_migrate.py and entrypoint.sh blobs from containing refs (commands take corresponding blob ID)
+
+[entrypoint.sh]
++ git -C /srv/fleet/work/w1 cat-file blob 7681749d9e6ad489db86474398c6904c3d07192b | grep -nE RELEASE_BOUNDARY\|phase_targets\|prism\|migrate\|verify-indexes\|leaf_nodes\|apply
+226:    if ! python manage.py migrate --noinput; then
+
+[hosted_gateway_migrate.py]
++ git -C /srv/fleet/work/w1 cat-file blob e793fa1a309c12535075cbf4df04544f8fdd45cd | grep -nE RELEASE_BOUNDARY\|phase_targets\|prism\|migrate\|verify-indexes\|leaf_nodes\|apply
+10:from django.core.management.sql import emit_post_migrate_signal
+21:from agentcc.hosted_migrations import PHASES, phase_targets, validate_plan
+33:# hosted_gateway_migrate <phase>) can run it after schema and before backfill:
+36:VERIFY_INDEXES = "verify-indexes"
+40:# --apply) and the check phase run beside a live system and keep short limits.
+41:# An applied phase on a quiesced system (--apply --quiesced) has nothing live to
+56:    if options["apply"] and options["quiesced"]:
+75:        "backfill reaches all installed app leaves and is the ONLY phase applying "
+83:        "removal; start new-code workers only after backfill. --apply requires "
+84:        "explicit operator assertions, and backfill --apply refuses without "
+86:        "verify-indexes is read only: the request-log index check "
+95:        parser.add_argument("--apply", action="store_true")
+123:            ["manage.py", "hosted_gateway_migrate"]
+135:        if options["apply"] and phase in ("check", VERIFY_INDEXES):
+137:        if options["apply"]:
+167:                "PG_DIRECT_HOST/default_direct is required; never migrate through a pooler"
+177:            if (key_op and not options["apply"]) or phase == VERIFY_INDEXES
+231:            # Key transitions are not schema/backfill phases and never migrate.
+232:            targets = phase_targets(executor.loader, "check")
+243:            ).run(apply=options["apply"], verify=phase == "key-verify")
+250:                        "apply": options["apply"],
+263:        targets = phase_targets(executor.loader, phase)
+266:        self.stdout.write(f"phase={phase} pending={len(plan)} apply={options['apply']}")
+267:        if options["apply"]:
+268:            post_migrate_state = executor.migrate(targets, plan=plan)
+275:                # Match Django's migrate, including no-op apply for recovery:
+277:                post_migrate_state.clear_delayed_apps_cache()
+278:                emit_post_migrate_signal(
+283:                    apps=post_migrate_state.apps,
+286:                verify_seed_state(post_migrate_state.apps, connection.alias)
+291:            if options["apply"]
+
+[hosted_migrations.py]
++ git -C /srv/fleet/work/w1 cat-file blob a41124bd68c3ec5ff78da3fd8dc76859840d53af | grep -nE RELEASE_BOUNDARY\|phase_targets\|prism\|migrate\|verify-indexes\|leaf_nodes\|apply
+10:including RELEASE_BOUNDARY, and is the ONLY phase that applies webhook 0075-0077.
+24:--quiesced attests this precondition, and the command refuses backfill --apply
+33:SCHEMA_BOUNDARY = ("prism", "0046_org_config_db_defaults")
+34:# The single prism leaf this image installs: the hosted phases refuse an
+35:# image whose prism graph ends anywhere else. A new prism migration moves it.
+36:RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")
+40:def phase_targets(loader, phase):
+43:    leaves = loader.graph.leaf_nodes()
+44:    prism_leaves = [node for node in leaves if node[0] == "prism"]
+45:    if prism_leaves != [RELEASE_BOUNDARY]:
+47:            "Hosted phase contract does not match this image's prism graph: "
+48:            f"RELEASE_BOUNDARY in agentcc/hosted_migrations.py is {RELEASE_BOUNDARY[1]}, "
+49:            f"the image's prism leaf is {', '.join(name for _, name in prism_leaves) or 'none'}. "
+50:            "A prism migration was added or removed without moving RELEASE_BOUNDARY."
+64:        node[0] == "prism" and node not in known for node in loader.applied_migrations
+67:            "Unknown applied prism migration; applied-state review required"
+71:        migration.app_label == "prism"
+
+[hosted_migrations.py]
++ git -C /srv/fleet/work/w1 cat-file blob b577d3c94d673ee8d0ccc77c590b184173779553 | grep -nE RELEASE_BOUNDARY\|phase_targets\|prism\|migrate\|verify-indexes\|leaf_nodes\|apply
+10:including RELEASE_BOUNDARY, and is the ONLY phase that applies webhook 0075-0077.
+24:--quiesced attests this precondition, and the command refuses backfill --apply
+33:SCHEMA_BOUNDARY = ("prism", "0046_org_config_db_defaults")
+34:# The single prism leaf this image installs: the hosted phases refuse an
+35:# image whose prism graph ends anywhere else. A new prism migration moves it.
+36:RELEASE_BOUNDARY = ("prism", "0108_mcp_upstream_client_per_app")
+40:def phase_targets(loader, phase):
+43:    leaves = loader.graph.leaf_nodes()
+44:    prism_leaves = [node for node in leaves if node[0] == "prism"]
+45:    if prism_leaves != [RELEASE_BOUNDARY]:
+47:            "Hosted phase contract does not match this image's prism graph: "
+48:            f"RELEASE_BOUNDARY in agentcc/hosted_migrations.py is {RELEASE_BOUNDARY[1]}, "
+49:            f"the image's prism leaf is {', '.join(name for _, name in prism_leaves) or 'none'}. "
+50:            "A prism migration was added or removed without moving RELEASE_BOUNDARY."
+64:        node[0] == "prism" and node not in known for node in loader.applied_migrations
+67:            "Unknown applied prism migration; applied-state review required"
+71:        migration.app_label == "prism"
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/agentcc/hosted_migrations.py | nl -ba | sed -n 20\,205p
+    20	precondition (AGENTCC_WEBHOOK_AT_REST_STALE_WORKER_FENCE): fence ALL
+    21	AgentccWebhook readers/writers, drain, and confirm stale workers terminated BEFORE
+    22	0075_webhook_credential_columns. Keep the fence through 0076 encryption and 0077
+    23	plaintext removal. Workers running this code start only after backfill.
+    24	--quiesced attests this precondition, and the command refuses backfill --apply
+    25	without it; --compatible-runtime-revision binds the approved new-code revision.
+    26	The command does not stop processes, establish the fence or resume workers.
+    27	"""
+    28	
+    29	from django.core.management.base import CommandError
+    30	
+    31	from tfc.migration_bridge import LEGACY_APPLIED_NAMES
+    32	
+    33	SCHEMA_BOUNDARY = ("prism", "0046_org_config_db_defaults")
+    34	# The single prism leaf this image installs: the hosted phases refuse an
+    35	# image whose prism graph ends anywhere else. A new prism migration moves it.
+    36	RELEASE_BOUNDARY = ("prism", "0108_mcp_upstream_client_per_app")
+    37	PHASES = ("schema", "backfill", "check")
+    38	
+    39	
+    40	def phase_targets(loader, phase):
+    41	    if phase not in PHASES:
+    42	        raise CommandError("Unknown hosted migration phase")
+    43	    leaves = loader.graph.leaf_nodes()
+    44	    prism_leaves = [node for node in leaves if node[0] == "prism"]
+    45	    if prism_leaves != [RELEASE_BOUNDARY]:
+    46	        raise CommandError(
+    47	            "Hosted phase contract does not match this image's prism graph: "
+    48	            f"RELEASE_BOUNDARY in agentcc/hosted_migrations.py is {RELEASE_BOUNDARY[1]}, "
+    49	            f"the image's prism leaf is {', '.join(name for _, name in prism_leaves) or 'none'}. "
+    50	            "A prism migration was added or removed without moving RELEASE_BOUNDARY."
+    51	        )
+    52	    if phase == "schema":
+    53	        # Re-running the phase after backfill must not plan a reverse migration
+    54	        # to the earlier boundary. Its dependencies have already been applied.
+    55	        return [] if SCHEMA_BOUNDARY in loader.applied_migrations else [SCHEMA_BOUNDARY]
+    56	    return leaves
+    57	
+    58	
+    59	def validate_plan(loader, plan, phase):
+    60	    if any(backwards for _, backwards in plan):
+    61	        raise CommandError("Hosted phases never reverse applied migrations")
+    62	    known = set(loader.disk_migrations) | set(LEGACY_APPLIED_NAMES.values())
+    63	    if any(
+    64	        node[0] == "prism" and node not in known for node in loader.applied_migrations
+    65	    ):
+    66	        raise CommandError(
+    67	            "Unknown applied prism migration; applied-state review required"
+    68	        )
+    69	    before = set(loader.graph.forwards_plan(SCHEMA_BOUNDARY))
+    70	    if phase == "schema" and any(
+    71	        migration.app_label == "prism"
+    72	        and (migration.app_label, migration.name) not in before
+    73	        for migration, _ in plan
+    74	    ):
+    75	        raise CommandError("Schema phase would cross the encryption boundary")
+    76	    if phase == "backfill" and SCHEMA_BOUNDARY not in loader.applied_migrations:
+    77	        raise CommandError("Schema phase must complete before the backfill")
+    78	    if phase == "check" and plan:
+    79	        raise CommandError("Installed migration graph is not fully applied")

@@ -1,0 +1,88 @@
+-- UPDATE-SAFETY-0108 remedy (see docs/release/UPDATE-SAFETY-0108.md).
+--
+-- For a database that applied prism 0108_mcp_upstream_client_per_app with its
+-- FIRST body (commit 431d16eb): there the foreign key on
+-- agentcc_mcp_upstream_client.app_organization_id has no ON DELETE action
+-- (confdeltype 'a'). This puts it back under the same name as
+-- ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED, the same DDL the current
+-- 0108 body runs. Django's recorded migration state does not change.
+--
+-- One transaction. It reads pg_constraint first and changes nothing when the
+-- key already cascades ('c'), or when 0108 was never applied (no
+-- app_organization_id column). Any other shape stops with an error and
+-- changes nothing: the key must be the one key on that column, a validated
+-- one-column reference to accounts_organization(id), ON UPDATE NO ACTION,
+-- MATCH SIMPLE, DEFERRABLE INITIALLY DEFERRED. Safe to run more than once.
+--
+-- Run:  psql -v ON_ERROR_STOP=1 -X -f docs/release/sql/0108_app_organization_fk_cascade.sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+DO $$
+DECLARE
+    fk_name text;
+    fk_deltype "char";
+    fk_shape text;
+    fk_count integer := 0;
+BEGIN
+    IF to_regclass('agentcc_mcp_upstream_client') IS NULL THEN
+        RAISE NOTICE 'UPDATE-SAFETY-0108: no agentcc_mcp_upstream_client table; nothing to do';
+        RETURN;
+    END IF;
+    -- Hold the table before reading its constraint, so a second run waits
+    -- for the first and then reads the result.
+    LOCK TABLE agentcc_mcp_upstream_client IN ACCESS EXCLUSIVE MODE;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+         WHERE attrelid = 'agentcc_mcp_upstream_client'::regclass
+           AND attname = 'app_organization_id' AND NOT attisdropped
+    ) THEN
+        RAISE NOTICE 'UPDATE-SAFETY-0108: 0108 not applied (no app_organization_id); nothing to do';
+        RETURN;
+    END IF;
+    FOR fk_name, fk_deltype, fk_shape IN
+        SELECT c.conname, c.confdeltype,
+               concat_ws(',', c.confrelid::regclass::text,
+                         (SELECT string_agg(r.attname, ' ' ORDER BY r.attnum)
+                            FROM pg_attribute r
+                           WHERE r.attrelid = c.confrelid
+                             AND r.attnum = ANY (c.confkey)),
+                         cardinality(c.conkey), c.confupdtype, c.confmatchtype,
+                         c.condeferrable, c.condeferred, c.convalidated)
+          FROM pg_constraint c
+          JOIN pg_attribute a
+            ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+         WHERE c.conrelid = 'agentcc_mcp_upstream_client'::regclass
+           AND c.contype = 'f'
+           AND a.attname = 'app_organization_id'
+    LOOP
+        fk_count := fk_count + 1;
+    END LOOP;
+    IF fk_count <> 1 THEN
+        RAISE EXCEPTION
+            'UPDATE-SAFETY-0108: expected one foreign key on agentcc_mcp_upstream_client.app_organization_id, found %; applied-state review required', fk_count;
+    END IF;
+    IF fk_shape <> 'accounts_organization,id,1,a,s,t,t,t' THEN
+        RAISE EXCEPTION
+            'UPDATE-SAFETY-0108: foreign key % has an unexpected shape (%); applied-state review required', fk_name, fk_shape;
+    END IF;
+    IF fk_deltype = 'c' THEN
+        RAISE NOTICE 'UPDATE-SAFETY-0108: % already cascades; nothing to do', fk_name;
+        RETURN;
+    END IF;
+    IF fk_deltype <> 'a' THEN
+        RAISE EXCEPTION
+            'UPDATE-SAFETY-0108: foreign key % has ON DELETE action %, neither the first body (a) nor the current one (c); applied-state review required', fk_name, fk_deltype;
+    END IF;
+    EXECUTE format(
+        'ALTER TABLE agentcc_mcp_upstream_client DROP CONSTRAINT %I', fk_name
+    );
+    EXECUTE format(
+        'ALTER TABLE agentcc_mcp_upstream_client ADD CONSTRAINT %I '
+        'FOREIGN KEY (app_organization_id) REFERENCES accounts_organization(id) '
+        'ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED',
+        fk_name
+    );
+    RAISE NOTICE 'UPDATE-SAFETY-0108: % now ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED', fk_name;
+END
+$$;
+COMMIT;

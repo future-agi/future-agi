@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "charthop"
+version: "1.0.0"
+name: "ChartHop"
+description: "Dynamic org charts, headcount scenarios, compensation planning, and people data."
+vendor:
+  name: "ChartHop"
+  domains:
+    - "charthop.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "org-planning"
+  - "headcount"
+  - "people-analytics"
+tags:
+  - "charthop"
+  - "org-chart"
+  - "headcount"
+  - "scenarios"
+docsUrl: "https://api.charthop.com/swagger"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.charthop.com/swagger"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

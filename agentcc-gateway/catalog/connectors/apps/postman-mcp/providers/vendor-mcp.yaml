@@ -1,0 +1,42 @@
+schema: "connector-manifest/v1#provider"
+app: "postman-mcp"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.postman.com/mcp"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Api-Key"
+      secret: true
+      label: "Postman API Network MCP MCP token"
+      help: "MCP access token from your Postman API Network MCP workspace."
+      helpUrl: "https://learning.postman.com/docs/developer/postman-api/postman-mcp-server/"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://learning.postman.com/docs/developer/postman-api/postman-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

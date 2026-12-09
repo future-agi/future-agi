@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Run vitest one file per invocation over a file list and record per-file counts.
+
+usage: vproof.py run <label> <frontend_dir> <filelist> [concurrency]
+       vproof.py compare <base_label> <tip_label>
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+OUT = "/tmp/o28proof/runs"
+
+
+def run_one(label, fe, rel):
+    safe = rel.replace("/", "__")
+    d = os.path.join(OUT, label)
+    jpath = os.path.join(d, safe + ".json")
+    lpath = os.path.join(d, safe + ".log")
+    if os.path.exists(jpath):
+        try:
+            return json.load(open(jpath))
+        except Exception:
+            pass
+    rpath = os.path.join(d, safe + ".raw.json")
+    t0 = time.time()
+    env = dict(os.environ, CI="1", TZ="UTC", FORCE_COLOR="0")
+    with open(lpath, "w") as log:
+        p = subprocess.run(
+            ["node", "node_modules/.bin/vitest", "run", rel, "--reporter=json",
+             "--outputFile=" + rpath, "--maxWorkers=1", "--minWorkers=1"],
+            cwd=fe, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=900)
+    res = {"file": rel, "exit": p.returncode, "secs": round(time.time() - t0, 1),
+           "total": 0, "passed": 0, "failed": 0, "skipped": 0, "failed_ids": [],
+           "suite_error": None}
+    try:
+        raw = json.load(open(rpath))
+        for tr in raw.get("testResults", []):
+            if tr.get("status") == "failed" and not tr.get("assertionResults"):
+                res["suite_error"] = (tr.get("message") or "")[:400]
+            for a in tr.get("assertionResults", []):
+                res["total"] += 1
+                st = a.get("status")
+                if st == "passed":
+                    res["passed"] += 1
+                elif st == "failed":
+                    res["failed"] += 1
+                    res["failed_ids"].append(a.get("fullName") or a.get("title"))
+                else:
+                    res["skipped"] += 1
+            if tr.get("message") and tr.get("status") == "failed" and res["suite_error"] is None and res["failed"] == 0:
+                res["suite_error"] = tr["message"][:400]
+    except Exception as e:  # no json written: load/collect error
+        res["suite_error"] = "no json report: %s" % e
+    if res["total"] == 0 and not res["suite_error"]:
+        res["suite_error"] = "0 tests"
+    json.dump(res, open(jpath, "w"), indent=1)
+    return res
+
+
+def cmd_run(label, fe, flist, conc=2):
+    os.makedirs(os.path.join(OUT, label), exist_ok=True)
+    files = [l.strip() for l in open(flist) if l.strip()]
+    results = []
+    with ThreadPoolExecutor(max_workers=int(conc)) as ex:
+        for r in ex.map(lambda f: run_one(label, fe, f), files):
+            results.append(r)
+            print("%s %s total=%d passed=%d failed=%d skipped=%d %ss%s" % (
+                label, r["file"], r["total"], r["passed"], r["failed"], r["skipped"],
+                r["secs"], (" ERROR " + r["suite_error"][:120].replace("\n", " ")) if r["suite_error"] else ""),
+                flush=True)
+    json.dump(results, open(os.path.join(OUT, label + ".summary.json"), "w"), indent=1)
+
+
+def cmd_compare(bl, tl):
+    b = {r["file"]: r for r in json.load(open(os.path.join(OUT, bl + ".summary.json")))}
+    t = {r["file"]: r for r in json.load(open(os.path.join(OUT, tl + ".summary.json")))}
+    rows, new_fail, errs, drift = [], [], [], []
+    for f in sorted(set(b) | set(t)):
+        br, tr = b.get(f), t.get(f)
+        rows.append({"file": f, "base": None if not br else [br["total"], br["passed"], br["failed"]],
+                     "tip": None if not tr else [tr["total"], tr["passed"], tr["failed"]]})
+        if tr:
+            if tr["suite_error"]:
+                errs.append({"file": f, "error": tr["suite_error"]})
+            bf = set(br["failed_ids"]) if br else set()
+            for fid in tr["failed_ids"]:
+                if fid not in bf:
+                    new_fail.append({"file": f, "id": fid})
+            if br and br["total"] and tr["total"] < 0.9 * br["total"]:
+                drift.append({"file": f, "base": br["total"], "tip": tr["total"]})
+    tot = lambda d: [sum(r["total"] for r in d.values()), sum(r["passed"] for r in d.values()),
+                     sum(r["failed"] for r in d.values())]
+    out = {"base_totals": tot(b), "tip_totals": tot(t), "base_files": len(b), "tip_files": len(t),
+           "new_failures": new_fail, "tip_suite_errors": errs, "drift_over_10pct": drift,
+           "base_suite_errors": [{"file": f, "error": r["suite_error"]} for f, r in b.items() if r["suite_error"]],
+           "rows": rows}
+    print(json.dumps(out, indent=1))
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "run":
+        cmd_run(*sys.argv[2:])
+    else:
+        cmd_compare(*sys.argv[2:])

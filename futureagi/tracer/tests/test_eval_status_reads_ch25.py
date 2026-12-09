@@ -8,6 +8,7 @@ import pytest
 from django.test import override_settings
 
 from conftest import _ch_test_native_client, _ch_test_native_port
+from tracer.services import eval_quality
 from tracer.services.clickhouse import eval_logger_table as eval_logger_table_config
 from tracer.services.clickhouse import query_service as query_service_config
 from tracer.services.clickhouse.client import ClickHouseClient
@@ -72,12 +73,21 @@ def spans_table(ch_client, monkeypatch):
             trace_id String,
             id String,
             is_deleted UInt8,
-            _version UInt64
-        ) ENGINE = MergeTree
+            _version UInt64,
+            attrs_string Map(LowCardinality(String), String),
+            attrs_bool Map(LowCardinality(String), UInt8)
+        ) ENGINE = ReplacingMergeTree
         ORDER BY (project_id, trace_id, id, _version)
         """
     )
     monkeypatch.setattr(query_service_config, "_SPANS_TABLE", table)
+    # The eval reads also look up late spans in this table (FINAL, attribute
+    # maps), so the projection must accept it like the production table.
+    monkeypatch.setattr(
+        eval_quality,
+        "SUPPORTED_SPANS_TABLES",
+        eval_quality.SUPPORTED_SPANS_TABLES | {table},
+    )
     try:
         yield table
     finally:
@@ -221,7 +231,8 @@ def test_eval_status_result_and_detail_use_latest_live_candidate_on_ch25(
     ]
     ch_client.execute(f"INSERT INTO {eval_table} VALUES", rows)
     ch_client.execute(
-        f"INSERT INTO {spans_table} VALUES",
+        f"INSERT INTO {spans_table} "
+        "(project_id, trace_id, id, is_deleted, _version) VALUES",
         [
             (project_id, str(trace_id), "span-live", 0, 1),
             # Same span id in another project is a valid global collision and
@@ -241,7 +252,7 @@ def test_eval_status_result_and_detail_use_latest_live_candidate_on_ch25(
         service = _service()
         try:
             children = service.get_children_eval_metrics_ch(
-                ["span-live", "span-deleted"]
+                ["span-live", "span-deleted"], project_id=str(project_id)
             )
             detail = service.get_eval_detail_ch(
                 "span-live", str(config_id), project_id=str(project_id)
@@ -255,7 +266,9 @@ def test_eval_status_result_and_detail_use_latest_live_candidate_on_ch25(
             collision_detail = service.get_eval_detail_ch(
                 "span-collision", str(config_id), project_id=str(project_id)
             )
-            scores = service.get_trace_eval_scores_ch([str(trace_id)], [str(config_id)])
+            scores = service.get_trace_eval_scores_ch(
+                [str(trace_id)], [str(config_id)], project_id=str(project_id)
+            )
         finally:
             service.ch_client.close()
 

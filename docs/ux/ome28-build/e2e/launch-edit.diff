@@ -1,0 +1,13 @@
+diff --git a/bin/e2e b/bin/e2e
+index 3b384fd84..bedbcad34 100755
+--- a/bin/e2e
++++ b/bin/e2e
+@@ -104,7 +104,7 @@ if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
+   COMPOSE=(docker compose --env-file "$ENV_FILE"
+     -f "$ROOT/docker-compose.yml" -f "$ROOT/e2e/stack/docker-compose.standalone-e2e.yml"
+     -p futureagi-e2e-standalone)
+-  SERVICES=(app postgres clickhouse mock-llm webhook-sink smtp-sink code-executor link-canary link-worker-canary)
++  SERVICES=(app postgres clickhouse mock-llm webhook-sink smtp-sink code-executor)
+ 
+ fi
+ # ${a[@]+"${a[@]}"}: an empty array under set -u, on bash 3.2 as well.

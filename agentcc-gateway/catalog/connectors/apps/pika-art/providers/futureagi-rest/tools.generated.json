@@ -1,0 +1,623 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.pika.art/",
+    "sha256": "27c67684fb05e8bd97f86b74265e7ccfbcbbef2c0595238d11c3876dbd6359b1"
+  },
+  "tools": [
+    {
+      "name": "list_pika_renders",
+      "title": "List Pika pika renders",
+      "description": "Retrieve a paginated list of pika renders from Pika.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pika renders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pika_render",
+      "title": "Get Pika pika render",
+      "description": "Fetch full details for one Pika pika render by render_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renders/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Pika pika render identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pika_render",
+      "title": "Create Pika pika render",
+      "description": "Create a new pika render record in Pika.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/renders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Text-to-video scene prompt"
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "description": "Frame aspect ratio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pika_render",
+      "title": "Delete Pika pika render",
+      "description": "Permanently delete a pika render from Pika.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/renders/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Pika pika render identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pikaffect_jobs",
+      "title": "List Pika pikaffect jobs",
+      "description": "Retrieve a paginated list of pikaffect jobs from Pika.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pikaffects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pikaffect jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pikaffect_job",
+      "title": "Get Pika pikaffect job",
+      "description": "Fetch full details for one Pika pikaffect job by effect_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pikaffects/{effect_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "effect_job_id": {
+            "type": "string",
+            "description": "Pika pikaffect job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "effect_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pikaffect_job",
+      "title": "Create Pika pikaffect job",
+      "description": "Create a new pikaffect job record in Pika.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pikaffects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Input subject image URL"
+          },
+          "effect_preset": {
+            "type": "string",
+            "description": "Pikaffect preset name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "image_url",
+          "effect_preset"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pikaffect_job",
+      "title": "Delete Pika pikaffect job",
+      "description": "Permanently delete a pikaffect job from Pika.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pikaffects/{effect_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "effect_job_id": {
+            "type": "string",
+            "description": "Pika pikaffect job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "effect_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scene_swaps",
+      "title": "List Pika scene swaps",
+      "description": "Retrieve a paginated list of scene swaps from Pika.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sceneswaps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scene swaps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scene_swap",
+      "title": "Get Pika scene swap",
+      "description": "Fetch full details for one Pika scene swap by swap_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sceneswaps/{swap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "swap_id": {
+            "type": "string",
+            "description": "Pika scene swap identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "swap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scene_swap",
+      "title": "Create Pika scene swap",
+      "description": "Create a new scene swap record in Pika.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sceneswaps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_url": {
+            "type": "string",
+            "description": "Base footage HTTPS URL"
+          },
+          "ingredient_url": {
+            "type": "string",
+            "description": "Replacement object image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "video_url",
+          "ingredient_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pika_ingredients",
+      "title": "List Pika pika ingredients",
+      "description": "Retrieve a paginated list of pika ingredients from Pika.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ingredients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pika ingredients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pika_ingredient",
+      "title": "Get Pika pika ingredient",
+      "description": "Fetch full details for one Pika pika ingredient by ingredient_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ingredients/{ingredient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingredient_id": {
+            "type": "string",
+            "description": "Pika pika ingredient identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "ingredient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pika_ingredient",
+      "title": "Create Pika pika ingredient",
+      "description": "Create a new pika ingredient record in Pika.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ingredients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Character or prop ingredient name"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Reference cutout image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "label",
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pika_ingredient",
+      "title": "Update Pika pika ingredient",
+      "description": "Update fields on an existing Pika pika ingredient.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ingredients/{ingredient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingredient_id": {
+            "type": "string",
+            "description": "Pika pika ingredient identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Character or prop ingredient name"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Reference cutout image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "ingredient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pika_ingredient",
+      "title": "Delete Pika pika ingredient",
+      "description": "Permanently delete a pika ingredient from Pika.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/ingredients/{ingredient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingredient_id": {
+            "type": "string",
+            "description": "Pika pika ingredient identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "ingredient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_pika_lipsync",
+      "title": "Apply Pika lip sync",
+      "description": "Synchronize character lip movement in a video clip to a speech audio track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/renders/{render_id}/lipsync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Target Pika render ID"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Voiceover audio HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art",
+        "required": [
+          "render_id",
+          "audio_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pika_quota",
+      "title": "Get Pika generation credits",
+      "description": "Read remaining Pika render credits and concurrent queue allowance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/credits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.pika.art"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "creatio"
+version: "1.0.0"
+name: "Creatio"
+description: "No-code enterprise CRM and workflow platform for complex sales and account hierarchies."
+vendor:
+  name: "Creatio"
+  domains:
+    - "creatio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "enterprise-sales"
+  - "no-code"
+tags:
+  - "crm"
+  - "bpm"
+  - "enterprise"
+  - "accounts"
+docsUrl: "https://academy.creatio.com/docs/developer/integrations_and_api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://academy.creatio.com/docs/developer/integrations_and_api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

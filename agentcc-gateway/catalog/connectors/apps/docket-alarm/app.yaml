@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "docket-alarm"
+version: "1.0.0"
+name: "Docket Alarm"
+description: "Automated court docket tracking and litigation analytics across PACER, PTAB, TTAB, and ITC."
+vendor:
+  name: "vLex"
+  domains:
+    - "docketalarm.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "court-data"
+  - "litigation"
+  - "ip-management"
+tags:
+  - "docket-alarm"
+  - "ptab"
+  - "pacer"
+  - "litigation-alerts"
+docsUrl: "https://www.docketalarm.com/api/v1/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.docketalarm.com/api/v1/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

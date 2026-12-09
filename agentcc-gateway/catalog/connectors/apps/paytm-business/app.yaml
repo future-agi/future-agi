@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "paytm-business"
+version: "1.0.0"
+name: "Paytm for Business"
+description: "Indian merchant payments gateway supporting UPI AutoPay, cards, net banking, and instant payouts."
+vendor:
+  name: "Paytm"
+  domains:
+    - "paytm.com"
+    - "paytm.in"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "india"
+  - "upi"
+tags:
+  - "paytm"
+  - "upi"
+  - "inr"
+  - "payouts"
+docsUrl: "https://business.paytm.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://business.paytm.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

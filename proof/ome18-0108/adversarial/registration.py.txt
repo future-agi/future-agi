@@ -1,0 +1,57 @@
+import sys
+from unittest.mock import patch
+
+import django
+
+django.setup()
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from accounts.models import Organization
+from agentcc.services import mcp_upstream_oauth as oauth
+
+mode = sys.argv[1]
+assert mode in ('old-shared', 'new-shared', 'new-app'), mode
+has_app_field = any(f.name == 'app_organization' for f in oauth.AgentccMCPUpstreamClient._meta.fields)
+assert has_app_field == mode.startswith('new'), has_app_field
+base = 'https://synthetic-registration.example.test'
+issuer = base + '/' + mode
+found = oauth.Discovery(
+    issuer=issuer, authorization_endpoint=base + '/authorize',
+    token_endpoint=base + '/token', registration_endpoint=base + '/register',
+    revocation_endpoint='', cimd_supported=False, iss_required=False,
+    resource='https://synthetic-resource.example.test/mcp', scopes=(),
+)
+redirect = ('https://app.example.test/connect/callback/' if mode == 'new-app'
+            else 'https://backend.example.test/agentcc/mcp/connect/callback/')
+kwargs = {}
+if mode == 'new-app':
+    organization = Organization.objects.get(pk='01801080-0000-4000-8000-000000000003')
+    kwargs['spec'] = oauth._ClientSpec(redirect, {'client_name': 'Synthetic App Three'}, organization)
+with (patch.object(oauth, 'callback_url', return_value=redirect),
+      patch.object(oauth, 'client_metadata', return_value={'client_name': 'Synthetic Shared'}),
+      patch.object(oauth, '_register', return_value='synthetic-registered') as register,
+      CaptureQueriesContext(connection) as queries):
+    assert oauth._registered_client(found, **kwargs) == 'synthetic-registered'
+    register.assert_called_once()
+insert = [q['sql'] for q in queries if q['sql'].startswith('INSERT INTO')]
+assert len(insert) == 1
+stored_app = '"app_organization_id"' in insert[0]
+stored_digest = '"metadata_digest"' in insert[0]
+assert stored_app == has_app_field == stored_digest
+if mode == 'old-shared':
+    with (patch.object(oauth, 'callback_url', return_value=redirect),
+          patch.object(oauth, '_register', return_value='synthetic-updated'),
+          CaptureQueriesContext(connection) as update_queries):
+        assert oauth._registered_again(found, 'synthetic-registered') == 'synthetic-updated'
+    update = [q['sql'] for q in update_queries if q['sql'].startswith('UPDATE')]
+    assert len(update) == 1 and '"registered_at"' in update[0] and '"client_id"' in update[0]
+    assert '"app_organization_id"' not in update[0] and '"metadata_digest"' not in update[0]
+with connection.cursor() as cursor:
+    cursor.execute('SELECT app_organization_id IS NULL, length(metadata_digest), '
+                   "client_id = 'synthetic-updated' FROM agentcc_mcp_upstream_client WHERE issuer = %s",
+                   [issuer])
+    values = cursor.fetchall()
+assert values == [(mode != 'new-app', 64 if mode == 'new-app' else 0, mode == 'old-shared')], values
+print('registration service:', oauth.__file__)
+print('mode:', mode, 'orm insert includes app:', stored_app, 'digest:', stored_digest,
+      'stored aggregates:', values)

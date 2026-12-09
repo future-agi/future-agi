@@ -1,0 +1,656 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.frill.co",
+    "sha256": "6a69f75e6c2cd87237ae7484d03a36e6816464385e7fd2fac660a2aacf7add2f"
+  },
+  "tools": [
+    {
+      "name": "list_frill_ideas",
+      "title": "List Frill frill ideas",
+      "description": "Retrieve a paginated list of frill ideas from Frill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum frill ideas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_frill_idea",
+      "title": "Get Frill frill idea",
+      "description": "Fetch full details for one Frill frill idea by frill_idea_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ideas/{frill_idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_idea_id": {
+            "type": "string",
+            "description": "Frill frill idea identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_frill_idea",
+      "title": "Create Frill frill idea",
+      "description": "Create a new frill idea record in Frill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Idea title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Idea details"
+          },
+          "topic_ids": {
+            "type": "array",
+            "description": "Topic tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "name",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_frill_idea",
+      "title": "Update Frill frill idea",
+      "description": "Update fields on an existing Frill frill idea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ideas/{frill_idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_idea_id": {
+            "type": "string",
+            "description": "Frill frill idea identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Idea title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Idea details"
+          },
+          "topic_ids": {
+            "type": "array",
+            "description": "Topic tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_frill_idea",
+      "title": "Delete Frill frill idea",
+      "description": "Permanently delete a frill idea from Frill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/ideas/{frill_idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_idea_id": {
+            "type": "string",
+            "description": "Frill frill idea identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_frill_announcements",
+      "title": "List Frill frill announcements",
+      "description": "Retrieve a paginated list of frill announcements from Frill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/announcements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum frill announcements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_frill_announcement",
+      "title": "Get Frill frill announcement",
+      "description": "Fetch full details for one Frill frill announcement by frill_announcement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/announcements/{frill_announcement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_announcement_id": {
+            "type": "string",
+            "description": "Frill frill announcement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_announcement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_frill_announcement",
+      "title": "Create Frill frill announcement",
+      "description": "Create a new frill announcement record in Frill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/announcements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Announcement title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML announcement body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "name",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_frill_announcement",
+      "title": "Update Frill frill announcement",
+      "description": "Update fields on an existing Frill frill announcement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/announcements/{frill_announcement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_announcement_id": {
+            "type": "string",
+            "description": "Frill frill announcement identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Announcement title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML announcement body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_announcement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_frill_followers",
+      "title": "List Frill frill followers",
+      "description": "Retrieve a paginated list of frill followers from Frill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/followers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum frill followers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_frill_follower",
+      "title": "Get Frill frill follower",
+      "description": "Fetch full details for one Frill frill follower by frill_follower_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/followers/{frill_follower_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_follower_id": {
+            "type": "string",
+            "description": "Frill frill follower identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_follower_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_frill_follower",
+      "title": "Create Frill frill follower",
+      "description": "Create a new frill follower record in Frill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/followers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_frill_follower",
+      "title": "Update Frill frill follower",
+      "description": "Update fields on an existing Frill frill follower.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/followers/{frill_follower_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_follower_id": {
+            "type": "string",
+            "description": "Frill frill follower identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_follower_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_frill_topics",
+      "title": "List Frill frill topics",
+      "description": "Retrieve a paginated list of frill topics from Frill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum frill topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_frill_topic",
+      "title": "Get Frill frill topic",
+      "description": "Fetch full details for one Frill frill topic by frill_topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics/{frill_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frill_topic_id": {
+            "type": "string",
+            "description": "Frill frill topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "frill_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_frill_topic",
+      "title": "Create Frill frill topic",
+      "description": "Create a new frill topic record in Frill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Topic label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upvote_frill_idea",
+      "title": "Upvote Frill idea",
+      "description": "Register a customer upvote on a Frill feedback board idea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ideas/{idea_id}/votes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "Idea ID"
+          },
+          "follower_id": {
+            "type": "string",
+            "description": "Follower ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "idea_id",
+          "follower_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_frill_announcement",
+      "title": "Publish Frill announcement",
+      "description": "Publish a draft release announcement to the in-app widget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/announcements/{announcement_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "announcement_id": {
+            "type": "string",
+            "description": "Announcement ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frill.co",
+        "required": [
+          "announcement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

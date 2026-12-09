@@ -1,0 +1,21 @@
+# The sign-in twin of the E2E Echo fixture: the same local mock, offered with an
+# MCP OAuth sign-in (dynamic client registration), not a vendor or a production app.
+schema: "connector-manifest/v1#app"
+id: e2e-echo-oauth
+version: 1.0.0
+name: E2E Echo Sign-in
+description: "Local MCP fixture with a sign-in, read-only and destructive tools."
+vendor:
+  name: E2E Northstar Labs
+  domains: [mcp.e2e-public.test, registration.e2e-public.test]
+eeCategory: productivity
+group: other
+categories: [productivity]
+tags: [test]
+docsUrl: https://mcp.e2e-public.test:8443/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://mcp.e2e-public.test:8443/mcp
+    fetchedAt: 2026-10-24

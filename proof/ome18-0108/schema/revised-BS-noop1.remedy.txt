@@ -1,0 +1,7 @@
++ docker exec -i o18-test-db-1 psql -U test_user -d o18_s_bs -v ON_ERROR_STOP=1 -X -P pager=off -f -
+  stdin: /srv/fleet/work/w1/docs/release/sql/0108_app_organization_fk_cascade.sql
+BEGIN
+SET
+psql:<stdin>:87: NOTICE:  UPDATE-SAFETY-0108: agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ already cascades; nothing to do
+DO
+COMMIT

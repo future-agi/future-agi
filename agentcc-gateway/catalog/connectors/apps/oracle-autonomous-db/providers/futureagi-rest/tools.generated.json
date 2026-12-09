@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm",
+    "sha256": "acc1e9a9f20d9d123d0dfbe6e0f6ea85713352655d22565317aca919e5b5dd83"
+  },
+  "tools": [
+    {
+      "name": "list_adb_databases",
+      "title": "List Oracle Autonomous Database adb databases",
+      "description": "Retrieve a paginated list of adb databases from Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/autonomousDatabases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adb databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adb_database",
+      "title": "Get Oracle Autonomous Database adb database",
+      "description": "Fetch full details for one Oracle Autonomous Database adb database by adb_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/autonomousDatabases/{adb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adb_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "adb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adb_database",
+      "title": "Create Oracle Autonomous Database adb database",
+      "description": "Create a new adb database record in Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/autonomousDatabases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compartmentId": {
+            "type": "string",
+            "description": "OCI compartment OCID"
+          },
+          "dbName": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "dbWorkload": {
+            "type": "string",
+            "description": "OLTP, DW, or AJD"
+          },
+          "computeCount": {
+            "type": "number",
+            "description": "ECPU count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "compartmentId",
+          "dbName",
+          "dbWorkload",
+          "computeCount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adb_database",
+      "title": "Update Oracle Autonomous Database adb database",
+      "description": "Update fields on an existing Oracle Autonomous Database adb database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/20160918/autonomousDatabases/{adb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adb_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb database identifier"
+          },
+          "compartmentId": {
+            "type": "string",
+            "description": "OCI compartment OCID"
+          },
+          "dbName": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "dbWorkload": {
+            "type": "string",
+            "description": "OLTP, DW, or AJD"
+          },
+          "computeCount": {
+            "type": "number",
+            "description": "ECPU count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "adb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adb_database",
+      "title": "Delete Oracle Autonomous Database adb database",
+      "description": "Permanently delete a adb database from Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/20160918/autonomousDatabases/{adb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adb_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "adb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adb_backups",
+      "title": "List Oracle Autonomous Database adb backups",
+      "description": "Retrieve a paginated list of adb backups from Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/autonomousDatabaseBackups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adb backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adb_backup",
+      "title": "Get Oracle Autonomous Database adb backup",
+      "description": "Fetch full details for one Oracle Autonomous Database adb backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/autonomousDatabaseBackups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backup_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adb_backup",
+      "title": "Create Oracle Autonomous Database adb backup",
+      "description": "Create a new adb backup record in Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/autonomousDatabaseBackups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "autonomousDatabaseId": {
+            "type": "string",
+            "description": "Source ADB OCID"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Backup display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "autonomousDatabaseId",
+          "displayName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adb_backup",
+      "title": "Delete Oracle Autonomous Database adb backup",
+      "description": "Permanently delete a adb backup from Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/20160918/autonomousDatabaseBackups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backup_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adb_clones",
+      "title": "List Oracle Autonomous Database adb clones",
+      "description": "Retrieve a paginated list of adb clones from Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/autonomousDatabases/clones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adb clones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adb_clone",
+      "title": "Get Oracle Autonomous Database adb clone",
+      "description": "Fetch full details for one Oracle Autonomous Database adb clone by clone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/autonomousDatabases/clones/{clone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clone_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb clone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "clone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adb_clone",
+      "title": "Create Oracle Autonomous Database adb clone",
+      "description": "Create a new adb clone record in Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/autonomousDatabases/clones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "description": "Source ADB OCID"
+          },
+          "cloneType": {
+            "type": "string",
+            "description": "FULL or METADATA"
+          },
+          "dbName": {
+            "type": "string",
+            "description": "Clone DB name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "sourceId",
+          "cloneType",
+          "dbName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adb_clone",
+      "title": "Delete Oracle Autonomous Database adb clone",
+      "description": "Permanently delete a adb clone from Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/20160918/autonomousDatabases/clones/{clone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clone_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb clone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "clone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adb_maintenance_runs",
+      "title": "List Oracle Autonomous Database adb maintenance runs",
+      "description": "Retrieve a paginated list of adb maintenance runs from Oracle Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/maintenanceRuns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adb maintenance runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adb_maintenance_run",
+      "title": "Get Oracle Autonomous Database adb maintenance run",
+      "description": "Fetch full details for one Oracle Autonomous Database adb maintenance run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/maintenanceRuns/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb maintenance run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adb_maintenance_run",
+      "title": "Update Oracle Autonomous Database adb maintenance run",
+      "description": "Update fields on an existing Oracle Autonomous Database adb maintenance run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/20160918/maintenanceRuns/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Oracle Autonomous Database adb maintenance run identifier"
+          },
+          "timeScheduled": {
+            "type": "string",
+            "description": "Rescheduled maintenance ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_adb_database",
+      "title": "Start Oracle Autonomous Database",
+      "description": "Resume a stopped Oracle Autonomous Database instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/autonomousDatabases/{adb_id}/actions/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adb_id": {
+            "type": "string",
+            "description": "ADB OCID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "adb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_adb_wallet",
+      "title": "Generate Oracle ADB mTLS wallet",
+      "description": "Generate an encrypted client connection wallet for an Autonomous Database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/autonomousDatabases/{adb_id}/actions/generateWallet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adb_id": {
+            "type": "string",
+            "description": "ADB OCID"
+          },
+          "password": {
+            "type": "string",
+            "description": "Wallet archive password"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://database.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "adb_id",
+          "password"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

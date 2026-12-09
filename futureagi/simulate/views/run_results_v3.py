@@ -364,6 +364,16 @@ class RunFixRunSerializer(serializers.Serializer):
     label = serializers.CharField(allow_blank=True)
 
 
+class RunFailureSerializer(serializers.Serializer):
+    """Why a failed run's job failed: a code the run page names, never the message."""
+
+    domain = serializers.ChoiceField(choices=HARNESS_FAILURE_DOMAINS, allow_null=True)
+    code = serializers.CharField()
+
+    class Meta:
+        ref_name = "SimulateRunV3Failure"
+
+
 class RunResumeEntrySerializer(serializers.Serializer):
     at = serializers.DateTimeField()
     by = serializers.UUIDField(allow_null=True)
@@ -463,29 +473,8 @@ class RunExecutionSerializer(serializers.Serializer):
     summary = RunSummarySerializer()
     # Set on a fix's check run, which is not one of the user's runs; null otherwise.
     fix_run = RunFixRunSerializer(allow_null=True, required=False)
-    # Names of the must-pass cases this run failed; a failure here blocks the release.
-    must_pass_failed = serializers.ListField(
-        child=serializers.CharField(), required=False
-    )
-    regrade_available = RunRegradeAvailableSerializer(
-        allow_null=True,
-        required=False,
-        help_text=(
-            "Re-gradable eval edits or tool-call evaluation turned on since this "
-            "run was graded; null when unchanged or not re-gradable."
-        ),
-    )
-    # The run's scenarios with no filter, as its runs list row counts them; sent
-    # by the calls endpoint.
-    scenarios_total = serializers.IntegerField(required=False)
-    scenarios_passed = serializers.IntegerField(required=False)
-    scenarios_flaky = serializers.IntegerField(required=False)
-    scenarios_failed = serializers.IntegerField(required=False)
-    scenarios_running = serializers.IntegerField(required=False)
-    scenarios_not_scored = serializers.IntegerField(required=False)
-    scenario_pass_rate = serializers.FloatField(allow_null=True, required=False)
-    # List-rate run cost summary (running, provisional or final), limit state, and late-usage adjustment.
-    cost = RunCostSummarySerializer(allow_null=True, required=False)
+    # Set on a failed run whose job recorded a typed failure; null otherwise.
+    failure = RunFailureSerializer(allow_null=True, required=False)
 
 
 class PersonaDetailsSerializer(serializers.Serializer):
@@ -1052,13 +1041,25 @@ def _execution_for_request(request, execution_id) -> TestExecution:
     )
 
 
-def must_pass_failures(execution: TestExecution) -> list[str]:
-    from simulate.services.harness_scenario_lifecycle import must_pass_failures as read
+def _run_failure(execution: TestExecution, job: Any) -> dict[str, Any] | None:
+    """A failed run's typed failure reason, from its job, when the run page has words
+    for its code. A guest's terminal event can set the code and the message, so no
+    other code is sent, and the message never is."""
+    from simulate.services.hosted_harness_gateway import PRIVATE_GITHUB_UNAVAILABLE_CODE
 
-    return read(execution)
-
-
-_UNSET: Any = object()
+    # The codes the run page has words for: its reason map lists the same ones.
+    shown_codes = {PRIVATE_GITHUB_UNAVAILABLE_CODE}
+    if job is None or execution.status != TestExecution.ExecutionStatus.FAILED:
+        return None
+    failure = job.failure if isinstance(job.failure, dict) else {}
+    code = failure.get("code")
+    if not isinstance(code, str) or code not in shown_codes:
+        return None
+    domain = failure.get("domain")
+    return {
+        "domain": domain if domain in HARNESS_FAILURE_DOMAINS else None,
+        "code": code,
+    }
 
 
 def _execution_payload(
@@ -1134,16 +1135,7 @@ def _execution_payload(
         "resume": asdict(resume or resume_state(execution)),
         "summary": summary,
         "fix_run": fix_run,
-        "must_pass_failed": must_pass_failures(execution),
-        "stop": stop_summary(job) if job is not None else None,
-        # Said when the run replayed a build without its environment's actors.
-        "build_notice": (
-            ((job.payload or {}).get("metadata") or {}).get("assembly") or {}
-        ).get("notice")
-        if job is not None
-        else None,
-        "regrade_available": None if coding_agent else regrade_available,
-        "cost": run_cost_summary(execution, job) if cost is _UNSET else cost,
+        "failure": _run_failure(execution, job),
     }
 
 

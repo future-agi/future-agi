@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-vpc"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-vpc/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "AWS4-HMAC-SHA256 "
+      secret: true
+      label: "Amazon VPC API key"
+      help: "API credential from your Amazon VPC developer settings."
+      helpUrl: "https://docs.aws.amazon.com/vpc/latest/APIReference/"
+  verify:
+    tool: "list_aws_vpcs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/vpc/latest/APIReference/"
+    format: "openapi-3"
+    sha256: "7a387228e9be7a86c6c44d4f7c71121eca91965ce4d50dabd6b3d593870f368e"
+    licence: "Vendor API specification at aws.amazon.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/vpc/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sap-successfactors"
+version: "1.0.0"
+name: "SAP SuccessFactors"
+description: "Enterprise cloud HCM for Employee Central, requisitions, goals, and leave."
+vendor:
+  name: "SAP"
+  domains:
+    - "sap.com"
+    - "successfactors.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enterprise-hcm"
+  - "talent-management"
+  - "hris"
+tags:
+  - "successfactors"
+  - "sap-hr"
+  - "employee-central"
+  - "talent"
+docsUrl: "https://api.sap.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.sap.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

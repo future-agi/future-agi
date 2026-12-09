@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sysdig-secure"
+version: "1.0.0"
+name: "Sysdig Secure"
+description: "Cloud and Kubernetes runtime security powered by Falco eBPF detection and vulnerability scanning."
+vendor:
+  name: "Sysdig"
+  domains:
+    - "sysdig.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cwpp"
+  - "runtime-security"
+  - "security"
+tags:
+  - "sysdig"
+  - "falco"
+  - "kubernetes"
+  - "ebpf"
+docsUrl: "https://docs.sysdig.com/en/docs/developer-tools/sysdig-rest-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sysdig.com/en/docs/developer-tools/sysdig-rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

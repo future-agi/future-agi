@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "codefresh"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/codefresh/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Codefresh API key"
+      help: "API credential from your Codefresh developer settings."
+      helpUrl: "https://codefresh.io/docs/integrations/codefresh-api/"
+  verify:
+    tool: "list_cfresh_pipelines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://codefresh.io/docs/integrations/codefresh-api/"
+    format: "openapi-3"
+    sha256: "ad83d82bbced3fe1672c9a947edc976c0434783eba805f25aa6f7a176c50979c"
+    licence: "Vendor API specification at codefresh.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://codefresh.io/docs/integrations/codefresh-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

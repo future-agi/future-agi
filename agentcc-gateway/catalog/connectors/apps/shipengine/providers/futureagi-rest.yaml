@@ -1,0 +1,50 @@
+# FutureAGI's own ShipEngine connector: the agentcc-connectors runtime serves
+# these tools over MCP and calls api.shipengine.com with each user's API key.
+# Read-only: tools are generated from ShipEngine's OpenAPI document (pinned at
+# a commit of the vendor's own repository) and the curated overlay beside this
+# file (providers/futureagi-rest/tools.yaml).
+schema: "connector-manifest/v1#provider"
+app: shipengine
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/shipengine/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: API-Key
+      secret: true
+      label: API key
+      help: "A ShipEngine API key. Use a sandbox key (prefixed TEST_) to avoid live carrier calls."
+      helpUrl: https://www.shipengine.com/docs/auth/
+  verify: { tool: list_carriers }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: vendor_plan }
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/ShipEngine/shipengine-openapi/26b57e7289b819bebacc6706b9bb5a18c9bbafba/openapi.json
+    format: openapi-3
+    sha256: 9238cae675ac2e3e8d3c00e50276c1deca63f053bbff83b11913d37001a866b6
+    licence: unspecified (ShipEngine/shipengine-openapi, published by the vendor)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.credentialParts
+    url: https://www.shipengine.com/docs/auth/
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://www.shipengine.com/docs/auth/
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

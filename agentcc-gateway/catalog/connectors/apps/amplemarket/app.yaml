@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "amplemarket"
+version: "1.0.0"
+name: "Amplemarket"
+description: "AI-powered sales platform uniting B2B lead intelligence, buying signals, and outbound sequences."
+vendor:
+  name: "Amplemarket"
+  domains:
+    - "amplemarket.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-engagement"
+  - "ai-sales"
+  - "outbound"
+tags:
+  - "outbound"
+  - "ai-sdr"
+  - "buying-signals"
+  - "sequences"
+docsUrl: "https://docs.amplemarket.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.amplemarket.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

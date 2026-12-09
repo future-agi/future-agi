@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-analytics"
+version: "1.0.0"
+name: "Zoho Analytics"
+description: "Self-service BI workspaces, Ask Zia natural language insights, and reports MCP."
+vendor:
+  name: "Zoho"
+  domains:
+    - "zoho.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "self-service-bi"
+  - "reporting"
+tags:
+  - "zoho-analytics"
+  - "workspaces"
+  - "reports"
+  - "bi"
+docsUrl: "https://www.zoho.com/analytics/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zoho.com/analytics/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

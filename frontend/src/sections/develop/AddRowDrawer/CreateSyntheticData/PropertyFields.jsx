@@ -1,9 +1,9 @@
-import { Box, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import React, { useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
-import CreateNewProperties from "./CreateNewProperties";
 import PropTypes from "prop-types";
 import CategoricalFields from "./CategoricalFields";
+import CreateNewProperties from "./CreateNewProperties";
 import { useFieldArray, useFormContext } from "react-hook-form";
 import { LoadingButton } from "@mui/lab";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
@@ -20,7 +20,7 @@ const menus = [
   { label: "Value", value: "value" },
 ];
 
-const PropertyFields = ({ control, nestIndex, newProps = [], addNProps }) => {
+const PropertyFields = ({ control, nestIndex, newProps = [] }) => {
   const [options, setOptions] = useState([...menus]);
 
   useEffect(() => {
@@ -31,7 +31,9 @@ const PropertyFields = ({ control, nestIndex, newProps = [], addNProps }) => {
 
   const [isDistributionUniform, setIsDistributionUniform] = useState(false);
 
-  const [createNew, setCreateNew] = useState(undefined);
+  // "Add New Property" names a property of the user's own; the generator
+  // passes it to the model as a requirement on this column's values.
+  const [newPropertyOpen, setNewPropertyOpen] = useState(false);
   const { fields, append, remove, update, move } = useFieldArray({
     name: `columns.${nestIndex}.property`,
     control,
@@ -168,8 +170,6 @@ const PropertyFields = ({ control, nestIndex, newProps = [], addNProps }) => {
                   size="small"
                   label="Property"
                   options={selectedOption}
-                  createLabel="Add New Property"
-                  handleCreateLabel={() => setCreateNew(index)}
                   sx={typeValue ? {} : { width: "200px" }}
                 />
               )}
@@ -264,12 +264,32 @@ const PropertyFields = ({ control, nestIndex, newProps = [], addNProps }) => {
       >
         Add more properties
       </LoadingButton>
+      <Box
+        sx={{ display: "flex", alignItems: "center", gap: 1 }}
+        data-testid={`add-new-property-${nestIndex}`}
+      >
+        <Button
+          size="small"
+          variant="outlined"
+          type="button"
+          onClick={() => setNewPropertyOpen(true)}
+          startIcon={<Iconify icon="solar:add-linear" />}
+          sx={{ width: "209px" }}
+        >
+          Add New Property
+        </Button>
+      </Box>
       <CreateNewProperties
-        open={Boolean(createNew === 0 ? true : createNew)}
-        onClose={() => setCreateNew(undefined)}
-        data={createNew}
-        setOptions={addNProps}
-        update={update}
+        open={newPropertyOpen}
+        onClose={() => setNewPropertyOpen(false)}
+        setOptions={(option) =>
+          setOptions((previous) =>
+            previous.some((item) => item.value === option.value)
+              ? previous
+              : [...previous, option],
+          )
+        }
+        update={(_, item) => append(item)}
       />
     </React.Fragment>
   );
@@ -281,5 +301,4 @@ PropertyFields.propTypes = {
   control: PropTypes.any,
   nestIndex: PropTypes.number,
   newProps: PropTypes.array,
-  addNProps: PropTypes.func,
 };

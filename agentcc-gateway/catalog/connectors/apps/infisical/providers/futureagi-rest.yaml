@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "infisical"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/infisical/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Infisical API key"
+      help: "API credential from your Infisical developer settings."
+      helpUrl: "https://infisical.com/docs/api-reference/overview/introduction"
+  verify:
+    tool: "list_infisical_secrets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://infisical.com/docs/api-reference/overview/introduction"
+    format: "openapi-3"
+    sha256: "d293f50783365d72cb97378b609965d13e08e9c2a1122de64525813e8292d89b"
+    licence: "Vendor API specification at infisical.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://infisical.com/docs/api-reference/overview/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

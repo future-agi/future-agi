@@ -1,0 +1,235 @@
+file	base_tests_total	base_passed	base_failed	base_errors	base_skipped	base_incomplete	base_status	tip_tests_total	tip_passed	tip_failed	tip_errors	tip_skipped	tip_incomplete	tip_status
+futureagi/accounts/tests/test_2fa_enforcement.py	11	11	0	0	0	0	PASS	11	11	0	0	0	0	PASS
+futureagi/accounts/tests/test_2fa_login_flow.py	10	10	0	0	0	0	PASS	10	10	0	0	0	0	PASS
+futureagi/accounts/tests/test_account_recovery_commands.py	19	19	0	0	0	0	PASS	19	19	0	0	0	0	PASS
+futureagi/accounts/tests/test_activation_link_refusal.py	13	13	0	0	0	0	PASS	13	13	0	0	0	0	PASS
+futureagi/accounts/tests/test_admin_invited_by.py	1	1	0	0	0	0	PASS	1	1	0	0	0	0	PASS
+futureagi/accounts/tests/test_annotation_notifications.py	7	7	0	0	0	0	PASS	7	7	0	0	0	0	PASS
+futureagi/accounts/tests/test_api_key_expiry_boundaries.py	0	0	0	0	0	0	LOAD-FAIL	0	0	0	0	0	0	LOAD-FAIL
+futureagi/accounts/tests/test_api_key_expiry_invalidation.py	33	33	0	0	0	0	PASS	33	33	0	0	0	0	PASS
+futureagi/accounts/tests/test_api_key_read_scope.py	50	50	0	0	0	0	PASS	50	50	0	0	0	0	PASS
+futureagi/accounts/tests/test_api_key_revocation.py	7	7	0	0	0	0	PASS	7	7	0	0	0	0	PASS
+futureagi/accounts/tests/test_api_secret_hashing.py	18	17	1	0	0	0	FAIL	18	17	1	0	0	0	FAIL
+futureagi/accounts/tests/test_api_secret_migration.py	2	1	0	0	0	1	TIMEOUT	2	1	0	0	0	1	TIMEOUT
+futureagi/accounts/tests/test_api_secret_migration_locks.py	5	0	0	0	0	5	TIMEOUT	5	2	0	0	0	3	TIMEOUT
+futureagi/accounts/tests/test_api_secret_retired_pepper.py	2	2	0	0	0	0	PASS	2	2	0	0	0	0	PASS
+futureagi/accounts/tests/test_api_secret_rollout.py	4	4	0	0	0	0	PASS	4	4	0	0	0	0	PASS
+futureagi/accounts/tests/test_api_secret_seal_failures.py	2	1	1	0	0	0	TIMEOUT	2	1	0	0	0	1	TIMEOUT
+futureagi/accounts/tests/test_api_secret_system_keys.py	4	3	1	0	0	0	FAIL	4	1	3	0	0	0	FAIL
+futureagi/accounts/tests/test_api_secret_timing.py	8	8	0	0	0	0	PASS	8	8	0	0	0	0	PASS
+futureagi/accounts/tests/test_api_secrets_command.py	15	15	0	0	0	0	PASS	15	13	2	0	0	0	FAIL
+futureagi/accounts/tests/test_appsmith_user_create_membership.py	1	1	0	0	0	0	PASS	1	1	0	0	0	0	PASS
+futureagi/accounts/tests/test_auth_cache_boundary_r3.py	18	18	0	0	0	0	PASS	18	18	0	0	0	0	PASS
+futureagi/accounts/tests/test_auth_cache_no_raw_bearer.py	7	7	0	0	0	0	PASS	7	7	0	0	0	0	PASS
+futureagi/accounts/tests/test_auth_cache_no_raw_bearer_r2.py	22	22	0	0	0	0	PASS	22	22	0	0	0	0	PASS
+futureagi/accounts/tests/test_authentication.py	19	19	0	0	0	0	PASS	19	19	0	0	0	0	PASS
+futureagi/accounts/tests/test_aws_marketplace_launch_identity.py	7	7	0	0	0	0	PASS	7	7	0	0	0	0	PASS
+futureagi/accounts/tests/test_aws_marketplace_signup_recovery.py	10	10	0	0	0	0	PASS	10	10	0	0	0	0	PASS
+futureagi/accounts/tests/test_aws_onboarding_attempt.py	5	5	0	0	0	0	PASS	5	5	0	0	0	0	PASS
+futureagi/accounts/tests/test_base_data_paths_offline.py	2	2	0	0	0	0	PASS	2	2	0	0	0	0	PASS
+futureagi/accounts/tests/test_cached_bearer_authority.py	30	30	0	0	0	0	PASS	30	30	0	0	0	0	PASS
+futureagi/accounts/tests/test_coding_agent_key_admission.py	63	63	0	0	0	0	PASS	63	63	0	0	0	0	PASS
+futureagi/accounts/tests/test_comprehensive_login_rbac_e2e.py	44	44	0	0	0	0	PASS	44	44	0	0	0	0	PASS
+futureagi/accounts/tests/test_config_endpoint.py	8	8	0	0	0	0	PASS	8	8	0	0	0	0	PASS
+futureagi/accounts/tests/test_contract_serializers.py	7	7	0	0	0	0	PASS	7	7	0	0	0	0	PASS
+futureagi/accounts/tests/test_create_organization.py	14	14	0	0	0	0	PASS	14	14	0	0	0	0	PASS
+futureagi/accounts/tests/test_create_user.py	5	5	0	0	0	0	PASS	5	5	0	0	0	0	PASS
+futureagi/accounts/tests/test_cross_org_isolation.py	4	4	0	0	0	0	PASS	4	4	0	0	0	0	PASS
+futureagi/accounts/tests/test_data_isolation_e2e.py	33	33	0	0	0	0	PASS	33	33	0	0	0	0	PASS
+futureagi/accounts/tests/test_demo_dataset_content.py	9	9	0	0	0	0	PASS	9	9	0	0	0	0	PASS
+futureagi/accounts/tests/test_demo_seed_default_workspace.py	9	7	0	0	2	0	PASS	9	7	0	0	2	0	PASS
+futureagi/accounts/tests/test_demo_seed_new_signup.py	7	7	0	0	0	0	PASS	7	7	0	0	0	0	PASS
+futureagi/accounts/tests/test_demo_seed_recovery.py	20	13	0	0	0	7	TIMEOUT	20	13	0	0	0	7	TIMEOUT
+futureagi/accounts/tests/test_demo_trace_clickhouse.py	4	4	0	0	0	0	PASS	4	4	0	0	0	0	PASS
+futureagi/accounts/tests/test_demotion_cap_stale_seat.py	2	2	0	0	0	0	PASS	2	2	0	0	0	0	PASS
+futureagi/accounts/tests/test_demotion_caps_workspace_levels.py	8	8	0	0	0	0	PASS	8	8	0	0	0	0	PASS
+futureagi/accounts/tests/test_e2e_invite_permissions.py	36	36	0	0	0	0	PASS	36	36	0	0	0	0	PASS
+futureagi/accounts/tests/test_e2e_member_table_workspace.py	50	50	0	0	0	0	PASS	50	50	0	0	0	0	PASS
+futureagi/accounts/tests/test_e2e_multi_org_lifecycle.py	40	39	1	0	0	0	FAIL	40	39	1	0	0	0	FAIL
+futureagi/accounts/tests/test_e2e_resend_reactivate.py	30	30	0	0	0	0	PASS	30	30	0	0	0	0	PASS
+futureagi/accounts/tests/test_e2e_role_and_removal.py	73	73	0	0	0	0	PASS	73	73	0	0	0	0	PASS
+futureagi/accounts/tests/test_empty_request_contracts.py	3	3	0	0	0	0	PASS	3	3	0	0	0	0	PASS
+futureagi/accounts/tests/test_envelope_admin_token_policy.py	41	41	0	0	0	0	PASS	41	41	0	0	0	0	PASS
+futureagi/accounts/tests/test_envelope_admission.py	11	11	0	0	0	0	PASS	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_erased_account_profile.py	1	1	0	0	0	0	PASS	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_eval_workspace_readonly.py	4	4	0	0	0	0	PASS	4	4	0	0	0	0	PASS
+futureagi/accounts/tests/test_exception_handler.py	5	5	0	0	0	0	PASS	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_first_checks_observe.py	5	5	0	0	0	0	PASS	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_first_checks_quick_tests.py	2	2	0	0	0	0	PASS	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_gateway_content_bridge.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_gcp_marketplace_cancel_and_wire_types.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_generate_disposable_domains.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_grant_redaction.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_handoff_browser_binding.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_handoff_exchange_cr07_r1.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_backfill_boundary_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_callgraph_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_census_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_contract.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_credential_registry_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_cursor_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_cut_health_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_effects_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_entry_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_entry_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_exceptions_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_fixture_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_historical_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_historical_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_instant_eval_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_issuance_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_keys_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_lifecycle_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_migration_boundary_connections.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_migrations_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_pin_text.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2d_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2d_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2f5_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2f6_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2f7_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2f8_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2f_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_r2f_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_races.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_sql_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_sql_source.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_unconstrained_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_unconstrained_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_hard_erase_venue_flow.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_host_events_ca_trust.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_host_events_capture.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_host_events_contract.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_host_events_interop.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_host_events_relay.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_host_events_secret_volume.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_host_events_url_parity.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_ingest_key_refused.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_acceptance_contract.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_bearer.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_boundary_contract.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_expiry.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_key_auth.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_legacy_link.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_monitoring.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invitation_refusal_sentence.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invite_email_failure.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_invite_login_workspace_e2e.py	30	30	0	0	0	0	PASS	30	30	0	0	0	0	PASS
+futureagi/accounts/tests/test_key_cache_publish_timeout.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_key_retirement_migration.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_key_without_members.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_keyless_provisioning.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_keys.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_lifecycle_capture.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_lifecycle_contract.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_lifecycle_interop.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_login_deactivated.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_login_error_codes.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_marketplace_signup_default_workspace.py	8	8	0	0	0	0	PASS	8	8	0	0	0	0	PASS
+futureagi/accounts/tests/test_member_removal.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_member_removal_marker.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_member_removal_workspaces.py	2	2	0	0	0	0	PASS	2	2	0	0	0	0	PASS
+futureagi/accounts/tests/test_migration_graph.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_multi_org.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_multi_org_auth.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_multi_org_endpoints.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_offboard_actor_rank.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_offboarding_concurrency.py	16	16	0	0	0	0	PASS	16	16	0	0	0	0	PASS
+futureagi/accounts/tests/test_offboarding_cross_org.py	23	20	3	0	0	0	FAIL	23	20	3	0	0	0	FAIL
+futureagi/accounts/tests/test_offboarding_no_global_delete.py	1	1	0	0	0	0	PASS	1	1	0	0	0	0	PASS
+futureagi/accounts/tests/test_offboarding_sibling_routes.py	27	25	2	0	0	0	FAIL	27	25	2	0	0	0	FAIL
+futureagi/accounts/tests/test_omega_auth_time.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_gateway_bridge.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_observe_target.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_rate_window.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_session_api_key.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_session_exchange.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_session_key_limits.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_session_secret_volume.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_session_signing.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_omega_trigger_admission.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_openapi_input_defaults.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_org_e2e.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_org_member_remove_authz.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_organization.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_organization_delete_commit.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_organization_selector_failclosed.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_passkey_public_address.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_passkeys.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_password_reset_token_purpose.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_password_reset_unavailable_copy.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_personal_key_architecture.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_personal_key_contracts.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_personal_key_guidance.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_personal_keys.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_platform_grants.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_post_registration.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_rbac_comprehensive.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_rbac_contracts.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_rbac_permission_primitives.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_rbac_regressions.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_reactivate_grantable_seats.py	5	5	0	0	0	0	PASS	5	5	0	0	0	0	PASS
+futureagi/accounts/tests/test_reconnect_supersession.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_recovery_codes.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_replace_unedited_demo_rows.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_replace_unedited_demo_rows_command.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_replace_unedited_demo_rows_docs.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_resend_invite_containment.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_restart_demo_seeding_command.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_retirement_cutover.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_retirement_manifest.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_retirement_reconnect_interface.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_retirement_repush_refusal.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_retirement_review_fixes.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_retirement_upgrade.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_role_change_actor_rank.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_seat_admission_text.py	12	12	0	0	0	0	PASS	12	12	0	0	0	0	PASS
+futureagi/accounts/tests/test_seat_level_clamp.py	30	30	0	0	0	0	PASS	30	30	0	0	0	0	PASS
+futureagi/accounts/tests/test_service_grant_console_run.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_service_grant_run_authorization.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_session_security.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_sign_in_cache_outage_database_checks.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_signup.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_signup_default_workspace.py	13	13	0	0	0	0	PASS	13	13	0	0	0	0	PASS
+futureagi/accounts/tests/test_socket_ticket_error_report.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_socket_ticket_session.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_sos_login_admin.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_sso_step_up.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_sso_step_up_nonce_db.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_sso_step_up_session_bind.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_switch_preferences.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_tenant_lifecycle_class.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_tenant_lifecycle_guard.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_third_party_gating.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_token_cache_fallback.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_totp.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_transactional_flush_under_hard_erase_guard.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_upgrade_gives_an_organization_its_default_workspace.py	13	0	0	0	0	13	TIMEOUT	13	0	0	0	0	13	TIMEOUT
+futureagi/accounts/tests/test_upgrade_gives_signed_in_people_an_organization_membership.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_user.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_user_info_organization.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_user_onboard.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN
+futureagi/accounts/tests/test_workspace.py	65	65	0	0	0	0	PASS	65	65	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_account_operations.py	4	4	0	0	0	0	PASS	4	4	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_contract_serializers.py	8	8	0	0	0	0	PASS	8	8	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_guard_round3.py	23	23	0	0	0	0	PASS	23	23	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_landing.py	62	57	5	0	0	0	FAIL	62	57	5	0	0	0	FAIL
+futureagi/accounts/tests/test_workspace_landing_boundary.py	32	32	0	0	0	0	PASS	32	32	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_landing_contexts.py	6	6	0	0	0	0	PASS	6	6	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_landing_prebuilt.py	30	30	0	0	0	0	PASS	30	30	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_landing_resolver.py	9	9	0	0	0	0	PASS	9	9	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_landing_unscoped.py	61	61	0	0	0	0	PASS	61	61	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_management.py	89	85	4	0	0	0	FAIL	89	85	4	0	0	0	FAIL
+futureagi/accounts/tests/test_workspace_member_fk.py	30	30	0	0	0	0	PASS	30	30	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_org_access_enforcement.py	14	14	0	0	0	0	PASS	14	14	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_recovery_markers.py	19	19	0	0	0	0	PASS	19	19	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_selector_oracle.py	36	36	0	0	0	0	PASS	36	36	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_session_recovery.py	8	8	0	0	0	0	PASS	8	8	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_unavailable.py	54	54	0	0	0	0	PASS	54	54	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_unavailable_recovery.py	19	19	0	0	0	0	PASS	19	19	0	0	0	0	PASS
+futureagi/accounts/tests/test_workspace_write_recovery.py	7	7	0	0	0	0	PASS	7	7	0	0	0	0	PASS
+futureagi/accounts/tests/test_wsl_merge_auth.py	0	0	0	0	0	0	NOT RUN	0	0	0	0	0	0	NOT RUN

@@ -388,10 +388,9 @@ def test_otel_still_captures_an_ordinary_harness_body():
     assert "http.request.body" in captured_attributes
 
 
-def test_minimal_disabled_registration_payload_drops_user_data():
-    """The opt-out path must carry only the four documented fields plus
-    ``telemetry_disabled=true``. ``users`` is the field most often added by a
-    careless refactor and the most damaging leak — assert it's absent."""
+def test_legacy_minimal_registration_payload_drops_user_data():
+    """Retain the historical wire helper's contract, though opt-out no longer
+    sends this payload. Legacy receiver compatibility must not add users."""
     payload = build_minimal_registration_payload(uuid4())
 
     assert payload["telemetry_disabled"] is True
@@ -425,6 +424,7 @@ def test_heartbeat_payload_shape_matches_contract(counts):
 
 
 def test_opt_out_disclosure_says_nothing_is_sent(monkeypatch):
+    """The log line must state the zero-egress opt-out contract."""
     from structlog.testing import capture_logs
 
     from tfc.deployment_telemetry import sender
@@ -436,4 +436,4 @@ def test_opt_out_disclosure_says_nothing_is_sent(monkeypatch):
 
     (record,) = [r for r in records if r["event"] == "deployment_telemetry_disclosure"]
     assert record["mode"] == "opt_out"
-    assert record["sends"] == "nothing"
+    assert record["sends"] == "nothing to Future AGI"

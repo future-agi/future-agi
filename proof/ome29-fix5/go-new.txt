@@ -1,0 +1,5 @@
+cmd/agentcc::TestOME29Fix5_RemoteListingCannotOptIntoRuntimeInventory
+cmd/agentcc::TestOME29Fix5_RemoteRevisionVectorsUnchanged
+cmd/agentcc::TestOME29Fix5_RuntimeAddPinsListAndCall
+cmd/agentcc::TestOME29Fix5_RuntimeDefinitionChangeStaysHeld
+cmd/agentcc::TestOME29Fix5_RuntimeProbeRevisionEqualsServeJudge

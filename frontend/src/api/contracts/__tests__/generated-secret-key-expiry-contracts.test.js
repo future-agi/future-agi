@@ -17,6 +17,7 @@ const createdKey = (expiresAt) => ({
     secret_key: "synthetic-secret-key",
     masked_secret_key: "synth****",
     expires_at: expiresAt,
+    scope: "full",
   },
 });
 
@@ -36,7 +37,7 @@ const listedKeys = (expiresAt) => ({
         type: "user",
         expires_at: expiresAt,
         is_expired: false,
-        can_switch: true,
+        scope: "full",
       },
     ],
   },

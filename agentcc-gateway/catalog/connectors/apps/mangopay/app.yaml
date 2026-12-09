@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mangopay"
+version: "1.0.0"
+name: "Mangopay"
+description: "Modular wallet, escrow, and split-payment infrastructure for European marketplaces."
+vendor:
+  name: "Mangopay"
+  domains:
+    - "mangopay.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "marketplaces"
+  - "wallets"
+tags:
+  - "mangopay"
+  - "escrow"
+  - "ewallets"
+  - "kyc"
+docsUrl: "https://docs.mangopay.com/api-reference/overview/introduction"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mangopay.com/api-reference/overview/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -51,29 +51,56 @@ _TYPE_MAP = {
     "guardrail": "GUARDRAIL",
 }
 
+# Langfuse observation level → OTel span status
+_LEVEL_STATUS_MAP = {
+    "error": "ERROR",
+    "default": "OK",
+    "debug": "OK",
+    "warning": "OK",
+}
+
 _METADATA_PREFIX = "langfuse.observation.metadata."
+_TRACE_METADATA_PREFIX = "langfuse.trace.metadata."
+
+
+def _extract_metadata_group(
+    attributes: dict[str, Any], single_key: str, prefix: str
+) -> Any | None:
+    single = attributes.get(single_key)
+    if single is not None:
+        return parse_json_attr(single)
+
+    flattened = {}
+    for key, val in attributes.items():
+        if key.startswith(prefix):
+            sub_key = key[len(prefix) :]
+            if sub_key:
+                flattened[sub_key] = parse_json_attr(val)
+
+    return flattened if flattened else None
 
 
 def _extract_metadata(attributes: dict[str, Any]) -> Any | None:
     """
     Extract metadata from Langfuse attributes.
 
-    Langfuse SDK can output metadata in two forms:
+    Langfuse SDK can output metadata at observation or trace level, in two forms:
     1. Single JSON string: ``langfuse.observation.metadata = '{"key": "value"}'``
     2. Flattened keys: ``langfuse.observation.metadata.key1 = "value1"``
+
+    Observation-level metadata takes precedence over trace-level metadata.
     """
-    single = attributes.get("langfuse.observation.metadata")
-    if single is not None:
-        return parse_json_attr(single)
-
-    flattened = {}
-    for key, val in attributes.items():
-        if key.startswith(_METADATA_PREFIX):
-            sub_key = key[len(_METADATA_PREFIX) :]
-            if sub_key:
-                flattened[sub_key] = parse_json_attr(val)
-
-    return flattened if flattened else None
+    obs_meta = _extract_metadata_group(
+        attributes, "langfuse.observation.metadata", _METADATA_PREFIX
+    )
+    trace_meta = _extract_metadata_group(
+        attributes, "langfuse.trace.metadata", _TRACE_METADATA_PREFIX
+    )
+    if obs_meta is None:
+        return trace_meta
+    if isinstance(obs_meta, dict) and isinstance(trace_meta, dict):
+        return {**trace_meta, **obs_meta}
+    return obs_meta
 
 
 class LangfuseAdapter(BaseTraceAdapter):
@@ -91,15 +118,38 @@ class LangfuseAdapter(BaseTraceAdapter):
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
         retained_skill_metadata = normalize_langfuse_skills(attributes)
         # --- Extract values from langfuse.* attributes before stripping ---
-        obs_type = attributes.get("langfuse.observation.type", "").lower()
+        raw_obs_type = attributes.get("langfuse.observation.type")
+        obs_type = raw_obs_type.lower() if isinstance(raw_obs_type, str) else ""
         model = attributes.get("langfuse.observation.model.name")
         params_raw = attributes.get("langfuse.observation.model.parameters")
         usage_raw = attributes.get("langfuse.observation.usage_details")
-        input_raw = attributes.get("langfuse.observation.input")
-        output_raw = attributes.get("langfuse.observation.output")
+        input_raw = first_not_none(
+            attributes.get("langfuse.observation.input"),
+            attributes.get("langfuse.trace.input"),
+        )
+        output_raw = first_not_none(
+            attributes.get("langfuse.observation.output"),
+            attributes.get("langfuse.trace.output"),
+        )
         tags_raw = attributes.get("langfuse.trace.tags")
         prompt_name = attributes.get("langfuse.observation.prompt.name")
         prompt_version = attributes.get("langfuse.observation.prompt.version")
+        level_raw = attributes.get("langfuse.observation.level")
+        status_message_raw = attributes.get("langfuse.observation.status_message")
+
+        mapped_status = None
+        if isinstance(level_raw, str) and level_raw.strip():
+            mapped_status = _LEVEL_STATUS_MAP.get(level_raw.strip().lower(), "UNSET")
+
+        status_message = None
+        if status_message_raw is not None:
+            status_message_str = (
+                status_message_raw
+                if isinstance(status_message_raw, str)
+                else str(status_message_raw)
+            )
+            if status_message_str:
+                status_message = status_message_str
 
         # Compat aliases (SDK outputs user.id / session.id without prefix,
         # but server also accepts langfuse.user.id / langfuse.session.id)
@@ -202,6 +252,14 @@ class LangfuseAdapter(BaseTraceAdapter):
         # --- Metadata ---
         if metadata is not None:
             attributes[SpanAttributes.METADATA] = metadata
+
+        # --- Level / Status ---
+        if mapped_status is not None:
+            attributes["otel.status_code"] = mapped_status
+        if status_message is not None:
+            attributes["otel.status_description"] = status_message
+            if mapped_status == "ERROR":
+                attributes[SpanAttributes.ERROR_MESSAGE] = status_message
 
         attributes["gen_ai.trace.source"] = self.source_name
         attributes.update(retained_skill_metadata)

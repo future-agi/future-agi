@@ -62,6 +62,7 @@ def test_session_detail_metadata_preserves_sql_cost(monkeypatch, cost):
     assert analytics.execute_ch_query.call_count == 2
 
 
+@pytest.mark.django_db  # the list now reads the PG trace bookmark overlay
 @pytest.mark.parametrize("cost", [None, 0.0, 0.50])
 def test_observe_response_keeps_rollup_coverage(cost):
     from tracer.tests.test_traces_of_session_pagination import (

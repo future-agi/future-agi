@@ -145,7 +145,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const sdkRoot = process.env.J1_SDK_ROOT;
   const image = execFileSync('docker', ['inspect', 'futureagi-e2e-standalone-app-1', '--format', '{{.Image}}'], { encoding: 'utf8' }).trim().replace(/^sha256:/, '');
   const codexSha256 = sha(await readFile(codex));
-  const provenance = { environment: 'gcp', project: 'fagi-omega-staging', product_base: process.env.J1_PRODUCT_BASE,
+  const provenance = { environment: 'gcp', project: process.env.CTXHUB_GCP_PROJECT || 'ctxhub-gcp-staging', product_base: process.env.J1_PRODUCT_BASE,
     // The synced lane has no .git; the operator attests the committed head/tree
     // (and whether the synced tree had uncommitted changes) from the source checkout.
     product_head: process.env.J1_PRODUCT_HEAD, product_tree: process.env.J1_PRODUCT_TREE, sdk_commit: process.env.J1_SDK_COMMIT,

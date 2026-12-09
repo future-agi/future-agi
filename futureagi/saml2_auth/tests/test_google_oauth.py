@@ -30,9 +30,9 @@ from rest_framework.test import APIClient
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
-from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
+from accounts.services.handoff_exchange import redeem
 from saml2_auth import google_oauth, views
-from saml2_auth.tests.oauth_helpers import start_oauth_login
+from saml2_auth.tests.oauth_sign_in import start_sign_in
 
 CLIENT_ID = "synthetic-google-client"
 CODE = "synthetic-authorization-code-marker"
@@ -157,8 +157,11 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
                     {
                         "name": PROFILE,
                         "displayName": PROFILE,
-                        "email": state["email"],
-                        "mail": state["email"],
+                        "email": EMAIL,
+                        "mail": EMAIL,
+                        # A team test's setup changes: a Microsoft account is
+                        # mapped only from userPrincipalName, so /me gives one.
+                        "userPrincipalName": EMAIL,
                     },
                 )
             else:
@@ -235,11 +238,29 @@ def google_user(db):
 
 
 def _callback():
-    # The sign-in starts in the same client, so its cookie and state match.
+    # The browser that started the sign-in comes back with its state and cookie.
+    started = start_sign_in("google")
     client = APIClient()
-    state = start_oauth_login(client, "google")["state"]
-    response = client.get(reverse("auth0_callback"), {"code": CODE, "state": state})
+    client.cookies[started.cookie_name] = started.cookie_value
+    response = client.get(
+        reverse("auth0_callback"), {"code": CODE, "state": started.state}
+    )
     return client, response
+
+
+def _redeemed_session(response):
+    """The session the redirect's one-time handoff code redeems to, as the
+    app redeems it (accounts.services.handoff_exchange.redeem, kind sso),
+    with the binder cookie the redirect set in the browser."""
+    codes = parse_qs(urlparse(response["Location"]).query).get("code")
+    assert codes and len(codes) == 1, response["Location"]
+    binders = [
+        morsel.value
+        for name, morsel in response.cookies.items()
+        if name.startswith(("fai_handoff_b_", "__Host-fai_handoff_b_"))
+    ]
+    assert len(binders) == 1, list(response.cookies)
+    return redeem(codes[0], "sso", binder=binders[0])["access"]
 
 
 def _assert_denied(client, response, before):
@@ -266,7 +287,10 @@ def test_google_callback_signs_in_with_google_issuer(
     _, response = _callback()
     query = parse_qs(urlparse(response["Location"]).query)
     assert response.status_code == 302
-    assert query["sso_token"]
+    # A team test's expected value changes: the redirect carries a one-time
+    # handoff code (kind sso) instead of sso_token, and the code redeems to
+    # the session.
+    assert _redeemed_session(response)
     assert query["is_new_user"] == ["false"]
     assert (
         AuthToken.objects.filter(user=google_user, is_active=True).count() == before + 1
@@ -309,7 +333,7 @@ def test_google_callback_keeps_secrets_out_of_logs(
     before = AuthToken.objects.count()
     client, response = _callback()
     if exchange_status == 200:
-        assert "sso_token=" in response["Location"]
+        assert _redeemed_session(response)
         request = identity_server["requests"][-1]
         assert request[1] == "/userinfo?alt=json"
         assert request[2]["Authorization"] == f"Bearer {ACCESS_TOKEN}"
@@ -331,19 +355,19 @@ def test_google_keys_are_cached_and_refetched_on_rotation(
 ):
     for _ in range(2):
         _, response = _callback()
-        assert "sso_token=" in response["Location"]
+        assert _redeemed_session(response)
     assert sum(r[1] == "/certs" for r in identity_server["requests"]) == 1
     identity_server["keys"] = [signing_keys[1][1]]
     identity_server["issue"](key=1)
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert _redeemed_session(response)
     assert sum(r[1] == "/certs" for r in identity_server["requests"]) == 2
 
 
 @pytest.mark.django_db
 def test_google_unknown_key_refetches_once_then_denies(identity_server, google_user):
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert _redeemed_session(response)
     identity_server["issue"](key=1)
     before = AuthToken.objects.count()
     client, response = _callback()
@@ -459,7 +483,9 @@ def test_personal_email_signup_redirects_with_work_email_message(
 def _assert_signed_in(response, user, before):
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
-    assert query["sso_token"]
+    # The redirect carries a one-time handoff code (kind sso) instead of
+    # sso_token, and the code redeems to the session.
+    assert _redeemed_session(response)
     assert "denied" not in query
     assert AuthToken.objects.filter(user=user, is_active=True).count() == before + 1
 
@@ -637,16 +663,18 @@ def test_other_oauth_callbacks_do_not_log_secrets(
     identity_server["status"] = 400 if failure == "token" else 200
     identity_server["profile_status"] = 400 if failure == "profile" else 200
     caplog.set_level(logging.DEBUG)
+    # The browser that started the sign-in comes back with its state and cookie.
+    started = start_sign_in(provider)
     client = APIClient()
-    state = start_oauth_login(client, provider)["state"]
+    client.cookies[started.cookie_name] = started.cookie_value
     before = AuthToken.objects.count()
     response = client.get(
-        reverse(f"{provider}-callback"), {"code": CODE, "state": state}
+        reverse(f"{provider}-callback"), {"code": CODE, "state": started.state}
     )
     if failure:
         _assert_denied(client, response, before)
     else:
-        assert "sso_token=" in response["Location"]
+        assert _redeemed_session(response)
         assert AuthToken.objects.filter(user=google_user).count() == before + 1
     for marker in (
         CODE,
@@ -684,21 +712,23 @@ def test_google_marketplace_callback_preserves_organization(
     monkeypatch.setattr(marketplace, "process_post_registration", lambda *_: None)
     if not valid:
         identity_server["issue"](key=1, kid="current")
+    # The Marketplace sign-up starts through the real start view, so the state
+    # carries the onboarding token after this browser's nonce.
+    started = start_sign_in("google", onboarding_token=token)
+    assert started.state.endswith("." + marketplace.encode_oauth_state(token))
     client = APIClient()
-    query = start_oauth_login(client, "google", onboarding_token=token)
-    # The onboarding token stays on the server; only the random state travels.
-    assert token not in json.dumps(query)
+    client.cookies[started.cookie_name] = started.cookie_value
     before = AuthToken.objects.count()
     response = client.get(
         reverse("auth0_callback"),
         {
             "code": CODE,
-            "state": query["state"],
+            "state": started.state,
         },
     )
     if valid:
         query = parse_qs(urlparse(response["Location"]).query)
-        assert query["sso_token"]
+        assert _redeemed_session(response)
         assert query["is_new_user"] == ["true"]
         user = User.objects.get(email=EMAIL)
         assert user.organization_id == org.id
@@ -763,16 +793,16 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
     identity_server["issue"](name=True)
     identity_server["status"] = 200 if valid else 400
     callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
+    started = start_sign_in(provider)
     client = APIClient()
-    # Started before the capture, so only the callback's request is logged.
-    state = start_oauth_login(client, provider)["state"]
+    client.cookies[started.cookie_name] = started.cookie_value
     before = AuthToken.objects.count()
     with capture_security_logging() as logs:
         response = client.get(
             reverse(callback),
             {
                 "code": CODE,
-                "state": state,
+                "state": started.state,
                 "id_token": identity_server["id_token"],
                 "access_token": ACCESS_TOKEN,
                 "customToken": "synthetic-custom-token-marker",
@@ -783,7 +813,7 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
         file_log = (tmp_path / "logs" / "wsgi.log").read_text()
     if valid:
         assert response.status_code == 302
-        assert "sso_token=" in response["Location"]
+        assert _redeemed_session(response)
         assert AuthToken.objects.filter(user=google_user).count() == before + 1
     else:
         _assert_denied(client, response, before)

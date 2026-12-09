@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "redis-cloud"
+version: "1.0.0"
+name: "Redis Cloud"
+description: "Automate Redis Cloud Pro subscriptions, Active-Active CRDB databases, VPC peerings, and ACL roles."
+vendor:
+  name: "Redis"
+  domains:
+    - "redis.io"
+    - "redislabs.com"
+    - "redis.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "in-memory"
+  - "cache"
+  - "databases"
+tags:
+  - "redis"
+  - "caching"
+  - "active-active"
+  - "pubsub"
+docsUrl: "https://docs.redis.com/latest/rc/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.redis.com/latest/rc/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

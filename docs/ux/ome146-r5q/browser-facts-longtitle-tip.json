@@ -1,0 +1,650 @@
+{
+  "legacy": {
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "document": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 40,
+        "top": 0,
+        "right": 1440,
+        "bottom": 40,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": false,
+        "visible": false
+      },
+      "classicLanesNote": {
+        "present": true,
+        "text": "Lanes aren't available for classic experiments.",
+        "visible": true,
+        "rect": {
+          "x": 1019,
+          "y": 11.5,
+          "width": 241,
+          "height": 16,
+          "top": 11.5,
+          "right": 1260,
+          "bottom": 27.5,
+          "left": 1019
+        },
+        "textRects": [
+          {
+            "x": 1019,
+            "y": 12.5,
+            "width": 241,
+            "height": 14,
+            "top": 12.5,
+            "right": 1260,
+            "bottom": 26.5,
+            "left": 1019
+          }
+        ],
+        "fullyInsideViewport": true,
+        "clippedByHiddenOverflow": false,
+        "textFullyInsideViewport": true,
+        "textClippedByHiddenOverflow": false,
+        "hiddenOverflowAncestors": [
+          {
+            "element": "div.MuiBox-root.css-hqcq5w",
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 1440,
+              "height": 900,
+              "top": 0,
+              "right": 1440,
+              "bottom": 900,
+              "left": 0
+            },
+            "clipX": true,
+            "clipY": true,
+            "scrollWidth": 1440,
+            "clientWidth": 1440,
+            "clipsNote": false,
+            "clipsText": false
+          }
+        ],
+        "scrollWidth": 241,
+        "clientWidth": 241
+      },
+      "classicProductionNote": {
+        "present": true,
+        "text": "Production comparison isn't available for classic experiments (they have no production traces).",
+        "visible": true,
+        "rect": {
+          "x": 12,
+          "y": 64,
+          "width": 1416,
+          "height": 16,
+          "top": 64,
+          "right": 1428,
+          "bottom": 80,
+          "left": 12
+        },
+        "textRects": [
+          {
+            "x": 12,
+            "y": 65,
+            "width": 504,
+            "height": 14,
+            "top": 65,
+            "right": 516,
+            "bottom": 79,
+            "left": 12
+          }
+        ],
+        "fullyInsideViewport": true,
+        "clippedByHiddenOverflow": false,
+        "textFullyInsideViewport": true,
+        "textClippedByHiddenOverflow": false,
+        "hiddenOverflowAncestors": [
+          {
+            "element": "div.MuiBox-root.css-hqcq5w",
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 1440,
+              "height": 900,
+              "top": 0,
+              "right": 1440,
+              "bottom": 900,
+              "left": 0
+            },
+            "clipX": true,
+            "clipY": true,
+            "scrollWidth": 1440,
+            "clientWidth": 1440,
+            "clipsNote": false,
+            "clipsText": false
+          }
+        ],
+        "scrollWidth": 1416,
+        "clientWidth": 1416
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-long/legacy-1440x900-tip.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "document": {
+        "scrollWidth": 390,
+        "clientWidth": 390
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 73,
+        "top": 0,
+        "right": 390,
+        "bottom": 73,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": false,
+        "visible": false
+      },
+      "classicLanesNote": {
+        "present": true,
+        "text": "Lanes aren't available for classic experiments.",
+        "visible": true,
+        "rect": {
+          "x": 12,
+          "y": 36,
+          "width": 198,
+          "height": 32,
+          "top": 36,
+          "right": 210,
+          "bottom": 68,
+          "left": 12
+        },
+        "textRects": [
+          {
+            "x": 12,
+            "y": 37,
+            "width": 170,
+            "height": 14,
+            "top": 37,
+            "right": 182,
+            "bottom": 51,
+            "left": 12
+          },
+          {
+            "x": 12,
+            "y": 53,
+            "width": 68,
+            "height": 14,
+            "top": 53,
+            "right": 80,
+            "bottom": 67,
+            "left": 12
+          }
+        ],
+        "fullyInsideViewport": true,
+        "clippedByHiddenOverflow": false,
+        "textFullyInsideViewport": true,
+        "textClippedByHiddenOverflow": false,
+        "hiddenOverflowAncestors": [
+          {
+            "element": "div.MuiBox-root.css-hqcq5w",
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 390,
+              "height": 844,
+              "top": 0,
+              "right": 390,
+              "bottom": 844,
+              "left": 0
+            },
+            "clipX": true,
+            "clipY": true,
+            "scrollWidth": 390,
+            "clientWidth": 390,
+            "clipsNote": false,
+            "clipsText": false
+          }
+        ],
+        "scrollWidth": 198,
+        "clientWidth": 198
+      },
+      "classicProductionNote": {
+        "present": true,
+        "text": "Production comparison isn't available for classic experiments (they have no production traces).",
+        "visible": true,
+        "rect": {
+          "x": 12,
+          "y": 113,
+          "width": 366,
+          "height": 32,
+          "top": 113,
+          "right": 378,
+          "bottom": 145,
+          "left": 12
+        },
+        "textRects": [
+          {
+            "x": 12,
+            "y": 114,
+            "width": 355,
+            "height": 14,
+            "top": 114,
+            "right": 367,
+            "bottom": 128,
+            "left": 12
+          },
+          {
+            "x": 12,
+            "y": 130,
+            "width": 146,
+            "height": 14,
+            "top": 130,
+            "right": 158,
+            "bottom": 144,
+            "left": 12
+          }
+        ],
+        "fullyInsideViewport": true,
+        "clippedByHiddenOverflow": false,
+        "textFullyInsideViewport": true,
+        "textClippedByHiddenOverflow": false,
+        "hiddenOverflowAncestors": [
+          {
+            "element": "div.MuiBox-root.css-hqcq5w",
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 390,
+              "height": 844,
+              "top": 0,
+              "right": 390,
+              "bottom": 844,
+              "left": 0
+            },
+            "clipX": true,
+            "clipY": true,
+            "scrollWidth": 390,
+            "clientWidth": 390,
+            "clipsNote": false,
+            "clipsText": false
+          }
+        ],
+        "scrollWidth": 366,
+        "clientWidth": 366
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-long/legacy-390x844-tip.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    },
+    "360x780": {
+      "viewport": {
+        "width": 360,
+        "height": 780
+      },
+      "document": {
+        "scrollWidth": 360,
+        "clientWidth": 360
+      },
+      "headerRect": {
+        "x": 0,
+        "y": 0,
+        "width": 360,
+        "height": 73,
+        "top": 0,
+        "right": 360,
+        "bottom": 73,
+        "left": 0
+      },
+      "pickerButton": {
+        "present": false,
+        "visible": false
+      },
+      "classicLanesNote": {
+        "present": true,
+        "text": "Lanes aren't available for classic experiments.",
+        "visible": true,
+        "rect": {
+          "x": 12,
+          "y": 36,
+          "width": 168,
+          "height": 32,
+          "top": 36,
+          "right": 180,
+          "bottom": 68,
+          "left": 12
+        },
+        "textRects": [
+          {
+            "x": 12,
+            "y": 37,
+            "width": 131,
+            "height": 14,
+            "top": 37,
+            "right": 143,
+            "bottom": 51,
+            "left": 12
+          },
+          {
+            "x": 12,
+            "y": 53,
+            "width": 107,
+            "height": 14,
+            "top": 53,
+            "right": 119,
+            "bottom": 67,
+            "left": 12
+          }
+        ],
+        "fullyInsideViewport": true,
+        "clippedByHiddenOverflow": false,
+        "textFullyInsideViewport": true,
+        "textClippedByHiddenOverflow": false,
+        "hiddenOverflowAncestors": [
+          {
+            "element": "div.MuiBox-root.css-hqcq5w",
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 360,
+              "height": 780,
+              "top": 0,
+              "right": 360,
+              "bottom": 780,
+              "left": 0
+            },
+            "clipX": true,
+            "clipY": true,
+            "scrollWidth": 360,
+            "clientWidth": 360,
+            "clipsNote": false,
+            "clipsText": false
+          }
+        ],
+        "scrollWidth": 168,
+        "clientWidth": 168
+      },
+      "classicProductionNote": {
+        "present": true,
+        "text": "Production comparison isn't available for classic experiments (they have no production traces).",
+        "visible": true,
+        "rect": {
+          "x": 12,
+          "y": 113,
+          "width": 336,
+          "height": 32,
+          "top": 113,
+          "right": 348,
+          "bottom": 145,
+          "left": 12
+        },
+        "textRects": [
+          {
+            "x": 12,
+            "y": 114,
+            "width": 325,
+            "height": 14,
+            "top": 114,
+            "right": 337,
+            "bottom": 128,
+            "left": 12
+          },
+          {
+            "x": 12,
+            "y": 130,
+            "width": 176,
+            "height": 14,
+            "top": 130,
+            "right": 188,
+            "bottom": 144,
+            "left": 12
+          }
+        ],
+        "fullyInsideViewport": true,
+        "clippedByHiddenOverflow": false,
+        "textFullyInsideViewport": true,
+        "textClippedByHiddenOverflow": false,
+        "hiddenOverflowAncestors": [
+          {
+            "element": "div.MuiBox-root.css-hqcq5w",
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 360,
+              "height": 780,
+              "top": 0,
+              "right": 360,
+              "bottom": 780,
+              "left": 0
+            },
+            "clipX": true,
+            "clipY": true,
+            "scrollWidth": 360,
+            "clientWidth": 360,
+            "clipsNote": false,
+            "clipsText": false
+          }
+        ],
+        "scrollWidth": 336,
+        "clientWidth": 336
+      },
+      "analysisNote": {
+        "present": false,
+        "rect": null
+      },
+      "toasts": [],
+      "expected": {
+        "triggerPresent": true,
+        "paper": null
+      },
+      "picker": null,
+      "boundary": false,
+      "workspaceRendered": true,
+      "screenshot": "/tmp/r5q/shots-long/legacy-360x780-tip.png",
+      "mockRequests": [
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "dataset_version_id": "all",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities/",
+          "params": {},
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+          "params": {
+            "limit": 500,
+            "include": "metrics,config,lineage",
+            "offset": 0
+          },
+          "status": 200,
+          "matched": true
+        },
+        {
+          "method": "GET",
+          "path": "/model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+          "params": {
+            "row": "241c0000-0000-4000-8000-000000000002",
+            "runs": "legacy:241c0000-0000-4000-8000-000000000003,legacy:241c0000-0000-4000-8000-000000000004"
+          },
+          "status": 200,
+          "matched": true
+        }
+      ],
+      "queryErrors": [],
+      "consoleErrorCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "consoleWarnings": [],
+      "externalRequests": []
+    }
+  }
+}

@@ -7,10 +7,19 @@ every step without issuing a credential.
 
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 from django.test import override_settings
 
+from accounts.authentication import decrypt_message
 from accounts.models.auth_token import AuthToken
+from accounts.services.handoff_exchange import (
+    KIND_SAML,
+    HandoffRefused,
+    binder_cookie_name,
+    redeem,
+)
 from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -31,7 +40,25 @@ def test_tenant_login_completes_while_the_switch_is_on(
 
     response = complete(api_client, post_acs(api_client, attempt.relay, payload))
 
-    assert "sso_token=" in response["Location"]
+    # The login hands off a one-time code (kind saml), never the session, and
+    # binds it to this browser with a cookie on the same response; the code
+    # redeems once, with that binder, to the credential minted for this user.
+    location = response["Location"]
+    assert "sso_token" not in location
+    query = parse_qs(urlsplit(location).query)
+    assert query.get("kind") == [KIND_SAML], location
+    assert len(query.get("code", [])) == 1, location
+    code = query["code"][0]
+    binder = response.cookies[binder_cookie_name(code)].value
+    handoff = redeem(code, KIND_SAML, binder=binder)
+    assert handoff["refresh"] is None
+    with pytest.raises(HandoffRefused):
+        redeem(code, KIND_SAML, binder=binder)
+    session = decrypt_message(handoff["access"])
+    assert session["user_id"] == str(saml_tenants.a1.id)
+    assert AuthToken.no_workspace_objects.filter(
+        id=session["id"], user=saml_tenants.a1, is_active=True
+    ).exists()
 
 
 @override_settings(SAML_LOGIN_ENABLED=False)

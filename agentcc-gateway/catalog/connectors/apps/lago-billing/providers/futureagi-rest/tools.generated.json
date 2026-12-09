@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://doc.getlago.com/api-reference/intro",
+    "sha256": "a3cd81e41c5c784322970ce5980d8bbef092792919a6cb8eb1461d8656793c71"
+  },
+  "tools": [
+    {
+      "name": "list_lago_bill_metrics",
+      "title": "List Lago lago bill metrics",
+      "description": "Retrieve a paginated list of lago bill metrics from Lago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/billable_metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lago bill metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lago_bill_metric",
+      "title": "Get Lago lago bill metric",
+      "description": "Fetch full details for one Lago lago bill metric by lago_bill_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/billable_metrics/{lago_bill_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lago_bill_metric_id": {
+            "type": "string",
+            "description": "Lago lago bill metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_bill_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lago_bill_metric",
+      "title": "Create Lago lago bill metric",
+      "description": "Create a new lago bill metric record in Lago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/billable_metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Billable metric title"
+          },
+          "code": {
+            "type": "string",
+            "description": "Event metric code"
+          },
+          "aggregation_type": {
+            "type": "string",
+            "description": "count_agg/sum_agg/max_agg"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "name",
+          "code",
+          "aggregation_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lago_bill_metric",
+      "title": "Delete Lago lago bill metric",
+      "description": "Permanently delete a lago bill metric from Lago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/billable_metrics/{lago_bill_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lago_bill_metric_id": {
+            "type": "string",
+            "description": "Lago lago bill metric identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_bill_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lago_plans",
+      "title": "List Lago lago plans",
+      "description": "Retrieve a paginated list of lago plans from Lago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lago plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lago_plan",
+      "title": "Get Lago lago plan",
+      "description": "Fetch full details for one Lago lago plan by lago_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/plans/{lago_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lago_plan_id": {
+            "type": "string",
+            "description": "Lago lago plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lago_plan",
+      "title": "Create Lago lago plan",
+      "description": "Create a new lago plan record in Lago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Plan display name"
+          },
+          "code": {
+            "type": "string",
+            "description": "Unique plan code"
+          },
+          "interval": {
+            "type": "string",
+            "description": "monthly/quarterly/yearly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "name",
+          "code",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lago_plan",
+      "title": "Delete Lago lago plan",
+      "description": "Permanently delete a lago plan from Lago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/plans/{lago_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lago_plan_id": {
+            "type": "string",
+            "description": "Lago lago plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lago_wallets",
+      "title": "List Lago lago wallets",
+      "description": "Retrieve a paginated list of lago wallets from Lago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lago wallets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lago_wallet",
+      "title": "Get Lago lago wallet",
+      "description": "Fetch full details for one Lago lago wallet by lago_wallet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/wallets/{lago_wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lago_wallet_id": {
+            "type": "string",
+            "description": "Lago lago wallet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lago_wallet",
+      "title": "Create Lago lago wallet",
+      "description": "Create a new lago wallet record in Lago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_customer_id": {
+            "type": "string",
+            "description": "Customer key"
+          },
+          "rate_amount": {
+            "type": "string",
+            "description": "Credit conversion rate"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "external_customer_id",
+          "rate_amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lago_wallet",
+      "title": "Delete Lago lago wallet",
+      "description": "Permanently delete a lago wallet from Lago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/wallets/{lago_wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lago_wallet_id": {
+            "type": "string",
+            "description": "Lago lago wallet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lago_invoices",
+      "title": "List Lago lago invoices",
+      "description": "Retrieve a paginated list of lago invoices from Lago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "pending/succeeded/failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lago invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lago_invoice",
+      "title": "Get Lago lago invoice",
+      "description": "Fetch full details for one Lago lago invoice by lago_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invoices/{lago_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "pending/succeeded/failed"
+          },
+          "lago_invoice_id": {
+            "type": "string",
+            "description": "Lago lago invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lago_invoice",
+      "title": "Create Lago lago invoice",
+      "description": "Create a new lago invoice record in Lago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "pending/succeeded/failed"
+          },
+          "external_customer_id": {
+            "type": "string",
+            "description": "Customer key"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "external_customer_id",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lago_invoice",
+      "title": "Update Lago lago invoice",
+      "description": "Update fields on an existing Lago lago invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/invoices/{lago_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "pending/succeeded/failed"
+          },
+          "lago_invoice_id": {
+            "type": "string",
+            "description": "Lago lago invoice identifier"
+          },
+          "external_customer_id": {
+            "type": "string",
+            "description": "Customer key"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_lago_event",
+      "title": "Ingest Lago Metering Event",
+      "description": "Send a real-time idempotent usage event to Lago billing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Idempotency key"
+          },
+          "external_subscription_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Billable metric code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "transaction_id",
+          "external_subscription_id",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "finalize_lago_invoice",
+      "title": "Finalize Lago Draft Invoice",
+      "description": "Lock and finalize a draft Lago invoice for customer collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/invoices/{lago_id}/finalize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lago_id": {
+            "type": "string",
+            "description": "Lago invoice UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getlago.com",
+        "required": [
+          "lago_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

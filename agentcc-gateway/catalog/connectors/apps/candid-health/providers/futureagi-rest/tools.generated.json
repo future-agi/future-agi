@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.joincandidhealth.com/",
+    "sha256": "e6e6640d9a26a913c192ab49199cfa17eb5169f04aeabb813e71515b57409b54"
+  },
+  "tools": [
+    {
+      "name": "list_billing_encounters",
+      "title": "List Candid Health billing encounters",
+      "description": "Retrieve a paginated list of billing encounters from Candid Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/encounters/v4"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum billing encounters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_billing_encounter",
+      "title": "Get Candid Health billing encounter",
+      "description": "Fetch full details for one Candid Health billing encounter by encounter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/encounters/v4/{encounter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Candid Health billing encounter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "encounter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_billing_encounter",
+      "title": "Create Candid Health billing encounter",
+      "description": "Create a new billing encounter record in Candid Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/encounters/v4"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "EHR encounter external ID"
+          },
+          "date_of_service": {
+            "type": "string",
+            "description": "YYYY-MM-DD service date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "external_id",
+          "date_of_service"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_billing_encounter",
+      "title": "Update Candid Health billing encounter",
+      "description": "Update fields on an existing Candid Health billing encounter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/encounters/v4/{encounter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Candid Health billing encounter identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "EHR encounter external ID"
+          },
+          "date_of_service": {
+            "type": "string",
+            "description": "YYYY-MM-DD service date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "encounter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_service_lines",
+      "title": "List Candid Health service lines",
+      "description": "Retrieve a paginated list of service lines from Candid Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/service-lines/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum service lines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_line",
+      "title": "Get Candid Health service line",
+      "description": "Fetch full details for one Candid Health service line by service_line_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/service-lines/v2/{service_line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_line_id": {
+            "type": "string",
+            "description": "Candid Health service line identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "service_line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_service_line",
+      "title": "Create Candid Health service line",
+      "description": "Create a new service line record in Candid Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/service-lines/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Parent Candid encounter ID"
+          },
+          "procedure_code": {
+            "type": "string",
+            "description": "CPT procedure code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "encounter_id",
+          "procedure_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_service_line",
+      "title": "Update Candid Health service line",
+      "description": "Update fields on an existing Candid Health service line.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/service-lines/v2/{service_line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_line_id": {
+            "type": "string",
+            "description": "Candid Health service line identifier"
+          },
+          "encounter_id": {
+            "type": "string",
+            "description": "Parent Candid encounter ID"
+          },
+          "procedure_code": {
+            "type": "string",
+            "description": "CPT procedure code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "service_line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_service_line",
+      "title": "Delete Candid Health service line",
+      "description": "Permanently delete a service line from Candid Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/service-lines/v2/{service_line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_line_id": {
+            "type": "string",
+            "description": "Candid Health service line identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "service_line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coding_tasks",
+      "title": "List Candid Health coding tasks",
+      "description": "Retrieve a paginated list of coding tasks from Candid Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coding tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coding_task",
+      "title": "Get Candid Health coding task",
+      "description": "Fetch full details for one Candid Health coding task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks/v3/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Candid Health coding task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coding_task",
+      "title": "Create Candid Health coding task",
+      "description": "Create a new coding task record in Candid Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tasks/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Encounter needing review"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "CODING_REVIEW or DENIAL_APPEAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "encounter_id",
+          "task_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coding_task",
+      "title": "Update Candid Health coding task",
+      "description": "Update fields on an existing Candid Health coding task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/tasks/v3/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Candid Health coding task identifier"
+          },
+          "encounter_id": {
+            "type": "string",
+            "description": "Encounter needing review"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "CODING_REVIEW or DENIAL_APPEAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_claim_contracts",
+      "title": "List Candid Health claim contracts",
+      "description": "Retrieve a paginated list of claim contracts from Candid Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contracts/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum claim contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_claim_contract",
+      "title": "Get Candid Health claim contract",
+      "description": "Fetch full details for one Candid Health claim contract by contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contracts/v2/{contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Candid Health claim contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_claim_contract",
+      "title": "Create Candid Health claim contract",
+      "description": "Create a new claim contract record in Candid Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contracts/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_uuid": {
+            "type": "string",
+            "description": "Contracted payer UUID"
+          },
+          "rendering_npi": {
+            "type": "string",
+            "description": "Rendering provider NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "payer_uuid",
+          "rendering_npi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_claim_contract",
+      "title": "Delete Candid Health claim contract",
+      "description": "Permanently delete a claim contract from Candid Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/contracts/v2/{contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Candid Health claim contract identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scrub_billing_encounter",
+      "title": "Run Candid rules engine scrub",
+      "description": "Evaluate payer rules and coding edits against a staged billing encounter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/encounters/v4/{encounter_id}/scrub"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Candid encounter UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "encounter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "write_off_patient_bal",
+      "title": "Write off uncollectible balance",
+      "description": "Apply an approved financial assistance write-off to an encounter balance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/encounters/v4/{encounter_id}/write-off"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Encounter UUID"
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Adjustment reason code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joincandidhealth.com",
+        "required": [
+          "encounter_id",
+          "reason_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fourkites"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fourkites/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "FourKites API key"
+      help: "API credential from your FourKites developer settings."
+      helpUrl: "https://developer.fourkites.com/"
+  verify:
+    tool: "list_fk_loads"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.fourkites.com/"
+    format: "openapi-3"
+    sha256: "3298101b77b9f64c5b520f03ca86b48b3e9c47368531d7a3d4d87ac2bbfe6bab"
+    licence: "Vendor API specification at fourkites.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.fourkites.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

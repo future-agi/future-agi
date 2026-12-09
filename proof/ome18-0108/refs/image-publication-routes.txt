@@ -1,0 +1,1101 @@
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/release-please.yml | nl -ba | sed -n 1\,41p  # credential-bearing lines removed
+     1	# Turns conventional commits on main into a release PR; merging that PR
+     2	# creates tag vX.Y.Z + the GitHub Release (which triggers release-images.yml).
+     3	name: release-please
+     4	
+     5	on:
+     6	  push:
+     7	    branches: [main]
+     8	
+     9	permissions:
+    10	  contents: write
+    11	  pull-requests: write
+    12	
+    13	concurrency:
+    14	  group: release-please-${{ github.ref }}
+    15	  cancel-in-progress: false
+    16	
+    17	jobs:
+    18	  release-please:
+    19	    runs-on: ubuntu-latest
+    20	    steps:
+    23	      # are short-lived (1h), and carry only Contents+PR write on this repo.
+    26	        with:
+    29	          owner: future-agi
+    30	          repositories: future-agi
+    31	      # release-please-config.json pins release-as 1.23.0 for the epoch release. REMOVE that key immediately after v1.23.0 ships or every subsequent release will propose 1.23.0 again.
+    32	      # changelog-sections there must stay in lockstep with SECTION_MAP in future-agi/docs scripts/changelog-from-release.mjs.
+    33	      - uses: googleapis/release-please-action@v4
+    34	        with:
+    36	          config-file: release-please-config.json
+    37	          manifest-file: .release-please-manifest.json
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:release-please-config.json | nl -ba | sed -n 1\,9p\;49\,62p  # credential-bearing lines removed
+     1	{
+     2	  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+     3	  "include-component-in-tag": false,
+     4	  "include-v-in-tag": true,
+     5	  "pull-request-title-pattern": "chore(main): release ${version}",
+     6	  "changelog-sections": [
+     7	    {
+     8	      "type": "feat",
+     9	      "section": "Features"
+    49	  "packages": {
+    50	    ".": {
+    51	      "release-type": "simple",
+    52	      "extra-files": [
+    53	        {
+    54	          "type": "generic",
+    55	          "path": "deploy/helm/futureagi/Chart.yaml"
+    56	        }
+    57	      ]
+    58	    }
+    59	  }
+    60	}
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/release-images.yml | nl -ba | sed -n 1\,44p\;49\,72p\;95\,174p\;221\,255p\;515\,531p\;551\,565p\;657\,699p  # credential-bearing lines removed
+     1	# Tag-triggered release: stable vX.Y.Z and explicitly created vX.Y.Z-beta.N
+     2	# or vX.Y.Z-rc.N. Prereleases stay in the beta channel: complete OSS images
+     3	# and versioned Helm chart only, no shared image aliases, EE/docs dispatch,
+     4	# deployment bump or Artifact Hub metadata update. Never promote a beta tag.
+     5	# All publication still requires the ordinary production approval.
+     6	#
+     7	# Every image builds through build-image-multiarch.yml: linux/amd64 and
+     8	# linux/arm64 on native runners (the CUDA serving variant and the simulation
+     9	# runner: amd64 only), pushed by digest, run, checked against its
+    10	# compressed-size budget (scripts/image_size_budget.json), and tagged only
+    11	# when every architecture passed. Layers come from a registry build cache, so
+    12	# an upgrade downloads only the layers that changed. The code-executor base
+    13	# builds through base-image-publish.yml.
+    14	#
+    15	# The backend has two variants (futureagi/Dockerfile.oss IMAGE_VARIANT;
+    16	# docs.futureagi.com/docs/self-hosting/images#backend-variants): the default, feature-complete futureagi/future-agi:<tag>,
+    17	# which Distributed and Helm run and the simulation runner and the EE and
+    18	# cloud images build on (future-agi/ee Dockerfile.ee: FROM it, then
+    19	# `uv pip install`), and the lean <tag>-slim.
+    20	#
+    21	# Order: component images -> futureagi/standalone (the Standalone install's app
+    22	# image, assembled FROM the -slim backend and three components of this same
+    23	# version, pinned by digest). The simulation runner builds FROM the default
+    24	# backend's digest. code-executor builds FROM the base image its Dockerfile
+    25	# pins; that base is published first when the tag does not exist.
+    26	#
+    27	# Tags (docs.futureagi.com/docs/self-hosting/images#tags): vX.Y.Z, vX.Y and latest for every image; the slim
+    28	# backend adds -slim and the CUDA serving variant -gpu to each. Labels: the
+    29	# reusable build workflows pass VERSION, REVISION and CREATED to every
+    30	# Dockerfile.
+    31	#
+    32	# Review: one. The approve job waits on the production environment and every
+    33	# other job waits on approve; the image builds run in production-auto. The
+    34	# guard runs again once approved, since a review can wait.
+    35	#
+    36	# One component again (workflow_dispatch, run from the tag): `components`
+    37	# names what to run for the newest release, e.g. `serving` after a failed
+    38	# build. A dispatch never rebuilds a tag that is already published, and only
+    39	# the newest release can be built, since a build moves `latest` and the minor
+    40	# alias. `update-manifest` moves no tag, so it runs for any release, from that
+    41	# release's tag. `bump` runs on its own, once everything it pins is
+    42	# published; without `components` a dispatch is that deployment bump retry.
+    43	# One dispatch per version at a time: a second one waiting in the same
+    44	# concurrency group replaces the first that is still waiting.
+    49	name: release-images
+    50	
+    51	on:
+    52	  push:
+    53	    tags:
+    54	      - "v[0-9]+.[0-9]+.[0-9]+"
+    55	      - "v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"
+    56	      - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+    57	  workflow_dispatch:
+    58	    inputs:
+    59	      version:
+    60	        description: Platform tag (vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N). Builds require that same immutable ref.
+    61	        required: true
+    62	        type: string
+    63	      components:
+    64	        description: >-
+    65	          Comma-separated components to run for that tag: frontend, agentcc-gateway,
+    66	          serving, fi-collector, serving-gpu, code-executor, backend, backend-slim,
+    67	          standalone, simulation-runner, ee, docs, helm-chart, update-manifest, bump (the
+    68	          deployment bump retry).
+    69	        required: false
+    70	        default: bump
+    71	        type: string
+    72	
+    95	        run: |
+    96	          set -euo pipefail
+    97	          # Whole-string bash regex (not line-oriented grep): rejects any value
+    98	          # carrying an embedded newline, closing the multiline-GITHUB_OUTPUT
+    99	          # injection pattern even though a git tag cannot contain one today.
+   100	          v="${REQUESTED_VERSION:-${GITHUB_REF_NAME}}"
+   101	          [ "$GITHUB_REPOSITORY" = future-agi/future-agi ] || exit 1
+   102	          if [[ ! "$v" =~ ^v(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})(-(beta|rc)\.(0|[1-9][0-9]{0,17}))?$ ]]; then
+   103	            echo "::error::'$v' is not a platform version tag"
+   104	            exit 1
+   105	          fi
+   106	          echo "version=$v" >> "$GITHUB_OUTPUT"
+   107	
+   108	          all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner ee docs helm-chart update-manifest bump"
+   109	          channel=stable
+   110	          case "$v" in *-beta.* | *-rc.*) channel=beta ;; esac
+   111	          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+   112	          if [ "$channel" = beta ]; then
+   113	            [ "$GITHUB_REF" = "refs/tags/$v" ] || { echo '::error::beta requires its exact tag ref'; exit 1; }
+   114	            gh release view "$v" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
+   115	              jq -e --arg version "$v" '.tagName == $version and .isDraft == false and .isPrerelease == true' >/dev/null
+   116	            all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner helm-chart update-manifest"
+   117	          fi
+   118	          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+   119	            [ "$GITHUB_REF" = "refs/tags/$v" ] || exit 1
+   120	            selected="$all"
+   121	          else
+   122	            requested="${REQUESTED_COMPONENTS:-bump}"
+   123	            names='^[a-z, -]+$'
+   124	            if [[ ! "$requested" =~ $names ]]; then
+   125	              echo "::error::components must be a comma-separated list of names"
+   126	              exit 1
+   127	            fi
+   128	            selected=""
+   129	            for c in ${requested//,/ }; do
+   130	              case " $all " in
+   131	                *" $c "*) case " $selected " in *" $c "*) ;; *) selected="$selected $c" ;; esac ;;
+   132	                *) echo "::error::unknown component '$c' (known: $all)"; exit 1 ;;
+   133	              esac
+   134	            done
+   135	            selected="${selected# }"
+   136	            [ -n "$selected" ] || { echo "::error::no component selected"; exit 1; }
+   137	            case " $selected " in
+   138	              *" bump "*)
+   139	                if [ "$selected" != "bump" ]; then
+   140	                  echo "::error::run 'bump' on its own, once the components it pins are published: in the same run it would not wait for them"
+   141	                  exit 1
+   142	                fi
+   143	                ;;
+   144	            esac
+   145	            newest=""
+   146	            for c in $selected; do
+   147	              case "$c" in bump | docs) continue ;; esac
+   148	              if [ "$c" != ee ] && [ "$GITHUB_REF" != "refs/tags/$v" ]; then
+   149	                echo "::error::run this workflow from the tag $v to build '$c' (it ran from $GITHUB_REF)"
+   150	                exit 1
+   151	              fi
+   152	              # The signed manifest moves no tag: any release's can be attached
+   153	              # again, from that release's tag (the identity it is signed with).
+   154	              case "$c" in update-manifest) continue ;; esac
+   155	              # Beta has no aliases; check immutable tags below on push AND dispatch.
+   156	              [ "$channel" = beta ] && continue
+   157	              # A build moves `latest` and the vX.Y alias to its version, so only
+   158	              # the newest release is ever built again.
+   159	              if [ -z "$newest" ]; then
+   160	                newest=$(git ls-remote --tags --refs "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" 'v[0-9]*' \
+   161	                  | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1) || newest=""
+   162	                if [ -z "$newest" ]; then
+   163	                  echo "::error::could not read the release tags of ${GITHUB_REPOSITORY}"
+   164	                  exit 1
+   165	                fi
+   166	              fi
+   167	              if [ "$newest" != "$v" ]; then
+   168	                echo "::error::'$c' can only be built for the newest release ($newest): building $v would move latest and its minor alias back"
+   169	                exit 1
+   170	              fi
+   171	              # A published tag is never rebuilt by a dispatch; resolve-sdk applies
+   172	              # the same rule to the simulation runner, helm-release.yml to the chart.
+   173	              case "$c" in
+   174	                frontend | agentcc-gateway | serving | fi-collector | code-executor | standalone) repo="futureagi/$c" tag="$v" ;;
+   221	    timeout-minutes: 15
+   222	    env:
+   223	      REQUESTED_VERSION: ${{ inputs.version }}
+   224	      REQUESTED_COMPONENTS: ${{ inputs.components }}
+   226	    steps:
+   227	      # The guard again: a review can wait for days, and a newer release or
+   228	      # another run may have published in the meantime.
+   229	      - shell: bash
+   230	        # Kept byte-identical by executable tests. actionlint 1.7.7 predates YAML aliases.
+   231	        run: |
+   232	          set -euo pipefail
+   233	          # Whole-string bash regex (not line-oriented grep): rejects any value
+   234	          # carrying an embedded newline, closing the multiline-GITHUB_OUTPUT
+   235	          # injection pattern even though a git tag cannot contain one today.
+   236	          v="${REQUESTED_VERSION:-${GITHUB_REF_NAME}}"
+   237	          [ "$GITHUB_REPOSITORY" = future-agi/future-agi ] || exit 1
+   238	          if [[ ! "$v" =~ ^v(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})(-(beta|rc)\.(0|[1-9][0-9]{0,17}))?$ ]]; then
+   239	            echo "::error::'$v' is not a platform version tag"
+   240	            exit 1
+   241	          fi
+   242	          echo "version=$v" >> "$GITHUB_OUTPUT"
+   243	
+   244	          all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner ee docs helm-chart update-manifest bump"
+   245	          channel=stable
+   246	          case "$v" in *-beta.* | *-rc.*) channel=beta ;; esac
+   247	          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+   248	          if [ "$channel" = beta ]; then
+   249	            [ "$GITHUB_REF" = "refs/tags/$v" ] || { echo '::error::beta requires its exact tag ref'; exit 1; }
+   250	            gh release view "$v" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
+   251	              jq -e --arg version "$v" '.tagName == $version and .isDraft == false and .isPrerelease == true' >/dev/null
+   252	            all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner helm-chart update-manifest"
+   253	          fi
+   254	          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+   255	            [ "$GITHUB_REF" = "refs/tags/$v" ] || exit 1
+   515	  # no tag moves unless they are there.
+   516	  backend:
+   517	    needs: [guard, approve]
+   518	    if: contains(needs.guard.outputs.components, '"backend"')
+   519	    permissions:
+   520	      contents: read
+   521	      packages: write # ghcr build cache
+   522	    uses: ./.github/workflows/build-image-multiarch.yml
+   523	    with:
+   524	      image: futureagi/future-agi
+   525	      context: ./futureagi
+   526	      dockerfile: ./futureagi/Dockerfile.oss
+   527	      version: ${{ needs.guard.outputs.version }}
+   528	      ref: ${{ github.ref }}
+   529	      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+   530	      # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
+   531	      enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
+   551	      packages: write # ghcr build cache
+   552	    uses: ./.github/workflows/build-image-multiarch.yml
+   553	    with:
+   554	      image: futureagi/future-agi
+   555	      context: ./futureagi
+   556	      dockerfile: ./futureagi/Dockerfile.oss
+   557	      version: ${{ needs.guard.outputs.version }}
+   558	      ref: ${{ github.ref }}
+   559	      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+   560	      # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
+   561	      enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
+   562	      tag-suffix: -slim
+   563	      cache-scope: backend
+   564	      environment: production-auto
+   565	      cache-from-extra: |
+   657	    if: contains(needs.guard.outputs.components, '"simulation-runner"')
+   658	    runs-on: ubuntu-latest
+   659	    timeout-minutes: 5
+   660	    outputs:
+   661	      sdk_version: ${{ steps.sdk.outputs.sdk_version }}
+   662	      sdk_wheel_sha256: ${{ steps.sdk.outputs.sdk_wheel_sha256 }}
+   663	      # Set on a dispatch that does not build the backend itself.
+   664	      backend_digest: ${{ steps.backend.outputs.digest }}
+   665	    steps:
+   666	      - id: backend
+   667	        if: github.event_name == 'workflow_dispatch' && !contains(needs.guard.outputs.components, '"backend"')
+   668	        env:
+   669	          VERSION: ${{ needs.guard.outputs.version }}
+   670	        shell: bash
+   671	        run: |
+   672	          set -euo pipefail
+   673	          digest=$(docker buildx imagetools inspect "docker.io/futureagi/future-agi:${VERSION}" --format '{{json .Manifest}}' | jq -er '.digest')
+   674	          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::no digest for futureagi/future-agi:${VERSION}"; exit 1; }
+   675	          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+   676	      - id: sdk
+   677	        env:
+   678	          IMAGE: futureagi/future-agi-simulation-runner
+   679	          VERSION: ${{ needs.guard.outputs.version }}
+   680	          PYPI: https://pypi.org/pypi/agent-learning-kit
+   681	        shell: bash
+   682	        run: |
+   683	          set -euo pipefail
+   684	          c="curl -sS --max-time 20 --retry 3 --retry-all-errors --retry-delay 2"
+   685	          code=$($c -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/${IMAGE}/tags/${VERSION}")
+   686	          [[ "$code" == 404 ]] || { echo "::error::${IMAGE}:${VERSION} already exists (HTTP $code); delete the tag deliberately to rebuild"; exit 1; }
+   687	          sdk=$($c -f "${PYPI}/json" | jq -er '.info.version')
+   688	          [[ "$sdk" =~ ^[0-9]+(\.[0-9]+){1,2}(\.post[0-9]+)?$ ]] || { echo "::error::unexpected SDK version '$sdk'"; exit 1; }
+   689	          rel=$($c -f "${PYPI}/${sdk}/json")
+   690	          jq -e '.info.yanked == false and (.urls | length) > 0' <<<"$rel" >/dev/null || { echo "::error::agent-learning-kit ${sdk} is yanked or has no files"; exit 1; }
+   691	          sha=$(jq -er '[.urls[] | select(.packagetype == "bdist_wheel") | .digests.sha256][0]' <<<"$rel")
+   692	          { echo "sdk_version=$sdk"; echo "sdk_wheel_sha256=$sha"; } >> "$GITHUB_OUTPUT"
+   693	          echo "agent-learning-kit ${sdk} (wheel sha256 ${sha})"
+   694	
+   695	  # FROM this release's default (feature-complete) backend, pinned by the
+   696	  # digest the backend job published; never the -slim variant
+   697	  # (Dockerfile.simulation-runner checks for the sandbox SDKs and git).
+   698	  simulation-runner:
+   699	    needs: [guard, approve, build, backend, resolve-sdk]
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/build-image-multiarch.yml | nl -ba | sed -n 31\,44p\;119\,131p\;218\,237p\;321\,356p\;386\,392p  # credential-bearing lines removed
+    31	name: build-image-multiarch
+    32	
+    33	on:
+    34	  workflow_call:
+    35	    inputs:
+    36	      image:       { required: true, type: string }   # e.g. futureagi/standalone
+    37	      context:     { required: true, type: string }   # e.g. ./deploy/standalone
+    38	      dockerfile:  { required: true, type: string }
+    39	      version:     { required: true, type: string }   # vX.Y.Z or vX.Y.Z-suffix
+    40	      ref:         { required: true, type: string }   # git ref to build from
+    41	      push-latest: { required: false, type: boolean, default: false }
+    42	      cache-scope: { required: true, type: string }   # cache tag prefix; also names the digest artifacts
+    43	      use-cache:   { required: false, type: boolean, default: true }
+    44	      # Further registry caches to read (newline-separated refs), e.g. the
+   119	      # A branch can move while the legs run: resolve the commit once, build
+   120	      # exactly it on every architecture, and name it in the labels.
+   121	      - uses: actions/checkout@v4
+   122	        with:
+   123	          ref: ${{ inputs.ref }}
+   124	          fetch-depth: 1
+   125	          sparse-checkout: .github
+   127	      - name: Source revision and build time (image labels)
+   128	        id: source
+   129	        shell: bash
+   130	        run: |
+   131	          set -euo pipefail
+   218	          username: ${{ github.actor }}
+   220	      - name: Build and push by digest
+   221	        id: build
+   222	        uses: docker/build-push-action@v5
+   223	        with:
+   224	          context: ${{ inputs.context }}
+   225	          file: ${{ inputs.dockerfile }}
+   226	          platforms: linux/${{ matrix.arch }}
+   227	          provenance: false
+   228	          # The standard label args first; the caller's own follow.
+   229	          build-args: |
+   230	            VERSION=${{ needs.prepare.outputs.version }}
+   231	            REVISION=${{ needs.prepare.outputs.revision }}
+   232	            CREATED=${{ needs.prepare.outputs.created }}
+   233	            ${{ inputs.build-args }}
+   234	          outputs: type=image,name=docker.io/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true
+   235	          cache-from: ${{ steps.cache.outputs.from }}
+   236	          cache-to: ${{ steps.cache.outputs.to }}
+   237	      - name: OCI labels (linux/${{ matrix.arch }})
+   321	      digest: ${{ steps.digest.outputs.digest }}
+   322	    steps:
+   323	      - uses: actions/download-artifact@v4
+   324	        with:
+   325	          path: ${{ runner.temp }}/digests
+   326	          pattern: digests_${{ inputs.cache-scope }}${{ inputs.tag-suffix }}_*
+   327	          merge-multiple: true
+   328	      - uses: docker/setup-buildx-action@v3
+   329	      - uses: docker/login-action@v3
+   330	        with:
+   333	      - name: Point the tags at the multi-arch manifest
+   334	        working-directory: ${{ runner.temp }}/digests
+   335	        shell: bash
+   336	        env:
+   337	          IMAGE: docker.io/${{ inputs.image }}
+   338	          VERSION: ${{ needs.prepare.outputs.version }}
+   339	          MINOR: ${{ needs.prepare.outputs.minor }}
+   340	          SUFFIX: ${{ inputs.tag-suffix }}
+   341	          PUSH_LATEST: ${{ inputs.push-latest }}
+   342	        run: |
+   343	          set -euo pipefail
+   344	          tags=(-t "${IMAGE}:${VERSION}${SUFFIX}")
+   345	          case "$VERSION" in
+   346	            *-*)
+   347	              echo "Prerelease tag detected; shared minor/latest aliases will not move."
+   348	              ;;
+   349	            *)
+   350	              tags+=(-t "${IMAGE}:${MINOR}${SUFFIX}")
+   351	              if [ "$PUSH_LATEST" = "true" ]; then
+   352	                tags+=(-t "${IMAGE}:latest${SUFFIX}")
+   353	              fi
+   354	              ;;
+   355	          esac
+   356	          # Filenames here are the per-arch manifest digests exported by the
+   386	                esac
+   387	              fi
+   388	              ;;
+   389	          esac
+   390	          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+   391	      - name: Verify every architecture is present
+   392	        env:
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/release-backend.yml | nl -ba | sed -n 1\,53p  # credential-bearing lines removed
+     1	# Manual escape hatch for ad-hoc and -dev builds. Stable releases go through
+     2	# release-images.yml (tag-triggered); this wrapper shares the same build via
+     3	# build-image-multiarch.yml (native linux/amd64 + linux/arm64, registry layer
+     4	# cache) so the two paths cannot drift. The size budget only reports here: an
+     5	# ad-hoc build is never blocked by it. `variant` picks the backend variant
+     6	# (futureagi/Dockerfile.oss IMAGE_VARIANT;
+     7	# docs.futureagi.com/docs/self-hosting/images#backend-variants): standard publishes
+     8	# <version>, slim publishes <version>-slim.
+     9	name: Release backend
+    10	
+    11	on:
+    12	  workflow_dispatch:
+    13	    inputs:
+    14	      version:
+    15	        description: "Version tag to publish (e.g. v2.1.0-dev)"
+    16	        required: true
+    17	        type: string
+    18	      branch:
+    19	        description: "Branch to build from"
+    20	        required: true
+    21	        default: "main"
+    22	        type: string
+    23	      variant:
+    24	        description: "Backend variant: standard (<version>) or slim (<version>-slim)"
+    25	        required: true
+    26	        default: standard
+    27	        type: choice
+    28	        options: [standard, slim]
+    29	
+    30	permissions:
+    31	  contents: read
+    32	
+    33	jobs:
+    34	  release:
+    35	    permissions:
+    36	      contents: read
+    37	      packages: write # ghcr build cache
+    38	    uses: ./.github/workflows/build-image-multiarch.yml
+    39	    with:
+    40	      image: futureagi/future-agi
+    41	      context: ./futureagi
+    42	      dockerfile: ./futureagi/Dockerfile.oss
+    43	      version: ${{ inputs.version }}
+    44	      ref: ${{ inputs.branch }}
+    45	      push-latest: false
+    46	      size-budget: report
+    47	      free-disk: false
+    48	      tag-suffix: ${{ inputs.variant == 'slim' && '-slim' || '' }}
+    49	      build-args: IMAGE_VARIANT=${{ inputs.variant }}
+    50	      # Own cache scope, reading the release's: an ad-hoc build of another
+    51	      # branch must not replace the cache the next release reuses.
+    52	      cache-scope: adhoc-backend
+    53	      cache-from-extra: |
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/base-image-publish.yml | nl -ba | sed -n 1\,25p\;30\,60p  # credential-bearing lines removed
+     1	# Manually-dispatched publisher for the dependency base images:
+     2	#   future-agi-base     <- Dockerfile.base (repo root context; installs futureagi/requirements.txt)
+     3	#   serving-base        <- futureagi/model_serving/Dockerfile.base
+     4	#   code-executor-base  <- futureagi/code-executor/Dockerfile.base
+     5	#   frontend-base       <- frontend/Dockerfile.base
+     6	#   agentcc-gateway-base <- agentcc-gateway/Dockerfile.base
+     7	#   fi-collector-base   <- fi-collector/Dockerfile.base
+     8	#
+     9	# Each arch builds on its own native runner (no QEMU: an emulated arm64 leg of a
+    10	# torch install runs for hours), pushes by digest, and a final job stitches the
+    11	# digests into one multi-arch tag. Tags are immutable: publishing a version that
+    12	# already exists fails in preflight instead of overwriting it.
+    13	#
+    14	# Dispatch from the branch whose Dockerfile.base / requirements you want baked in
+    15	# — the ref picker in the "Run workflow" dropdown controls what gets checked out.
+    16	#
+    17	# release-images.yml also calls it, with if-missing, for the code-executor base
+    18	# that futureagi/code-executor/Dockerfile pins: a release publishes that tag
+    19	# from the release commit when it does not exist yet, and leaves it alone
+    20	# when it does.
+    21	#
+    22	# Base images take exactly one tag, the version input (never vX.Y or latest):
+    23	# the images built on them pin that tag. Every build gets the VERSION,
+    24	# REVISION and CREATED build args of the image labels (TESTING.md › Image conventions); a
+    25	# Dockerfile.base without those ARGs just ignores them.
+    30	on:
+    31	  workflow_dispatch:
+    32	    inputs:
+    33	      image:
+    34	        description: "Base image to publish"
+    35	        required: true
+    36	        type: choice
+    37	        options:
+    38	          - future-agi-base
+    39	          - serving-base
+    40	          - code-executor-base
+    41	          - frontend-base
+    42	          - agentcc-gateway-base
+    43	          - fi-collector-base
+    44	      version:
+    45	        description: "New version tag (e.g. v1.1.0) — existing tags are never overwritten"
+    46	        required: true
+    47	        type: string
+    48	  workflow_call:
+    49	    inputs:
+    50	      image:
+    51	        description: future-agi-base, serving-base or code-executor-base
+    52	        required: true
+    53	        type: string
+    54	      version:
+    55	        required: true
+    56	        type: string
+    57	      if-missing:
+    58	        description: An already published tag is success (nothing to do) instead of an error
+    59	        required: false
+    60	        type: boolean
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/standalone-ci.yml | nl -ba | sed -n 47\,75p\;82\,90p\;210\,248p\;299\,367p  # credential-bearing lines removed
+    47	on:
+    48	  pull_request:
+    49	    branches: [dev, main]
+    50	  push:
+    51	    branches: [dev, main]
+    52	    paths:
+    53	      - "docker-compose.yml"
+    54	      - "deploy/standalone/**"
+    55	      - "deploy/tests/**"
+    56	      - "bin/install*"
+    57	      - "bin/lib/**"
+    58	      - "bin/dev"
+    59	      - ".env.example"
+    60	      - "futureagi/**"
+    61	      - "frontend/Dockerfile"
+    62	      - "frontend/.dockerignore"
+    63	      - "frontend/security-headers.conf"
+    64	      - "fi-collector/Dockerfile"
+    65	      - "agentcc-gateway/Dockerfile"
+    66	      - "scripts/image_size_budget.*"
+    67	      - "scripts/install-smoke.sh"
+    68	      - "scripts/test_install_smoke.py"
+    69	      - "scripts/reclaim-runner-disk.sh"
+    70	      - ".github/workflows/standalone-ci.yml"
+    71	  workflow_dispatch:
+    72	  # The upgrade job only.
+    73	  schedule:
+    74	    - cron: "23 3 * * 1"
+    75	
+    82	  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    83	
+    84	env:
+    85	  # Layer caches, read only: e2e-ci.yml's (amd64, written on every push to
+    86	  # dev and main) and the release builds' (per architecture).
+    87	  CACHE_REPO: ghcr.io/future-agi/future-agi/e2e-cache
+    88	  BUILD_CACHE: ghcr.io/future-agi/future-agi/build-cache
+    89	  # Registry on the runner: buildx pushes the component images here so the
+    90	  # standalone build can use them as bases, and the size check reads the
+   210	      FAGI_ADMIN_NAME: CI Admin
+   212	      SMOKE_PROJECT: ci-smoke
+   213	      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+   214	    steps:
+   215	      - uses: actions/checkout@v4
+   216	
+   217	      - name: Reclaim runner disk
+   218	        # Same move as e2e-ci.yml: docker's data goes to /mnt, which has room
+   219	        # for the build cache, the local registry and the running stack.
+   220	        # Before setup-buildx, whose builder container lives under the root.
+   221	        if: matrix.arch == 'amd64'
+   222	        run: scripts/reclaim-runner-disk.sh
+   223	
+   224	      - name: Start the local registry
+   225	        # Published on every address family: `localhost` resolves to ::1
+   226	        # first on some hosts.
+   227	        run: |
+   228	          docker run -d --name ci-registry -p 5000:5000 registry:2.8.3
+   229	          timeout 60 bash -c 'until curl -fsS http://127.0.0.1:5000/v2/ >/dev/null; do sleep 1; done'
+   230	
+   231	      - uses: docker/setup-buildx-action@v3
+   232	        with:
+   233	          # The builder container reaches the registry on the runner's loopback.
+   234	          driver-opts: network=host
+   235	
+   236	      - name: ghcr login (layer cache reads)
+   238	        # public.
+   239	        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+   240	        uses: docker/login-action@v3
+   241	        with:
+   242	          registry: ghcr.io
+   243	          username: ${{ github.actor }}
+   245	
+   246	      - name: Build args match the Dockerfiles
+   247	        # docker only warns about an unused --build-arg, so a renamed ARG
+   248	        # would quietly build from the Dockerfile's default: the :latest
+   299	      - name: Build backend image (slim variant)
+   300	        # The base of futureagi/standalone, as in a release (-slim). Its
+   301	        # dependency layers are the default variant's, so it reads those
+   302	        # caches too.
+   303	        uses: docker/build-push-action@v5
+   304	        with:
+   305	          context: futureagi
+   306	          file: futureagi/Dockerfile.oss
+   307	          push: true
+   308	          provenance: false
+   309	          build-args: |
+   310	            IMAGE_VARIANT=slim
+   311	            ${{ steps.labels.outputs.args }}
+   312	          tags: ${{ env.REGISTRY }}/futureagi/future-agi:ci
+   313	          cache-from: |
+   314	            type=registry,ref=${{ env.BUILD_CACHE }}:backend-slim-${{ matrix.arch }}
+   315	            type=registry,ref=${{ env.BUILD_CACHE }}:backend-${{ matrix.arch }}
+   316	            ${{ matrix.arch == 'amd64' && format('type=registry,ref={0}:backend', env.CACHE_REPO) || '' }}
+   317	
+   318	      - name: Build frontend image
+   319	        uses: docker/build-push-action@v5
+   320	        with:
+   321	          context: frontend
+   322	          file: frontend/Dockerfile
+   323	          push: true
+   324	          provenance: false
+   325	          build-args: ${{ steps.labels.outputs.args }}
+   326	          tags: ${{ env.REGISTRY }}/futureagi/frontend:ci
+   327	          cache-from: |
+   328	            type=registry,ref=${{ env.BUILD_CACHE }}:frontend-${{ matrix.arch }}
+   329	            ${{ matrix.arch == 'amd64' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
+   330	
+   331	      - name: Build fi-collector image
+   332	        uses: docker/build-push-action@v5
+   333	        with:
+   334	          context: fi-collector
+   335	          file: fi-collector/Dockerfile
+   336	          push: true
+   337	          provenance: false
+   338	          build-args: ${{ steps.labels.outputs.args }}
+   339	          tags: ${{ env.REGISTRY }}/futureagi/fi-collector:ci
+   340	          cache-from: |
+   341	            type=registry,ref=${{ env.BUILD_CACHE }}:fi-collector-${{ matrix.arch }}
+   342	            ${{ matrix.arch == 'amd64' && format('type=registry,ref={0}:fi-collector', env.CACHE_REPO) || '' }}
+   343	
+   344	      - name: Build agentcc-gateway image
+   345	        uses: docker/build-push-action@v5
+   346	        with:
+   347	          context: agentcc-gateway
+   348	          file: agentcc-gateway/Dockerfile
+   349	          push: true
+   350	          provenance: false
+   351	          build-args: ${{ steps.labels.outputs.args }}
+   352	          tags: ${{ env.REGISTRY }}/futureagi/agentcc-gateway:ci
+   353	          cache-from: |
+   354	            type=registry,ref=${{ env.BUILD_CACHE }}:agentcc-gateway-${{ matrix.arch }}
+   355	            ${{ matrix.arch == 'amd64' && format('type=registry,ref={0}:gateway', env.CACHE_REPO) || '' }}
+   356	
+   357	      - name: Build futureagi/standalone from those images
+   358	        uses: docker/build-push-action@v5
+   359	        with:
+   360	          context: deploy/standalone
+   361	          file: deploy/standalone/Dockerfile
+   362	          push: true
+   363	          provenance: false
+   364	          tags: ${{ env.REGISTRY }}/futureagi/standalone:ci
+   365	          build-args: |
+   366	            ${{ env.STANDALONE_BUILD_ARGS }}
+   367	            ${{ steps.labels.outputs.args }}
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/e2e-ci.yml | nl -ba | sed -n 1\,46p\;220\,241p\;308\,315p  # credential-bearing lines removed
+     1	name: E2E CI
+     2	
+     3	on:
+     4	  pull_request:
+     5	    # Every base branch, so stacked PRs into feature branches get CI too.
+     6	  push:
+     7	    branches: [dev, main]
+     8	  merge_group:
+     9	  # The Standalone leg (E2E_STACK=standalone): nightly, on demand, and next to
+    10	  # the Distributed leg on a PR that carries the e2e-standalone label.
+    11	  schedule:
+    12	    - cron: "37 2 * * *"
+    13	  workflow_dispatch:
+    14	    inputs:
+    15	      stack:
+    16	        description: Which setup the suite runs against
+    17	        type: choice
+    18	        options: [distributed, standalone]
+    19	        default: standalone
+    20	      host_update_fallibility:
+    21	        description: Prove SET-E2E-002 assertion fallibility after the normal suite (distributed only)
+    22	        type: boolean
+    23	        default: false
+    24	      sdk-ref:
+    25	        description: "futureagi-sdk branch, tag or full 40-character SHA. Automatic selection requires live-test prerequisites; explicit overrides fail closed."
+    26	        required: false
+    27	        type: string
+    28	
+    29	permissions:
+    30	  contents: read
+    31	
+    32	concurrency:
+    33	  group: e2e-ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+    34	  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    35	
+    36	env:
+    37	  # HR-JRN-01: this certifying workflow has no value-free opt-out.
+    38	  E2E_VALUE_FREE: "1"
+    39	  CACHE_REPO: ghcr.io/future-agi/future-agi/e2e-cache
+    40	  # The release builds' layer cache, read only (the slim backend's).
+    41	  BUILD_CACHE: ghcr.io/future-agi/future-agi/build-cache
+    42	
+    43	jobs:
+    44	  changes:
+    45	    runs-on: ubuntu-latest
+    46	    timeout-minutes: 5
+   220	      # PR's code (see the env block above); the registry cache keeps the
+   221	      # backend build short.
+   222	      - name: Build backend image from PR code
+   223	        if: env.BUILD_BACKEND == 'true'
+   224	        uses: docker/build-push-action@v5
+   225	        with:
+   226	          # Contexts mirror release-images.yml:41/45 — Dockerfile.oss expects
+   227	          # the futureagi/ dir as context, not the repo root.
+   228	          context: futureagi
+   229	          file: futureagi/Dockerfile.oss
+   230	          load: true
+   231	          # Standalone assembles its app image on the slim variant, as a release
+   232	          # does. It shares the default variant's dependency layers; the
+   233	          # release builds keep its own cache.
+   234	          build-args: ${{ matrix.stack == 'standalone' && 'IMAGE_VARIANT=slim' || '' }}
+   235	          tags: futureagi/future-agi:${{ env.IMAGE_TAG }}
+   236	          cache-from: |
+   237	            type=registry,ref=${{ env.CACHE_REPO }}:backend
+   238	            ${{ matrix.stack == 'standalone' && format('type=registry,ref={0}:backend-slim-amd64', env.BUILD_CACHE) || '' }}
+   239	          cache-to: ${{ github.event_name == 'push' && format('type=registry,ref={0}:backend,mode=max', env.CACHE_REPO) || '' }}
+   240	
+   241	      - name: Add E2E-only fixtures and telemetry isolation to backend image
+   308	        if: matrix.stack == 'standalone'
+   309	        # The docker driver's builder sees the images loaded above; the buildx
+   310	        # container builder would look for them on Docker Hub.
+   311	        env:
+   312	          BUILDX_BUILDER: default
+   313	        run: bin/e2e build standalone-app
+   314	
+   315	      - name: Drop the buildkit copy of the built images
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:.github/workflows/images-ci.yml | nl -ba | sed -n 1\,16p\;40\,75p  # credential-bearing lines removed
+     1	# Image conventions CI, no image built: standard library tests plus PyYAML,
+     2	# about a minute.
+     3	#   deploy/tests/test_image_standards.py  labels, users, probes and base pins
+     4	#       of every Dockerfile, the backend variants (the default tags stay
+     5	#       feature-complete; -slim is the standalone image's base), the UI's
+     6	#       nginx security headers and caching, the scripts the release and CI
+     7	#       workflows share (verify-binaries, code-executor-base-pin.sh) and those
+     8	#       workflows
+     9	#   deploy/tests/test_image_size_budget.py  scripts/image_size_budget.py
+    10	#       against a fake registry, and the budget file against the compose
+    11	#       files, release-images.yml and deploy/images.toml (the images page
+    12	#       of the docs site is rendered from it by scripts/docs_site.py)
+    13	name: Images CI
+    14	
+    15	on:
+    16	  pull_request:
+    40	      - ".github/workflows/standalone-ci.yml"
+    41	      - ".github/workflows/backend-ci.yml"
+    42	      - ".github/workflows/images-ci.yml"
+    43	  push:
+    44	    branches: [dev, main]
+    45	    paths:
+    46	      - "**/Dockerfile*"
+    47	      - "futureagi/docker/**"
+    48	      - "futureagi/pyproject.toml"
+    49	      - "futureagi/requirements.txt"
+    50	      - "deploy/standalone/**"
+    51	      - "deploy/helm/futureagi/templates/_env.tpl"
+    52	      - "deploy/helm/futureagi/templates/frontend/configmap.yaml"
+    53	      - "deploy/tests/test_image_*.py"
+    54	      - "frontend/nginx.conf"
+    55	      - "frontend/security-headers.conf"
+    56	      - "frontend/vercel.json"
+    57	      - "docker-compose*.yml"
+    58	      - "scripts/verify-image-contents.sh"
+    59	      - "scripts/image_size_budget.*"
+    60	      - "scripts/code-executor-base-pin.sh"
+    61	      - "deploy/images.toml"
+    62	      - "scripts/docs_site.py"
+    63	      - ".hadolint.yaml"
+    64	      - ".github/workflows/build-image*.yml"
+    65	      - ".github/workflows/base-image-publish.yml"
+    66	      - ".github/workflows/release-images.yml"
+    67	      - ".github/workflows/standalone-ci.yml"
+    68	      - ".github/workflows/backend-ci.yml"
+    69	      - ".github/workflows/images-ci.yml"
+    70	  merge_group:
+    71	  workflow_dispatch:
+    72	
+    73	permissions:
+    74	  contents: read
+    75	
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/Dockerfile.oss | nl -ba | sed -n 1\,30p\;274\,309p  # credential-bearing lines removed
+     1	# ============================================================================
+     2	# Future AGI — OSS backend image (multi-stage)
+     3	# Builds from a public Python base. No private registry required.
+     4	# Build context: ./futureagi (see docker-compose.yml).
+     5	#
+     6	# The same image runs every backend role (SERVICE_TYPE in entrypoint.sh).
+     7	# Two variants, chosen by ONE build arg (docker/image-variant.sh):
+     8	#   IMAGE_VARIANT=standard (default)  feature-complete, what every release
+     9	#       before the variants shipped: futureagi/future-agi:<version>, run by
+    10	#       docker-compose.distributed.yml, Helm and the simulation runner, and
+    11	#       the base of the EE and cloud images, which `uv pip install` on top.
+    12	#   IMAGE_VARIANT=slim  the lean build: futureagi/future-agi:<version>-slim,
+    13	#       the base of the Standalone install's futureagi/standalone image
+    14	#       (deploy/standalone/Dockerfile). Every byte removed there is removed
+    15	#       from what a Standalone install downloads.
+    16	#
+    17	# Per-feature build args. Empty (the default) takes the variant's value; a
+    18	# value passed explicitly wins, e.g. `--build-arg IMAGE_VARIANT=slim
+    19	# --build-arg EXTRAS=sandbox --build-arg WITH_GIT=true`.
+    20	#                         standard     slim
+    21	#   EXTRAS                sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii | none
+    22	#                         (optional dependency groups, comma-separated;
+    23	#                         `none` installs no group)
+    24	#   FFMPEG_FLAVOR         debian       minimal   (minimal: LGPL source build,
+    25	#                         ~9 MB; debian: Debian's ffmpeg package, ~+145 MB
+    26	#                         gzip; none: audio upload/convert, video thumbnails
+    27	#                         and Deepgram STT fail)
+    28	#   WITH_GIT              true         false     (git for hosted-harness
+    29	#                         GitHub sources, + perl, ~29 MB gzip; without it they
+    30	#                         answer 501)
+   274	ARG NLTK_DATA_PROFILE
+   275	# hadolint ignore=SC1091
+   276	RUN . /usr/local/lib/futureagi/image-variant.sh \
+   277	    && python /usr/local/lib/futureagi/runtime_smoke.py
+   278	# The HEALTHCHECK below; images built FROM this one (simulation runner)
+   279	# inherit it.
+   280	COPY docker/healthcheck.py /usr/local/lib/futureagi/healthcheck.py
+   281	
+   282	WORKDIR $PROJECT_ROOT
+   283	RUN mkdir -p media logs static && chown -R appuser:appuser /app
+   284	
+   285	COPY . .
+   286	# The source stays root-owned; the directories the app writes to belong to
+   287	# appuser, so the image also runs as `--user 1000:1000`: logs, media and
+   288	# collected static files under the project root, and under tfc/ (Django's
+   289	# BASE_DIR) the log directory the settings create on import, SAML metadata
+   290	# and logs, and dataset-compare scratch files. Helm mounts an emptyDir on
+   291	# each (deploy/helm/futureagi/templates/_env.tpl, futureagi.python.writablePaths).
+   292	RUN chmod +x entrypoint.sh \
+   293	    && mkdir -p tfc/logs tfc/saml_logs tfc/metadata tfc/compare \
+   294	    && chown appuser:appuser . logs media static \
+   295	        tfc/logs tfc/saml_logs tfc/metadata tfc/compare
+   296	
+   297	EXPOSE 80 5555 50051
+   298	
+   299	# Root by default; see the header and https://docs.futureagi.com/docs/self-hosting/images#users.
+   300	# hadolint ignore=DL3002
+   301	USER root
+   302	STOPSIGNAL SIGTERM
+   303	# Roles without a listener report healthy (docker/healthcheck.py). The start
+   304	# period covers a first boot that runs migrations and collectstatic.
+   305	HEALTHCHECK --interval=30s --timeout=10s --start-period=600s --retries=3 \
+   306	    CMD ["python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+   307	ENTRYPOINT ["bash", "/app/backend/entrypoint.sh"]
+   308	
+   309	# Image metadata (TESTING.md › Image conventions). Declared last: a new version, commit or
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/standalone/Dockerfile | nl -ba | sed -n 2\,43p\;150\,225p  # credential-bearing lines removed
+     2	# Future AGI — standalone install application image (futureagi/standalone).
+     3	#
+     4	# One container runs every stateless process of the standalone install under
+     5	# supervisord (see supervisord.conf): the API with the Temporal worker in the
+     6	# same process, a Temporal dev server (SQLite on /data), fi-collector,
+     7	# agentcc-gateway, the code-evals sandbox, the UI (nginx), Redis (no
+     8	# persistence) and S3-compatible object storage. Postgres and ClickHouse keep
+     9	# their official images (docker-compose.yml). docker-compose.distributed.yml runs the
+    10	# same components as separate services.
+    11	#
+    12	# The image is assembled from the published component images, so the build
+    13	# context is just this directory and nothing is compiled. bin/bootstrap.py
+    14	# runs the backend's `manage.py bootstrap_install`, so BACKEND_IMAGE must
+    15	# come from the same version as this directory: check out the tag you pass,
+    16	# or use ./bin/install --from-source.
+    17	#   docker build --build-arg BACKEND_IMAGE=futureagi/future-agi:vX.Y.Z \
+    18	#     -t futureagi/standalone:vX.Y.Z deploy/standalone
+    19	# A from-source install (./bin/install --from-source) and the release build
+    20	# pass their own component tags instead. The backend they pass is the slim
+    21	# variant (futureagi/Dockerfile.oss --build-arg IMAGE_VARIANT=slim):
+    22	#   docker build --build-arg BACKEND_IMAGE=futureagi/future-agi:local \
+    23	#     --build-arg FRONTEND_IMAGE=futureagi/frontend:local \
+    24	#     --build-arg FI_COLLECTOR_IMAGE=futureagi/fi-collector:local \
+    25	#     --build-arg AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:local \
+    26	#     -t futureagi/standalone:local deploy/standalone
+    27	#
+    28	# Runs as root (https://docs.futureagi.com/docs/self-hosting/images#users):
+    29	# supervisord starts Redis, MinIO, nginx and
+    30	# the API as root, runs code evals as the unprivileged `sandbox` user, and
+    32	# The component image defaults float on :latest, the newest release, which
+    33	# only a checkout of that release's tag matches; a release pins all four to
+    34	# the digests it just published (release-images.yml).
+    35	# ============================================================================
+    36	ARG BACKEND_IMAGE=futureagi/future-agi:latest
+    37	ARG FRONTEND_IMAGE=futureagi/frontend:latest
+    38	ARG FI_COLLECTOR_IMAGE=futureagi/fi-collector:latest
+    39	ARG AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:latest
+    40	# Temporal CLI; `temporal server start-dev` is a single-binary server. Pinned
+    41	# by digest (multi-arch index), like MinIO: this binary runs as root.
+    42	ARG TEMPORAL_IMAGE=temporalio/temporal:1.9.1@sha256:ad4c82c97bd12b417d1ea942610dbcd511afb250c4d5ed26c694009533df447e
+    43	# Same frozen MinIO build (pinned by digest) as docker-compose.distributed.yml.
+   150	# Deployment telemetry reports it when FUTURE_AGI_VERSION names no release
+   151	# (tfc/deployment_telemetry/config.py).
+   152	ENV SERVICE_VERSION=${VERSION}
+   153	LABEL org.opencontainers.image.title="Future AGI standalone" \
+   154	      org.opencontainers.image.description="The Standalone install's application container: API with an embedded Temporal worker, Temporal dev server, fi-collector, agentcc-gateway, code-evals sandbox, UI, Redis and object storage under supervisord." \
+   155	      org.opencontainers.image.source="https://github.com/future-agi/future-agi" \
+   156	      org.opencontainers.image.url="https://futureagi.com" \
+   157	      org.opencontainers.image.documentation="https://docs.futureagi.com/docs/self-hosting/images" \
+   158	      org.opencontainers.image.vendor="Future AGI" \
+   159	      org.opencontainers.image.licenses="Apache-2.0 AND LicenseRef-FutureAGI-Enterprise-1.0" \
+   160	      org.opencontainers.image.version="${VERSION}" \
+   161	      org.opencontainers.image.revision="${REVISION}" \
+   162	      org.opencontainers.image.created="${CREATED}" \
+   163	      ai.futureagi.backend.image="${BACKEND_IMAGE}" \
+   164	      ai.futureagi.frontend.image="${FRONTEND_IMAGE}" \
+   165	      ai.futureagi.fi-collector.image="${FI_COLLECTOR_IMAGE}" \
+   166	      ai.futureagi.agentcc-gateway.image="${AGENTCC_GATEWAY_IMAGE}" \
+   167	      ai.futureagi.temporal.image="${TEMPORAL_IMAGE}" \
+   168	      ai.futureagi.minio.image="${MINIO_IMAGE}"
+
++ Git source of bin/e2e default standalone tag and Docker build paths
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:bin/e2e | nl -ba | sed -n 306\,347p  # credential-bearing lines removed
+   306	
+   307	build_target() {
+   308	  case "$1" in
+   309	    backend)   docker build -t futureagi/future-agi:e2e-base -f "$ROOT/futureagi/Dockerfile.oss" "$ROOT/futureagi"
+   310	               docker build -t futureagi/future-agi:e2e-local --build-arg BASE_TAG=e2e-base -f "$ROOT/e2e/stack/backend/Dockerfile" "$ROOT"
+   311	               echo "built. run with: FUTURE_AGI_VERSION=e2e-local bin/e2e up" ;;
+   312	    frontend)  docker build -t futureagi/frontend:e2e-local "$ROOT/frontend"
+   313	               docker build --build-arg BASE_TAG=e2e-local -t futureagi/frontend:e2e-local -f "$ROOT/e2e/stack/frontend/Dockerfile" "$ROOT"
+   314	               echo "built. run with: FRONTEND_VERSION=e2e-local bin/e2e up" ;;
+   315	    collector) docker build -t futureagi/fi-collector:e2e-local "$ROOT/fi-collector"
+   316	               echo "built. run with: E2E_FI_COLLECTOR_VERSION=e2e-local bin/e2e up" ;;
+   317	    executor)  docker build -t futureagi/code-executor:e2e-local "$ROOT/futureagi/code-executor"
+   318	               echo "built. run with: CODE_EXECUTOR_VERSION=e2e-local bin/e2e up" ;;
+   319	    all)       build_target backend; build_target frontend; build_target collector; build_target executor
+   320	               echo "run with: FUTURE_AGI_VERSION=e2e-local FRONTEND_VERSION=e2e-local E2E_FI_COLLECTOR_VERSION=e2e-local CODE_EXECUTOR_VERSION=e2e-local bin/e2e up" ;;
+   321	    # The images e2e/stack/standalone-e2e.env runs, tagged with its
+   322	    # FUTURE_AGI_VERSION: bin/lib/build-local.sh, the recipe of ./bin/install
+   323	    # --from-source (the slim backend, frontend, fi-collector and
+   324	    # agentcc-gateway, then deploy/standalone/Dockerfile on top of them).
+   325	    # `standalone-app` is the last step alone, over component images already
+   326	    # built with that tag (CI builds them with its layer cache).
+   327	    standalone)
+   328	      local tag; tag=$(standalone_tag)
+   329	      docker build -t "futureagi/future-agi:$tag" --build-arg IMAGE_VARIANT=slim -f "$ROOT/futureagi/Dockerfile.oss" "$ROOT/futureagi"
+   330	      docker build --build-arg BASE_TAG="$tag" -t "futureagi/future-agi:$tag" -f "$ROOT/e2e/stack/backend/Dockerfile" "$ROOT"
+   331	      docker build -t "futureagi/frontend:$tag" "$ROOT/frontend"
+   332	      docker build --build-arg BASE_TAG="$tag" -t "futureagi/frontend:$tag" -f "$ROOT/e2e/stack/frontend/Dockerfile" "$ROOT"
+   333	      docker build -t "futureagi/fi-collector:$tag" "$ROOT/fi-collector"
+   334	      docker build -t "futureagi/agentcc-gateway:$tag" "$ROOT/agentcc-gateway"
+   335	      docker build -t "futureagi/code-executor:$tag" "$ROOT/futureagi/code-executor"
+   336	      (cd "$ROOT" && build_local_standalone_app "$tag")
+   337	      echo "built futureagi/standalone:$tag. run with: E2E_STACK=standalone bin/e2e up" ;;
+   338	    standalone-app)
+   339	      local tag; tag=$(standalone_tag)
+   340	      (cd "$ROOT" && build_local_standalone_app "$tag")
+   341	      echo "built futureagi/standalone:$tag. run with: E2E_STACK=standalone bin/e2e up" ;;
+   342	    # H-MCP: agentcc-mcpmock, the mcp profile's MCP upstream (e2e/stack/mcp-mock;
+   343	    # its Dockerfile.dockerignore sends only the mock's source and fixtures).
+   344	    mcpmock)   bash "$ROOT/e2e/stack/mcp-mock/build.sh"
+   345	               echo "built. run with: E2E_STACK=standalone E2E_GATEWAY_PROFILE=mcp bin/e2e up" ;;
+   346	    *) echo "usage: bin/e2e build $BUILD_TARGETS"; exit 2 ;;
+   347	  esac
+270:standalone_tag() { grep '^FUTURE_AGI_VERSION=' "$ROOT/e2e/stack/standalone-e2e.env" | cut -d= -f2; }
+271-
+272-wait_ready() {
+273-  # Measured cold boot 2026-08-25: first-run migrations take ~6.5 min before
+274-  # /health/ answers; 300s was not enough.
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:bin/lib/build-local.sh | nl -ba | sed -n 1\,92p  # credential-bearing lines removed
+     1	# shellcheck shell=bash
+     2	# The Future AGI images built from this checkout, tagged `local` for
+     3	# ./bin/install --from-source and ./bin/dev, and with the E2E stack's tag for
+     4	# bin/e2e (bin/lib/build-local.ps1 is the installer's PowerShell copy).
+     5	# Sourced, with the repository root as the working directory; needs say, ok,
+     6	# die and log_only, and DIM and RESET set.
+     7	
+     8	# FUTURE_AGI_REVISION overrides the checkout revision; use a full lowercase
+     9	# commit SHA. Archives without either keep the Dockerfile's default.
+    10	build_local_image() { # tag, then `docker build` arguments
+    11	  local tag="$1" rev="${FUTURE_AGI_REVISION:-}"
+    12	  shift
+    13	  if [[ -n "$rev" ]]; then
+    14	    [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || die "FUTURE_AGI_REVISION must be a full 40-character lowercase hexadecimal commit SHA."
+    15	  elif ! rev="$(git rev-parse --verify -q HEAD 2>/dev/null)"; then
+    16	    rev=
+    17	  fi
+    18	  if [[ -n "$rev" ]]; then
+    19	    set -- --build-arg "REVISION=$rev" --label "org.opencontainers.image.revision=$rev" "$@"
+    20	  fi
+    21	  say "  ${DIM}building ${tag}${RESET}"
+    22	  log_only "running: docker build -t $tag $*"
+    23	  docker build -t "$tag" "$@" || die "Building $tag failed; the build output above has the reason."
+    24	  ok "Built $tag"
+    25	}
+    26	
+    27	# Builds WHAT: all (the default), backend, frontend, collector or gateway,
+    28	# tagged TAG (default `local`). Standalone's app image is assembled from the
+    29	# other four on the slim backend variant, as the published futureagi/standalone
+    30	# is, and again after any of them; Distributed runs the default variant.
+    31	build_local_images() { # standalone|distributed, [what], [tag]
+    32	  local setup="$1" what="${2:-all}" tag="${3:-local}"
+    33	  local -a backend_variant=()
+    34	  case "$what" in
+    35	    all|backend|frontend|collector|gateway) ;;
+    36	    *) die "unknown rebuild target: $what (all, backend, frontend, collector, gateway)" ;;
+    37	  esac
+    38	  if [[ "$setup" == standalone ]]; then
+    39	    backend_variant=(--build-arg IMAGE_VARIANT=slim)
+    40	  fi
+    41	  if [[ "$what" == all || "$what" == backend ]]; then
+    42	    build_local_image "futureagi/future-agi:$tag" -f futureagi/Dockerfile.oss \
+    43	      ${backend_variant[@]+"${backend_variant[@]}"} futureagi
+    44	  fi
+    45	  if [[ "$what" == all || "$what" == frontend ]]; then
+    46	    build_local_image "futureagi/frontend:$tag" frontend
+    47	  fi
+    48	  if [[ "$what" == all || "$what" == collector ]]; then
+    49	    build_local_image "futureagi/fi-collector:$tag" fi-collector
+    50	  fi
+    51	  if [[ "$what" == all || "$what" == gateway ]]; then
+    52	    build_local_image "futureagi/agentcc-gateway:$tag" agentcc-gateway
+    53	  fi
+    54	  if [[ "$setup" == standalone ]]; then
+    55	    build_local_standalone_app "$tag"
+    56	  fi
+    57	}
+    58	
+    59	# The code-evaluation sandbox, tagged TAG (default `local`). The stack runs it
+    60	# as a non-root user on a read-only root filesystem, settings a published
+    61	# executor of another release may not support. Its Dockerfile builds FROM the
+    62	# base image it pins (ARG CODE_EXECUTOR_BASE); a pin that is neither on this
+    63	# host nor published yet is built first, under that tag, from Dockerfile.base.
+    64	build_local_code_executor() { # [tag]
+    65	  local base
+    66	  [[ -f futureagi/code-executor/Dockerfile ]] ||
+    67	    die "futureagi/code-executor/Dockerfile is missing, so the code executor cannot be built from this checkout."
+    68	  base="$(sed -n 's/^ARG CODE_EXECUTOR_BASE=//p' futureagi/code-executor/Dockerfile | head -n 1)"
+    69	  [[ -n "$base" ]] || die "futureagi/code-executor/Dockerfile pins no CODE_EXECUTOR_BASE, so the code executor cannot be built from this checkout."
+    70	  if ! docker image inspect "$base" >/dev/null 2>&1 && ! docker manifest inspect "$base" >/dev/null 2>&1; then
+    71	    build_local_image "$base" -f futureagi/code-executor/Dockerfile.base futureagi/code-executor
+    72	  fi
+    73	  build_local_image "futureagi/code-executor:${1:-local}" futureagi/code-executor
+    74	}
+    75	
+    76	# Standalone's app image alone, over the four component images already built
+    77	# with TAG.
+    78	build_local_standalone_app() { # [tag]
+    79	  local tag="${1:-local}"
+    80	  build_local_image "futureagi/standalone:$tag" -f deploy/standalone/Dockerfile \
+    81	    --build-arg BACKEND_IMAGE="futureagi/future-agi:$tag" \
+    82	    --build-arg FRONTEND_IMAGE="futureagi/frontend:$tag" \
+    83	    --build-arg FI_COLLECTOR_IMAGE="futureagi/fi-collector:$tag" \
+    84	    --build-arg AGENTCC_GATEWAY_IMAGE="futureagi/agentcc-gateway:$tag" \
+    85	    deploy/standalone
+    86	}
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:e2e/stack/mcp-mock/build.sh | nl -ba | sed -n 1\,120p  # credential-bearing lines removed
+     1	#!/usr/bin/env bash
+     2	# Input to bin/e2e build mcpmock; run on the same host as the managed stack.
+     3	# Builds the real catalog generator's fixture output and one isolated mock.
+     4	set -euo pipefail
+     5	ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+     6	OUT="$ROOT/e2e/.mcp"
+     7	mkdir -p "$OUT/catalog/apps"
+     8	cp -R "$ROOT/e2e/stack/mcp-mock/catalog/apps/e2e-echo" "$ROOT/e2e/stack/mcp-mock/catalog/apps/e2e-echo-oauth" "$OUT/catalog/apps/"
+     9	(cd "$ROOT/agentcc-gateway" && go run ./cmd/agentcc-catalog build \
+    10	  --catalog "$OUT/catalog" --django-copy '' --date 2026-10-24 --source-commit "$(git rev-parse HEAD)")
+    11	docker build -t futureagi/agentcc-mcpmock:e2e-local -f "$ROOT/e2e/stack/mcp-mock/Dockerfile" "$ROOT"
+    12	container=$(docker create futureagi/agentcc-mcpmock:e2e-local)
+    13	trap 'docker rm "$container" >/dev/null' EXIT
+    14	# Only the public certificate leaves the test image; never its generated key.
+    15	docker cp "$container:/tls/ca.pem" "$OUT/ca.pem"
+
++ blob variant counts for key build and deployment inputs, per build-path-variants.tsv
+1 .github/workflows/base-image-publish.yml
+1 .github/workflows/build-image-multiarch.yml
+1 .github/workflows/e2e-ci.yml
+1 .github/workflows/release-agentcc-gateway.yml
+1 .github/workflows/release-backend.yml
+1 .github/workflows/release-code-executor.yml
+1 .github/workflows/release-fi-collector.yml
+1 .github/workflows/release-frontend.yml
+1 .github/workflows/release-images.yml
+1 .github/workflows/release-please.yml
+1 .github/workflows/release-serving.yml
+1 .github/workflows/release-signing-smoke.yml
+1 .github/workflows/release-update-manifest.yml
+1 .github/workflows/standalone-ci.yml
+1 bin/e2e
+1 deploy/docker-compose.hosted.yml
+1 deploy/helm/futureagi/templates/hosted-migration-job.yaml
+1 deploy/standalone/bin/bootstrap.py
+1 futureagi/entrypoint.sh
+1 futureagi/model_serving/entrypoint.sh
+1 futureagi/tfc/management/commands/bootstrap_install.py

@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://anaplanbulkapi20.docs.apiary.io/",
+    "sha256": "bafb41301480e0ac5e2defbe4f8a79bbb2f0c890dabddff9cd5f6beb77cf9bd2"
+  },
+  "tools": [
+    {
+      "name": "list_anaplan_workspaces",
+      "title": "List Anaplan anaplan workspaces",
+      "description": "Retrieve a paginated list of anaplan workspaces from Anaplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workspaces"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaplan workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaplan_workspace",
+      "title": "Get Anaplan anaplan workspace",
+      "description": "Fetch full details for one Anaplan anaplan workspace by anaplan_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/workspaces/{anaplan_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workspaces"
+          },
+          "anaplan_workspace_id": {
+            "type": "string",
+            "description": "Anaplan anaplan workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "anaplan_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_anaplan_workspaces",
+      "title": "Search Anaplan anaplan workspaces",
+      "description": "Search and filter Anaplan anaplan workspaces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/workspaces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workspaces"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for anaplan workspaces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anaplan_models",
+      "title": "List Anaplan anaplan models",
+      "description": "Retrieve a paginated list of anaplan models from Anaplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_state": {
+            "type": "string",
+            "description": "PRODUCTION/ARCHIVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaplan models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaplan_model",
+      "title": "Get Anaplan anaplan model",
+      "description": "Fetch full details for one Anaplan anaplan model by anaplan_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/models/{anaplan_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_state": {
+            "type": "string",
+            "description": "PRODUCTION/ARCHIVED"
+          },
+          "anaplan_model_id": {
+            "type": "string",
+            "description": "Anaplan anaplan model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "anaplan_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anaplan_model",
+      "title": "Create Anaplan anaplan model",
+      "description": "Create a new anaplan model record in Anaplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2/0/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_state": {
+            "type": "string",
+            "description": "PRODUCTION/ARCHIVED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Planning model name"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "name",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anaplan_model",
+      "title": "Update Anaplan anaplan model",
+      "description": "Update fields on an existing Anaplan anaplan model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2/0/models/{anaplan_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_state": {
+            "type": "string",
+            "description": "PRODUCTION/ARCHIVED"
+          },
+          "anaplan_model_id": {
+            "type": "string",
+            "description": "Anaplan anaplan model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Planning model name"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "anaplan_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anaplan_imports",
+      "title": "List Anaplan anaplan imports",
+      "description": "Retrieve a paginated list of anaplan imports from Anaplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaplan imports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaplan_import",
+      "title": "Get Anaplan anaplan import",
+      "description": "Fetch full details for one Anaplan anaplan import by anaplan_import_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/imports/{anaplan_import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "anaplan_import_id": {
+            "type": "string",
+            "description": "Anaplan anaplan import identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "anaplan_import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anaplan_import",
+      "title": "Create Anaplan anaplan import",
+      "description": "Create a new anaplan import record in Anaplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2/0/imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Model import definition"
+          },
+          "file_id": {
+            "type": "string",
+            "description": "Upload file ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "name",
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anaplan_import",
+      "title": "Update Anaplan anaplan import",
+      "description": "Update fields on an existing Anaplan anaplan import.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2/0/imports/{anaplan_import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "anaplan_import_id": {
+            "type": "string",
+            "description": "Anaplan anaplan import identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Model import definition"
+          },
+          "file_id": {
+            "type": "string",
+            "description": "Upload file ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "anaplan_import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anaplan_processes",
+      "title": "List Anaplan anaplan processes",
+      "description": "Retrieve a paginated list of anaplan processes from Anaplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/processes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaplan processes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaplan_process",
+      "title": "Get Anaplan anaplan process",
+      "description": "Fetch full details for one Anaplan anaplan process by anaplan_process_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/processes/{anaplan_process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "anaplan_process_id": {
+            "type": "string",
+            "description": "Anaplan anaplan process identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "anaplan_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anaplan_process",
+      "title": "Create Anaplan anaplan process",
+      "description": "Create a new anaplan process record in Anaplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2/0/processes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Orchestration process name"
+          },
+          "action_ids": {
+            "type": "array",
+            "description": "Ordered action IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "name",
+          "action_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_anaplan_process",
+      "title": "Delete Anaplan anaplan process",
+      "description": "Permanently delete a anaplan process from Anaplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2/0/processes/{anaplan_process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Filter by model ID"
+          },
+          "anaplan_process_id": {
+            "type": "string",
+            "description": "Anaplan anaplan process identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "anaplan_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_anaplan_process",
+      "title": "Execute Anaplan Model Process",
+      "description": "Trigger an asynchronous multi-step Anaplan data load process.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2/0/workspaces/{workspace_id}/models/{model_id}/processes/{process_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "workspace_id",
+          "model_id",
+          "process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_anaplan_view_cells",
+      "title": "Read Anaplan Module View Cells",
+      "description": "Fetch multidimensional FP&A cell values from a saved module view.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2/0/models/{model_id}/views/{view_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "view_id": {
+            "type": "string",
+            "description": "Saved view ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaplan.com",
+        "required": [
+          "model_id",
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

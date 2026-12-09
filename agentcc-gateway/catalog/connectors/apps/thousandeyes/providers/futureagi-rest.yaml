@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "thousandeyes"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/thousandeyes/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Cisco ThousandEyes API key"
+      help: "API credential from your Cisco ThousandEyes developer settings."
+      helpUrl: "https://developer.thousandeyes.com/thousandeyes/"
+  verify:
+    tool: "list_te_http_tests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.thousandeyes.com/thousandeyes/"
+    format: "openapi-3"
+    sha256: "13706aef1c30838bdeed51243a1f821caffc24e8beb79b0770e80683e5882bd6"
+    licence: "Vendor API specification at thousandeyes.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.thousandeyes.com/thousandeyes/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

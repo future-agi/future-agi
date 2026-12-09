@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vouch-insurance"
+version: "1.0.0"
+name: "Vouch Insurance"
+description: "Commercial insurance platform for tech companies managing D&O, cyber, E&O policies, and COIs."
+vendor:
+  name: "Vouch"
+  domains:
+    - "vouch.us"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "insurtech"
+  - "commercial-insurance"
+  - "finance"
+tags:
+  - "vouch"
+  - "coi"
+  - "cyber-insurance"
+  - "d-and-o"
+docsUrl: "https://docs.vouch.us/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vouch.us/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

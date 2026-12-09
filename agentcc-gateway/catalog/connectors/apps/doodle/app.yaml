@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "doodle"
+version: "1.0.0"
+name: "Doodle"
+description: "Group meeting polls, 1:1 scheduling requests, and team booking pages."
+vendor:
+  name: "TX Group"
+  domains:
+    - "doodle.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "scheduling"
+  - "meeting-polls"
+  - "calendars"
+tags:
+  - "doodle"
+  - "polls"
+  - "booking-pages"
+  - "meetings"
+docsUrl: "https://docs.doodle.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.doodle.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

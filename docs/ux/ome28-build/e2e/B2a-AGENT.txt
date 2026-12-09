@@ -1,0 +1,26 @@
+command: E2E_STACK=standalone DOCKER_CONTEXT=default E2E_WALK_MOCKS=1 E2E_WALK_MOCK_SERVICES="mcp-mock k2-mock otlp-sink siem-sink" bin/e2e test flows/agents/call-log-eval-columns.spec.ts --project=parallel 
+checkout head: a439f7fd602c8114986bcb840f05e793fc35d527
+spec sha256: fae123daef1d226099d3c0f76750c87bd916c0588c8e84053e48959dfcdb3253
+product image: sha256:c5773b508ffe6e8b756a8c4105866278bfbcffc901d198fc25ead1d0ac97a941
+started: Sat Nov 28 16:24:14 UTC 2026
+exit: 0  finished: Sat Nov 28 16:26:06 UTC 2026
+--- first 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/agents/call-log-eval-columns.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/agents/call-log-eval-columns.spec.ts:56:1 › AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluation count @flow (1.8m)
+
+  1 passed (1.8m)
+Done in 111.67s.
+--- last 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/agents/call-log-eval-columns.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/agents/call-log-eval-columns.spec.ts:56:1 › AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluation count @flow (1.8m)
+
+  1 passed (1.8m)
+Done in 111.67s.

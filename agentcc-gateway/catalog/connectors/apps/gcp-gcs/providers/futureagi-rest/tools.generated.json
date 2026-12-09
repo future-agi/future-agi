@@ -1,0 +1,233 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/storage/docs/json_api/v1",
+    "sha256": "8d6240ce1ceea0269a6f7572b18a1c4912e5f6bb739a790f5f7df70ddd0112c1"
+  },
+  "tools": [
+    {
+      "name": "list_buckets",
+      "title": "List GCS buckets",
+      "description": "List Cloud Storage buckets in a GCP project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/storage/v1/b"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Bucket prefix"
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Max results",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project"
+        ],
+        "x-origin": "https://storage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_objects",
+      "title": "List GCS bucket objects",
+      "description": "List objects stored in a Google Cloud Storage bucket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/storage/v1/b/{bucket}/o"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Object name prefix"
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Max objects",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket"
+        ],
+        "x-origin": "https://storage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_object_metadata",
+      "title": "Get GCS object metadata",
+      "description": "Fetch size, contentType, md5Hash, and generation metadata for a GCS object.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/storage/v1/b/{bucket}/o/{object}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "object": {
+            "type": "string",
+            "description": "URL-encoded object name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "object"
+        ],
+        "x-origin": "https://storage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_object",
+      "title": "Upload GCS object",
+      "description": "Upload an object to a Google Cloud Storage bucket via media upload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/upload/storage/v1/b/{bucket}/o"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Destination object name"
+          },
+          "uploadType": {
+            "type": "string",
+            "description": "media"
+          },
+          "body": {
+            "type": "string",
+            "description": "Object payload"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "name",
+          "body"
+        ],
+        "x-origin": "https://storage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_object",
+      "title": "Delete GCS object",
+      "description": "Permanently delete an object from a GCS bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ],
+      "operation": {
+        "method": "DELETE",
+        "path": "/storage/v1/b/{bucket}/o/{object}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "object": {
+            "type": "string",
+            "description": "URL-encoded object name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "object"
+        ],
+        "x-origin": "https://storage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

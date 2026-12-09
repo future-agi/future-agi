@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cashfree"
+version: "1.0.0"
+name: "Cashfree Payments"
+description: "Indian payments and bulk disbursal API for UPI, payment links, IMPS/NEFT payouts, and KYC."
+vendor:
+  name: "Cashfree"
+  domains:
+    - "cashfree.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "india"
+  - "payouts"
+tags:
+  - "cashfree"
+  - "upi"
+  - "imps"
+  - "bank-verification"
+docsUrl: "https://www.cashfree.com/docs/api-reference/pg/latest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.cashfree.com/docs/api-reference/pg/latest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

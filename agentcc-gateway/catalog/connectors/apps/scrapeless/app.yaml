@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: scrapeless
+version: 1.0.0
+name: Scrapeless
+description: "Browse, scrape and search the web through Scrapeless browsers and scraping APIs."
+vendor:
+  name: Scrapeless
+  domains: [scrapeless.com]
+eeCategory: research
+group: other
+categories: [research, web-scraping]
+tags: [scraping, browser, search]
+docsUrl: https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+    fetchedAt: 2026-11-21

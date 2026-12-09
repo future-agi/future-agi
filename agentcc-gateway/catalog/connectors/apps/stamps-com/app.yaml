@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stamps-com"
+version: "1.0.0"
+name: "Stamps.com"
+description: "Issue USPS and UPS commercial postage labels, customs forms, and SCAN manifests via Stamps.com."
+vendor:
+  name: "Auctane Stamps.com"
+  domains:
+    - "stamps.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "postage"
+  - "carriers"
+tags:
+  - "stamps"
+  - "usps"
+  - "ups"
+  - "postage-meter"
+docsUrl: "https://developer.stamps.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.stamps.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

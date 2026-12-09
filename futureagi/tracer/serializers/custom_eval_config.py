@@ -1,25 +1,49 @@
-from typing import cast
-
+from django.db.models import Q
 from rest_framework import serializers
 
+from evaluations.run_settings import run_settings
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import non_path_mapping_keys
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
+from tfc.utils.tenant_scope import (
+    caller_organization,
+    scope_to_caller,
+)
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.serializers.filters import StrictInputSerializer
 
 
+def caller_eval_templates(request=None):
+    """System templates plus USER templates in a live accessible workspace.
+
+    Legacy workspace-less USER rows follow the shared default-workspace rule.
+    """
+    if caller_organization(request) is None:
+        return EvalTemplate.no_workspace_objects.none()
+    user_templates = scope_to_caller(
+        EvalTemplate.no_workspace_objects.filter(owner=OwnerChoices.USER.value),
+        request,
+    )
+    return EvalTemplate.no_workspace_objects.filter(
+        Q(owner=OwnerChoices.SYSTEM.value) | Q(pk__in=user_templates.values("pk")),
+        deleted=False,
+    )
+
+
 class CustomEvalConfigSerializer(serializers.ModelSerializer):
+    # The querysets below only name the models: __init__ replaces them with
+    # the caller's own rows on every instance.
     eval_template = serializers.PrimaryKeyRelatedField(
-        queryset=EvalTemplate.objects.all(), many=False
+        queryset=EvalTemplate.no_workspace_objects.none(), many=False
     )
     project = serializers.PrimaryKeyRelatedField(
-        queryset=Project.objects.all(), many=False
+        queryset=Project.no_workspace_objects.none(), many=False
     )
     kb_id = serializers.PrimaryKeyRelatedField(
-        queryset=KnowledgeBaseFile.objects.all(),
+        queryset=KnowledgeBaseFile.no_workspace_objects.none(),
         many=False,
         required=False,
         allow_null=True,
@@ -43,44 +67,29 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             "eval_group",
         ]
 
-    def get_fields(self):
-        fields = super().get_fields()
-        request = self.context.get("request")
-        if request is None:
-            return fields
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from tracer.serializers.relation_scope import (
+            eval_template_queryset,
+            scope_relations,
+        )
 
-        # The class-level querysets are built once at import, with no request
-        # context. Narrow each related row to what the caller can see.
-        organization = getattr(request, "organization", None)
-        if organization is None:
-            organization = getattr(getattr(request, "user", None), "organization", None)
-        related = {
-            name: cast(serializers.PrimaryKeyRelatedField, fields[name])
-            for name in ("project", "eval_template", "kb_id")
-        }
-        if organization is None:
-            related["project"].queryset = Project.objects.none()
-            related["eval_template"].queryset = EvalTemplate.objects.none()
-            related["kb_id"].queryset = KnowledgeBaseFile.objects.none()
-            return fields
+        scope_relations(
+            self,
+            {
+                "project": ("organization", "workspace"),
+                "kb_id": ("organization", "workspace"),
+            },
+        )
+        self.fields["eval_template"].queryset = eval_template_queryset(
+            self.context.get("request")
+        )
 
-        # Imported here: model_hub.services.eval_group imports this module.
-        from model_hub.services.eval_group import (
-            filter_eval_templates_for_group_scope,
-        )
-        from tracer.views.observation_span import _project_workspace_scope_q
-
-        workspace = getattr(request, "workspace", None)
-        related["project"].queryset = Project.no_workspace_objects.filter(
-            _project_workspace_scope_q(request, project_prefix="")
-        )
-        related["eval_template"].queryset = filter_eval_templates_for_group_scope(
-            EvalTemplate.no_workspace_objects.all(), organization, workspace
-        )
-        related["kb_id"].queryset = KnowledgeBaseFile.no_workspace_objects.filter(
-            organization=organization
-        )
-        return fields
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "config" in data:
+            data["config"] = run_settings(data["config"])
+        return data
 
     def get_eval_group(self, obj):
         if obj.eval_group:
@@ -105,6 +114,11 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             self.instance, "eval_template", None
         )
         if eval_template:
+            config_sent = "config" in attrs
+            # A template switch re-checks the kept config against the new one.
+            template_changed = "eval_template" in attrs and str(
+                getattr(self.instance, "eval_template_id", None)
+            ) != str(eval_template.pk)
             attrs["config"] = normalize_eval_runtime_config(
                 eval_template.config,
                 (
@@ -113,6 +127,13 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
                     else getattr(self.instance, "config", {})
                 ),
             )
+            if config_sent or template_changed:
+                from model_hub.utils.scoring import validate_choice_score_override
+
+                try:
+                    validate_choice_score_override(eval_template, attrs["config"])
+                except ValueError as e:
+                    raise serializers.ValidationError({"config": [str(e)]}) from e
         return attrs
 
 

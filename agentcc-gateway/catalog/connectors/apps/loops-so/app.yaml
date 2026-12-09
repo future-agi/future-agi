@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "loops-so"
+version: "1.0.0"
+name: "Loops"
+description: "Modern email sending platform for SaaS products uniting transactional alerts and product loops."
+vendor:
+  name: "Loops"
+  domains:
+    - "loops.so"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "transactional-email"
+  - "saas-email"
+  - "communications"
+tags:
+  - "email-api"
+  - "events"
+  - "transactional"
+  - "saas"
+docsUrl: "https://loops.so/docs/api-reference/intro"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://loops.so/docs/api-reference/intro"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

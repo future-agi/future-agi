@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: clockify
+version: 1.0.0
+name: Clockify
+description: "Read workspaces, projects, clients, tags, tasks and time entries, and add time entries."
+vendor:
+  name: Clockify
+  domains: [clockify.me]
+eeCategory: productivity
+group: other
+categories: [productivity, time-tracking]
+tags: [time-tracking, timesheets, projects]
+docsUrl: https://docs.clockify.me/
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.clockify.me/
+    fetchedAt: 2026-11-22

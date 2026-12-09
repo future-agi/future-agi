@@ -98,9 +98,11 @@ def test_sdk_policy_denial_is_not_500(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("row_status", [None, "error", "success"])
-def test_internal_ledger_failure_remains_500(
-    sdk_client, eval_template, metering, ledger, row_status
+def test_internal_ledger_failure_is_retryable_503(
+    sdk_client, eval_template, organization, metering, ledger, row_status
 ):
+    # A missing ledger row, or one in a state admission never leaves it in, is
+    # an outage of the usage check, not a policy refusal: a retryable 503.
     ledger.status = row_status
     with (
         patch(
@@ -109,6 +111,7 @@ def test_internal_ledger_failure_remains_500(
         ),
         patch("evaluations.engine.run_eval") as engine,
         patch("sdk.views.evaluations.logger") as logger,
+        patch("sdk.utils.evaluations.logger") as admission_logger,
     ):
         response = sdk_client.post(
             "/sdk/api/v1/new-eval/",
@@ -118,9 +121,26 @@ def test_internal_ledger_failure_remains_500(
             },
             format="json",
         )
-    assert response.status_code == 500
-    logger.exception.assert_called_once()
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == "USAGE_CHECK_UNAVAILABLE"
+    assert response.data["error_code"] == "USAGE_CHECK_UNAVAILABLE"
+    assert response.data["retryable"] is True
+    logger.exception.assert_not_called()
     engine.assert_not_called()
+    # The outage leaves one server-side warning that names the organization
+    # and the ledger state only, never the request inputs.
+    admission_logger.warning.assert_called_once()
+    (event,) = admission_logger.warning.call_args.args
+    fields = admission_logger.warning.call_args.kwargs
+    if row_status is None:
+        assert event == "sdk_evaluation_ledger_row_missing"
+        assert fields == {"organization_id": str(organization.id)}
+    else:
+        assert event == "sdk_evaluation_ledger_status_unexpected"
+        assert fields == {
+            "organization_id": str(organization.id),
+            "ledger_status": row_status,
+        }
 
 
 @pytest.mark.django_db
@@ -425,6 +445,8 @@ def test_poll_failed_evaluation_preserves_metadata_shapes(
 
     # CustomPromptEvaluator uses JSON-string metadata for ordinary Fail verdicts.
     # The JSONField also accepts other shapes; only dictionaries carry denials.
+    # A returned Fail verdict means the evaluation ran, so it is stored as
+    # completed; failed is kept for runs that errored or were denied.
     evaluation = _create_evaluation(
         eval_template=eval_template,
         inputs={"input": "hello", "output": "world"},
@@ -444,15 +466,16 @@ def test_poll_failed_evaluation_preserves_metadata_shapes(
         span_id=None,
     )
     evaluation.refresh_from_db()
-    assert evaluation.status == "failed"
+    assert evaluation.status == "completed"
     assert evaluation.metadata == metadata
     response = sdk_client.get("/sdk/api/v1/new-eval/", {"eval_id": str(evaluation.id)})
     assert response.status_code == 200, response.data
-    assert response.data["result"]["eval_status"] == "failed"
+    assert response.data["result"]["eval_status"] == "completed"
     result = response.data["result"]["result"]
     assert result["value"] == "Fail"
     assert result["reason"] == "Fail verdict"
     assert "denial" not in result
+    assert "error_message" not in result
 
 
 @pytest.mark.parametrize(
@@ -508,11 +531,14 @@ def test_simulation_persists_explicit_denial_without_score(implementation, kind)
         config={},
         model=None,
         kb_id=None,
+        kb_id_id=None,
         error_localizer=False,
         save=MagicMock(),
     )
     run_test = SimpleNamespace(
-        organization=SimpleNamespace(id="fixture-org"), workspace=None
+        organization=SimpleNamespace(id="fixture-org"),
+        organization_id="fixture-org",
+        workspace=None,
     )
     call = SimpleNamespace(
         id="fixture-call",

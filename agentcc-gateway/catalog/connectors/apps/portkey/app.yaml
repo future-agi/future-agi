@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "portkey"
+version: "1.0.0"
+name: "Portkey"
+description: "Enterprise AI gateway routing 250+ LLMs with virtual keys, prompts, and guardrails."
+vendor:
+  name: "Portkey AI"
+  domains:
+    - "portkey.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-gateway"
+  - "prompt-management"
+  - "guardrails"
+tags:
+  - "portkey"
+  - "gateway"
+  - "fallbacks"
+  - "prompts"
+docsUrl: "https://portkey.ai/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://portkey.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

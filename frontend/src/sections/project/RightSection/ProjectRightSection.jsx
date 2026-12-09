@@ -58,7 +58,7 @@ const ProjectRightSection = ({ isObserve }) => {
             <Iconify
               // @ts-ignore
               icon="solar:add-linear"
-              color="background.paper"
+              color="inherit"
               width="20px"
             />
           }
@@ -69,7 +69,7 @@ const ProjectRightSection = ({ isObserve }) => {
         >
           <Typography
             typography="s1"
-            color={"background.paper"}
+            color="inherit"
             fontWeight={"fontWeightSemiBold"}
           >
             {!isObserve ? `Add Prototype` : `Add Project`}

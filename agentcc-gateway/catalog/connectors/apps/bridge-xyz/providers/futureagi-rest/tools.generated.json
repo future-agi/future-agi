@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.bridge.xyz/docs",
+    "sha256": "689c6087b7a2301fbac3b25587a444834364572fefd935abeed86a4b9b1f80d8"
+  },
+  "tools": [
+    {
+      "name": "list_bridge_customers",
+      "title": "List Bridge bridge customers",
+      "description": "Retrieve a paginated list of bridge customers from Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bridge customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bridge_customer",
+      "title": "Get Bridge bridge customer",
+      "description": "Fetch full details for one Bridge bridge customer by bridge_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/customers/{bridge_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/rejected"
+          },
+          "bridge_customer_id": {
+            "type": "string",
+            "description": "Bridge bridge customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bridge_customer",
+      "title": "Create Bridge bridge customer",
+      "description": "Create a new bridge customer record in Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/rejected"
+          },
+          "type": {
+            "type": "string",
+            "description": "individual or business"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "type",
+          "first_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bridge_customer",
+      "title": "Delete Bridge bridge customer",
+      "description": "Permanently delete a bridge customer from Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/customers/{bridge_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/rejected"
+          },
+          "bridge_customer_id": {
+            "type": "string",
+            "description": "Bridge bridge customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bridge_transfers",
+      "title": "List Bridge bridge transfers",
+      "description": "Retrieve a paginated list of bridge transfers from Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "awaiting_funds/payment_processed/returned"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bridge transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bridge_transfer",
+      "title": "Get Bridge bridge transfer",
+      "description": "Fetch full details for one Bridge bridge transfer by bridge_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/transfers/{bridge_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "awaiting_funds/payment_processed/returned"
+          },
+          "bridge_transfer_id": {
+            "type": "string",
+            "description": "Bridge bridge transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bridge_transfer",
+      "title": "Create Bridge bridge transfer",
+      "description": "Create a new bridge transfer record in Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "awaiting_funds/payment_processed/returned"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal transfer amount"
+          },
+          "on_behalf_of": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "source": {
+            "type": "object",
+            "description": "Source payment rail"
+          },
+          "destination": {
+            "type": "object",
+            "description": "Target payment rail"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "amount",
+          "on_behalf_of",
+          "source",
+          "destination"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bridge_transfer",
+      "title": "Update Bridge bridge transfer",
+      "description": "Update fields on an existing Bridge bridge transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/transfers/{bridge_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "awaiting_funds/payment_processed/returned"
+          },
+          "bridge_transfer_id": {
+            "type": "string",
+            "description": "Bridge bridge transfer identifier"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal transfer amount"
+          },
+          "on_behalf_of": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "source": {
+            "type": "object",
+            "description": "Source payment rail"
+          },
+          "destination": {
+            "type": "object",
+            "description": "Target payment rail"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bridge_virtual_accts",
+      "title": "List Bridge bridge virtual accts",
+      "description": "Retrieve a paginated list of bridge virtual accts from Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/virtual_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "activated/deactivated"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bridge virtual accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bridge_virtual_acct",
+      "title": "Get Bridge bridge virtual acct",
+      "description": "Fetch full details for one Bridge bridge virtual acct by bridge_virtual_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/virtual_accounts/{bridge_virtual_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "activated/deactivated"
+          },
+          "bridge_virtual_acct_id": {
+            "type": "string",
+            "description": "Bridge bridge virtual acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_virtual_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bridge_virtual_acct",
+      "title": "Create Bridge bridge virtual acct",
+      "description": "Create a new bridge virtual acct record in Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/virtual_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "activated/deactivated"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "source_currency": {
+            "type": "string",
+            "description": "usd or eur"
+          },
+          "destination_rail": {
+            "type": "string",
+            "description": "base/solana/ethereum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "customer_id",
+          "source_currency",
+          "destination_rail"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bridge_virtual_acct",
+      "title": "Update Bridge bridge virtual acct",
+      "description": "Update fields on an existing Bridge bridge virtual acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/virtual_accounts/{bridge_virtual_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "activated/deactivated"
+          },
+          "bridge_virtual_acct_id": {
+            "type": "string",
+            "description": "Bridge bridge virtual acct identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "source_currency": {
+            "type": "string",
+            "description": "usd or eur"
+          },
+          "destination_rail": {
+            "type": "string",
+            "description": "base/solana/ethereum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_virtual_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bridge_liq_addresses",
+      "title": "List Bridge bridge liq addresses",
+      "description": "Retrieve a paginated list of bridge liq addresses from Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/liquidation_addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bridge liq addresses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bridge_liq_address",
+      "title": "Get Bridge bridge liq address",
+      "description": "Fetch full details for one Bridge bridge liq address by bridge_liq_address_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/liquidation_addresses/{bridge_liq_address_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bridge_liq_address_id": {
+            "type": "string",
+            "description": "Bridge bridge liq address identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_liq_address_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bridge_liq_address",
+      "title": "Create Bridge bridge liq address",
+      "description": "Create a new bridge liq address record in Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/liquidation_addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "chain": {
+            "type": "string",
+            "description": "solana/base/polygon"
+          },
+          "currency": {
+            "type": "string",
+            "description": "usdc or usdt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "customer_id",
+          "chain",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bridge_liq_address",
+      "title": "Update Bridge bridge liq address",
+      "description": "Update fields on an existing Bridge bridge liq address.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/liquidation_addresses/{bridge_liq_address_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bridge_liq_address_id": {
+            "type": "string",
+            "description": "Bridge bridge liq address identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "chain": {
+            "type": "string",
+            "description": "solana/base/polygon"
+          },
+          "currency": {
+            "type": "string",
+            "description": "usdc or usdt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "bridge_liq_address_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deactivate_bridge_va",
+      "title": "Deactivate Bridge Virtual Account",
+      "description": "Deactivate a customer's fiat-to-stablecoin virtual deposit account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/customers/{customer_id}/virtual_accounts/{va_id}/deactivate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "va_id": {
+            "type": "string",
+            "description": "Virtual account UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "customer_id",
+          "va_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bridge_fx_rate",
+      "title": "Fetch Bridge Stablecoin Rate",
+      "description": "Query real-time USD/EUR/MXN to stablecoin conversion rates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/exchange_rates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Source currency"
+          },
+          "to": {
+            "type": "string",
+            "description": "Target currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridge.xyz",
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

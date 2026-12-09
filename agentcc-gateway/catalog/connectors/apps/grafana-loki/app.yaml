@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "grafana-loki"
+version: "1.0.0"
+name: "Grafana Loki"
+description: "Query Grafana Loki log streams via LogQL, manage ruler namespaces, and schedule log deletions."
+vendor:
+  name: "Grafana Labs"
+  domains:
+    - "grafana.com"
+    - "grafana.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "observability"
+  - "cncf"
+tags:
+  - "loki"
+  - "logql"
+  - "logs"
+  - "grafana"
+docsUrl: "https://grafana.com/docs/loki/latest/reference/loki-http-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://grafana.com/docs/loki/latest/reference/loki-http-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

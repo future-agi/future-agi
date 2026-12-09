@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sap-business-one"
+version: "1.0.0"
+name: "SAP Business One"
+description: "SMB ERP Service Layer OData API for business partners, invoices, journal entries, and stock."
+vendor:
+  name: "SAP"
+  domains:
+    - "sap.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "smb"
+  - "accounting"
+tags:
+  - "sap-b1"
+  - "service-layer"
+  - "invoices"
+  - "inventory"
+docsUrl: "https://help.sap.com/docs/SAP_BUSINESS_ONE/68a2e87fb29941b5bf959a184d9c6727/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.sap.com/docs/SAP_BUSINESS_ONE/68a2e87fb29941b5bf959a184d9c6727/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "remove-bg"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/remove-bg/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "remove.bg API key"
+      help: "API credential from your remove.bg developer settings."
+      helpUrl: "https://www.remove.bg/api"
+  verify:
+    tool: "list_cutout_jobs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.remove.bg/api"
+    format: "openapi-3"
+    sha256: "598e86ddb281e46c1155fc56298ba4c4fe1ce1011dc704eff4930896231f5412"
+    licence: "Vendor API specification at remove.bg"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.remove.bg/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

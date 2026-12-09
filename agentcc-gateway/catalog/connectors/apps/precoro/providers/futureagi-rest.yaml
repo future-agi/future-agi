@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "precoro"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/precoro/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-AUTH-TOKEN"
+      secret: true
+      label: "Precoro API key"
+      help: "API credential from your Precoro developer settings."
+      helpUrl: "https://developers.precoro.com/"
+  verify:
+    tool: "list_precoro_prs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.precoro.com/"
+    format: "openapi-3"
+    sha256: "9fc142ea554327bd072fe793365f833147d99e95c01b27f5a30b9d0fa24dd25f"
+    licence: "Vendor API specification at precoro.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.precoro.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

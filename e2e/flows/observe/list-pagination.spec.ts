@@ -409,7 +409,7 @@ test('OBS-E2E-027: trace list pager windows forward without an endless page coun
 
     await waitForCurrentPage(page, 1);
     await expect(traceNames).toHaveCount(RESIZED_PAGE_SIZE, { timeout: UI_READY });
-    await expect(page.locator('[aria-label="Results per page"]:visible'))
+    await expect(page.locator('[aria-label="Rows per page"]:visible'))
       .toContainText(String(RESIZED_PAGE_SIZE));
 
     // 45 rows at 25/page is two pages, so the pager is back to its page-1

@@ -1,0 +1,863 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.nylas.com/docs/api/v3/",
+    "sha256": "408c12af684e38ee1f5c715a23732fe3e455333e13b0fd510dad1b63ef7e36b3"
+  },
+  "tools": [
+    {
+      "name": "list_nylas_messages",
+      "title": "List Nylas nylas messages",
+      "description": "Retrieve a paginated list of nylas messages from Nylas.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nylas messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nylas_message",
+      "title": "Get Nylas nylas message",
+      "description": "Fetch full details for one Nylas nylas message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Nylas nylas message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nylas_message",
+      "title": "Update Nylas nylas message",
+      "description": "Update fields on an existing Nylas nylas message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/grants/{grant_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Nylas nylas message identifier"
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "Unread status flag"
+          },
+          "starred": {
+            "type": "boolean",
+            "description": "Starred state"
+          },
+          "folders": {
+            "type": "array",
+            "description": "Folder or label IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nylas_message",
+      "title": "Delete Nylas nylas message",
+      "description": "Permanently delete a nylas message from Nylas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/grants/{grant_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Nylas nylas message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nylas_threads",
+      "title": "List Nylas nylas threads",
+      "description": "Retrieve a paginated list of nylas threads from Nylas.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nylas threads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nylas_thread",
+      "title": "Get Nylas nylas thread",
+      "description": "Fetch full details for one Nylas nylas thread by thread_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/threads/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "Nylas nylas thread identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nylas_thread",
+      "title": "Update Nylas nylas thread",
+      "description": "Update fields on an existing Nylas nylas thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/grants/{grant_id}/threads/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "Nylas nylas thread identifier"
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "Thread unread flag"
+          },
+          "starred": {
+            "type": "boolean",
+            "description": "Starred flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nylas_thread",
+      "title": "Delete Nylas nylas thread",
+      "description": "Permanently delete a nylas thread from Nylas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/grants/{grant_id}/threads/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "Nylas nylas thread identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nylas_drafts",
+      "title": "List Nylas nylas drafts",
+      "description": "Retrieve a paginated list of nylas drafts from Nylas.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nylas drafts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nylas_draft",
+      "title": "Get Nylas nylas draft",
+      "description": "Fetch full details for one Nylas nylas draft by draft_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "Nylas nylas draft identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nylas_draft",
+      "title": "Create Nylas nylas draft",
+      "description": "Create a new nylas draft record in Nylas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/grants/{grant_id}/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email draft subject"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML draft body"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient name/email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "subject",
+          "body",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nylas_draft",
+      "title": "Update Nylas nylas draft",
+      "description": "Update fields on an existing Nylas nylas draft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/grants/{grant_id}/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "Nylas nylas draft identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email draft subject"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML draft body"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient name/email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nylas_draft",
+      "title": "Delete Nylas nylas draft",
+      "description": "Permanently delete a nylas draft from Nylas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/grants/{grant_id}/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "Nylas nylas draft identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nylas_folders",
+      "title": "List Nylas nylas folders",
+      "description": "Retrieve a paginated list of nylas folders from Nylas.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nylas folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nylas_folder",
+      "title": "Get Nylas nylas folder",
+      "description": "Fetch full details for one Nylas nylas folder by folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/grants/{grant_id}/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Nylas nylas folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nylas_folder",
+      "title": "Create Nylas nylas folder",
+      "description": "Create a new nylas folder record in Nylas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/grants/{grant_id}/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mailbox folder or Gmail label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nylas_folder",
+      "title": "Update Nylas nylas folder",
+      "description": "Update fields on an existing Nylas nylas folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/grants/{grant_id}/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Nylas nylas folder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mailbox folder or Gmail label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nylas_folder",
+      "title": "Delete Nylas nylas folder",
+      "description": "Permanently delete a nylas folder from Nylas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/grants/{grant_id}/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Nylas nylas folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_nylas_email",
+      "title": "Send email via connected Nylas grant",
+      "description": "Transmit an email message directly through a user's connected mailbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/grants/{grant_id}/messages/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML body"
+          },
+          "reply_to_message_id": {
+            "type": "string",
+            "description": "Optional parent message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "to",
+          "subject",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_nylas_availability",
+      "title": "Check Nylas free/busy calendar slots",
+      "description": "Find mutually open meeting windows across multiple participant email grants.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/grants/{grant_id}/calendars/availability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Nylas grant id parameter"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Window start Unix epoch"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "Window end Unix epoch"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Meeting length mins"
+          },
+          "participants": {
+            "type": "array",
+            "description": "Participant emails",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.nylas.com",
+        "required": [
+          "grant_id",
+          "start_time",
+          "end_time",
+          "duration_minutes",
+          "participants"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

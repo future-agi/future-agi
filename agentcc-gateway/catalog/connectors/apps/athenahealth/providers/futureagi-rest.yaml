@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "athenahealth"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/athenahealth/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "athenahealth API key"
+      help: "API credential from your athenahealth developer settings."
+      helpUrl: "https://docs.athenahealth.com/api"
+  verify:
+    tool: "list_clinic_charts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.athenahealth.com/api"
+    format: "openapi-3"
+    sha256: "8701f0309055772cc6f9f4319540155ed281b0d1e762a6172d924e73b9bb15cc"
+    licence: "Vendor API specification at athenahealth.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.athenahealth.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

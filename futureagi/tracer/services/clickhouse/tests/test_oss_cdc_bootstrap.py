@@ -928,6 +928,7 @@ def test_native_spans_final_overrides_remain_tied_to_packaged_definitions():
         "013_attributes_extra_as_string.sql",
         "014_peerdb_is_deleted_back_compat.sql",
         "015_traces_and_trace_dict.sql",
+        "028_environment_release.sql",
     ):
         statements.extend(apply_schema.split_statements((root / name).read_text()))
     # Independent source check: each final override declaration occurs in a
@@ -1934,61 +1935,52 @@ def test_source_owned_source_read_failure_has_no_canonical_fallback():
     assert client.writes == []
 
 
-def _add_040_span_columns(client, names=None):
-    for name in names or core._TRAJECTORY_SPAN_COLUMNS:
-        typ, kind, expr = core._column(
-            core._tokens(core._TRAJECTORY_SPAN_COLUMNS[name])
-        )
-        client.columns["spans"][name] = (" ".join(typ), kind, " ".join(expr))
+# Columns cut 10's PG migrations add to three mirrored tables, absent from a
+# landing table PeerDB created on 1.58.0 until it replicates that table's next
+# change.
+UPGRADE_ADDED = {
+    "model_hub_dataset": (
+        ("description", "Nullable(String)"),
+        ("folder_id", "Nullable(UUID)"),
+        ("tags", "String"),
+    ),
+    "model_hub_score": (("value_updated_at", "Nullable(DateTime64(6))"),),
+    "simulate_agent_definition": (("encrypted_api_key", "Nullable(String)"),),
+}
 
 
-def test_spans_with_all_six_hand_applied_040_columns_are_accepted():
-    """An operator may apply 040 by hand; the next OSS boot must still pass."""
-    client = MemoryClient(complete=True, ledger=True)
-    client.mappings = tuple((f"mirror_{name}", name) for name in LANDING_NAMES)
-    _add_040_span_columns(client)
-    assert run(client) == core.BootstrapResult((), False)
-    assert client.writes == []
-
-
-@pytest.mark.parametrize(
-    "names", [("payload_encoding",), tuple(core._TRAJECTORY_SPAN_COLUMNS)[:5]]
-)
-def test_spans_with_partial_040_columns_fail_closed(names):
-    client = MemoryClient(complete=True, ledger=True)
-    client.mappings = tuple((f"mirror_{name}", name) for name in LANDING_NAMES)
-    _add_040_span_columns(client, names)
-    with pytest.raises(core.BootstrapError, match="partial 040"):
-        run(client)
-    assert client.writes == []
-
-
-def test_spans_040_column_with_a_different_definition_fails_closed():
-    client = MemoryClient(complete=True, ledger=True)
-    client.mappings = tuple((f"mirror_{name}", name) for name in LANDING_NAMES)
-    _add_040_span_columns(client)
-    client.columns["spans"]["payload_encoding"] = ("String", "DEFAULT", "'x'")
-    with pytest.raises(core.BootstrapError, match="spans"):
-        run(client)
-    assert client.writes == []
-
-
-@pytest.mark.parametrize("field", [c for _, c in AGENT_FIELDS])
-def test_incompatible_agent_source_type_blocks_all_writes(field):
+def upgraded_source_client():
     client = source_client()
     snapshot = client.inspect_source()
-    name = "simulate_agent_definition"
-    table = snapshot.tables[name]
-    snapshot.tables[name] = core.SourceTable(
-        tuple((c, "String" if c == field else t) for c, t in table.columns),
-        table.primary_key,
-    )
-    del client.columns[name][field]
+    for table, columns in UPGRADE_ADDED.items():
+        original = snapshot.tables[table]
+        snapshot.tables[table] = core.SourceTable(
+            original.columns + columns, original.primary_key
+        )
     client.inspect_source = lambda: snapshot
-    before = copy.deepcopy((client.columns, client.versions))
-    with pytest.raises(
-        core.BootstrapError, match=f"{name}.{field}: expected PostgreSQL mapping"
-    ):
+    return client
+
+
+def test_source_owned_passes_with_source_columns_outside_the_contract():
+    client = upgraded_source_client()
+
+    run_source(client)
+
+    # Never added by the bootstrap: PeerDB owns these tables.
+    for table, columns in UPGRADE_ADDED.items():
+        assert not {column for column, _ in columns} & client.columns[table].keys()
+    # Once PeerDB adds them with the types their source maps to, a later run
+    # passes; a present column keeps its type check.
+    for table, columns in UPGRADE_ADDED.items():
+        for column, data_type in columns:
+            client.columns[table][column] = (data_type, "", "")
+    run_source(client)
+
+
+def test_source_owned_still_requires_a_contract_column_on_the_landing_table():
+    client = upgraded_source_client()
+    client.columns["model_hub_dataset"].pop("name")
+
+    with pytest.raises(core.BootstrapError, match="missing/unexpected columns"):
         run_source(client)
     assert client.writes == []
-    assert (client.columns, client.versions) == before

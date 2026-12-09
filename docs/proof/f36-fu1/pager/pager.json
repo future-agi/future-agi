@@ -1,0 +1,211 @@
+{
+  "check": "TraceGrid pager assistant clearance",
+  "frontendDir": "/srv/fleet/work/w1-tip2/frontend",
+  "git": {
+    "repo": "/srv/fleet/work/w1-tip2",
+    "head": "8ea59d20a5ca9986d4a6942640d2e06a0dc7e602"
+  },
+  "started": "2026-11-29T08:27:18.983Z",
+  "modes": [
+    {
+      "width": 390,
+      "height": 844
+    },
+    {
+      "width": 1440,
+      "height": 900
+    }
+  ],
+  "results": [
+    {
+      "check": "pager",
+      "width": 390,
+      "height": 844,
+      "measurement": {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "next": {
+          "left": 271,
+          "right": 334,
+          "top": 788,
+          "bottom": 820,
+          "width": 63,
+          "height": 32
+        },
+        "assistant": {
+          "left": 338,
+          "right": 378,
+          "top": 788,
+          "bottom": 828,
+          "width": 40,
+          "height": 40
+        },
+        "hint": null,
+        "hitAtNextCenter": {
+          "tag": "BUTTON",
+          "ariaLabel": "Next page",
+          "text": "Next"
+        },
+        "insideWindow": true,
+        "hitNext": true,
+        "centerScroll": {
+          "className": "ag-body-viewport ag-row-no-animation ag-layout-normal",
+          "top": 523,
+          "height": 1200,
+          "clientHeight": 661
+        },
+        "rows": 19
+      },
+      "pass": true,
+      "verdict": "PASS",
+      "consoleErrors": [
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "****************************************************************************************************************************",
+        "************************************************ AG Grid Enterprise License ************************************************",
+        "************************************************** License Key Not Found ***************************************************",
+        "* All AG Grid Enterprise features are unlocked for trial.                                                                  *",
+        "* If you want to hide the watermark please email info@ag-grid.com for a trial license key.                                 *",
+        "****************************************************************************************************************************",
+        "****************************************************************************************************************************"
+      ]
+    },
+    {
+      "check": "pager",
+      "width": 1440,
+      "height": 900,
+      "measurement": {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "next": {
+          "left": 1321,
+          "right": 1384,
+          "top": 844,
+          "bottom": 876,
+          "width": 63,
+          "height": 32
+        },
+        "assistant": {
+          "left": 1388,
+          "right": 1428,
+          "top": 844,
+          "bottom": 884,
+          "width": 40,
+          "height": 40
+        },
+        "hint": null,
+        "hitAtNextCenter": {
+          "tag": "BUTTON",
+          "ariaLabel": "Next page",
+          "text": "Next"
+        },
+        "insideWindow": true,
+        "hitNext": true,
+        "centerScroll": {
+          "className": "ag-body-viewport ag-row-no-animation ag-layout-normal",
+          "top": 247,
+          "height": 1000,
+          "clientHeight": 753
+        },
+        "rows": 24
+      },
+      "pass": true,
+      "verdict": "PASS",
+      "consoleErrors": [
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "Warning: forwardRef render functions do not support propTypes or defaultProps. Did you accidentally pass a React component?",
+        "****************************************************************************************************************************",
+        "************************************************ AG Grid Enterprise License ************************************************",
+        "************************************************** License Key Not Found ***************************************************",
+        "* All AG Grid Enterprise features are unlocked for trial.                                                                  *",
+        "* If you want to hide the watermark please email info@ag-grid.com for a trial license key.                                 *",
+        "****************************************************************************************************************************",
+        "****************************************************************************************************************************"
+      ]
+    }
+  ],
+  "viteVersion": "5.4.21",
+  "chromium": "130.0.6723.31",
+  "apiRequests": [
+    "traces@390 POST /tracer/trace/list_traces_of_session/ -> 200",
+    "traces@1440 POST /tracer/trace/list_traces_of_session/ -> 200"
+  ],
+  "finished": "2026-11-29T08:28:21.396Z",
+  "pass": true,
+  "summary": [
+    {
+      "width": 390,
+      "height": 844,
+      "verdict": "PASS",
+      "next": {
+        "left": 271,
+        "right": 334,
+        "top": 788,
+        "bottom": 820,
+        "width": 63,
+        "height": 32
+      },
+      "assistant": {
+        "left": 338,
+        "right": 378,
+        "top": 788,
+        "bottom": 828,
+        "width": 40,
+        "height": 40
+      },
+      "hint": null,
+      "insideWindow": true,
+      "hitNext": true,
+      "hitAtNextCenter": {
+        "tag": "BUTTON",
+        "ariaLabel": "Next page",
+        "text": "Next"
+      },
+      "centerScroll": {
+        "className": "ag-body-viewport ag-row-no-animation ag-layout-normal",
+        "top": 523,
+        "height": 1200,
+        "clientHeight": 661
+      }
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "verdict": "PASS",
+      "next": {
+        "left": 1321,
+        "right": 1384,
+        "top": 844,
+        "bottom": 876,
+        "width": 63,
+        "height": 32
+      },
+      "assistant": {
+        "left": 1388,
+        "right": 1428,
+        "top": 844,
+        "bottom": 884,
+        "width": 40,
+        "height": 40
+      },
+      "hint": null,
+      "insideWindow": true,
+      "hitNext": true,
+      "hitAtNextCenter": {
+        "tag": "BUTTON",
+        "ariaLabel": "Next page",
+        "text": "Next"
+      },
+      "centerScroll": {
+        "className": "ag-body-viewport ag-row-no-animation ag-layout-normal",
+        "top": 247,
+        "height": 1000,
+        "clientHeight": 753
+      }
+    }
+  ]
+}

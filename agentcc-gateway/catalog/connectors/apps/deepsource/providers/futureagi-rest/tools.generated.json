@@ -1,0 +1,644 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.deepsource.com/docs/api",
+    "sha256": "7d5dc3cc42f1322d3446c6be51d6883f8d2f0d0a0bf2db020003ab2dc3d56090"
+  },
+  "tools": [
+    {
+      "name": "list_dsrc_repos",
+      "title": "List DeepSource dsrc repos",
+      "description": "Retrieve a paginated list of dsrc repos from DeepSource.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{login}/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string",
+            "description": "Account login slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsrc repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "login"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dsrc_repo",
+      "title": "Get DeepSource dsrc repo",
+      "description": "Fetch full details for one DeepSource dsrc repo by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{login}/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string",
+            "description": "Account login slug"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "DeepSource dsrc repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "login",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dsrc_repo",
+      "title": "Update DeepSource dsrc repo",
+      "description": "Update fields on an existing DeepSource dsrc repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{login}/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string",
+            "description": "Account login slug"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "DeepSource dsrc repo identifier"
+          },
+          "isActivated": {
+            "type": "boolean",
+            "description": "Enable DeepSource analysis"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "login",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dsrc_runs",
+      "title": "List DeepSource dsrc runs",
+      "description": "Retrieve a paginated list of dsrc runs from DeepSource.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsrc runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dsrc_run",
+      "title": "Get DeepSource dsrc run",
+      "description": "Fetch full details for one DeepSource dsrc run by run_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/runs/{run_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "run_uid": {
+            "type": "string",
+            "description": "DeepSource dsrc run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "run_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dsrc_issues",
+      "title": "List DeepSource dsrc issues",
+      "description": "Retrieve a paginated list of dsrc issues from DeepSource.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsrc issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dsrc_issue",
+      "title": "Get DeepSource dsrc issue",
+      "description": "Fetch full details for one DeepSource dsrc issue by occurrence_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/issues/{occurrence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "occurrence_id": {
+            "type": "string",
+            "description": "DeepSource dsrc issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "occurrence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dsrc_issue",
+      "title": "Update DeepSource dsrc issue",
+      "description": "Update fields on an existing DeepSource dsrc issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/repositories/{repo_id}/issues/{occurrence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "occurrence_id": {
+            "type": "string",
+            "description": "DeepSource dsrc issue identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "IGNORED or OPEN"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Ignore rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "occurrence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dsrc_thresholds",
+      "title": "List DeepSource dsrc thresholds",
+      "description": "Retrieve a paginated list of dsrc thresholds from DeepSource.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/metrics/thresholds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsrc thresholds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dsrc_threshold",
+      "title": "Update DeepSource dsrc threshold",
+      "description": "Update fields on an existing DeepSource dsrc threshold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/repositories/{repo_id}/metrics/thresholds/{metric_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "metric_key": {
+            "type": "string",
+            "description": "DeepSource dsrc threshold identifier"
+          },
+          "metricShortcode": {
+            "type": "string",
+            "description": "LCV, BCV, or DDUP"
+          },
+          "thresholdValue": {
+            "type": "number",
+            "description": "Target threshold value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "metric_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dsrc_threshold",
+      "title": "Delete DeepSource dsrc threshold",
+      "description": "Permanently delete a dsrc threshold from DeepSource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/repositories/{repo_id}/metrics/thresholds/{metric_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "metric_key": {
+            "type": "string",
+            "description": "DeepSource dsrc threshold identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "metric_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_dsrc_autofix",
+      "title": "Trigger DeepSource Autofix PR",
+      "description": "Generate automated remediation patches for selected static analysis issues.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repositories/{repo_id}/autofix"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "issueShortcodes": {
+            "type": "array",
+            "description": "Issue codes to autofix",
+            "items": {
+              "type": "string"
+            }
+          },
+          "branch": {
+            "type": "string",
+            "description": "Target branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "issueShortcodes",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dsrc_metric_hist",
+      "title": "Fetch DeepSource code metric history",
+      "description": "Retrieve line coverage, duplicate code, and documentation ratios over time.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/metrics/{metric_code}/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "metric_code": {
+            "type": "string",
+            "description": "Metric shortcode (e.g. LCV)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "metric_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dsrc_analyzers",
+      "title": "List DeepSource enabled analyzers",
+      "description": "Inspect active language analyzers and rulesets for a repository.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/analyzers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dsrc_pr_checks",
+      "title": "Fetch DeepSource PR check status",
+      "description": "Inspect open static analysis findings introduced on a pull request.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{repo_id}/pull-requests/{pr_num}/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "pr_num": {
+            "type": "integer",
+            "description": "PR number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "pr_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_dsrc_analysis",
+      "title": "Trigger DeepSource branch scan",
+      "description": "Start an on-demand static analysis run on a repository branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repositories/{repo_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepsource.io",
+        "required": [
+          "repo_id",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

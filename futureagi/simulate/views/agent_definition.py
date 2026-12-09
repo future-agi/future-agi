@@ -17,8 +17,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
-from accounts.authentication import viewer_denied
-from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
+from common.utils.page_limits import enforce_page_size
+from model_hub.utils.workspace_scope import knowledge_base_in_scope
+from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.serializers.requests.agent_definition import (
@@ -38,7 +39,7 @@ from simulate.serializers.response.agent_definition import (
     AgentDefinitionDeleteResponseSerializer,
     AgentDefinitionDetailResponseSerializer,
     AgentDefinitionEditResponseSerializer,
-    AgentDefinitionListPaginatedResponseSerializer,
+    AgentDefinitionListPageSerializer,
     AgentDefinitionListResponseSerializer,
     AgentDefinitionResponseSerializer,
     AgentRunsResponseSerializer,
@@ -120,7 +121,7 @@ from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.pagination import ExtendedPageNumberPagination, PageSizeTooLarge
 from tracer.constants.external_endpoints import ObservabilityRoutes
 from tracer.models.observability_provider import ProviderChoices
 from tracer.models.replay_session import ReplaySession
@@ -135,7 +136,10 @@ from tracer.services.observability_switch import (
     set_agent_observability,
 )
 from tracer.utils.otel import ResourceLimitError
-from tracer.utils.replay_session import link_agent_to_replay_session
+from tracer.utils.replay_session import (
+    link_agent_to_replay_session,
+    replay_session_for_agent_link,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -346,7 +350,7 @@ class AgentDefinitionView(APIView):
     @validated_request(
         query_serializer=AgentDefinitionFilterSerializer,
         responses={
-            200: AgentDefinitionListPaginatedResponseSerializer,
+            200: AgentDefinitionListPageSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
@@ -359,6 +363,7 @@ class AgentDefinitionView(APIView):
         Get paginated list of agent definitions for the user's organization.
         """
         try:
+            enforce_page_size(request.query_params.get("limit"))
             user_organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
@@ -447,7 +452,9 @@ class AgentDefinitionView(APIView):
             )
             return paginator.get_paginated_response(serializer.data)
 
-        except NotFound:
+        except (NotFound, PageSizeTooLarge):
+            raise
+        except APIException:
             raise
         except Exception as e:
             return self._gm.internal_server_error_response(
@@ -549,11 +556,36 @@ class CreateAgentDefinitionView(APIView):
                     ProviderChoices.OTHERS,
                 ]
             )
+            if validated.get("knowledge_base") and not knowledge_base_in_scope(
+                request, validated.get("knowledge_base")
+            ):
+                return self._gm.bad_request("Knowledge base not found")
 
-            def create(document=None):
-                return self._create_agent(
-                    request,
-                    validated,
+            with transaction.atomic():
+                # Refuse unknown/foreign targets before saving any agent,
+                # version or credentials. Keep the target locked through link.
+                if replay_session_id:
+                    replay_session_for_agent_link(replay_session_id, request)
+
+                # Create agent definition — livekit_* fields are NOT model
+                # columns, they're routed to ProviderCredentials below.
+                agent = AgentDefinition(
+                    agent_name=validated["agent_name"],
+                    agent_type=validated["agent_type"],
+                    description=description,
+                    provider=provider,
+                    assistant_id=assistant_id,
+                    authentication_method=validated.get("authentication_method") or "",
+                    language=validated.get("language"),
+                    languages=validated.get("languages") or ["en"],
+                    contact_number=validated.get("contact_number"),
+                    inbound=validated.get("inbound", True),
+                    target_speaks_first=validated.get("target_speaks_first"),
+                    knowledge_base_id=validated.get("knowledge_base"),
+                    model=validated.get("model"),
+                    model_details=validated.get("model_details") or {},
+                    websocket_url=validated.get("websocket_url"),
+                    websocket_headers=validated.get("websocket_headers") or {},
                     organization=organization,
                     workspace=workspace,
                     user_id=user_id,
@@ -562,22 +594,40 @@ class CreateAgentDefinitionView(APIView):
                     document=document,
                 )
 
-            key = _provider_key(validated)
-            workspace_id = getattr(workspace, "id", None)
-            found = (
-                provider_agent(organization.id, workspace_id, key, lock=False)
-                if key is not None
-                else None
-            )
-            if found is not None:
-                # Re-verify submitted credentials before reporting an existing agent so a
-                # rejected key is never silently accepted as 200 OK.
-                if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
-                    connect_document(
-                        provider or "",
-                        assistant_id=assistant_id or "",
-                        api_key=api_key or "",
-                        agent_type=validated["agent_type"],
+                agent.set_api_key(api_key)
+                agent.save()
+
+                # Create the first version first so ProviderCredentials can link to it.
+                version = agent.create_version(
+                    description=description,
+                    commit_message=commit_message,
+                    status=AgentVersion.StatusChoices.ACTIVE,
+                )
+
+                # Route livekit/provider credentials to ProviderCredentials table,
+                # now linked to the version instead of the agent definition.
+                creds_input = ProviderCredentialsInput(
+                    provider=provider or "",
+                    api_key=api_key,
+                    assistant_id=assistant_id,
+                    livekit_url=validated.get("livekit_url"),
+                    livekit_api_key=validated.get("livekit_api_key"),
+                    livekit_api_secret=validated.get("livekit_api_secret"),
+                    livekit_agent_name=validated.get("livekit_agent_name"),
+                    livekit_config_json=validated.get("livekit_config_json"),
+                    livekit_max_concurrency=validated.get("livekit_max_concurrency"),
+                    vapi_public_key=validated.get("vapi_public_key") or None,
+                    provider_was_provided="provider" in request.data,
+                )
+                sync_provider_credentials(version, creds_input)
+
+                if turn_on_observability:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=True,
+                        user_id=user_id,
+                        organization=organization,
+                        workspace=agent.workspace,
                     )
                 if project_selection.has_any:
                     with transaction.atomic():
@@ -651,12 +701,12 @@ class CreateAgentDefinitionView(APIView):
                         "connect_document_not_stored", agent_version_id=str(version.id)
                     )
 
-            if replay_session_id:
-                link_agent_to_replay_session(
-                    replay_session_id=replay_session_id,
-                    agent=agent,
-                    organization=organization,
-                )
+                if replay_session_id:
+                    link_agent_to_replay_session(
+                        replay_session_id=replay_session_id,
+                        agent=agent,
+                        request=request,
+                    )
 
             response_data = {
                 "message": "Agent definition created successfully",
@@ -675,13 +725,10 @@ class CreateAgentDefinitionView(APIView):
             return self._gm.bad_request("PROJECT CREATION LIMIT REACHED")
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
-        except ProductionProjectConflict as error:
-            return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
-        except ProductionProjectError as error:
-            return self._gm.bad_request(str(error))
-        except Exception as e:
+        except Exception:
+            logger.exception("Failed to create agent definition")
             return self._gm.internal_server_error_response(
-                f"Failed to create agent definition: {str(e)}"
+                "Agent definition creation could not be confirmed. Check the agent definitions before trying again."
             )
 
     def _create_agent(
@@ -1209,22 +1256,93 @@ class EditAgentDefinitionView(APIView):
             request_org = (
                 getattr(request, "organization", None) or request.user.organization
             )
+
+            # Update agent fields directly from validated data. NOTE:
+            # ``livekit_*`` fields are NOT model columns on AgentDefinition;
+            # they live on the related ProviderCredentials row and are
+            # routed below via ``_sync_provider_credentials``.
+            validated = request.validated_data
+            if validated.get("knowledge_base") and not knowledge_base_in_scope(
+                request, validated.get("knowledge_base")
+            ):
+                return self._gm.bad_request("Knowledge base not found")
+            incoming_api_key = validated.get("api_key")
+            preserve_existing_api_key = incoming_api_key is not None and is_masked(
+                incoming_api_key
+            )
+            update_fields = [
+                "agent_name",
+                "agent_type",
+                "description",
+                "provider",
+                "api_key",
+                "assistant_id",
+                "authentication_method",
+                "language",
+                "languages",
+                "contact_number",
+                "inbound",
+                "target_speaks_first",
+                "model",
+                "model_details",
+                "websocket_url",
+                "websocket_headers",
+            ]
+            changed_fields = []
+            for field in update_fields:
+                if field == "api_key" and preserve_existing_api_key:
+                    continue
+                if field in validated:
+                    if field == "api_key":
+                        agent.set_api_key(validated[field])
+                        changed_fields.append("encrypted_api_key")
+                    else:
+                        setattr(agent, field, validated[field])
+                        changed_fields.append(field)
+            if "knowledge_base" in validated:
+                agent.knowledge_base_id = validated["knowledge_base"]
+                changed_fields.append("knowledge_base")
+            # Only what this request set: a full save of this copy could undo an
+            # observability link another request wrote meanwhile.
             with transaction.atomic():
-                if (
-                    project_selection.has_any
-                    or validated.get("observability_enabled") is True
-                ):
-                    lock_org_project_links(request_org.pk)
-                    if project_selection.project_id is not None:
-                        lock_project_row(request_org.pk, project_selection.project_id)
-                agent, workspace = lock_request_agent(request, agent_id, editing=True)
-                validate_agent_edit_changes(agent, validated)
-                validated.update(
-                    merge_websocket_secrets(
-                        cast(WebsocketFields, validated),
-                        agent.websocket_url,
-                        agent.websocket_headers,
+                # Lock the same row through credential synchronization.
+                AgentDefinition.objects.select_for_update(of=("self",)).get(pk=agent.pk)
+                agent.save(update_fields=[*changed_fields, "updated_at"])
+
+                # Route livekit_* fields to ProviderCredentials so they
+                # actually persist (setattr on the model is a no-op for these
+                # since they aren't real columns).
+                if preserve_existing_api_key:
+                    version = agent.active_version or agent.latest_version
+                    existing_api_key = (
+                        resolve_api_key_for_version(version) if version else None
                     )
+                else:
+                    existing_api_key = None
+                version = agent.active_version or agent.latest_version
+
+                creds_input = ProviderCredentialsInput(
+                    provider=validated.get("provider") or agent.provider or "",
+                    api_key=(
+                        existing_api_key
+                        if preserve_existing_api_key
+                        else validated.get("api_key")
+                    ),
+                    assistant_id=validated.get("assistant_id"),
+                    livekit_url=validated.get("livekit_url"),
+                    livekit_api_key=validated.get("livekit_api_key"),
+                    livekit_api_secret=validated.get("livekit_api_secret"),
+                    livekit_agent_name=validated.get("livekit_agent_name"),
+                    livekit_config_json=validated.get("livekit_config_json"),
+                    livekit_max_concurrency=validated.get("livekit_max_concurrency"),
+                    # Absent or blank keeps the saved Vapi public key; null
+                    # removes it.
+                    vapi_public_key=validated.get("vapi_public_key") or None,
+                    remove_vapi_public_key=(
+                        "vapi_public_key" in validated
+                        and validated["vapi_public_key"] is None
+                    ),
+                    provider_was_provided="provider" in request.data,
                 )
                 with edit_binding(
                     agent,

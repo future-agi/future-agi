@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "allbound"
+version: "1.0.0"
+name: "Allbound"
+description: "Partner relationship management (PRM) platform automating deal registration and partner portals."
+vendor:
+  name: "Allbound"
+  domains:
+    - "allbound.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "prm"
+  - "channel-sales"
+  - "sales-enablement"
+tags:
+  - "prm"
+  - "deal-registration"
+  - "partners"
+  - "b2b"
+docsUrl: "https://developers.allbound.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.allbound.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

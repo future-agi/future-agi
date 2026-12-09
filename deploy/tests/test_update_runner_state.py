@@ -593,6 +593,51 @@ class EventsTests(StateFixture):
         with self.assertRaises(StoreError):
             self.store.append_event(self.event("secret\ncommand"))
 
+    def test_only_a_fixed_remedy_line_may_be_added_to_an_apply_event(self):
+        import json
+        from deploy.update.remedy_0108 import operator_line
+
+        failed = OperationEvent("failed", "apply", None, NOW, "failed", (ReasonCode.PROCESS_FAILED,))
+        succeeded = OperationEvent("succeeded", "apply", None, NOW, "succeeded", ())
+        before = self.store.read_state()
+        for event, line in ((failed, "synthetic-raw-command-output\n"),
+                            (failed, "UPDATE-SAFETY-0108 outcome=stopped-key-action"),
+                            (self.event(), operator_line("stopped-key-action")),
+                            (succeeded, operator_line("stopped-key-action")),
+                            (failed, operator_line("applied")),
+                            (succeeded, operator_line("applied") + " synthetic-PW-MARKER-0108"),
+                            (self.event(), operator_line("applied"))):
+            with self.subTest(state=event.state, line=line), self.assertRaises(StoreError):
+                self.store.append_event(event, TARGET, post_apply_remedy=line)
+        self.assertEqual(self.store.read_state(), before)
+        legacy = self.store.append_event(self.event())
+        raw = (self.store.path / "events" / f"{legacy.sequence:020d}.json").read_bytes()
+        # The v1 record shape is unchanged when no remedy ran.
+        self.assertEqual(set(json.loads(raw)), {"schema_version", "sequence", "event", "target"})
+        self.assertNotIn(b"post_apply_remedy", raw)
+        stopped = self.store.append_event(failed, TARGET, post_apply_remedy=operator_line("stopped-key-action"))
+        kept = self.store.append_event(succeeded, TARGET, post_apply_remedy=operator_line("already-cascades"))
+        self.assertEqual(self.store.read_events(), (legacy, stopped, kept))
+        raw = json.loads((self.store.path / "events" / f"{kept.sequence:020d}.json").read_bytes())
+        self.assertEqual(raw["schema_version"], 1)
+        self.assertEqual(raw["post_apply_remedy"],
+                         "UPDATE-SAFETY-0108 remedy: already-cascades "
+                         "(foreign key agentcc_mcp_upstream_client.app_organization_id)")
+
+    def test_a_stop_record_from_the_earlier_key_name_stays_readable(self):
+        import json
+        from deploy.update.remedy_0108 import operator_line
+
+        failed = OperationEvent("failed", "apply", None, NOW, "failed", (ReasonCode.PROCESS_FAILED,))
+        line = operator_line("stopped-key-action")
+        record = self.store.append_event(failed, TARGET, post_apply_remedy=line)
+        path = self.store.path / "events" / f"{record.sequence:020d}.json"
+        raw = json.loads(path.read_bytes())
+        raw["post_apply_stop"] = raw.pop("post_apply_remedy")
+        path.write_bytes(json.dumps(raw).encode())
+        self.assertEqual(self.store.read_events(), (record,))
+        later = self.store.append_event(self.event())
+        self.assertEqual(self.store.read_events(), (record, later))
 
 if __name__ == "__main__":
     unittest.main()

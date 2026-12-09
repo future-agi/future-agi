@@ -58,6 +58,7 @@ const EvaluateCellRendererWrapper = ({
   choicesMap,
   outputType,
   warnings,
+  higherIsBetter,
 }) => (
   <CustomTooltip
     show={Boolean(valueReason?.length)}
@@ -88,6 +89,7 @@ const EvaluateCellRendererWrapper = ({
         originType={originType}
         choicesMap={choicesMap}
         outputType={outputType}
+        higherIsBetter={higherIsBetter}
       />
       <PartialInputWarningBadge warnings={warnings} />
     </Box>
@@ -105,6 +107,7 @@ EvaluateCellRendererWrapper.propTypes = {
   choicesMap: PropTypes.object,
   outputType: PropTypes.string,
   warnings: PropTypes.array,
+  higherIsBetter: PropTypes.bool,
 };
 
 export default React.memo(EvaluateCellRendererWrapper);

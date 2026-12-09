@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "thought-machine"
+version: "1.0.0"
+name: "Thought Machine Vault"
+description: "Cloud-native core banking engine running Python Smart Contracts for deposits, credit, and ledgers."
+vendor:
+  name: "Thought Machine"
+  domains:
+    - "thoughtmachine.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "core-banking"
+  - "ledgers"
+  - "fintech"
+tags:
+  - "thought-machine"
+  - "smart-contracts"
+  - "postings"
+  - "banking"
+docsUrl: "https://documentation.thoughtmachine.net/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.thoughtmachine.net/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

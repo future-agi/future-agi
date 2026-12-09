@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "circleci-mcp"
+version: "1.0.0"
+name: "CircleCI MCP Server"
+description: "Official CircleCI MCP server for diagnosing failed CI builds, flaky tests, and pipeline configs."
+vendor:
+  name: "CircleCI"
+  domains:
+    - "circleci.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "testing"
+  - "mcp"
+tags:
+  - "circleci"
+  - "pipelines"
+  - "flaky-tests"
+  - "mcp"
+docsUrl: "https://circleci.com/docs/mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://circleci.com/docs/mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

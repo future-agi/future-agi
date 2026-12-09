@@ -1,0 +1,705 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://kb.status.io/developers/public-status-api/",
+    "sha256": "d6b34e669249364bb0f4f7a12a7af6f5c3fd901efc86b884aed58c1f43dbaa2f"
+  },
+  "tools": [
+    {
+      "name": "list_sio_components",
+      "title": "List Status.io sio components",
+      "description": "Retrieve a paginated list of sio components from Status.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/component/list/{statuspage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sio components per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sio_component",
+      "title": "Get Status.io sio component",
+      "description": "Fetch full details for one Status.io sio component by component_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/component/list/{statuspage_id}/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Status.io sio component identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sio_component",
+      "title": "Update Status.io sio component",
+      "description": "Update fields on an existing Status.io sio component.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/component/list/{statuspage_id}/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Status.io sio component identifier"
+          },
+          "current_status": {
+            "type": "integer",
+            "description": "Status code (100-600)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sio_incidents",
+      "title": "List Status.io sio incidents",
+      "description": "Retrieve a paginated list of sio incidents from Status.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/incident/list/{statuspage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sio incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sio_incident",
+      "title": "Get Status.io sio incident",
+      "description": "Fetch full details for one Status.io sio incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/incident/list/{statuspage_id}/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Status.io sio incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sio_incident",
+      "title": "Create Status.io sio incident",
+      "description": "Create a new sio incident record in Status.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/incident/list/{statuspage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_name": {
+            "type": "string",
+            "description": "Incident headline"
+          },
+          "incident_details": {
+            "type": "string",
+            "description": "Status message"
+          },
+          "current_status": {
+            "type": "integer",
+            "description": "Status code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "incident_name",
+          "incident_details",
+          "current_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sio_incident",
+      "title": "Update Status.io sio incident",
+      "description": "Update fields on an existing Status.io sio incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/incident/list/{statuspage_id}/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Status.io sio incident identifier"
+          },
+          "incident_name": {
+            "type": "string",
+            "description": "Incident headline"
+          },
+          "incident_details": {
+            "type": "string",
+            "description": "Status message"
+          },
+          "current_status": {
+            "type": "integer",
+            "description": "Status code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sio_incident",
+      "title": "Delete Status.io sio incident",
+      "description": "Permanently delete a sio incident from Status.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/incident/list/{statuspage_id}/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Status.io sio incident identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sio_maintenances",
+      "title": "List Status.io sio maintenances",
+      "description": "Retrieve a paginated list of sio maintenances from Status.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/maintenance/list/{statuspage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sio maintenances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sio_maintenance",
+      "title": "Get Status.io sio maintenance",
+      "description": "Fetch full details for one Status.io sio maintenance by maintenance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/maintenance/list/{statuspage_id}/{maintenance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "maintenance_id": {
+            "type": "string",
+            "description": "Status.io sio maintenance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "maintenance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sio_maintenance",
+      "title": "Create Status.io sio maintenance",
+      "description": "Create a new sio maintenance record in Status.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/maintenance/list/{statuspage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "maintenance_name": {
+            "type": "string",
+            "description": "Maintenance title"
+          },
+          "date_planned_start": {
+            "type": "string",
+            "description": "Planned start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "maintenance_name",
+          "date_planned_start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sio_maintenance",
+      "title": "Delete Status.io sio maintenance",
+      "description": "Permanently delete a sio maintenance from Status.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/maintenance/list/{statuspage_id}/{maintenance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "maintenance_id": {
+            "type": "string",
+            "description": "Status.io sio maintenance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "maintenance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sio_subscribers",
+      "title": "List Status.io sio subscribers",
+      "description": "Retrieve a paginated list of sio subscribers from Status.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/subscriber/list/{statuspage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sio subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sio_subscriber",
+      "title": "Create Status.io sio subscriber",
+      "description": "Create a new sio subscriber record in Status.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/subscriber/list/{statuspage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "method": {
+            "type": "string",
+            "description": "email, sms, or webhook"
+          },
+          "address": {
+            "type": "string",
+            "description": "Subscriber endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "method",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sio_subscriber",
+      "title": "Delete Status.io sio subscriber",
+      "description": "Permanently delete a sio subscriber from Status.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/subscriber/list/{statuspage_id}/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "Status.io sio subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_sio_incident",
+      "title": "Resolve Status.io incident",
+      "description": "Mark an active Status.io public incident resolved and notify subscribers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/incident/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          },
+          "incident_details": {
+            "type": "string",
+            "description": "Closing update message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "incident_id",
+          "incident_details"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_sio_metric",
+      "title": "Submit Status.io custom metric",
+      "description": "Push latency or uptime data points to a Status.io public metric chart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/metric/update"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statuspage_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "metric_id": {
+            "type": "string",
+            "description": "Metric ID"
+          },
+          "day_avg": {
+            "type": "number",
+            "description": "Daily average value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.status.io",
+        "required": [
+          "statuspage_id",
+          "metric_id",
+          "day_avg"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1227,13 +1227,14 @@ class TestProjectSDKCodeAPI:
         assert "a" * 32 not in payload_text
         assert "b" * 32 not in payload_text
 
-    def test_self_hosted_keys_point_at_the_install_api_and_collector(
+    def test_self_hosted_keys_point_at_the_install_collector_and_api(
         self, auth_client, settings
     ):
-        """The SDKs default to Future AGI Cloud: FI_BASE_URL names this
-        install's API and FI_TRACES_URL its collector."""
+        """Traces go to FI_TRACES_URL, platform API calls to FI_BASE_URL."""
         settings.CLOUD_DEPLOYMENT = ""
-        settings.FI_API_PUBLIC_URL = "http://localhost:8000"
+        # A local install: the app's own address is on this machine too.
+        settings.APP_URL = "localhost:3000"
+        settings.BASE_URL = "http://localhost:8000"
         settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
 
         response = auth_client.get(
@@ -1241,15 +1242,57 @@ class TestProjectSDKCodeAPI:
         )
 
         assert response.status_code == status.HTTP_200_OK
-        keys = get_result(response)["keys"]
-        assert 'os.environ["FI_BASE_URL"] = "http://localhost:8000"' in keys["Python"]
+        data = get_result(response)
+        keys = data["keys"]
         assert 'os.environ["FI_TRACES_URL"] = "http://localhost:4318"' in keys["Python"]
-        assert (
-            'process.env.FI_BASE_URL = "http://localhost:8000";' in keys["TypeScript"]
-        )
+        assert 'os.environ["FI_BASE_URL"] = "http://localhost:8000"' in keys["Python"]
         assert (
             'process.env.FI_TRACES_URL = "http://localhost:4318";' in keys["TypeScript"]
         )
+        assert (
+            'process.env.FI_BASE_URL = "http://localhost:8000";' in keys["TypeScript"]
+        )
+        assert "# Older traceAI reads only FI_BASE_URL" in keys["Python"]
+        assert "// Older traceAI reads only FI_BASE_URL" in keys["TypeScript"]
+        assert data["collector_url_missing"] is False
+
+    def test_self_hosted_without_a_published_collector_keeps_the_placeholder(
+        self, auth_client, settings
+    ):
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.APP_URL = "observe.example.com"
+        settings.BASE_URL = "http://localhost:8000"
+        settings.FI_COLLECTOR_PUBLIC_URL = ""
+
+        response = auth_client.get(
+            "/tracer/project/project_sdk_code/", {"project_type": "observe"}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        keys = data["keys"]
+        assert data["collector_url_missing"] is True
+        assert 'os.environ["FI_TRACES_URL"] = "YOUR_FI_TRACES_URL"' in keys["Python"]
+        assert 'process.env.FI_TRACES_URL = "YOUR_FI_TRACES_URL";' in keys["TypeScript"]
+        # The loopback API address is replaced by the address the request used.
+        for snippet in keys.values():
+            assert "localhost" not in snippet
+            assert "FI_BASE_URL" in snippet
+
+    def test_cloud_keys_print_no_address_lines(self, auth_client, settings):
+        settings.CLOUD_DEPLOYMENT = "US"
+
+        response = auth_client.get(
+            "/tracer/project/project_sdk_code/", {"project_type": "observe"}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["collector_url_missing"] is False
+        for snippet in data["keys"].values():
+            assert "FI_BASE_URL" not in snippet
+            assert "FI_TRACES_URL" not in snippet
+            assert "Older traceAI" not in snippet
 
     def test_get_sdk_code_observe(self, auth_client):
         """Get SDK code for observe project type."""

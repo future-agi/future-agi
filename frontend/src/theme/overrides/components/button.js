@@ -121,8 +121,10 @@ export function button(theme) {
       },
     };
 
-    // Future AGI Design System: one purple main button per view; outlined and
-    // text buttons are neutral (secondary / ghost); no coloured glow on hover.
+    // Future AGI Design System (Decision D1): one primary button per view —
+    // purple with white text in light mode, monochrome white with dark text in
+    // dark mode (supplied by theme.palette.primary.*); outlined and text buttons
+    // are neutral (secondary / ghost); no coloured glow on hover.
     const neutral = !["error", "warning", "success", "info"].includes(
       ownerState.color,
     );
@@ -133,7 +135,12 @@ export function button(theme) {
           boxShadow: "none",
           "&:hover": {
             boxShadow: "none",
-            backgroundColor: theme.palette[color].dark,
+            // Dark mode's error.dark is a light text token, not a fill
+            // that can carry the destructive button's white label.
+            backgroundColor:
+              color === "error" && !lightMode
+                ? theme.palette.error.main
+                : theme.palette[color].dark,
           },
         }),
         // OUTLINED: neutral secondary button
@@ -177,17 +184,19 @@ export function button(theme) {
       }),
     }));
 
+    // Disabled keeps the theme's disabled surface; the label steps up to
+    // text.tertiary so it stays readable (4:1) on it.
     const disabledState = {
       [`&.${buttonClasses.disabled}`]: {
         ...((containedVariant || softVariant) && {
           backgroundColor: theme.palette.action.disabledBackground,
-          color: theme.palette.text.disabled,
+          color: theme.palette.text.tertiary,
           borderColor: "transparent",
         }),
         ...(outlinedVariant && {
           backgroundColor: theme.palette.action.disabledBackground,
           borderColor: "transparent",
-          color: theme.palette.text.disabled,
+          color: theme.palette.text.tertiary,
         }),
       },
     };
@@ -257,7 +266,7 @@ export function button(theme) {
           },
         },
         sizeSmall: { padding: 4 },
-        sizeMedium: { padding: 6 },
+        sizeMedium: { width: 32, height: 32, padding: 6 },
       },
     },
     MuiButton: {

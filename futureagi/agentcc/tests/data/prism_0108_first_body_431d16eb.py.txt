@@ -1,0 +1,50 @@
+import django.db.models.deletion
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ("accounts", "0025_gcpmarketplaceprocessedevent_gcpmarketplaceaccount_and_more"),
+        ("prism", "0107_mcp_registration_host"),
+    ]
+
+    operations = [
+        migrations.RemoveConstraint(
+            model_name="agentccmcpupstreamclient",
+            name="agentcc_mcp_upstream_client_one_per_issuer",
+        ),
+        migrations.AddField(
+            model_name="agentccmcpupstreamclient",
+            name="app_organization",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="+",
+                to="accounts.organization",
+            ),
+        ),
+        migrations.AddField(
+            model_name="agentccmcpupstreamclient",
+            name="metadata_digest",
+            field=models.CharField(
+                blank=True, db_default="", default="", max_length=64
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="agentccmcpupstreamclient",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("app_organization__isnull", True)),
+                fields=("issuer", "redirect_uri"),
+                name="agentcc_mcp_upstream_client_one_per_issuer",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="agentccmcpupstreamclient",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("app_organization__isnull", False)),
+                fields=("issuer", "redirect_uri", "app_organization"),
+                name="agentcc_mcp_upstream_client_one_per_app",
+            ),
+        ),
+    ]

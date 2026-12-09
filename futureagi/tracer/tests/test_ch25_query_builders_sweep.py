@@ -295,7 +295,7 @@ def test_monitor_metrics_v2_historical_no_legacy(metric_type):
     from datetime import datetime
 
     sql, _ = _monitor_builder().build_historical_stats_query(
-        metric_type, datetime(2026, 8, 1), datetime(2026, 8, 8), interval_kind="hour"
+        metric_type, datetime(2026, 8, 1), datetime(2026, 8, 8), periods=168
     )
     _assert_no_legacy(
         sql,

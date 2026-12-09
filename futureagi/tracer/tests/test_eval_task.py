@@ -1107,6 +1107,43 @@ class TestEvalTaskGetDetailsAPI:
         assert "sampling_policy" in data
         assert "count" not in response.json() and "results" not in response.json()
 
+    @pytest.mark.parametrize(
+        "limit,spend,reached,reason",
+        [
+            (None, None, False, None),
+            ("5", "1", False, None),
+            ("5", "5", True, "limit_reached"),
+            ("5", None, True, "spend_unknown"),
+        ],
+    )
+    def test_get_details_tells_unknown_spend_from_limit_reached(
+        self, auth_client, eval_task, monkeypatch, limit, spend, reached, reason
+    ):
+        from decimal import Decimal
+
+        from tracer.serializers.eval_task import EvalTaskDetailsResponseSerializer
+        from tracer.services.eval_tasks import gates
+
+        eval_task.weekly_spend_limit_usd = limit
+        eval_task.save(update_fields=["weekly_spend_limit_usd"])
+        monkeypatch.setattr(
+            gates,
+            "recorded_spend",
+            lambda *_: None if spend is None else Decimal(spend),
+        )
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(eval_task.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["weekly_spend_limit_reached"] is reached
+        assert data["weekly_spend_limit_reason"] == reason
+        contract = EvalTaskDetailsResponseSerializer(data=response.json())
+        assert contract.is_valid(), contract.errors
+        assert "weekly_spend_limit_reason" in (
+            EvalTaskDetailsResponseSerializer().fields["result"].fields
+        )
+
     def test_get_details_internal_error_is_sanitized(
         self, auth_client, eval_task, monkeypatch
     ):

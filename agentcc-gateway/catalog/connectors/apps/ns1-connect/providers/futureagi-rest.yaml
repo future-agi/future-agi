@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "ns1-connect"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ns1-connect/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-NSONE-Key"
+      secret: true
+      label: "IBM NS1 Connect API key"
+      help: "API credential from your IBM NS1 Connect developer settings."
+      helpUrl: "https://www.ibm.com/docs/en/ns1-connect"
+  verify:
+    tool: "list_ns1_zones"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.ibm.com/docs/en/ns1-connect"
+    format: "openapi-3"
+    sha256: "400e51b1e1cffdd2b76bca02adf92a73fd1b666097869dd8b56adb3ae2091c1c"
+    licence: "Vendor API specification at ns1.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.ibm.com/docs/en/ns1-connect"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

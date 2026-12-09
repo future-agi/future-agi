@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "health-gorilla"
+version: "1.0.0"
+name: "Health Gorilla"
+description: "Route diagnostic lab orders and pull TEFCA/Carequality patient records via Health Gorilla."
+vendor:
+  name: "Health Gorilla"
+  domains:
+    - "healthgorilla.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "diagnostics"
+  - "hie"
+tags:
+  - "healthgorilla"
+  - "carequality"
+  - "lab-orders"
+  - "tefca"
+docsUrl: "https://developer.healthgorilla.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.healthgorilla.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

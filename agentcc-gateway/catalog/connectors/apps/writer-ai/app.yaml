@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "writer-ai"
+version: "1.0.0"
+name: "Writer"
+description: "Enterprise Palmyra LLMs, managed Knowledge Graphs, and custom AI applications."
+vendor:
+  name: "Writer"
+  domains:
+    - "writer.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "enterprise-ai"
+  - "knowledge-graphs"
+  - "llm"
+tags:
+  - "writer"
+  - "palmyra"
+  - "knowledge-graph"
+  - "enterprise-llm"
+docsUrl: "https://dev.writer.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.writer.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

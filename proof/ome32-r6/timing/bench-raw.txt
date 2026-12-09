@@ -1,0 +1,45 @@
+== f9 f9cbb8b6f19277441169b43362b1689409162f07
+goos: linux
+goarch: amd64
+pkg: github.com/futureagi/agentcc-gateway/internal/models
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkRedactSecretEchoes/chain/1MB-8         	       3	  14616783 ns/op	         1.805 alloc-B/in-B	 1892352 B/op	       2 allocs/op
+BenchmarkRedactSecretEchoes/chain/4MB-8         	       3	  60433621 ns/op	         1.795 alloc-B/in-B	 7528490 B/op	       2 allocs/op
+BenchmarkRedactSecretEchoes/chain/16MB-8        	       3	 244999215 ns/op	         1.792 alloc-B/in-B	30072837 B/op	       2 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/1MB-8      	       3	   8163523 ns/op	         1.338 alloc-B/in-B	 1402733 B/op	       4 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/4MB-8      	       3	  32652404 ns/op	         1.334 alloc-B/in-B	 5595173 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/16MB-8     	       3	 136270130 ns/op	         1.333 alloc-B/in-B	22372352 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/plain/1MB-8         	       3	    588248 ns/op	         1.000 alloc-B/in-B	 1048576 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/plain/4MB-8         	       3	   1530844 ns/op	         1.000 alloc-B/in-B	 4194304 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/plain/16MB-8        	       3	  22574468 ns/op	         1.000 alloc-B/in-B	16777253 B/op	       1 allocs/op
+PASS
+== r5 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+goos: linux
+goarch: amd64
+pkg: github.com/futureagi/agentcc-gateway/internal/models
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkRedactSecretEchoes/chain/1MB-8         	       3	 235165371 ns/op	         6.009 alloc-B/in-B	 6301008 B/op	      23 allocs/op
+BenchmarkRedactSecretEchoes/chain/4MB-8         	       3	1048142827 ns/op	         6.002 alloc-B/in-B	25175381 B/op	      23 allocs/op
+BenchmarkRedactSecretEchoes/chain/16MB-8        	       3	3869277922 ns/op	         6.001 alloc-B/in-B	100672853 B/op	      23 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/1MB-8      	       3	  79084386 ns/op	         6.009 alloc-B/in-B	 6300725 B/op	      20 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/4MB-8      	       3	 321426233 ns/op	         6.002 alloc-B/in-B	25175056 B/op	      20 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/16MB-8     	       3	1236417105 ns/op	         6.001 alloc-B/in-B	100672528 B/op	      20 allocs/op
+BenchmarkRedactSecretEchoes/plain/1MB-8         	       3	  14315956 ns/op	         6.008 alloc-B/in-B	 6299877 B/op	       5 allocs/op
+BenchmarkRedactSecretEchoes/plain/4MB-8         	       3	  36808721 ns/op	         6.002 alloc-B/in-B	25174208 B/op	       5 allocs/op
+BenchmarkRedactSecretEchoes/plain/16MB-8        	       3	 149009614 ns/op	         6.001 alloc-B/in-B	100671717 B/op	       5 allocs/op
+PASS
+== tip 1d32e1603375560d922ec6037186bb16536d5c8d
+goos: linux
+goarch: amd64
+pkg: github.com/futureagi/agentcc-gateway/internal/models
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkRedactSecretEchoes/chain/1MB-8         	       3	  17072732 ns/op	         1.677 alloc-B/in-B	 1758784 B/op	      40 allocs/op
+BenchmarkRedactSecretEchoes/chain/4MB-8         	       3	  68318045 ns/op	         1.638 alloc-B/in-B	 6870704 B/op	      41 allocs/op
+BenchmarkRedactSecretEchoes/chain/16MB-8        	       3	 270424290 ns/op	         1.628 alloc-B/in-B	27317824 B/op	      40 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/1MB-8      	       3	  35040972 ns/op	         1.669 alloc-B/in-B	 1749632 B/op	      24 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/4MB-8      	       3	 136782117 ns/op	         1.636 alloc-B/in-B	 6861514 B/op	      24 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/16MB-8     	       3	 544350969 ns/op	         1.628 alloc-B/in-B	27308672 B/op	      24 allocs/op
+BenchmarkRedactSecretEchoes/plain/1MB-8         	       3	    657839 ns/op	         1.135 alloc-B/in-B	 1189917 B/op	       8 allocs/op
+BenchmarkRedactSecretEchoes/plain/4MB-8         	       3	   4042255 ns/op	         1.127 alloc-B/in-B	 4726965 B/op	       5 allocs/op
+BenchmarkRedactSecretEchoes/plain/16MB-8        	       3	  15295138 ns/op	         1.125 alloc-B/in-B	18882704 B/op	       5 allocs/op
+PASS

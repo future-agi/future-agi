@@ -18,6 +18,21 @@ vi.mock("src/utils/Mixpanel", () => ({
   Events: {},
   PropertyName: {},
 }));
+// The route opens the catalog only when the server allows Hugging Face import,
+// and the submit path under test is the real backend's, not the prototype's.
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({
+    data: { features: { huggingface_import: { allowed: true } } },
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("src/utils/prototype", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isPrototypeMode: () => false,
+}));
 
 const sourceId = "example/synthetic-rows";
 const detail = {
@@ -131,7 +146,11 @@ async function submit(
   rows,
   name = "Synthetic rows",
 ) {
-  await user.click(screen.getByRole("button", { name: "Start Experimenting" }));
+  await user.click(
+    screen.getByRole("button", {
+      name: existing ? "Add rows" : "Create dataset",
+    }),
+  );
   const payload = {
     huggingface_dataset_name: sourceId,
     huggingface_dataset_config: subset,
@@ -172,7 +191,7 @@ describe("Hugging Face parent import form", () => {
     await user.type(screen.getByLabelText(/No. of rows/), "7");
     act(() =>
       client.setQueryData(
-        ["loadedDataset", sourceId],
+        ["loadedDataset", sourceId, ""],
         structuredClone(configs),
       ),
     );

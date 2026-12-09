@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "liveagent"
+version: "1.0.0"
+name: "LiveAgent"
+description: "Omnichannel helpdesk combining ticketing, live chat, built-in call center, and SLA rules."
+vendor:
+  name: "Quality Unit"
+  domains:
+    - "liveagent.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "call-center"
+  - "live-chat"
+tags:
+  - "helpdesk"
+  - "departments"
+  - "call-center"
+  - "tickets"
+docsUrl: "https://support.liveagent.com/061754-Complete-API-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.liveagent.com/061754-Complete-API-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

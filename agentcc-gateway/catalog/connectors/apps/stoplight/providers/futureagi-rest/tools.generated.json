@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.stoplight.io/docs/platform/api",
+    "sha256": "a3e0deb9e5de40a91b2912a988dc14c9fd76bb23347294c9f524b4eef25058ed"
+  },
+  "tools": [
+    {
+      "name": "list_slight_projects",
+      "title": "List Stoplight slight projects",
+      "description": "Retrieve a paginated list of slight projects from Stoplight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Stoplight workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slight projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slight_project",
+      "title": "Get Stoplight slight project",
+      "description": "Fetch full details for one Stoplight slight project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Stoplight workspace ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Stoplight slight project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slight_project",
+      "title": "Create Stoplight slight project",
+      "description": "Create a new slight project record in Stoplight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Stoplight workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "API design project name"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "PUBLIC or INTERNAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "name",
+          "visibility"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_slight_project",
+      "title": "Update Stoplight slight project",
+      "description": "Update fields on an existing Stoplight slight project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Stoplight workspace ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Stoplight slight project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "API design project name"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "PUBLIC or INTERNAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_slight_project",
+      "title": "Delete Stoplight slight project",
+      "description": "Permanently delete a slight project from Stoplight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workspaces/{workspace_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Stoplight workspace ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Stoplight slight project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slight_nodes",
+      "title": "List Stoplight slight nodes",
+      "description": "Retrieve a paginated list of slight nodes from Stoplight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/nodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slight nodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slight_node",
+      "title": "Get Stoplight slight node",
+      "description": "Fetch full details for one Stoplight slight node by node_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/nodes/{node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Stoplight slight node identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "project_id",
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slight_style_guides",
+      "title": "List Stoplight slight style guides",
+      "description": "Retrieve a paginated list of slight style guides from Stoplight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/style-guides"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slight style guides per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slight_style_guide",
+      "title": "Get Stoplight slight style guide",
+      "description": "Fetch full details for one Stoplight slight style guide by guide_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/style-guides/{guide_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "guide_id": {
+            "type": "string",
+            "description": "Stoplight slight style guide identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slight_style_guide",
+      "title": "Create Stoplight slight style guide",
+      "description": "Create a new slight style guide record in Stoplight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace_id}/style-guides"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Spectral style guide name"
+          },
+          "rules": {
+            "type": "object",
+            "description": "Spectral linting rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_slight_style_guide",
+      "title": "Delete Stoplight slight style guide",
+      "description": "Permanently delete a slight style guide from Stoplight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workspaces/{workspace_id}/style-guides/{guide_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "guide_id": {
+            "type": "string",
+            "description": "Stoplight slight style guide identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slight_branches",
+      "title": "List Stoplight slight branches",
+      "description": "Retrieve a paginated list of slight branches from Stoplight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slight branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slight_branch",
+      "title": "Get Stoplight slight branch",
+      "description": "Fetch full details for one Stoplight slight branch by branch_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/branches/{branch_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "branch_name": {
+            "type": "string",
+            "description": "Stoplight slight branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "project_id",
+          "branch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_slight_branch",
+      "title": "Delete Stoplight slight branch",
+      "description": "Permanently delete a slight branch from Stoplight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/branches/{branch_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "branch_name": {
+            "type": "string",
+            "description": "Stoplight slight branch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "project_id",
+          "branch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_slight_assets",
+      "title": "Push OpenAPI specs to Stoplight",
+      "description": "Upload OpenAPI files and markdown docs from CI into a Stoplight project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Target branch"
+          },
+          "files": {
+            "type": "array",
+            "description": "Spec file contents",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "project_id",
+          "branch",
+          "files"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_slight_export",
+      "title": "Export bundled OpenAPI from Stoplight",
+      "description": "Download a dereferenced OpenAPI 3.x document for a Stoplight API node.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/nodes/{node_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Node slug"
+          },
+          "deref": {
+            "type": "string",
+            "description": "bundle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "project_id",
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_slight_catalog",
+      "title": "Search Stoplight API catalog",
+      "description": "Full-text search endpoints, schemas, and models across a workspace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/nodes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stoplight.io",
+        "required": [
+          "workspace_id",
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

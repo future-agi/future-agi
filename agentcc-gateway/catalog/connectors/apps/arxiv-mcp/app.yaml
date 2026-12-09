@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "arxiv-mcp"
+version: "1.0.0"
+name: "arXiv Research MCP"
+description: "Local MCP server searching, downloading, and reading arXiv scientific preprints."
+vendor:
+  name: "Cornell University"
+  domains:
+    - "arxiv.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "academic-search"
+  - "preprints"
+  - "research"
+tags:
+  - "arxiv"
+  - "papers"
+  - "research"
+  - "pdf"
+docsUrl: "https://info.arxiv.org/help/api/index.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://info.arxiv.org/help/api/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

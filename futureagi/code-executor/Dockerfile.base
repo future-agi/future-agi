@@ -13,10 +13,14 @@
 # installed in another stage without tests or type stubs. Expected ~185 MB
 # gzip on amd64.
 #
-# Same digest-pinned Python base as futureagi/Dockerfile.oss and
-# model_serving/Dockerfile.oss, so a distributed install downloads it once.
+# Digest-pinned like futureagi/Dockerfile.oss and
+# futureagi/model_serving/Dockerfile.oss. All three pin the same digest
+# (sha256:a83ba18a..., python 3.11.18, built 2026-11-05, refreshed on
+# 2026-11-21 for fixed Debian packages). Bump them together (see
+# .github/workflows/base-digest-check.yml) so a distributed install downloads
+# one Python base.
 
-ARG PYTHON_IMAGE=python:3.11-slim-bookworm@sha256:a36c24f9cbdf4fd0f52d67f0823eeac19c2028c637cecc392d97f980d4fec56b
+ARG PYTHON_IMAGE=python:3.11-slim-bookworm@sha256:a83ba18aef0f865b1a4a611c2cf460fe446f2795673bbb9fe43be570439e3b39
 
 # --------------- nsjail (build only) ---------------
 FROM ${PYTHON_IMAGE} AS nsjail
@@ -43,14 +47,39 @@ RUN pip install --no-cache-dir --disable-pip-version-check --prefix=/install \
     && find /install -mindepth 1 -type d -name tests -prune -exec rm -rf {} + \
     && find /install -type f -name '*.pyi' -delete
 
+# --------------- Node.js (build only) ---------------
+# The official Node.js 22 LTS build runs JavaScript evals; Debian's nodejs
+# bundles node-undici 5.15.0, which Debian does not fix. Pinned by exact
+# version and the sha256 of each architecture's tarball (from the release's
+# SHASUMS256.txt), checked before anything is extracted. The release is
+# 2026-10-20; keep a pin at least 14 days old when bumping.
+FROM ${PYTHON_IMAGE} AS node
+ARG NODE_VERSION=22.23.4
+ARG NODE_SHA256_AMD64=b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406
+ARG NODE_SHA256_ARM64=f7a1e486dbc8b286847815b477d4fb5e9fb963ed4489c3e1588853d685f589f9
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+        amd64) node_arch=x64; node_sha256="$NODE_SHA256_AMD64" ;; \
+        arm64) node_arch=arm64; node_sha256="$NODE_SHA256_ARM64" ;; \
+        *) echo "no Node.js build pinned for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    tarball="node-v${NODE_VERSION}-linux-${node_arch}.tar.gz"; \
+    python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" \
+        "https://nodejs.org/dist/v${NODE_VERSION}/${tarball}" "/tmp/${tarball}"; \
+    echo "${node_sha256}  /tmp/${tarball}" | sha256sum -c -; \
+    mkdir -p /out /tmp/node; \
+    tar -xzf "/tmp/${tarball}" -C /tmp/node --strip-components=1 "node-v${NODE_VERSION}-linux-${node_arch}/bin/node"; \
+    install -D -m 0755 /tmp/node/bin/node /out/node
+
 # --------------- runtime ---------------
 FROM ${PYTHON_IMAGE}
-# Runtime libraries only: nodejs runs JavaScript evals; libprotobuf32 and
-# libnl-* are what nsjail links against.
+# Runtime libraries only: libstdc++6 is what the official node binary links
+# against besides libc; libprotobuf32 and libnl-* are what nsjail links against.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        nodejs \
+        libstdc++6 \
         libprotobuf32 libnl-3-200 libnl-route-3-200 \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=node /out/node /usr/local/bin/node
 COPY --from=nsjail /out/nsjail /usr/local/bin/nsjail
 COPY --from=pydeps /install /usr/local
 # Fail the build, not the first eval, when a library is missing: every shared

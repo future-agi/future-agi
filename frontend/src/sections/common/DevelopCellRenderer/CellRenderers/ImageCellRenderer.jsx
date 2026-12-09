@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Box, IconButton, Typography, useTheme } from "@mui/material";
+import { Box, IconButton, useTheme } from "@mui/material";
 import { useDropzone } from "react-dropzone";
 import RenderMeta from "../RenderMeta";
 import { commonPropTypes } from "./cellRendererHelper";
@@ -8,6 +8,7 @@ import DeleteMediaDialog from "src/sections/develop-detail/DataTab/DoubleClickEd
 import { useParams } from "react-router";
 import logger from "src/utils/logger";
 import { enqueueSnackbar } from "notistack";
+import Iconify from "src/components/iconify";
 import GridIcon from "src/components/gridIcon/GridIcon";
 import { ShowComponent } from "src/components/show";
 
@@ -141,7 +142,17 @@ const ImageCellRenderer = ({
           }}
         >
           {value ? (
-            <Box sx={{ height: "100%", width: "100%", display: "flex" }}>
+            <Box
+              sx={{
+                height: "100%",
+                width: "100%",
+                maxWidth: "180px",
+                display: "flex",
+                borderRadius: "8px",
+                overflow: "hidden",
+                bgcolor: "background.neutral",
+              }}
+            >
               <GridIcon
                 height="100%"
                 src={value}
@@ -160,8 +171,7 @@ const ImageCellRenderer = ({
                 }}
                 sx={{
                   cursor: "pointer",
-                  borderRadius: "8px",
-                  maxWidth: "180px",
+                  objectFit: "contain",
                   width: "100%",
                   height: "100%",
                 }}
@@ -185,7 +195,7 @@ const ImageCellRenderer = ({
                     borderRadius: "8px",
                     border: "1px dashed",
                     borderColor: theme.palette.divider,
-                    minHeight: "60px",
+                    minHeight: 0,
                     backgroundColor: isDragActive
                       ? theme.palette.background.neutral
                       : "transparent",
@@ -193,28 +203,34 @@ const ImageCellRenderer = ({
                     textAlign: "center",
                   }}
                 >
-                  <Typography
-                    variant="s3"
-                    color="text.primary"
-                    textAlign="center"
+                  <Box
+                    component="label"
+                    htmlFor="file-upload"
+                    aria-label="Upload image"
+                    title="Upload image"
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 0.5,
+                      minWidth: 0,
+                      maxWidth: "100%",
+                      px: 0.5,
+                      color: "primary.main",
+                      cursor: "pointer",
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      window.__imageClick = true;
+                      open();
+                    }}
                   >
-                    <label
-                      htmlFor="file-upload"
-                      style={{
-                        color: "var(--primary-main)",
-                        cursor: "pointer",
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        window.__imageClick = true;
-                        open();
-                      }}
-                    >
-                      Click here
-                    </label>{" "}
-                    to upload image file or <br />
-                    drop an image file here
-                  </Typography>
+                    <Iconify
+                      icon="mdi:upload-outline"
+                      width={16}
+                      sx={{ flexShrink: 0 }}
+                    />
+                  </Box>
                 </Box>
               </Box>
             )

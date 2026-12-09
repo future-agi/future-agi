@@ -1,0 +1,424 @@
+{
+  "revision": "3670f0e08604e6a59491c865c2837d4853969fea",
+  "timing": "Request t/replied_t are monotonic milliseconds since viewport start; ui.t is browser navigation-relative.",
+  "backend": "All backend responses are synthetic Playwright routes. Only Vite static requests can go to the network, inside a network-none container.",
+  "results": [
+    {
+      "viewport": "1440x900",
+      "requests": [
+        {
+          "method": "GET",
+          "url": "http://127.0.0.1:3031/omega/api/healthz",
+          "t": 15257,
+          "status": 200,
+          "replied_t": 15259
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/api/deployment-info/",
+          "t": 15346,
+          "status": 200,
+          "replied_t": 15354
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/accounts/user-info/",
+          "t": 15356,
+          "status": 200,
+          "replied_t": 15361
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 15411,
+          "status": 405,
+          "replied_t": 15415
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/api/capabilities/",
+          "t": 15415,
+          "status": 200,
+          "replied_t": 15417
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/accounts/workspace/list/?page=1&limit=100",
+          "t": 18964,
+          "status": 200,
+          "replied_t": 19068
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/managed-models/",
+          "t": 18964,
+          "status": 200,
+          "replied_t": 19069
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/gateways/default/mcp-status/",
+          "t": 18965,
+          "status": 200,
+          "replied_t": 19108
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/gateways/",
+          "t": 18965,
+          "status": 200,
+          "replied_t": 19108
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 21116,
+          "status": 405,
+          "replied_t": 21456
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 23952,
+          "status": 200,
+          "names": [],
+          "while_first_post_held": false,
+          "replied_t": 23954
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhook-events/",
+          "t": 23954,
+          "status": 200,
+          "replied_t": 23955
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 24747,
+          "status": 201,
+          "fixture": {
+            "name": "s2-late-alerts",
+            "url": "https://hooks.example.com/gateway/s2-late-alerts",
+            "events": ["request.completed"]
+          },
+          "replied_t": 55415
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 31187,
+          "status": 405,
+          "replied_t": 31188
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/gateways/default/mcp-status/",
+          "t": 49029,
+          "status": 200,
+          "replied_t": 49031
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 51191,
+          "status": 405,
+          "replied_t": 51193
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 54725,
+          "status": 200,
+          "names": [],
+          "while_first_post_held": true,
+          "replied_t": 54899
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 55110,
+          "status": 200,
+          "names": [],
+          "while_first_post_held": true,
+          "replied_t": 55361
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 55423,
+          "status": 200,
+          "names": ["s2-late-alerts"],
+          "while_first_post_held": false,
+          "replied_t": 55424
+        }
+      ],
+      "screenshots": [
+        "s2-noreply-filled-1440.png",
+        "s2-noreply-checking-1440.png",
+        "s2-noreply-waiting-1440.png",
+        "s2-noreply-landed-1440.png"
+      ],
+      "failed_checks": [],
+      "page_errors": [],
+      "saw_checking": true,
+      "saw_check_again": true,
+      "saw_try_again_while_open": false,
+      "created_toast_count": 1,
+      "closed_once_as_created": true,
+      "final_state": "dialog closed; s2-late-alerts visible in list",
+      "check_again_clicked_t": 55045,
+      "dialog_open_before_landing": true,
+      "post_release_t": 55412,
+      "final_row_visible": true,
+      "final_dialog_open": false,
+      "ui": {
+        "dialog_openings": [24306.399999999907],
+        "dialog_closures": [55739],
+        "labels": [
+          {
+            "label": "Create",
+            "t": 24306.399999999907
+          },
+          {
+            "label": "Saving…",
+            "t": 24687.199999999953
+          },
+          {
+            "label": "Checking…",
+            "t": 54694.80000000005
+          },
+          {
+            "label": "Check again",
+            "t": 54889.19999999995
+          },
+          {
+            "label": "Checking…",
+            "t": 55050
+          },
+          {
+            "label": "Check again",
+            "t": 55349.30000000005
+          },
+          {
+            "label": "Create",
+            "t": 55436.59999999986
+          }
+        ],
+        "created_toasts": [
+          {
+            "message": "Webhook created",
+            "t": 55436.59999999986
+          }
+        ]
+      },
+      "post_count": 1,
+      "status": "PASS"
+    },
+    {
+      "viewport": "390x844",
+      "requests": [
+        {
+          "method": "GET",
+          "url": "http://127.0.0.1:3031/omega/api/healthz",
+          "t": 2832,
+          "status": 200,
+          "replied_t": 2834
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/api/deployment-info/",
+          "t": 2914,
+          "status": 200,
+          "replied_t": 2915
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/accounts/user-info/",
+          "t": 2915,
+          "status": 200,
+          "replied_t": 2916
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 2951,
+          "status": 405,
+          "replied_t": 2953
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/api/capabilities/",
+          "t": 2954,
+          "status": 200,
+          "replied_t": 2955
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/managed-models/",
+          "t": 3991,
+          "status": 200,
+          "replied_t": 3997
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/gateways/default/mcp-status/",
+          "t": 3992,
+          "status": 200,
+          "replied_t": 3997
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/gateways/",
+          "t": 3996,
+          "status": 200,
+          "replied_t": 3998
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 5674,
+          "status": 200,
+          "names": [],
+          "while_first_post_held": false,
+          "replied_t": 5680
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhook-events/",
+          "t": 5675,
+          "status": 200,
+          "replied_t": 5680
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 6944,
+          "status": 201,
+          "fixture": {
+            "name": "s2-late-alerts",
+            "url": "https://hooks.example.com/gateway/s2-late-alerts",
+            "events": ["request.completed"]
+          },
+          "replied_t": 37498
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 7956,
+          "status": 405,
+          "replied_t": 7957
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 17960,
+          "status": 405,
+          "replied_t": 17961
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/gateways/default/mcp-status/",
+          "t": 34007,
+          "status": 200,
+          "replied_t": 34009
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 36921,
+          "status": 200,
+          "names": [],
+          "while_first_post_held": true,
+          "replied_t": 37002
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 37193,
+          "status": 200,
+          "names": [],
+          "while_first_post_held": true,
+          "replied_t": 37444
+        },
+        {
+          "method": "GET",
+          "url": "http://localhost:8100/agentcc/webhooks/",
+          "t": 37503,
+          "status": 200,
+          "names": ["s2-late-alerts"],
+          "while_first_post_held": false,
+          "replied_t": 37505
+        },
+        {
+          "method": "POST",
+          "url": "http://localhost:8100/accounts/handoff/ws-ticket/",
+          "t": 37968,
+          "status": 405,
+          "replied_t": 37969
+        }
+      ],
+      "screenshots": [
+        "s2-noreply-filled-390.png",
+        "s2-noreply-checking-390.png",
+        "s2-noreply-waiting-390.png",
+        "s2-noreply-landed-390.png"
+      ],
+      "failed_checks": [],
+      "page_errors": [],
+      "saw_checking": true,
+      "saw_check_again": true,
+      "saw_try_again_while_open": false,
+      "created_toast_count": 1,
+      "closed_once_as_created": true,
+      "final_state": "dialog closed; s2-late-alerts visible in list",
+      "check_again_clicked_t": 37115,
+      "dialog_open_before_landing": true,
+      "post_release_t": 37495,
+      "final_row_visible": true,
+      "final_dialog_open": false,
+      "ui": {
+        "dialog_openings": [6263.100000000093],
+        "dialog_closures": [37738.30000000005],
+        "labels": [
+          {
+            "label": "Create",
+            "t": 6263.100000000093
+          },
+          {
+            "label": "Saving…",
+            "t": 6908.90000000014
+          },
+          {
+            "label": "Checking…",
+            "t": 36916.40000000014
+          },
+          {
+            "label": "Check again",
+            "t": 37018.5
+          },
+          {
+            "label": "Checking…",
+            "t": 37157
+          },
+          {
+            "label": "Check again",
+            "t": 37457.30000000005
+          },
+          {
+            "label": "Create",
+            "t": 37535.90000000014
+          }
+        ],
+        "created_toasts": [
+          {
+            "message": "Webhook created",
+            "t": 37535.90000000014
+          }
+        ]
+      },
+      "post_count": 1,
+      "status": "PASS"
+    }
+  ]
+}

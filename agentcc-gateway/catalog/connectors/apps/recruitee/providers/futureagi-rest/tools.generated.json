@@ -1,0 +1,812 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.recruitee.com",
+    "sha256": "67a922ba8956bda3382b31d25df84e2e47a664dc7f49a8c1dc33c2457dc5a839"
+  },
+  "tools": [
+    {
+      "name": "list_rc_offers",
+      "title": "List Recruitee rc offers",
+      "description": "Retrieve a paginated list of rc offers from Recruitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_offer",
+      "title": "Get Recruitee rc offer",
+      "description": "Fetch full details for one Recruitee rc offer by rc_offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/offers/{rc_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_offer_id": {
+            "type": "string",
+            "description": "Recruitee rc offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_offer",
+      "title": "Create Recruitee rc offer",
+      "description": "Create a new rc offer record in Recruitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/c/{company_id}/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job offer title"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department name"
+          },
+          "status": {
+            "type": "string",
+            "description": "published, internal, or draft"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "title",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_offer",
+      "title": "Update Recruitee rc offer",
+      "description": "Update fields on an existing Recruitee rc offer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/c/{company_id}/offers/{rc_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_offer_id": {
+            "type": "string",
+            "description": "Recruitee rc offer identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job offer title"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department name"
+          },
+          "status": {
+            "type": "string",
+            "description": "published, internal, or draft"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_offer",
+      "title": "Delete Recruitee rc offer",
+      "description": "Permanently delete a rc offer from Recruitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/c/{company_id}/offers/{rc_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_offer_id": {
+            "type": "string",
+            "description": "Recruitee rc offer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_candidates",
+      "title": "List Recruitee rc candidates",
+      "description": "Retrieve a paginated list of rc candidates from Recruitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_candidate",
+      "title": "Get Recruitee rc candidate",
+      "description": "Fetch full details for one Recruitee rc candidate by rc_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/candidates/{rc_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_candidate_id": {
+            "type": "string",
+            "description": "Recruitee rc candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_candidate",
+      "title": "Create Recruitee rc candidate",
+      "description": "Create a new rc candidate record in Recruitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/c/{company_id}/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Candidate name"
+          },
+          "emails": {
+            "type": "array",
+            "description": "Candidate email list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "offer_id": {
+            "type": "integer",
+            "description": "Job offer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "name",
+          "emails"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_candidate",
+      "title": "Update Recruitee rc candidate",
+      "description": "Update fields on an existing Recruitee rc candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/c/{company_id}/candidates/{rc_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_candidate_id": {
+            "type": "string",
+            "description": "Recruitee rc candidate identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Candidate name"
+          },
+          "emails": {
+            "type": "array",
+            "description": "Candidate email list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "offer_id": {
+            "type": "integer",
+            "description": "Job offer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_candidate",
+      "title": "Delete Recruitee rc candidate",
+      "description": "Permanently delete a rc candidate from Recruitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/c/{company_id}/candidates/{rc_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_candidate_id": {
+            "type": "string",
+            "description": "Recruitee rc candidate identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_talent_pools",
+      "title": "List Recruitee rc talent pools",
+      "description": "Retrieve a paginated list of rc talent pools from Recruitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/talent_pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc talent pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_talent_pool",
+      "title": "Get Recruitee rc talent pool",
+      "description": "Fetch full details for one Recruitee rc talent pool by rc_talent_pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/talent_pools/{rc_talent_pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_talent_pool_id": {
+            "type": "string",
+            "description": "Recruitee rc talent pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_talent_pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_talent_pool",
+      "title": "Create Recruitee rc talent pool",
+      "description": "Create a new rc talent pool record in Recruitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/c/{company_id}/talent_pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Talent pool title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_talent_pool",
+      "title": "Update Recruitee rc talent pool",
+      "description": "Update fields on an existing Recruitee rc talent pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/c/{company_id}/talent_pools/{rc_talent_pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "rc_talent_pool_id": {
+            "type": "string",
+            "description": "Recruitee rc talent pool identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Talent pool title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "rc_talent_pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_notes",
+      "title": "List Recruitee rc notes",
+      "description": "Retrieve a paginated list of rc notes from Recruitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/candidates/{candidate_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "candidate_id": {
+            "type": "integer",
+            "description": "Candidate ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_note",
+      "title": "Get Recruitee rc note",
+      "description": "Fetch full details for one Recruitee rc note by rc_note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/c/{company_id}/candidates/{candidate_id}/notes/{rc_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "candidate_id": {
+            "type": "integer",
+            "description": "Candidate ID"
+          },
+          "rc_note_id": {
+            "type": "string",
+            "description": "Recruitee rc note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "candidate_id",
+          "rc_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_note",
+      "title": "Create Recruitee rc note",
+      "description": "Create a new rc note record in Recruitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/c/{company_id}/candidates/{candidate_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "candidate_id": {
+            "type": "integer",
+            "description": "Candidate ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Hiring team note text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "candidate_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "change_recruitee_stage",
+      "title": "Move Recruitee placement stage",
+      "description": "Advance a candidate's job placement to the next pipeline stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/c/{company_id}/placements/{placement_id}/change_stage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "placement_id": {
+            "type": "integer",
+            "description": "Placement ID"
+          },
+          "stage_id": {
+            "type": "integer",
+            "description": "Destination stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "placement_id",
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "disqualify_rc_candidate",
+      "title": "Disqualify Recruitee candidate",
+      "description": "Mark a candidate placement disqualified with a structured reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/c/{company_id}/placements/{placement_id}/disqualify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "placement_id": {
+            "type": "integer",
+            "description": "Placement ID"
+          },
+          "reason_id": {
+            "type": "integer",
+            "description": "Disqualification reason ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recruitee.com",
+        "required": [
+          "company_id",
+          "placement_id",
+          "reason_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

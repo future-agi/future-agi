@@ -93,7 +93,7 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       { key: 'root-content', shape: 'independent-root', total: 36, cost: 1.17e-5 },
       { key: 'nested', shape: 'nested', total: 18, cost: 5.85e-6 },
       { key: 'parent-only', shape: 'parent-only', total: 18, cost: 5.85e-6 },
-      { key: 'tiny', shape: 'or', total: 18, cost: 3e-8, display: '< $0.0000001' },
+      { key: 'tiny', shape: 'or', total: 18, cost: 3e-8, display: '$0.00000003' },
       { key: 'small', shape: 'or', total: 18, cost: 2.37e-5, display: '$0.0000237' },
       { key: 'zero', shape: 'or', total: 18, cost: 0, display: '$0.00' },
       { key: 'explicit', shape: 'explicit', total: 0, cost: 0 },
@@ -356,6 +356,27 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       } finally { page.off('response', recordRoot); }
     }, { timeout: UI_READY });
     await test.step('B: actual Total Tokens greater than 20 filter', async () => {
+      // Wait for the unfiltered root list response to carry every primary trace
+      // (by id, not by count), not for mounted grid rows: the grid virtualizes
+      // rows out of the viewport. One row must still be visible on screen.
+      const primaryIds = primary.map(c => c.seeded.traceId).sort();
+      const unfilteredIds: string[][] = [];
+      const unfiltered = (r: Request) => new URL(r.url()).pathname === LIST && r.method() === 'POST'
+        && wire(r).project_id === projectId && !filtered(r) && !wire(r).cursor;
+      const recordUnfiltered = (response: Response) => {
+        if (!unfiltered(response.request()) || response.status() !== 200) return;
+        readJsonWithin<TracePage>(response).then(body => { unfilteredIds.push(ids(body.result.table).sort()); }, () => {});
+      };
+      page.on('response', recordUnfiltered);
+      try {
+        await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
+        await expect.poll(() => unfilteredIds.some(list => JSON.stringify(list) === JSON.stringify(primaryIds)),
+          { timeout: UI_READY, message: 'Unfiltered list response carrying every primary trace id' }).toBe(true);
+        await expect(page.locator('.clean-data-table:visible .ag-center-cols-container .ag-row[row-id]').first())
+          .toBeVisible({ timeout: UI_READY });
+      } finally {
+        page.off('response', recordUnfiltered);
+      }
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
       await page.getByRole('button', { name: 'Property', exact: true }).click();
       await page.getByPlaceholder('Search properties...').fill('Total Tokens');
@@ -420,17 +441,20 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       await test.step(`C: ${key} trace and span precision`, async () => {
         await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
         const detailResponse = page.waitForResponse(r => new URL(r.url()).pathname === `/tracer/trace/${c.seeded.traceId}/` && r.request().method() === 'GET', { timeout: UI_READY });
-        const row = page.locator(`.clean-data-table:visible .ag-center-cols-container .ag-row[row-id="${c.seeded.traceId}"]`);
+        const grid = page.locator('.clean-data-table:visible');
+        const rowSelector = `.ag-row[row-id=${JSON.stringify(c.seeded.traceId)}]`;
+        const row = grid.locator(`.ag-center-cols-container ${rowSelector}`);
         await expect(row).toBeVisible({ timeout: UI_READY });
         if (c.display) {
-          await page.locator('.clean-data-table:visible .ag-center-cols-viewport').hover();
+          await grid.locator('.ag-center-cols-viewport').hover();
           await page.mouse.wheel(1800, 0);
           await expect(row.locator('[col-id="cost"]')).toHaveText(c.display, { timeout: UI_READY });
           await testInfo.attach(`cost-${key}-desktop`, { body: await page.screenshot(), contentType: 'image/png' });
         }
-        await page.locator('.clean-data-table:visible .ag-center-cols-viewport').hover();
+        await grid.locator('.ag-center-cols-viewport').hover();
         await page.mouse.wheel(-10000, 0);
-        await row.locator('[col-id="trace_name"]').click();
+        // Trace Name can live in the pinned fragment of this same row.
+        await grid.locator(`${rowSelector} [col-id="trace_name"]`).click();
         const response = await detailResponse; expect(response.status()).toBe(200);
         const body = await response.json();
         expect(body.result.summary.total_tokens).toBe(c.total); near(body.result.summary.total_cost, c.cost);
@@ -461,7 +485,9 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
         expect(spans.map(s => s.id).sort()).toEqual(c.seeded.spanIds.slice().sort());
         if (c.shape === 'or') near(spans.find(s => s.observation_type === 'llm').cost, c.cost);
         await testInfo.attach(`detail-${key}`, { body: JSON.stringify(body.result), contentType: 'application/json' });
-      }, { timeout: UI_READY });
+        // A navigation, the grid row, the cost cell and the drawer each wait up to
+        // UI_READY, so the step allows three; a failing expect then reports what it saw.
+      }, { timeout: 3 * UI_READY });
     }
     await test.step('C/D: session history uses the first generation messages and canonical precise usage', async () => {
       await page.goto(`/dashboard/observe/${projectId}/sessions`, { waitUntil: 'domcontentloaded' });

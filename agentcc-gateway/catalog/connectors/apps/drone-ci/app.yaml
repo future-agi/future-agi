@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "drone-ci"
+version: "1.0.0"
+name: "Drone CI"
+description: "Manage Drone CI container-native pipelines, builds, repository secrets, and cron schedules."
+vendor:
+  name: "Harness"
+  domains:
+    - "drone.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "containers"
+  - "open-source"
+tags:
+  - "drone"
+  - "containers"
+  - "builds"
+  - "crons"
+docsUrl: "https://docs.drone.io/api/overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.drone.io/api/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

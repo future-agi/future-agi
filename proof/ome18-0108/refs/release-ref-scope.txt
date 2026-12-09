@@ -1,0 +1,47 @@
+Sat Nov 28 04:17:03 UTC 2026
++ git -C /srv/fleet/work/w1 ls-remote --symref origin HEAD
+ref: refs/heads/fleet-snap/t48k-b3670e9d	HEAD
+b3ed4b6893e3dad160ea3598a4dabfd6993ed73f	HEAD
+
++ count advertised refs by namespace from remote-refs.tsv
+HEAD 1
+refs/heads/* 246
+
++ classify local Git origin transport from config (URL not emitted)
+SSH origin
+
++ extract noncontaining main/branch snapshots/release-looking ref tips from all-ref-tips.tsv
+ref	tip_object	peeled_commit	contains_431d16eb	0108_class	0108_blob	RELEASE_BOUNDARY	all_prism_0108_filenames	last_prism_migration_lexical
+refs/heads/fleet-snap/t48k-b3670e9d	b3ed4b6893e3dad160ea3598a4dabfd6993ed73f	b3ed4b6893e3dad160ea3598a4dabfd6993ed73f	no	absent	-	RELEASE_BOUNDARY = ("prism", "0093_hosted_connect_end_users")	-	0102_ee_agent_key_rotation.py
+refs/remotes/origin/HEAD	b3ed4b6893e3dad160ea3598a4dabfd6993ed73f	b3ed4b6893e3dad160ea3598a4dabfd6993ed73f	no	absent	-	RELEASE_BOUNDARY = ("prism", "0093_hosted_connect_end_users")	-	0102_ee_agent_key_rotation.py
+refs/remotes/origin/fleet-snap/t48k-b3670e9d	b3ed4b6893e3dad160ea3598a4dabfd6993ed73f	b3ed4b6893e3dad160ea3598a4dabfd6993ed73f	no	absent	-	RELEASE_BOUNDARY = ("prism", "0093_hosted_connect_end_users")	-	0102_ee_agent_key_rotation.py
+refs/remotes/origin/hotfix/gwc2197-prod-1cca6b23-redact	083ce7d2d931f189e483077715ba4d56602e8aff	083ce7d2d931f189e483077715ba4d56602e8aff	no	absent	-	absent	-	-
+refs/remotes/origin/hotfix/gwc2197-prod-1cca6b23-redact-part2	083ce7d2d931f189e483077715ba4d56602e8aff	083ce7d2d931f189e483077715ba4d56602e8aff	no	absent	-	absent	-	-
+refs/remotes/origin/lane/gateway-connectors-2197/migrations-0106-0107-on-fold	307d64708726a2213839a37691a7a8a25e3eaf1f	307d64708726a2213839a37691a7a8a25e3eaf1f	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/lane/gateway-connectors-2197/redact-final	392343473b5b9929bd4fe39c61ac92356c6bb6cd	392343473b5b9929bd4fe39c61ac92356c6bb6cd	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/lane/gateway-connectors-2197/rest-connectors-on-fold	b262b91b447285c82d9e7751476bf95892e63b2c	b262b91b447285c82d9e7751476bf95892e63b2c	no	absent	-	RELEASE_BOUNDARY = ("prism", "0105_hosted_connect_browser_proof")	-	0105_hosted_connect_browser_proof.py
+refs/remotes/origin/lane/gateway-connectors-2197/rest-connectors-on-fold-r2	50522d3b308ddddf57e5097b972d0061643dd86a	50522d3b308ddddf57e5097b972d0061643dd86a	no	absent	-	RELEASE_BOUNDARY = ("prism", "0105_hosted_connect_browser_proof")	-	0105_hosted_connect_browser_proof.py
+refs/remotes/origin/lane/gateway-console-v2-redesign/recut-base-u4	1afd30c096684a3b03e445d4eb3227675a71f8b1	1afd30c096684a3b03e445d4eb3227675a71f8b1	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/lane/gateway-console-v2-redesign/recut-base3	5eb9f2c3dc8fe504504f5bed503628a3c7d6f626	5eb9f2c3dc8fe504504f5bed503628a3c7d6f626	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/lane/gateway-console-v2-redesign/ux-final-grade	a470dae5c1bb967a2a88bd944faa803ae1fc4670	a470dae5c1bb967a2a88bd944faa803ae1fc4670	no	absent	-	absent	-	-
+refs/remotes/origin/lane/gateway-console-v2-redesign/ux-recut	142ffa3961012ba8c6e47499bd0bf3f21729044d	142ffa3961012ba8c6e47499bd0bf3f21729044d	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/lane/gateway-console-v2-redesign/ux-recut-proof	b3238700039318d8f91f308b7aca92551502a818	b3238700039318d8f91f308b7aca92551502a818	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/lane/gateway-console-v2-redesign/ux-recut-u4	11f0a73ab385616dc412ad5d98ad128ad8da4bc8	11f0a73ab385616dc412ad5d98ad128ad8da4bc8	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/lane/gateway-console-v2-redesign/ux-recut-u4-proof	d1f607da1fa914474224eb09f10363273633794b	d1f607da1fa914474224eb09f10363273633794b	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+refs/remotes/origin/ome-32/fold-899	567333f5730c7c7bdf50e6e5c0a8e72f9c0d3864	567333f5730c7c7bdf50e6e5c0a8e72f9c0d3864	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	-	0107_mcp_registration_host.py
+
++ exact noncontaining refs with unrelated numbered 0108 files
+ref	tip_object	peeled_commit	contains_431d16eb	0108_class	0108_blob	RELEASE_BOUNDARY	all_prism_0108_filenames	last_prism_migration_lexical
+refs/remotes/origin/ome-29/rest-fix2	a925f53693f29a5e5074d412454a7365b0bcad91	a925f53693f29a5e5074d412454a7365b0bcad91	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-fix34	4ac93aa93953d7f5deec48b656ce4fbb2b5bd253	4ac93aa93953d7f5deec48b656ce4fbb2b5bd253	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-fix4	30e9c3956b1535d5cc6925b677beebe9fde68ed3	30e9c3956b1535d5cc6925b677beebe9fde68ed3	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-fix5	7b84c0e846a9a9bc98e5f5499448b9cb50cce8b6	7b84c0e846a9a9bc98e5f5499448b9cb50cce8b6	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-ux-r6	680c03737dc03722f629374330055e79a0031637	680c03737dc03722f629374330055e79a0031637	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-walk-r5	0432ca02da272f883a5c3d716dc3d73155a1ee88	0432ca02da272f883a5c3d716dc3d73155a1ee88	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-walk-r6	d36784f89f02945bea855615c4a60239f3a4cdfb	d36784f89f02945bea855615c4a60239f3a4cdfb	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-walk-r7	a66b0519f981e614693e1e6b55f9fa39997efcdd	a66b0519f981e614693e1e6b55f9fa39997efcdd	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+refs/remotes/origin/ome-29/rest-walk-r8	283341a7428f678693c4f9d20cb5480a848d1fc8	283341a7428f678693c4f9d20cb5480a848d1fc8	no	absent	-	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")	0108_mcp_approval_principal.py	0108_mcp_approval_principal.py
+
++ aggregate noncontaining refs and prism 0108 filenames
+non-containing refs=232
+non-containing with any 0108*.py=9

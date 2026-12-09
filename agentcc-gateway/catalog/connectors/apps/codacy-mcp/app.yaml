@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "codacy-mcp"
+version: "1.0.0"
+name: "Codacy Quality MCP"
+description: "Official Codacy remote MCP server for PR quality gates, static analysis issues, and coverage."
+vendor:
+  name: "Codacy"
+  domains:
+    - "codacy.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-quality"
+  - "static-analysis"
+  - "mcp"
+tags:
+  - "codacy"
+  - "linting"
+  - "quality"
+  - "mcp"
+docsUrl: "https://docs.codacy.com/codacy-mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.codacy.com/codacy-mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

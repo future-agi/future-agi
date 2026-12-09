@@ -1,0 +1,27 @@
+id	TIP-ce968666	TIP-ce968666-race
+part-covered-by-a-longer-credential	OK	OK
+part-covered-by-a-credential-that-covers-most-of-the-chain	OK	OK
+three-parts-past-a-covered-part	OK	OK
+part-covered-by-a-longer-short-part-recorded-first	OK	OK
+part-covered-by-a-longer-short-part-recorded-last	OK	OK
+part-covered-by-the-front-of-a-credential	OK	OK
+part-covered-by-a-long-part-of-a-credential-that-holds-the-marker	OK	OK
+part-covered-in-two-echoes	OK	OK
+prefix-parts-where-the-longer-covers-the-anchor-of-the-next	OK	OK
+parts-before-the-echo-where-a-longer-short-part-covers-another	OK	OK
+part-covered-by-a-longer-credential/order-*	OK 120/120	OK 120/120
+part-covered-by-a-credential-that-covers-most-of-the-chain/order-*	OK 120/120	OK 120/120
+three-parts-past-a-covered-part/order-*	OK 720/720	OK 720/720
+part-covered-by-a-longer-short-part-recorded-first/order-*	OK 24/24	OK 24/24
+part-covered-by-a-longer-short-part-recorded-last/order-*	OK 24/24	OK 24/24
+part-covered-by-the-front-of-a-credential/order-*	OK 120/120	OK 120/120
+part-covered-by-a-long-part-of-a-credential-that-holds-the-marker/order-*	OK 120/120	OK 120/120
+part-covered-in-two-echoes/order-*	OK 120/120	OK 120/120
+prefix-parts-where-the-longer-covers-the-anchor-of-the-next/order-*	OK 24/24	OK 24/24
+parts-before-the-echo-where-a-longer-short-part-covers-another/order-*	OK 24/24	OK 24/24
+decoded-from-a-percent-encoded-nested-url	OK	OK
+decoded-from-a-twice-encoded-nested-url	OK	OK
+read-through-a-json-escape	OK	OK
+chained-rewrites/front-covered-by-a-later-password	OK	OK
+chained-rewrites/part-covered-by-a-later-password	OK	OK
+chained-rewrites/marker-side-covered-by-a-later-password	OK	OK

@@ -1,0 +1,7 @@
+go version go1.26.10 linux/amd64
+x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+CC=/srv/fleet/work/tc/bin/gcc (wrapper: --sysroot over Ubuntu 24.04 gcc-13 13.3.0 debs from the VM's apt mirror, unpacked without root)
+go1.26.10.linux-amd64.tar.gz sha256 ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 (matches go.dev/dl JSON)
+gitleaks 8.30.1 (release checksums.txt verified)
+8
+model name	: AMD EPYC 7B13

@@ -2,11 +2,10 @@ package blocklist
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -22,14 +21,12 @@ type BlocklistGuardrail struct {
 	patterns   []blocklistPattern
 	wholeWord  bool
 	maxMatches int
-	configErr  error
 }
 
 // New creates a BlocklistGuardrail from rule config.
 func New(cfg map[string]interface{}) *BlocklistGuardrail {
 	g := &BlocklistGuardrail{
 		maxMatches: 1,
-		configErr:  validateConfig(cfg),
 	}
 
 	if cfg != nil {
@@ -65,46 +62,7 @@ func New(cfg map[string]interface{}) *BlocklistGuardrail {
 	return g
 }
 
-// ValidateConfig reports whether the original construction config is usable for
-// a selected policy. Validation is opt-in: legacy org/static callers of New and
-// Check retain their existing behavior. Capture the error at construction so a
-// later caller mutation cannot validate a checker built from different data.
-func (g *BlocklistGuardrail) ValidateConfig() error { return g.configErr }
-
-func validateConfig(cfg map[string]interface{}) error {
-	words, ok := cfg["words"].([]interface{})
-	if !ok || len(words) == 0 {
-		return errors.New("keyword-blocklist words must be a nonempty array of nonblank strings")
-	}
-	for _, item := range words {
-		word, ok := item.(string)
-		if !ok || strings.TrimSpace(word) == "" {
-			return errors.New("keyword-blocklist words must be a nonempty array of nonblank strings")
-		}
-	}
-	if value, present := cfg["whole_word"]; present {
-		if _, ok := value.(bool); !ok {
-			return errors.New("keyword-blocklist whole_word must be a boolean")
-		}
-	}
-	if value, present := cfg["max_matches"]; present {
-		valid := false
-		switch n := value.(type) {
-		case int:
-			valid = n > 0
-		case float64:
-			// The exclusive power-of-two bound avoids rounding MaxInt up on
-			// 64-bit platforms and matches the constructor's int conversion.
-			valid = n > 0 && n < math.Ldexp(1, strconv.IntSize-1) && math.Trunc(n) == n
-		}
-		if !valid {
-			return errors.New("keyword-blocklist max_matches must be a positive integer within the supported range")
-		}
-	}
-	return nil
-}
-
-func (g *BlocklistGuardrail) Name() string            { return "keyword-blocklist" }
+func (g *BlocklistGuardrail) Name() string           { return "keyword-blocklist" }
 func (g *BlocklistGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // Check scans messages for blocklisted words/phrases.
@@ -113,7 +71,7 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	text := extractAllText(input)
+	text := extractAllText(ctx, input)
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -176,21 +134,49 @@ func compilePattern(word string, wholeWord bool) blocklistPattern {
 	return blocklistPattern{original: word, regex: re}
 }
 
-func extractAllText(input *guardrails.CheckInput) string {
+func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
-		for _, m := range input.Request.Messages {
-			if t, ok := guardrails.ExtractContentText(m.Content); ok {
+		// Each message's text and its tool calls' arguments
+		// (guardrails.MessageText).
+		for i := range input.Request.Messages {
+			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}
 		}
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := guardrails.ExtractContentText(c.Message.Content); ok {
+			if t, ok := extractContentText(c.Message.Content); ok {
 				parts = append(parts, t)
 			}
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+func extractContentText(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s, true
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &parts); err == nil {
+		var texts []string
+		for _, p := range parts {
+			if p.Type == "text" && p.Text != "" {
+				texts = append(texts, p.Text)
+			}
+		}
+		if len(texts) > 0 {
+			return strings.Join(texts, " "), true
+		}
+	}
+	return "", false
 }

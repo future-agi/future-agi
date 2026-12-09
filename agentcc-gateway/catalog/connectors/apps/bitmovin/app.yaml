@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bitmovin"
+version: "1.0.0"
+name: "Bitmovin"
+description: "Run cloud-native per-title video encoding, AV1/HEVC packaging, and QoE analytics on Bitmovin."
+vendor:
+  name: "Bitmovin"
+  domains:
+    - "bitmovin.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "video"
+  - "encoding"
+  - "streaming"
+tags:
+  - "bitmovin"
+  - "av1"
+  - "per-title"
+  - "dash"
+docsUrl: "https://developer.bitmovin.com/encoding/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.bitmovin.com/encoding/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

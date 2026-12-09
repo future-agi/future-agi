@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "jwplayer"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/jwplayer/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "JW Player API key"
+      help: "API credential from your JW Player developer settings."
+      helpUrl: "https://docs.jwplayer.com/platform/reference/introduction"
+  verify:
+    tool: "list_jwp_media"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.jwplayer.com/platform/reference/introduction"
+    format: "openapi-3"
+    sha256: "db8f60ee9cafc20d2c81af9f84b8aad4ef57f8abf6646f99dd4369a269ad99ad"
+    licence: "Vendor API specification at jwplayer.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.jwplayer.com/platform/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

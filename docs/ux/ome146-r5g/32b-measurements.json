@@ -1,0 +1,4735 @@
+{
+  "chromium": "143.0.7499.4",
+  "environments": {
+    "base": {
+      "checkout": "/srv/fleet/work/w1-base",
+      "port": 5192,
+      "commit": "ca4b07e6a8cc844b1be4168f1cc61e9aa286eba6"
+    },
+    "tip": {
+      "checkout": "/srv/fleet/work/w1",
+      "port": 5191,
+      "commit": "9e2edb1de0c3a254bc3270aa64eabc3756052226"
+    }
+  },
+  "viewports": {
+    "360": {
+      "width": 360,
+      "height": 780,
+      "base": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 8,
+            "y": 86,
+            "width": 336,
+            "height": 177,
+            "top": 86,
+            "right": 344,
+            "bottom": 263,
+            "left": 8
+          },
+          "conditionRowRect": {
+            "x": 20,
+            "y": 161,
+            "width": 312,
+            "height": 54,
+            "top": 161,
+            "right": 332,
+            "bottom": 215,
+            "left": 20
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 308,
+              "y": 163,
+              "width": 24,
+              "height": 28,
+              "top": 163,
+              "right": 332,
+              "bottom": 191,
+              "left": 308
+            },
+            "scrollWidth": 68,
+            "clientWidth": 22,
+            "overflowWidthPx": 46,
+            "labelRects": [
+              {
+                "x": 263,
+                "y": 169,
+                "width": 114,
+                "height": 15,
+                "top": 169,
+                "right": 377,
+                "bottom": 184,
+                "left": 263
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": false,
+                "widthPx": 0,
+                "heightPx": 0,
+                "areaPx2": 0
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 314,
+            "y": 197,
+            "width": 18,
+            "height": 18,
+            "top": 197,
+            "right": 332,
+            "bottom": 215,
+            "left": 314
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 20,
+            "y": 163,
+            "width": 152,
+            "height": 28,
+            "top": 163,
+            "right": 172,
+            "bottom": 191,
+            "left": 20
+          },
+          "operatorRect": {
+            "x": 176,
+            "y": 161,
+            "width": 128,
+            "height": 32,
+            "top": 161,
+            "right": 304,
+            "bottom": 193,
+            "left": 176
+          },
+          "operatorComboboxRect": {
+            "x": 176,
+            "y": 162,
+            "width": 128,
+            "height": 30,
+            "top": 162,
+            "right": 304,
+            "bottom": 192,
+            "left": 176
+          },
+          "line": {
+            "property": 1,
+            "operator": 1,
+            "emptyButton": 1,
+            "remove": 2
+          },
+          "document": {
+            "scrollWidth": 360,
+            "innerWidth": 360
+          }
+        },
+        "picker": {
+          "paperRect": {
+            "x": 0,
+            "y": 191,
+            "width": 480,
+            "height": 195,
+            "top": 191,
+            "right": 480,
+            "bottom": 386,
+            "left": 0
+          },
+          "containedHorizontally": false,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 120,
+            "totalPx": 120
+          },
+          "document": {
+            "scrollWidth": 480,
+            "innerWidth": 360
+          }
+        },
+        "mockedRequests": []
+      },
+      "tip": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 8,
+            "y": 86,
+            "width": 336,
+            "height": 223,
+            "top": 86,
+            "right": 344,
+            "bottom": 309,
+            "left": 8
+          },
+          "conditionRowRect": {
+            "x": 20,
+            "y": 161,
+            "width": 312,
+            "height": 100,
+            "top": 161,
+            "right": 332,
+            "bottom": 261,
+            "left": 20
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 20,
+              "y": 233,
+              "width": 290,
+              "height": 28,
+              "top": 233,
+              "right": 310,
+              "bottom": 261,
+              "left": 20
+            },
+            "scrollWidth": 288,
+            "clientWidth": 288,
+            "overflowWidthPx": 0,
+            "labelRects": [
+              {
+                "x": 108,
+                "y": 239,
+                "width": 114,
+                "height": 15,
+                "top": 239,
+                "right": 222,
+                "bottom": 254,
+                "left": 108
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": false,
+                "widthPx": 0,
+                "heightPx": 0,
+                "areaPx2": 0
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 314,
+            "y": 238,
+            "width": 18,
+            "height": 18,
+            "top": 238,
+            "right": 332,
+            "bottom": 256,
+            "left": 314
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 20,
+            "y": 161,
+            "width": 312,
+            "height": 28,
+            "top": 161,
+            "right": 332,
+            "bottom": 189,
+            "left": 20
+          },
+          "operatorRect": {
+            "x": 20,
+            "y": 195,
+            "width": 312,
+            "height": 32,
+            "top": 195,
+            "right": 332,
+            "bottom": 227,
+            "left": 20
+          },
+          "operatorComboboxRect": {
+            "x": 20,
+            "y": 196,
+            "width": 312,
+            "height": 30,
+            "top": 196,
+            "right": 332,
+            "bottom": 226,
+            "left": 20
+          },
+          "line": {
+            "property": 1,
+            "operator": 2,
+            "emptyButton": 3,
+            "remove": 3
+          },
+          "document": {
+            "scrollWidth": 360,
+            "innerWidth": 360
+          }
+        },
+        "picker": {
+          "paperRect": {
+            "x": 12,
+            "y": 189,
+            "width": 336,
+            "height": 195,
+            "top": 189,
+            "right": 348,
+            "bottom": 384,
+            "left": 12
+          },
+          "containedHorizontally": true,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 0,
+            "totalPx": 0
+          },
+          "document": {
+            "scrollWidth": 360,
+            "innerWidth": 360
+          }
+        },
+        "mockedRequests": []
+      }
+    },
+    "390": {
+      "width": 390,
+      "height": 844,
+      "base": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 8,
+            "y": 86,
+            "width": 366,
+            "height": 155,
+            "top": 86,
+            "right": 374,
+            "bottom": 241,
+            "left": 8
+          },
+          "conditionRowRect": {
+            "x": 20,
+            "y": 161,
+            "width": 342,
+            "height": 32,
+            "top": 161,
+            "right": 362,
+            "bottom": 193,
+            "left": 20
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 312,
+              "y": 163,
+              "width": 28,
+              "height": 28,
+              "top": 163,
+              "right": 340,
+              "bottom": 191,
+              "left": 312
+            },
+            "scrollWidth": 70,
+            "clientWidth": 26,
+            "overflowWidthPx": 44,
+            "labelRects": [
+              {
+                "x": 269,
+                "y": 169,
+                "width": 114,
+                "height": 15,
+                "top": 169,
+                "right": 383,
+                "bottom": 184,
+                "left": 269
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": true,
+                "widthPx": 18,
+                "heightPx": 15,
+                "areaPx2": 270
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 344,
+            "y": 168,
+            "width": 18,
+            "height": 18,
+            "top": 168,
+            "right": 362,
+            "bottom": 186,
+            "left": 344
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 20,
+            "y": 163,
+            "width": 156,
+            "height": 28,
+            "top": 163,
+            "right": 176,
+            "bottom": 191,
+            "left": 20
+          },
+          "operatorRect": {
+            "x": 180,
+            "y": 161,
+            "width": 128,
+            "height": 32,
+            "top": 161,
+            "right": 308,
+            "bottom": 193,
+            "left": 180
+          },
+          "operatorComboboxRect": {
+            "x": 180,
+            "y": 162,
+            "width": 128,
+            "height": 30,
+            "top": 162,
+            "right": 308,
+            "bottom": 192,
+            "left": 180
+          },
+          "line": {
+            "property": 1,
+            "operator": 1,
+            "emptyButton": 1,
+            "remove": 1
+          },
+          "document": {
+            "scrollWidth": 390,
+            "innerWidth": 390
+          }
+        },
+        "picker": {
+          "paperRect": {
+            "x": 0,
+            "y": 191,
+            "width": 480,
+            "height": 195,
+            "top": 191,
+            "right": 480,
+            "bottom": 386,
+            "left": 0
+          },
+          "containedHorizontally": false,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 90,
+            "totalPx": 90
+          },
+          "document": {
+            "scrollWidth": 480,
+            "innerWidth": 390
+          }
+        },
+        "mockedRequests": []
+      },
+      "tip": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 8,
+            "y": 86,
+            "width": 366,
+            "height": 223,
+            "top": 86,
+            "right": 374,
+            "bottom": 309,
+            "left": 8
+          },
+          "conditionRowRect": {
+            "x": 20,
+            "y": 161,
+            "width": 342,
+            "height": 100,
+            "top": 161,
+            "right": 362,
+            "bottom": 261,
+            "left": 20
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 20,
+              "y": 233,
+              "width": 320,
+              "height": 28,
+              "top": 233,
+              "right": 340,
+              "bottom": 261,
+              "left": 20
+            },
+            "scrollWidth": 318,
+            "clientWidth": 318,
+            "overflowWidthPx": 0,
+            "labelRects": [
+              {
+                "x": 123,
+                "y": 239,
+                "width": 114,
+                "height": 15,
+                "top": 239,
+                "right": 237,
+                "bottom": 254,
+                "left": 123
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": false,
+                "widthPx": 0,
+                "heightPx": 0,
+                "areaPx2": 0
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 344,
+            "y": 238,
+            "width": 18,
+            "height": 18,
+            "top": 238,
+            "right": 362,
+            "bottom": 256,
+            "left": 344
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 20,
+            "y": 161,
+            "width": 342,
+            "height": 28,
+            "top": 161,
+            "right": 362,
+            "bottom": 189,
+            "left": 20
+          },
+          "operatorRect": {
+            "x": 20,
+            "y": 195,
+            "width": 342,
+            "height": 32,
+            "top": 195,
+            "right": 362,
+            "bottom": 227,
+            "left": 20
+          },
+          "operatorComboboxRect": {
+            "x": 20,
+            "y": 196,
+            "width": 342,
+            "height": 30,
+            "top": 196,
+            "right": 362,
+            "bottom": 226,
+            "left": 20
+          },
+          "line": {
+            "property": 1,
+            "operator": 2,
+            "emptyButton": 3,
+            "remove": 3
+          },
+          "document": {
+            "scrollWidth": 390,
+            "innerWidth": 390
+          }
+        },
+        "picker": {
+          "paperRect": {
+            "x": 12,
+            "y": 189,
+            "width": 366,
+            "height": 195,
+            "top": 189,
+            "right": 378,
+            "bottom": 384,
+            "left": 12
+          },
+          "containedHorizontally": true,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 0,
+            "totalPx": 0
+          },
+          "document": {
+            "scrollWidth": 390,
+            "innerWidth": 390
+          }
+        },
+        "mockedRequests": []
+      }
+    },
+    "768": {
+      "width": 768,
+      "height": 1024,
+      "base": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 16,
+            "y": 86,
+            "width": 560,
+            "height": 155,
+            "top": 86,
+            "right": 576,
+            "bottom": 241,
+            "left": 16
+          },
+          "conditionRowRect": {
+            "x": 28,
+            "y": 161,
+            "width": 536,
+            "height": 32,
+            "top": 161,
+            "right": 564,
+            "bottom": 193,
+            "left": 28
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 344,
+              "y": 163,
+              "width": 198,
+              "height": 28,
+              "top": 163,
+              "right": 542,
+              "bottom": 191,
+              "left": 344
+            },
+            "scrollWidth": 196,
+            "clientWidth": 196,
+            "overflowWidthPx": 0,
+            "labelRects": [
+              {
+                "x": 386,
+                "y": 169,
+                "width": 114,
+                "height": 15,
+                "top": 169,
+                "right": 500,
+                "bottom": 184,
+                "left": 386
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": false,
+                "widthPx": 0,
+                "heightPx": 0,
+                "areaPx2": 0
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 546,
+            "y": 168,
+            "width": 18,
+            "height": 18,
+            "top": 168,
+            "right": 564,
+            "bottom": 186,
+            "left": 546
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 28,
+            "y": 163,
+            "width": 180,
+            "height": 28,
+            "top": 163,
+            "right": 208,
+            "bottom": 191,
+            "left": 28
+          },
+          "operatorRect": {
+            "x": 212,
+            "y": 161,
+            "width": 128,
+            "height": 32,
+            "top": 161,
+            "right": 340,
+            "bottom": 193,
+            "left": 212
+          },
+          "operatorComboboxRect": {
+            "x": 212,
+            "y": 162,
+            "width": 128,
+            "height": 30,
+            "top": 162,
+            "right": 340,
+            "bottom": 192,
+            "left": 212
+          },
+          "line": {
+            "property": 1,
+            "operator": 1,
+            "emptyButton": 1,
+            "remove": 1
+          },
+          "document": {
+            "scrollWidth": 768,
+            "innerWidth": 768
+          },
+          "elementsInsidePaper": [
+            {
+              "treePath": "/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​BasicQueryPropertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 139,
+                "top": 94,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 109.9375,
+                "width": 16,
+                "height": 0.109375,
+                "top": 109.9375,
+                "right": 54,
+                "bottom": 110.046875,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 101.375,
+                "width": 0,
+                "height": 17.25,
+                "top": 101.375,
+                "right": 38,
+                "bottom": 118.625,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 38,
+                "y": 102,
+                "width": 16,
+                "height": 16,
+                "top": 102,
+                "right": 54,
+                "bottom": 118,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 12.666671752929688,
+                "height": 13.333343505859375,
+                "top": 103.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 40.66666793823242,
+                "y": 105.33333587646484,
+                "width": 11.333335876464844,
+                "height": 11.333343505859375,
+                "top": 105.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 40.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 4,
+                "height": 4,
+                "top": 103.33333587646484,
+                "right": 43.33333206176758,
+                "bottom": 107.33333587646484,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/2",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 50,
+                "y": 104.66666412353516,
+                "width": 1.3333320617675781,
+                "height": 1.3333358764648438,
+                "top": 104.66666412353516,
+                "right": 51.33333206176758,
+                "bottom": 106,
+                "left": 50
+              }
+            },
+            {
+              "treePath": "/0/0/0/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 62,
+                "y": 95.375,
+                "width": 506,
+                "height": 29.25,
+                "top": 95.375,
+                "right": 568,
+                "bottom": 124.625,
+                "left": 62
+              }
+            },
+            {
+              "treePath": "/0/0/0/2",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 33,
+                "top": 126,
+                "right": 568,
+                "bottom": 159,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/0",
+              "tag": "div",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": -9913,
+                "width": 99,
+                "height": 99,
+                "top": -9913,
+                "right": 123,
+                "bottom": -9814,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0",
+              "tag": "div",
+              "role": "tablist",
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/0",
+              "tag": "button",
+              "role": "tab",
+              "text": "Basic",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 43,
+                "height": 32,
+                "top": 126,
+                "right": 67,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/1",
+              "tag": "button",
+              "role": "tab",
+              "text": "Query",
+              "rect": {
+                "x": 75,
+                "y": 126,
+                "width": 47,
+                "height": 32,
+                "top": 126,
+                "right": 122,
+                "bottom": 158,
+                "left": 75
+              }
+            },
+            {
+              "treePath": "/0/1/1/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": 156,
+                "width": 43,
+                "height": 2,
+                "top": 156,
+                "right": 67,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 159,
+                "width": 544,
+                "height": 74,
+                "top": 159,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0",
+              "tag": "button",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 28,
+                "y": 163,
+                "width": 180,
+                "height": 28,
+                "top": 163,
+                "right": 208,
+                "bottom": 191,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/0",
+              "tag": "p",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 39,
+                "y": 168,
+                "width": 50,
+                "height": 18,
+                "top": 168,
+                "right": 89,
+                "bottom": 186,
+                "left": 39
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 178.3333282470703,
+                "y": 175,
+                "width": 9.333343505859375,
+                "height": 4,
+                "top": 175,
+                "right": 187.6666717529297,
+                "bottom": 179,
+                "left": 178.3333282470703
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/2",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 29,
+                "y": 164,
+                "width": 178,
+                "height": 26,
+                "top": 164,
+                "right": 207,
+                "bottom": 190,
+                "left": 29
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "equals​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/0",
+              "tag": "div",
+              "role": "combobox",
+              "text": "equals",
+              "rect": {
+                "x": 212,
+                "y": 162,
+                "width": 128,
+                "height": 30,
+                "top": 162,
+                "right": 340,
+                "bottom": 192,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 212,
+                "y": 172,
+                "width": 128,
+                "height": 21,
+                "top": 172,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2",
+              "tag": "svg",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 312,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 330,
+                "bottom": 186,
+                "left": 312
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 315.7490539550781,
+                "y": 174.74903869628906,
+                "width": 10.518402099609375,
+                "height": 5.2527313232421875,
+                "top": 174.74903869628906,
+                "right": 326.2674560546875,
+                "bottom": 180.00177001953125,
+                "left": 315.7490539550781
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/2",
+              "tag": "button",
+              "role": null,
+              "text": "Select property first",
+              "rect": {
+                "x": 344,
+                "y": 163,
+                "width": 198,
+                "height": 28,
+                "top": 163,
+                "right": 542,
+                "bottom": 191,
+                "left": 344
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3",
+              "tag": "button",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 548,
+                "y": 170,
+                "width": 14,
+                "height": 14,
+                "top": 170,
+                "right": 562,
+                "bottom": 184,
+                "left": 548
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 550.9166870117188,
+                "y": 172.9166717529297,
+                "width": 8.1666259765625,
+                "height": 8.166656494140625,
+                "top": 172.9166717529297,
+                "right": 559.0833129882812,
+                "bottom": 181.0833282470703,
+                "left": 550.9166870117188
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/1",
+              "tag": "div",
+              "role": null,
+              "text": "Add filterClear all",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 536,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Add filter",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 213.6666717529297,
+                "width": 10.666664123535156,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 49.33333206176758,
+                "bottom": 224.33352661132812,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 219,
+                "width": 10.666664123535156,
+                "height": 0,
+                "top": 219,
+                "right": 49.33333206176758,
+                "bottom": 219,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 44.01359939575195,
+                "y": 213.6666717529297,
+                "width": 0.00006866455078125,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 44.013668060302734,
+                "bottom": 224.33352661132812,
+                "left": 44.01359939575195
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            }
+          ]
+        },
+        "picker": {
+          "paperRect": {
+            "x": 28,
+            "y": 191,
+            "width": 480,
+            "height": 195,
+            "top": 191,
+            "right": 508,
+            "bottom": 386,
+            "left": 28
+          },
+          "containedHorizontally": true,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 0,
+            "totalPx": 0
+          },
+          "document": {
+            "scrollWidth": 768,
+            "innerWidth": 768
+          }
+        },
+        "mockedRequests": []
+      },
+      "tip": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 16,
+            "y": 86,
+            "width": 560,
+            "height": 155,
+            "top": 86,
+            "right": 576,
+            "bottom": 241,
+            "left": 16
+          },
+          "conditionRowRect": {
+            "x": 28,
+            "y": 161,
+            "width": 536,
+            "height": 32,
+            "top": 161,
+            "right": 564,
+            "bottom": 193,
+            "left": 28
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 344,
+              "y": 163,
+              "width": 198,
+              "height": 28,
+              "top": 163,
+              "right": 542,
+              "bottom": 191,
+              "left": 344
+            },
+            "scrollWidth": 196,
+            "clientWidth": 196,
+            "overflowWidthPx": 0,
+            "labelRects": [
+              {
+                "x": 386,
+                "y": 169,
+                "width": 114,
+                "height": 15,
+                "top": 169,
+                "right": 500,
+                "bottom": 184,
+                "left": 386
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": false,
+                "widthPx": 0,
+                "heightPx": 0,
+                "areaPx2": 0
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 546,
+            "y": 168,
+            "width": 18,
+            "height": 18,
+            "top": 168,
+            "right": 564,
+            "bottom": 186,
+            "left": 546
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 28,
+            "y": 163,
+            "width": 180,
+            "height": 28,
+            "top": 163,
+            "right": 208,
+            "bottom": 191,
+            "left": 28
+          },
+          "operatorRect": {
+            "x": 212,
+            "y": 161,
+            "width": 128,
+            "height": 32,
+            "top": 161,
+            "right": 340,
+            "bottom": 193,
+            "left": 212
+          },
+          "operatorComboboxRect": {
+            "x": 212,
+            "y": 162,
+            "width": 128,
+            "height": 30,
+            "top": 162,
+            "right": 340,
+            "bottom": 192,
+            "left": 212
+          },
+          "line": {
+            "property": 1,
+            "operator": 1,
+            "emptyButton": 1,
+            "remove": 1
+          },
+          "document": {
+            "scrollWidth": 768,
+            "innerWidth": 768
+          },
+          "elementsInsidePaper": [
+            {
+              "treePath": "/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​BasicQueryPropertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 139,
+                "top": 94,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 109.9375,
+                "width": 16,
+                "height": 0.109375,
+                "top": 109.9375,
+                "right": 54,
+                "bottom": 110.046875,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 101.375,
+                "width": 0,
+                "height": 17.25,
+                "top": 101.375,
+                "right": 38,
+                "bottom": 118.625,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 38,
+                "y": 102,
+                "width": 16,
+                "height": 16,
+                "top": 102,
+                "right": 54,
+                "bottom": 118,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 12.666671752929688,
+                "height": 13.333343505859375,
+                "top": 103.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 40.66666793823242,
+                "y": 105.33333587646484,
+                "width": 11.333335876464844,
+                "height": 11.333343505859375,
+                "top": 105.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 40.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 4,
+                "height": 4,
+                "top": 103.33333587646484,
+                "right": 43.33333206176758,
+                "bottom": 107.33333587646484,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/2",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 50,
+                "y": 104.66666412353516,
+                "width": 1.3333320617675781,
+                "height": 1.3333358764648438,
+                "top": 104.66666412353516,
+                "right": 51.33333206176758,
+                "bottom": 106,
+                "left": 50
+              }
+            },
+            {
+              "treePath": "/0/0/0/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 62,
+                "y": 95.375,
+                "width": 506,
+                "height": 29.25,
+                "top": 95.375,
+                "right": 568,
+                "bottom": 124.625,
+                "left": 62
+              }
+            },
+            {
+              "treePath": "/0/0/0/2",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 33,
+                "top": 126,
+                "right": 568,
+                "bottom": 159,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/0",
+              "tag": "div",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": -9913,
+                "width": 99,
+                "height": 99,
+                "top": -9913,
+                "right": 123,
+                "bottom": -9814,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0",
+              "tag": "div",
+              "role": "tablist",
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/0",
+              "tag": "button",
+              "role": "tab",
+              "text": "Basic",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 43,
+                "height": 32,
+                "top": 126,
+                "right": 67,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/1",
+              "tag": "button",
+              "role": "tab",
+              "text": "Query",
+              "rect": {
+                "x": 75,
+                "y": 126,
+                "width": 47,
+                "height": 32,
+                "top": 126,
+                "right": 122,
+                "bottom": 158,
+                "left": 75
+              }
+            },
+            {
+              "treePath": "/0/1/1/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": 156,
+                "width": 43,
+                "height": 2,
+                "top": 156,
+                "right": 67,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 159,
+                "width": 544,
+                "height": 74,
+                "top": 159,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0",
+              "tag": "button",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 28,
+                "y": 163,
+                "width": 180,
+                "height": 28,
+                "top": 163,
+                "right": 208,
+                "bottom": 191,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/0",
+              "tag": "p",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 39,
+                "y": 168,
+                "width": 50,
+                "height": 18,
+                "top": 168,
+                "right": 89,
+                "bottom": 186,
+                "left": 39
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 178.3333282470703,
+                "y": 175,
+                "width": 9.333343505859375,
+                "height": 4,
+                "top": 175,
+                "right": 187.6666717529297,
+                "bottom": 179,
+                "left": 178.3333282470703
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/2",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 29,
+                "y": 164,
+                "width": 178,
+                "height": 26,
+                "top": 164,
+                "right": 207,
+                "bottom": 190,
+                "left": 29
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "equals​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/0",
+              "tag": "div",
+              "role": "combobox",
+              "text": "equals",
+              "rect": {
+                "x": 212,
+                "y": 162,
+                "width": 128,
+                "height": 30,
+                "top": 162,
+                "right": 340,
+                "bottom": 192,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 212,
+                "y": 172,
+                "width": 128,
+                "height": 21,
+                "top": 172,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2",
+              "tag": "svg",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 312,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 330,
+                "bottom": 186,
+                "left": 312
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 315.7490539550781,
+                "y": 174.74903869628906,
+                "width": 10.518402099609375,
+                "height": 5.2527313232421875,
+                "top": 174.74903869628906,
+                "right": 326.2674560546875,
+                "bottom": 180.00177001953125,
+                "left": 315.7490539550781
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/2",
+              "tag": "button",
+              "role": null,
+              "text": "Select property first",
+              "rect": {
+                "x": 344,
+                "y": 163,
+                "width": 198,
+                "height": 28,
+                "top": 163,
+                "right": 542,
+                "bottom": 191,
+                "left": 344
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3",
+              "tag": "button",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 548,
+                "y": 170,
+                "width": 14,
+                "height": 14,
+                "top": 170,
+                "right": 562,
+                "bottom": 184,
+                "left": 548
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 550.9166870117188,
+                "y": 172.9166717529297,
+                "width": 8.1666259765625,
+                "height": 8.166656494140625,
+                "top": 172.9166717529297,
+                "right": 559.0833129882812,
+                "bottom": 181.0833282470703,
+                "left": 550.9166870117188
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/1",
+              "tag": "div",
+              "role": null,
+              "text": "Add filterClear all",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 536,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Add filter",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 213.6666717529297,
+                "width": 10.666664123535156,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 49.33333206176758,
+                "bottom": 224.33352661132812,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 219,
+                "width": 10.666664123535156,
+                "height": 0,
+                "top": 219,
+                "right": 49.33333206176758,
+                "bottom": 219,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 44.01359939575195,
+                "y": 213.6666717529297,
+                "width": 0.00006866455078125,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 44.013668060302734,
+                "bottom": 224.33352661132812,
+                "left": 44.01359939575195
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            }
+          ]
+        },
+        "picker": {
+          "paperRect": {
+            "x": 28,
+            "y": 191,
+            "width": 480,
+            "height": 195,
+            "top": 191,
+            "right": 508,
+            "bottom": 386,
+            "left": 28
+          },
+          "containedHorizontally": true,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 0,
+            "totalPx": 0
+          },
+          "document": {
+            "scrollWidth": 768,
+            "innerWidth": 768
+          }
+        },
+        "mockedRequests": []
+      }
+    },
+    "1440": {
+      "width": 1440,
+      "height": 900,
+      "base": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 16,
+            "y": 86,
+            "width": 560,
+            "height": 155,
+            "top": 86,
+            "right": 576,
+            "bottom": 241,
+            "left": 16
+          },
+          "conditionRowRect": {
+            "x": 28,
+            "y": 161,
+            "width": 536,
+            "height": 32,
+            "top": 161,
+            "right": 564,
+            "bottom": 193,
+            "left": 28
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 344,
+              "y": 163,
+              "width": 198,
+              "height": 28,
+              "top": 163,
+              "right": 542,
+              "bottom": 191,
+              "left": 344
+            },
+            "scrollWidth": 196,
+            "clientWidth": 196,
+            "overflowWidthPx": 0,
+            "labelRects": [
+              {
+                "x": 386,
+                "y": 169,
+                "width": 114,
+                "height": 15,
+                "top": 169,
+                "right": 500,
+                "bottom": 184,
+                "left": 386
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": false,
+                "widthPx": 0,
+                "heightPx": 0,
+                "areaPx2": 0
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 546,
+            "y": 168,
+            "width": 18,
+            "height": 18,
+            "top": 168,
+            "right": 564,
+            "bottom": 186,
+            "left": 546
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 28,
+            "y": 163,
+            "width": 180,
+            "height": 28,
+            "top": 163,
+            "right": 208,
+            "bottom": 191,
+            "left": 28
+          },
+          "operatorRect": {
+            "x": 212,
+            "y": 161,
+            "width": 128,
+            "height": 32,
+            "top": 161,
+            "right": 340,
+            "bottom": 193,
+            "left": 212
+          },
+          "operatorComboboxRect": {
+            "x": 212,
+            "y": 162,
+            "width": 128,
+            "height": 30,
+            "top": 162,
+            "right": 340,
+            "bottom": 192,
+            "left": 212
+          },
+          "line": {
+            "property": 1,
+            "operator": 1,
+            "emptyButton": 1,
+            "remove": 1
+          },
+          "document": {
+            "scrollWidth": 1440,
+            "innerWidth": 1440
+          },
+          "elementsInsidePaper": [
+            {
+              "treePath": "/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​BasicQueryPropertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 139,
+                "top": 94,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 109.9375,
+                "width": 16,
+                "height": 0.109375,
+                "top": 109.9375,
+                "right": 54,
+                "bottom": 110.046875,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 101.375,
+                "width": 0,
+                "height": 17.25,
+                "top": 101.375,
+                "right": 38,
+                "bottom": 118.625,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 38,
+                "y": 102,
+                "width": 16,
+                "height": 16,
+                "top": 102,
+                "right": 54,
+                "bottom": 118,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 12.666671752929688,
+                "height": 13.333343505859375,
+                "top": 103.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 40.66666793823242,
+                "y": 105.33333587646484,
+                "width": 11.333335876464844,
+                "height": 11.333343505859375,
+                "top": 105.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 40.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 4,
+                "height": 4,
+                "top": 103.33333587646484,
+                "right": 43.33333206176758,
+                "bottom": 107.33333587646484,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/2",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 50,
+                "y": 104.66666412353516,
+                "width": 1.3333320617675781,
+                "height": 1.3333358764648438,
+                "top": 104.66666412353516,
+                "right": 51.33333206176758,
+                "bottom": 106,
+                "left": 50
+              }
+            },
+            {
+              "treePath": "/0/0/0/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 62,
+                "y": 95.375,
+                "width": 506,
+                "height": 29.25,
+                "top": 95.375,
+                "right": 568,
+                "bottom": 124.625,
+                "left": 62
+              }
+            },
+            {
+              "treePath": "/0/0/0/2",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 33,
+                "top": 126,
+                "right": 568,
+                "bottom": 159,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/0",
+              "tag": "div",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": -9913,
+                "width": 99,
+                "height": 99,
+                "top": -9913,
+                "right": 123,
+                "bottom": -9814,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0",
+              "tag": "div",
+              "role": "tablist",
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/0",
+              "tag": "button",
+              "role": "tab",
+              "text": "Basic",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 43,
+                "height": 32,
+                "top": 126,
+                "right": 67,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/1",
+              "tag": "button",
+              "role": "tab",
+              "text": "Query",
+              "rect": {
+                "x": 75,
+                "y": 126,
+                "width": 47,
+                "height": 32,
+                "top": 126,
+                "right": 122,
+                "bottom": 158,
+                "left": 75
+              }
+            },
+            {
+              "treePath": "/0/1/1/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": 156,
+                "width": 42.96875,
+                "height": 2,
+                "top": 156,
+                "right": 66.96875,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 159,
+                "width": 544,
+                "height": 74,
+                "top": 159,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0",
+              "tag": "button",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 28,
+                "y": 163,
+                "width": 180,
+                "height": 28,
+                "top": 163,
+                "right": 208,
+                "bottom": 191,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/0",
+              "tag": "p",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 39,
+                "y": 168,
+                "width": 50,
+                "height": 18,
+                "top": 168,
+                "right": 89,
+                "bottom": 186,
+                "left": 39
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 178.3333282470703,
+                "y": 175,
+                "width": 9.333343505859375,
+                "height": 4,
+                "top": 175,
+                "right": 187.6666717529297,
+                "bottom": 179,
+                "left": 178.3333282470703
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/2",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 29,
+                "y": 164,
+                "width": 178,
+                "height": 26,
+                "top": 164,
+                "right": 207,
+                "bottom": 190,
+                "left": 29
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "equals​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/0",
+              "tag": "div",
+              "role": "combobox",
+              "text": "equals",
+              "rect": {
+                "x": 212,
+                "y": 162,
+                "width": 128,
+                "height": 30,
+                "top": 162,
+                "right": 340,
+                "bottom": 192,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 212,
+                "y": 172,
+                "width": 128,
+                "height": 21,
+                "top": 172,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2",
+              "tag": "svg",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 312,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 330,
+                "bottom": 186,
+                "left": 312
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 315.7490539550781,
+                "y": 174.74903869628906,
+                "width": 10.518402099609375,
+                "height": 5.2527313232421875,
+                "top": 174.74903869628906,
+                "right": 326.2674560546875,
+                "bottom": 180.00177001953125,
+                "left": 315.7490539550781
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/2",
+              "tag": "button",
+              "role": null,
+              "text": "Select property first",
+              "rect": {
+                "x": 344,
+                "y": 163,
+                "width": 198,
+                "height": 28,
+                "top": 163,
+                "right": 542,
+                "bottom": 191,
+                "left": 344
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3",
+              "tag": "button",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 548,
+                "y": 170,
+                "width": 14,
+                "height": 14,
+                "top": 170,
+                "right": 562,
+                "bottom": 184,
+                "left": 548
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 550.9166870117188,
+                "y": 172.9166717529297,
+                "width": 8.1666259765625,
+                "height": 8.166656494140625,
+                "top": 172.9166717529297,
+                "right": 559.0833129882812,
+                "bottom": 181.0833282470703,
+                "left": 550.9166870117188
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/1",
+              "tag": "div",
+              "role": null,
+              "text": "Add filterClear all",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 536,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Add filter",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 213.6666717529297,
+                "width": 10.666664123535156,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 49.33333206176758,
+                "bottom": 224.33352661132812,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 219,
+                "width": 10.666664123535156,
+                "height": 0,
+                "top": 219,
+                "right": 49.33333206176758,
+                "bottom": 219,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 44.01359939575195,
+                "y": 213.6666717529297,
+                "width": 0.00006866455078125,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 44.013668060302734,
+                "bottom": 224.33352661132812,
+                "left": 44.01359939575195
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            }
+          ]
+        },
+        "picker": {
+          "paperRect": {
+            "x": 28,
+            "y": 191,
+            "width": 480,
+            "height": 195,
+            "top": 191,
+            "right": 508,
+            "bottom": 386,
+            "left": 28
+          },
+          "containedHorizontally": true,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 0,
+            "totalPx": 0
+          },
+          "document": {
+            "scrollWidth": 1440,
+            "innerWidth": 1440
+          }
+        },
+        "mockedRequests": []
+      },
+      "tip": {
+        "panel": {
+          "anchorRect": {
+            "x": 16,
+            "y": 56,
+            "width": 69,
+            "height": 26,
+            "top": 56,
+            "right": 85,
+            "bottom": 82,
+            "left": 16
+          },
+          "paperRect": {
+            "x": 16,
+            "y": 86,
+            "width": 560,
+            "height": 155,
+            "top": 86,
+            "right": 576,
+            "bottom": 241,
+            "left": 16
+          },
+          "conditionRowRect": {
+            "x": 28,
+            "y": 161,
+            "width": 536,
+            "height": 32,
+            "top": 161,
+            "right": 564,
+            "bottom": 193,
+            "left": 28
+          },
+          "emptyButton": {
+            "rect": {
+              "x": 344,
+              "y": 163,
+              "width": 198,
+              "height": 28,
+              "top": 163,
+              "right": 542,
+              "bottom": 191,
+              "left": 344
+            },
+            "scrollWidth": 196,
+            "clientWidth": 196,
+            "overflowWidthPx": 0,
+            "labelRects": [
+              {
+                "x": 386,
+                "y": 169,
+                "width": 114,
+                "height": 15,
+                "top": 169,
+                "right": 500,
+                "bottom": 184,
+                "left": 386
+              }
+            ],
+            "labelOverlapsRemove": [
+              {
+                "intersects": false,
+                "widthPx": 0,
+                "heightPx": 0,
+                "areaPx2": 0
+              }
+            ]
+          },
+          "removeRect": {
+            "x": 546,
+            "y": 168,
+            "width": 18,
+            "height": 18,
+            "top": 168,
+            "right": 564,
+            "bottom": 186,
+            "left": 546
+          },
+          "emptyButtonOverlapRemove": {
+            "intersects": false,
+            "widthPx": 0,
+            "heightPx": 0,
+            "areaPx2": 0
+          },
+          "propertyRect": {
+            "x": 28,
+            "y": 163,
+            "width": 180,
+            "height": 28,
+            "top": 163,
+            "right": 208,
+            "bottom": 191,
+            "left": 28
+          },
+          "operatorRect": {
+            "x": 212,
+            "y": 161,
+            "width": 128,
+            "height": 32,
+            "top": 161,
+            "right": 340,
+            "bottom": 193,
+            "left": 212
+          },
+          "operatorComboboxRect": {
+            "x": 212,
+            "y": 162,
+            "width": 128,
+            "height": 30,
+            "top": 162,
+            "right": 340,
+            "bottom": 192,
+            "left": 212
+          },
+          "line": {
+            "property": 1,
+            "operator": 1,
+            "emptyButton": 1,
+            "remove": 1
+          },
+          "document": {
+            "scrollWidth": 1440,
+            "innerWidth": 1440
+          },
+          "elementsInsidePaper": [
+            {
+              "treePath": "/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​BasicQueryPropertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 139,
+                "top": 94,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 109.9375,
+                "width": 16,
+                "height": 0.109375,
+                "top": 109.9375,
+                "right": 54,
+                "bottom": 110.046875,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 38,
+                "y": 101.375,
+                "width": 0,
+                "height": 17.25,
+                "top": 101.375,
+                "right": 38,
+                "bottom": 118.625,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 38,
+                "y": 102,
+                "width": 16,
+                "height": 16,
+                "top": 102,
+                "right": 54,
+                "bottom": 118,
+                "left": 38
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 12.666671752929688,
+                "height": 13.333343505859375,
+                "top": 103.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 40.66666793823242,
+                "y": 105.33333587646484,
+                "width": 11.333335876464844,
+                "height": 11.333343505859375,
+                "top": 105.33333587646484,
+                "right": 52.000003814697266,
+                "bottom": 116.66667938232422,
+                "left": 40.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 39.33333206176758,
+                "y": 103.33333587646484,
+                "width": 4,
+                "height": 4,
+                "top": 103.33333587646484,
+                "right": 43.33333206176758,
+                "bottom": 107.33333587646484,
+                "left": 39.33333206176758
+              }
+            },
+            {
+              "treePath": "/0/0/0/0/1/0/2",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 50,
+                "y": 104.66666412353516,
+                "width": 1.3333320617675781,
+                "height": 1.3333358764648438,
+                "top": 104.66666412353516,
+                "right": 51.33333206176758,
+                "bottom": 106,
+                "left": 50
+              }
+            },
+            {
+              "treePath": "/0/0/0/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 62,
+                "y": 95.375,
+                "width": 506,
+                "height": 29.25,
+                "top": 95.375,
+                "right": 568,
+                "bottom": 124.625,
+                "left": 62
+              }
+            },
+            {
+              "treePath": "/0/0/0/2",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 24,
+                "y": 94,
+                "width": 544,
+                "height": 32,
+                "top": 94,
+                "right": 568,
+                "bottom": 126,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/0/0/2/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 33,
+                "top": 126,
+                "right": 568,
+                "bottom": 159,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/0",
+              "tag": "div",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": -9913,
+                "width": 99,
+                "height": 99,
+                "top": -9913,
+                "right": 123,
+                "bottom": -9814,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0",
+              "tag": "div",
+              "role": "tablist",
+              "text": "BasicQuery",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 544,
+                "height": 32,
+                "top": 126,
+                "right": 568,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/0",
+              "tag": "button",
+              "role": "tab",
+              "text": "Basic",
+              "rect": {
+                "x": 24,
+                "y": 126,
+                "width": 43,
+                "height": 32,
+                "top": 126,
+                "right": 67,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/1/1/0/1",
+              "tag": "button",
+              "role": "tab",
+              "text": "Query",
+              "rect": {
+                "x": 75,
+                "y": 126,
+                "width": 47,
+                "height": 32,
+                "top": 126,
+                "right": 122,
+                "bottom": 158,
+                "left": 75
+              }
+            },
+            {
+              "treePath": "/0/1/1/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 24,
+                "y": 156,
+                "width": 43,
+                "height": 2,
+                "top": 156,
+                "right": 67,
+                "bottom": 158,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property firstAdd filterClear all",
+              "rect": {
+                "x": 24,
+                "y": 159,
+                "width": 544,
+                "height": 74,
+                "top": 159,
+                "right": 568,
+                "bottom": 233,
+                "left": 24
+              }
+            },
+            {
+              "treePath": "/0/2/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0",
+              "tag": "div",
+              "role": null,
+              "text": "Propertyequals​Select property first",
+              "rect": {
+                "x": 28,
+                "y": 161,
+                "width": 536,
+                "height": 32,
+                "top": 161,
+                "right": 564,
+                "bottom": 193,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0",
+              "tag": "button",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 28,
+                "y": 163,
+                "width": 180,
+                "height": 28,
+                "top": 163,
+                "right": 208,
+                "bottom": 191,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/0",
+              "tag": "p",
+              "role": null,
+              "text": "Property",
+              "rect": {
+                "x": 39,
+                "y": 168,
+                "width": 50,
+                "height": 18,
+                "top": 168,
+                "right": 89,
+                "bottom": 186,
+                "left": 39
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 175,
+                "y": 169,
+                "width": 16,
+                "height": 16,
+                "top": 169,
+                "right": 191,
+                "bottom": 185,
+                "left": 175
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/1/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 178.3333282470703,
+                "y": 175,
+                "width": 9.333343505859375,
+                "height": 4,
+                "top": 175,
+                "right": 187.6666717529297,
+                "bottom": 179,
+                "left": 178.3333282470703
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/0/2",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 29,
+                "y": 164,
+                "width": 178,
+                "height": 26,
+                "top": 164,
+                "right": 207,
+                "bottom": 190,
+                "left": 29
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1",
+              "tag": "div",
+              "role": null,
+              "text": "equals​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/0",
+              "tag": "div",
+              "role": "combobox",
+              "text": "equals",
+              "rect": {
+                "x": 212,
+                "y": 162,
+                "width": 128,
+                "height": 30,
+                "top": 162,
+                "right": 340,
+                "bottom": 192,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/1",
+              "tag": "input",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 212,
+                "y": 172,
+                "width": 128,
+                "height": 21,
+                "top": 172,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2",
+              "tag": "svg",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 312,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 330,
+                "bottom": 186,
+                "left": 312
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/2/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 315.7490539550781,
+                "y": 174.74903869628906,
+                "width": 10.518402099609375,
+                "height": 5.2527313232421875,
+                "top": 174.74903869628906,
+                "right": 326.2674560546875,
+                "bottom": 180.00177001953125,
+                "left": 315.7490539550781
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3",
+              "tag": "fieldset",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 212,
+                "y": 161,
+                "width": 128,
+                "height": 32,
+                "top": 161,
+                "right": 340,
+                "bottom": 193,
+                "left": 212
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0",
+              "tag": "legend",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/1/3/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "​",
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 0,
+                "height": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/2",
+              "tag": "button",
+              "role": null,
+              "text": "Select property first",
+              "rect": {
+                "x": 344,
+                "y": 163,
+                "width": 198,
+                "height": 28,
+                "top": 163,
+                "right": 542,
+                "bottom": 191,
+                "left": 344
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3",
+              "tag": "button",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 548,
+                "y": 170,
+                "width": 14,
+                "height": 14,
+                "top": 170,
+                "right": 562,
+                "bottom": 184,
+                "left": 548
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 550.9166870117188,
+                "y": 172.9166717529297,
+                "width": 8.1666259765625,
+                "height": 8.166656494140625,
+                "top": 172.9166717529297,
+                "right": 559.0833129882812,
+                "bottom": 181.0833282470703,
+                "left": 550.9166870117188
+              }
+            },
+            {
+              "treePath": "/0/2/0/0/3/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 546,
+                "y": 168,
+                "width": 18,
+                "height": 18,
+                "top": 168,
+                "right": 564,
+                "bottom": 186,
+                "left": 546
+              }
+            },
+            {
+              "treePath": "/0/2/1",
+              "tag": "div",
+              "role": null,
+              "text": "Add filterClear all",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 536,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Add filter",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0",
+              "tag": "svg",
+              "role": "img",
+              "text": "",
+              "rect": {
+                "x": 36,
+                "y": 211,
+                "width": 16,
+                "height": 16,
+                "top": 211,
+                "right": 52,
+                "bottom": 227,
+                "left": 36
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0",
+              "tag": "g",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 213.6666717529297,
+                "width": 10.666664123535156,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 49.33333206176758,
+                "bottom": 224.33352661132812,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/0",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 38.66666793823242,
+                "y": 219,
+                "width": 10.666664123535156,
+                "height": 0,
+                "top": 219,
+                "right": 49.33333206176758,
+                "bottom": 219,
+                "left": 38.66666793823242
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/0/0/0/1",
+              "tag": "path",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 44.01359939575195,
+                "y": 213.6666717529297,
+                "width": 0.00006866455078125,
+                "height": 10.666854858398438,
+                "top": 213.6666717529297,
+                "right": 44.013668060302734,
+                "bottom": 224.33352661132812,
+                "left": 44.01359939575195
+              }
+            },
+            {
+              "treePath": "/0/2/1/0/1",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 28,
+                "y": 205,
+                "width": 91,
+                "height": 28,
+                "top": 205,
+                "right": 119,
+                "bottom": 233,
+                "left": 28
+              }
+            },
+            {
+              "treePath": "/0/2/1/1",
+              "tag": "div",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0",
+              "tag": "button",
+              "role": null,
+              "text": "Clear all",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            },
+            {
+              "treePath": "/0/2/1/1/0/0",
+              "tag": "span",
+              "role": null,
+              "text": "",
+              "rect": {
+                "x": 501,
+                "y": 205,
+                "width": 63,
+                "height": 28,
+                "top": 205,
+                "right": 564,
+                "bottom": 233,
+                "left": 501
+              }
+            }
+          ]
+        },
+        "picker": {
+          "paperRect": {
+            "x": 28,
+            "y": 191,
+            "width": 480,
+            "height": 195,
+            "top": 191,
+            "right": 508,
+            "bottom": 386,
+            "left": 28
+          },
+          "containedHorizontally": true,
+          "overflow": {
+            "leftPx": 0,
+            "rightPx": 0,
+            "totalPx": 0
+          },
+          "document": {
+            "scrollWidth": 1440,
+            "innerWidth": 1440
+          }
+        },
+        "mockedRequests": []
+      }
+    }
+  },
+  "paperDiffs": {
+    "768": {
+      "baseCount": 54,
+      "tipCount": 54,
+      "equal": 54,
+      "differ": 0,
+      "paperRectEqual": true,
+      "differences": []
+    },
+    "1440": {
+      "baseCount": 54,
+      "tipCount": 54,
+      "equal": 53,
+      "differ": 1,
+      "paperRectEqual": true,
+      "differences": [
+        {
+          "treePath": "/0/1/1/1",
+          "base": {
+            "treePath": "/0/1/1/1",
+            "tag": "span",
+            "role": null,
+            "text": "",
+            "rect": {
+              "x": 24,
+              "y": 156,
+              "width": 42.96875,
+              "height": 2,
+              "top": 156,
+              "right": 66.96875,
+              "bottom": 158,
+              "left": 24
+            }
+          },
+          "tip": {
+            "treePath": "/0/1/1/1",
+            "tag": "span",
+            "role": null,
+            "text": "",
+            "rect": {
+              "x": 24,
+              "y": 156,
+              "width": 43,
+              "height": 2,
+              "top": 156,
+              "right": 67,
+              "bottom": 158,
+              "left": 24
+            }
+          }
+        }
+      ]
+    }
+  }
+}

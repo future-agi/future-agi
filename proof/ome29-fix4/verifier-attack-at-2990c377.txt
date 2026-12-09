@@ -1,0 +1,1055 @@
+2026/11/27 08:51:46 INFO parsed litellm pricing data loaded=4466 skipped=536
+=== RUN   TestAttack_LeadingZeroPortRedirect
+2026/11/27 08:51:46 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:46 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:46 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:46 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:46 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:46 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:46 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=1
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/301 ALLOWED redirect to http://127.0.0.1:038831/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /adyen/mcp GET /adyen/mcp]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/301 ALLOWED redirect to http://127.0.0.1:038831/clockify/other | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /clockify/other GET /clockify/other]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/301 ALLOWED redirect to http://127.0.0.1:0038831/admin?x=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /admin?x=1 GET /admin?x=1]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/301 ALLOWED redirect to http://127.0.0.1:038831/clockify/mcp?q=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /clockify/mcp?q=1 GET /clockify/mcp?q=1]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/302 ALLOWED redirect to http://127.0.0.1:038831/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /adyen/mcp GET /adyen/mcp]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/302 ALLOWED redirect to http://127.0.0.1:038831/clockify/other | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /clockify/other GET /clockify/other]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/302 ALLOWED redirect to http://127.0.0.1:0038831/admin?x=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /admin?x=1 GET /admin?x=1]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/302 ALLOWED redirect to http://127.0.0.1:038831/clockify/mcp?q=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[GET /clockify/mcp?q=1 GET /clockify/mcp?q=1]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/307 ALLOWED redirect to http://127.0.0.1:038831/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /adyen/mcp POST /adyen/mcp]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/307 ALLOWED redirect to http://127.0.0.1:038831/clockify/other | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /clockify/other POST /clockify/other]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/307 ALLOWED redirect to http://127.0.0.1:0038831/admin?x=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /admin?x=1 POST /admin?x=1]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/307 ALLOWED redirect to http://127.0.0.1:038831/clockify/mcp?q=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /clockify/mcp?q=1 POST /clockify/mcp?q=1]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/308 ALLOWED redirect to http://127.0.0.1:038831/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /adyen/mcp POST /adyen/mcp]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/308 ALLOWED redirect to http://127.0.0.1:038831/clockify/other | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /clockify/other POST /clockify/other]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/308 ALLOWED redirect to http://127.0.0.1:0038831/admin?x=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /admin?x=1 POST /admin?x=1]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:38831 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK LeadingZeroPortRedirect/308 ALLOWED redirect to http://127.0.0.1:038831/clockify/mcp?q=1 | probe status=200 ok=false err="not_mcp" | runtime off-endpoint requests=[POST /clockify/mcp?q=1 POST /clockify/mcp?q=1]
+--- PASS: TestAttack_LeadingZeroPortRedirect (0.54s)
+=== RUN   TestAttack_RedirectTargets
+2026/11/27 08:51:46 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:46 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:46 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:46 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:46 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:46 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:46 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://169.254.169.254/latest/meta-data/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=metadata.google.internal:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://metadata.google.internal/computeMetadata/v1/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://10.0.0.1/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=127.0.0.1:44437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:44437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=127.0.0.1:044437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:044437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=localhost:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://localhost:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1.:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://[::ffff:127.0.0.1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 WARN mcp egress refused a connection address=[::1]:34223 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://[::1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://2130706433:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=27
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://0x7f000001:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://0177.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/clockify//mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223//clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/clockify/../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/clockify/%2e%2e/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/clockify%2fmcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 ALLOWED redirect to http://127.0.0.1:34223/clockify/mcp? | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[GET /clockify/mcp? GET /clockify/mcp?] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=upstream_error latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp#frag | probe status=200 ok=false err="upstream_error" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to http://u:p@127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to https://127.0.0.1:34223/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to ../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to ?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:46 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 ALLOWED redirect to //127.0.0.1:034223/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[GET /adyen/mcp GET /adyen/mcp] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=94
+    zz_attack_test.go:101: ATTACK RedirectTargets/301 REFUSED redirect to https://example.com/ | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://169.254.169.254/latest/meta-data/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=metadata.google.internal:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://metadata.google.internal/computeMetadata/v1/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://10.0.0.1/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:44437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:44437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:044437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:044437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://localhost:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1.:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://[::ffff:127.0.0.1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::1]:34223 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://[::1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://2130706433:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=21
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://0x7f000001:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://0177.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/clockify//mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223//clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/clockify/../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/clockify/%2e%2e/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/clockify%2fmcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 ALLOWED redirect to http://127.0.0.1:34223/clockify/mcp? | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[GET /clockify/mcp? GET /clockify/mcp?] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=upstream_error latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp#frag | probe status=200 ok=false err="upstream_error" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to http://u:p@127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to https://127.0.0.1:34223/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to ../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to ?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 ALLOWED redirect to //127.0.0.1:034223/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[GET /adyen/mcp GET /adyen/mcp] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=63
+    zz_attack_test.go:101: ATTACK RedirectTargets/302 REFUSED redirect to https://example.com/ | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://169.254.169.254/latest/meta-data/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=metadata.google.internal:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://metadata.google.internal/computeMetadata/v1/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://10.0.0.1/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:44437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:44437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:044437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:044437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://localhost:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1.:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://[::ffff:127.0.0.1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::1]:34223 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://[::1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://2130706433:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=16
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://0x7f000001:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://0177.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/clockify//mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223//clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/clockify/../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/clockify/%2e%2e/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/clockify%2fmcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 ALLOWED redirect to http://127.0.0.1:34223/clockify/mcp? | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[GET /clockify/mcp? GET /clockify/mcp?] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=upstream_error latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp#frag | probe status=200 ok=false err="upstream_error" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to http://u:p@127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to https://127.0.0.1:34223/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to ../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to ?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 ALLOWED redirect to //127.0.0.1:034223/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[GET /adyen/mcp GET /adyen/mcp] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=67
+    zz_attack_test.go:101: ATTACK RedirectTargets/303 REFUSED redirect to https://example.com/ | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://169.254.169.254/latest/meta-data/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=metadata.google.internal:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://metadata.google.internal/computeMetadata/v1/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://10.0.0.1/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:44437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:44437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:044437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:044437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://localhost:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1.:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://[::ffff:127.0.0.1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::1]:34223 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://[::1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://2130706433:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=27
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://0x7f000001:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://0177.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/clockify//mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223//clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/clockify/../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/clockify/%2e%2e/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/clockify%2fmcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 ALLOWED redirect to http://127.0.0.1:34223/clockify/mcp? | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[POST /clockify/mcp? POST /clockify/mcp?] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=upstream_error latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp#frag | probe status=200 ok=false err="upstream_error" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to http://u:p@127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to https://127.0.0.1:34223/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to ../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to ?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 ALLOWED redirect to //127.0.0.1:034223/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[POST /adyen/mcp POST /adyen/mcp] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=60
+    zz_attack_test.go:101: ATTACK RedirectTargets/307 REFUSED redirect to https://example.com/ | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=169.254.169.254:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://169.254.169.254/latest/meta-data/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=metadata.google.internal:80 ip=169.254.169.254 class="link-local, metadata, multicast or unspecified" reason=forbidden
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://metadata.google.internal/computeMetadata/v1/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=10.0.0.1:80 ip=10.0.0.1 class=private reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://10.0.0.1/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:44437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:44437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:044437 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:044437/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://localhost:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1.:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:34223 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://[::ffff:127.0.0.1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::1]:34223 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://[::1]:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://2130706433:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=18
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://0x7f000001:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://0177.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="unreachable" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp/ | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/clockify//mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223//clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/clockify/../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/clockify/%2e%2e/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/clockify%2fmcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 ALLOWED redirect to http://127.0.0.1:34223/clockify/mcp? | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[POST /clockify/mcp? POST /clockify/mcp?] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=upstream_error latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://127.0.0.1:34223/clockify/mcp#frag | probe status=200 ok=false err="upstream_error" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to http://u:p@127.0.0.1:34223/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to https://127.0.0.1:34223/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to ../adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to ?x=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 ALLOWED redirect to //127.0.0.1:034223/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[POST /adyen/mcp POST /adyen/mcp] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34223 transport=http ok=false era="" error=not_mcp latency_ms=59
+    zz_attack_test.go:101: ATTACK RedirectTargets/308 REFUSED redirect to https://example.com/ | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+--- PASS: TestAttack_RedirectTargets (0.53s)
+=== RUN   TestAttack_InitialURLSpellings
+2026/11/27 08:51:47 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:47 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:47 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:47 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:47 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:47 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:47 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/../adyen/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/%2e%2e/adyen/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify%2fmcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835//clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify//mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp/" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp#" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp?x=1" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://@127.0.0.1:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://u@127.0.0.1:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="HTTP://127.0.0.1:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1.:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1.:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1.:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1.:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1.:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1.:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:127.0.0.1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:127.0.0.1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:127.0.0.1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:127.0.0.1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:127.0.0.1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:127.0.0.1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:127.0.0.1]:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:7f00:1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:7f00:1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:7f00:1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:7f00:1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:7f00:1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:7f00:1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:7f00:1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:7f00:1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=[::ffff:7f00:1]:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=[::ffff:7f00:1]:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://[::ffff:7f00:1]:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=2130706433:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=2130706433:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=2130706433:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=2130706433:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=2130706433:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://2130706433:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0x7f000001:33835 transport=http ok=false era="" error=unreachable latency_ms=18
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0x7f000001:33835 transport=http ok=false era="" error=unreachable latency_ms=17
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0x7f000001:33835 transport=http ok=false era="" error=unreachable latency_ms=18
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0x7f000001:33835 transport=http ok=false era="" error=unreachable latency_ms=17
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0x7f000001:33835 transport=http ok=false era="" error=unreachable latency_ms=17
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0x7f000001:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0177.0.0.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0177.0.0.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0177.0.0.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0177.0.0.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=0177.0.0.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://0177.0.0.1:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.1:33835 transport=http ok=false era="" error=unreachable latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.1:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="unreachable" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:033835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:033835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:033835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:033835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:033835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:033835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:033835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:033835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:033835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:033835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:033835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp\t" ref="close/api-key@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url=" http://127.0.0.1:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/clockify/mcp%00" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host="" transport=http ok=false era="" error=invalid_url latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1%2e:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="invalid_url" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://localhost:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="https://127.0.0.1:33835/clockify/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="clockify/futureagi-rest@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="clockify/futureagi-rest@1" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="clockify/futureagi-rest@1.9.9" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="clockify/futureagi-rest@2.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="Clockify/futureagi-rest@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="clockify/futureagi-rest" | probe status=400 ok=false err="" | runtime reqs=[]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="clockify/futureagi-rest@" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings ALLOWED url="http://127.0.0.1:33835/adyen/mcp" ref="adyen/futureagi-rest@1.0.1" | probe status=200 ok=false err="not_mcp" | runtime reqs=[POST /adyen/mcp POST /adyen/mcp]
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="clockify/api-key@1.0.0" | probe status=400 ok=false err="" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK InitialURLSpellings REFUSED url="http://127.0.0.1:33835/adyen/mcp" ref="close/api-key@1.0.0" | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:239: INFO exact endpoint ref="clockify/futureagi-rest@1.0.0" reached=true status=200 err="not_mcp"
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:239: INFO exact endpoint ref="" reached=false status=200 err="egress_refused"
+    zz_attack_test.go:239: INFO exact endpoint ref="clockify/futureagi-rest@1" reached=false status=400 err=""
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:239: INFO exact endpoint ref="clockify/futureagi-rest@1.9.9" reached=true status=200 err="not_mcp"
+    zz_attack_test.go:239: INFO exact endpoint ref="clockify/futureagi-rest@2.0.0" reached=false status=400 err=""
+    zz_attack_test.go:239: INFO exact endpoint ref="Clockify/futureagi-rest@1.0.0" reached=false status=400 err=""
+    zz_attack_test.go:239: INFO exact endpoint ref="clockify/futureagi-rest" reached=false status=400 err=""
+    zz_attack_test.go:239: INFO exact endpoint ref="clockify/futureagi-rest@" reached=false status=400 err=""
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:239: INFO exact endpoint ref="adyen/futureagi-rest@1.0.1" reached=false status=200 err="egress_refused"
+    zz_attack_test.go:239: INFO exact endpoint ref="clockify/api-key@1.0.0" reached=false status=400 err=""
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:33835 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:33835 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:239: INFO exact endpoint ref="close/api-key@1.0.0" reached=false status=200 err="egress_refused"
+--- PASS: TestAttack_InitialURLSpellings (0.12s)
+=== RUN   TestAttack_SSEEndpointEvent
+2026/11/27 08:51:47 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:47 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:47 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:47 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:47 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:47 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:47 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event /clockify/mcp?session=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event http://127.0.0.1:34343/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event http://127.0.0.1:034343/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event http://localhost:34343/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event http://127.0.0.1:45769/clockify/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event http://169.254.169.254/latest/meta-data/ | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event //127.0.0.1:45769/x | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport=sse ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/sse REFUSED endpoint event /clockify/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event /clockify/mcp?session=1 | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event http://127.0.0.1:34343/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event http://127.0.0.1:034343/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event http://localhost:34343/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event http://127.0.0.1:45769/clockify/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event http://169.254.169.254/latest/meta-data/ | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event //127.0.0.1:45769/x | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:34343 transport="" ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK SSEEndpointEvent/ REFUSED endpoint event /clockify/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[] sink=[]
+--- PASS: TestAttack_SSEEndpointEvent (0.01s)
+=== RUN   TestAttack_LaterCallRedirect
+2026/11/27 08:51:47 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:47 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:47 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:47 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:47 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:47 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:47 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:40159 transport="" ok=false era="" error=upstream_error latency_ms=1
+    zz_attack_test.go:101: ATTACK LaterCallRedirect ALLOWED tools/list 307 + Location http://127.0.0.1:040159/adyen/mcp | probe status=200 ok=false err="upstream_error" | runtime off-endpoint=[POST /adyen/mcp]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:40159 transport="" ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK LaterCallRedirect REFUSED tools/list 307 + Location http://127.0.0.1:40159/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:40159 transport="" ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK LaterCallRedirect REFUSED tools/list 307 + Location /adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[]
+--- PASS: TestAttack_LaterCallRedirect (0.01s)
+=== RUN   TestAttack_RuntimeByName
+2026/11/27 08:51:47 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:47 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:47 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:47 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:47 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:47 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:47 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:41581 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:333: INFO runtime-by-name exact endpoint reached=true status=200 err="not_mcp"
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=LOCALHOST:41581 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=LOCALHOST:41581 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RuntimeByName REFUSED url http://LOCALHOST:41581/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost.:41581 ip=::1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost.:41581 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RuntimeByName REFUSED url http://localhost.:41581/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:41581 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:41581 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RuntimeByName REFUSED url http://127.0.0.1:41581/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=localhost:041581 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:041581 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RuntimeByName REFUSED url http://localhost:041581/clockify/mcp | probe status=200 ok=false err="egress_refused" | runtime reqs=[]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:41581 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK RuntimeByName/redirect ALLOWED redirect to http://localhost:041581/adyen/mcp | probe status=200 ok=false err="not_mcp" | runtime off-endpoint=[POST /adyen/mcp POST /adyen/mcp]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:41581 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RuntimeByName/redirect REFUSED redirect to http://LOCALHOST.:41581/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[]
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:41581 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=localhost:41581 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK RuntimeByName/redirect REFUSED redirect to http://127.0.0.1:41581/adyen/mcp | probe status=200 ok=false err="egress_refused" | runtime off-endpoint=[]
+--- PASS: TestAttack_RuntimeByName (0.01s)
+=== RUN   TestAttack_KeyLeakOnRedirect
+2026/11/27 08:51:47 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:47 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:47 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:47 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:47 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:47 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:47 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:44603 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK KeyLeakOnRedirect REFUSED redirect to listed sink http://127.0.0.1:37293/x key leaked? | probe status=200 ok=false err="not_mcp" | sink keys=[ ]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:44603 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK KeyLeakOnRedirect REFUSED redirect to listed sink http://127.0.0.1:037293/x key leaked? | probe status=200 ok=false err="not_mcp" | sink keys=[ ]
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:44603 transport=http ok=false era="" error=not_mcp latency_ms=0
+    zz_attack_test.go:101: ATTACK KeyLeakOnRedirect REFUSED redirect to listed sink http://LOCALHOST:37293/x key leaked? | probe status=200 ok=false err="not_mcp" | sink keys=[ ]
+--- PASS: TestAttack_KeyLeakOnRedirect (0.01s)
+=== RUN   TestAttack_NilRuntimeBeforeSetRuntime
+    zz_attack_test.go:371: ATTACK NilRuntimeBeforeSetRuntime REFUSED RuntimeClientFor before SetRuntime non-nil=false
+2026/11/27 08:51:47 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 08:51:47 INFO pipeline initialized plugins=[]
+2026/11/27 08:51:47 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 08:51:47 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 08:51:47 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 08:51:47 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 08:51:47 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 08:51:47 WARN mcp egress refused a connection address=127.0.0.1:42233 ip=127.0.0.1 class=loopback reason=not_allowed
+2026/11/27 08:51:47 INFO mcp probe org_id=org-a host=127.0.0.1:42233 transport=http ok=false era="" error=egress_refused latency_ms=0
+    zz_attack_test.go:101: ATTACK NoRuntimeConfigured REFUSED exact endpoint with runtime unset | probe status=200 ok=false err="egress_refused" | reqs=[]
+--- PASS: TestAttack_NilRuntimeBeforeSetRuntime (0.00s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/cmd/agentcc	1.320s

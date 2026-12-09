@@ -1,0 +1,322 @@
+System check identified some issues:
+
+WARNINGS:
+?: (staticfiles.W004) The directory '/app/backend/staticfiles' in the STATICFILES_DIRS setting does not exist.
+model_hub.DatasetProperties.values: (fields.E010) ArrayField default should be a callable instead of an instance so that it's not shared between all field instances.
+	HINT: Use a callable instead, e.g., use `list` instead of `[]`.
+model_hub.OptimizeDataset.metrics: (fields.W340) null has no effect on ManyToManyField.
+tracer.EvalTask.evals: (fields.W340) null has no effect on ManyToManyField.
+usage.OrganizationBilling.organization: (fields.W342) Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.
+	HINT: ForeignKey(unique=True) is usually better served by a OneToOneField.
+usage.OrganizationSubscription.organization: (fields.W342) Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.
+	HINT: ForeignKey(unique=True) is usually better served by a OneToOneField.
+🧪 Test settings loaded successfully
+Operations to perform:
+  Target specific migration: 0107_mcp_registration_host, from prism
+Running migrations:
+  Rendering model states... DONE
+  Unapplying prism.0108_mcp_upstream_client_per_app...ERROR:ee.usage.utils.usage_entries:{'event': 'WARNING : Wasn\'t able to update the entries in                subscription tier table: relation "usage_subscriptiontier" does not exist\nLINE 1: SELECT 1 AS "a" FROM "usage_subscriptiontier" WHERE (NOT "us...\n                             ^', 'timestamp': '2026-11-28T04:11:33.175619Z', 'logger': 'ee.usage.utils.usage_entries', 'level': 'error', 'pid': 190810, 'tid': 139297376391296, 'region': 'us', 'exception': 'Traceback (most recent call last):\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute\n    return self.cursor.execute(sql, params)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute\n    raise ex.with_traceback(None)\npsycopg.errors.UndefinedTable: relation "usage_subscriptiontier" does not exist\nLINE 1: SELECT 1 AS "a" FROM "usage_subscriptiontier" WHERE (NOT "us...\n                             ^\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/tmp/o18-schema-wt/futureagi/ee/usage/utils/usage_entries.py", line 887, in insert_subscription_tier_entries\n    if not SubscriptionTier.objects.filter(name=tier["name"]).exists():\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1290, in exists\n    return self.query.has_results(using=self.db)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/query.py", line 660, in has_results\n    return compiler.has_results()\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1542, in has_results\n    return bool(self.execute_sql(SINGLE))\n                ^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1574, in execute_sql\n    cursor.execute(sql, params)\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute\n    return self._execute_with_wrappers(\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers\n    return executor(sql, params, many, context)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 125, in guard_execute\n    return execute(sql, params, many, context)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute\n    with self.db.wrap_database_errors:\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__\n    raise dj_exc_value.with_traceback(traceback) from exc_value\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute\n    return self.cursor.execute(sql, params)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute\n    raise ex.with_traceback(None)\ndjango.db.utils.ProgrammingError: relation "usage_subscriptiontier" does not exist\nLINE 1: SELECT 1 AS "a" FROM "usage_subscriptiontier" WHERE (NOT "us...\n                             ^'}
+Traceback (most recent call last):
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedTable: relation "usage_subscriptiontier" does not exist
+LINE 1: SELECT 1 AS "a" FROM "usage_subscriptiontier" WHERE (NOT "us...
+                             ^
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/o18-schema-wt/futureagi/ee/usage/utils/usage_entries.py", line 887, in insert_subscription_tier_entries
+    if not SubscriptionTier.objects.filter(name=tier["name"]).exists():
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1290, in exists
+    return self.query.has_results(using=self.db)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/query.py", line 660, in has_results
+    return compiler.has_results()
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1542, in has_results
+    return bool(self.execute_sql(SINGLE))
+                ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1574, in execute_sql
+    cursor.execute(sql, params)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 125, in guard_execute
+    return execute(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+django.db.utils.ProgrammingError: relation "usage_subscriptiontier" does not exist
+LINE 1: SELECT 1 AS "a" FROM "usage_subscriptiontier" WHERE (NOT "us...
+                             ^
+Traceback (most recent call last):
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedTable: relation "usage_apicalltype" does not exist
+LINE 1: SELECT 1 AS "a" FROM "usage_apicalltype" WHERE (NOT "usage_a...
+                             ^
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/o18-schema-wt/futureagi/ee/usage/utils/usage_entries.py", line 912, in insert_api_call_type_entries
+    if not APICallType.objects.filter(name=call_type["name"]).exists():
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1290, in exists
+    return self.query.has_results(using=self.db)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/query.py", line 660, in has_results
+    return compiler.has_results()
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1542, in has_results
+    return bool(self.execute_sql(SINGLE))
+                ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1574, in execute_sql
+    cursor.execute(sql, params)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 125, in guard_execute
+    return execute(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+django.db.utils.ProgrammingError: relation "usage_apicalltype" does not exist
+LINE 1: SELECT 1 AS "a" FROM "usage_apicalltype" WHERE (NOT "usage_a...
+                             ^
+Traceback (most recent call last):
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedTable: relation "usage_resourcetype" does not exist
+LINE 1: SELECT 1 AS "a" FROM "usage_resourcetype" WHERE (NOT "usage_...
+                             ^
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/o18-schema-wt/futureagi/ee/usage/utils/usage_entries.py", line 930, in insert_resource_type_entries
+    if not ResourceType.objects.filter(name=resource["name"]).exists():
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1290, in exists
+    return self.query.has_results(using=self.db)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/query.py", line 660, in has_results
+    return compiler.has_results()
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1542, in has_results
+    return bool(self.execute_sql(SINGLE))
+                ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1574, in execute_sql
+    cursor.execute(sql, params)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 125, in guard_execute
+    return execute(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+django.db.utils.ProgrammingError: relation "usage_resourcetype" does not exist
+LINE 1: SELECT 1 AS "a" FROM "usage_resourcetype" WHERE (NOT "usage_...
+                             ^
+Traceback (most recent call last):
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedTable: relation "usage_apicalltype" does not exist
+LINE 1: ...e"."name", "usage_apicalltype"."description" FROM "usage_api...
+                                                             ^
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/o18-schema-wt/futureagi/ee/usage/utils/usage_entries.py", line 948, in insert_rate_limit_entries
+    api_call_type = APICallType.objects.get(name=limit["api_call_type"])
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 647, in get
+    num = len(clone)
+          ^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 384, in __len__
+    self._fetch_all()
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1933, in _fetch_all
+    self._result_cache = list(self._iterable_class(self))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 93, in __iter__
+    results = compiler.execute_sql(
+              ^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1574, in execute_sql
+    cursor.execute(sql, params)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 125, in guard_execute
+    return execute(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+django.db.utils.ProgrammingError: relation "usage_apicalltype" does not exist
+LINE 1: ...e"."name", "usage_apicalltype"."description" FROM "usage_api...
+                                                             ^
+Traceback (most recent call last):
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedTable: relation "usage_resourcetype" does not exist
+LINE 1: ..."."name", "usage_resourcetype"."description" FROM "usage_res...
+                                                             ^
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/o18-schema-wt/futureagi/ee/usage/utils/usage_entries.py", line 994, in insert_resource_limit_entries
+    resource_type = ResourceType.objects.get(name=limit["resource_type"])
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 647, in get
+    num = len(clone)
+          ^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 384, in __len__
+    self._fetch_all()
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1933, in _fetch_all
+    self._result_cache = list(self._iterable_class(self))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 93, in __iter__
+    results = compiler.execute_sql(
+              ^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1574, in execute_sql
+    cursor.execute(sql, params)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 125, in guard_execute
+    return execute(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+django.db.utils.ProgrammingError: relation "usage_resourcetype" does not exist
+LINE 1: ..."."name", "usage_resourcetype"."description" FROM "usage_res...
+                                                             ^
+Traceback (most recent call last):
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedTable: relation "usage_apicalltype" does not exist
+LINE 1: ...e"."name", "usage_apicalltype"."description" FROM "usage_api...
+                                                             ^
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/o18-schema-wt/futureagi/ee/usage/utils/usage_entries.py", line 1034, in insert_pricing_entries
+    api_call_type = APICallType.objects.get(name=price["api_call_type"])
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 647, in get
+    num = len(clone)
+          ^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 384, in __len__
+    self._fetch_all()
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1933, in _fetch_all
+    self._result_cache = list(self._iterable_class(self))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 93, in __iter__
+    results = compiler.execute_sql(
+              ^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1574, in execute_sql
+    cursor.execute(sql, params)
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/o18-schema-wt/futureagi/accounts/services/hard_erase_sql.py", line 125, in guard_execute
+    return execute(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/fleet/work/w1/futureagi/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 117, in execute
+    raise ex.with_traceback(None)
+django.db.utils.ProgrammingError: relation "usage_apicalltype" does not exist
+LINE 1: ...e"."name", "usage_apicalltype"."description" FROM "usage_api...
+                                                             ^
+ OK

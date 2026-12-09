@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.dnanexus.com/developer/api",
+    "sha256": "3952de78ddaa64bb4cffba34df98ac60ba7a6c4548a29719c8847956ffbaa226"
+  },
+  "tools": [
+    {
+      "name": "list_dx_projects",
+      "title": "List DNAnexus dx projects",
+      "description": "Retrieve a paginated list of dx projects from DNAnexus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/project"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dx projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dx_project",
+      "title": "Get DNAnexus dx project",
+      "description": "Fetch full details for one DNAnexus dx project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/project/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "DNAnexus dx project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dx_project",
+      "title": "Create DNAnexus dx project",
+      "description": "Create a new dx project record in DNAnexus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/project"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Genomic cohort project title"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud compliance region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "name",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dx_project",
+      "title": "Update DNAnexus dx project",
+      "description": "Update fields on an existing DNAnexus dx project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/project/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "DNAnexus dx project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Genomic cohort project title"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud compliance region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dx_project",
+      "title": "Delete DNAnexus dx project",
+      "description": "Permanently delete a dx project from DNAnexus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/project/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "DNAnexus dx project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dx_applets",
+      "title": "List DNAnexus dx applets",
+      "description": "Retrieve a paginated list of dx applets from DNAnexus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dx applets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dx_applet",
+      "title": "Get DNAnexus dx applet",
+      "description": "Fetch full details for one DNAnexus dx applet by applet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applet/{applet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applet_id": {
+            "type": "string",
+            "description": "DNAnexus dx applet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "applet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dx_applets",
+      "title": "Search DNAnexus dx applets",
+      "description": "Search and filter DNAnexus dx applets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/applet/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for dx applets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dx_applet",
+      "title": "Create DNAnexus dx applet",
+      "description": "Create a new dx applet record in DNAnexus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/applet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bioinformatics applet name"
+          },
+          "dxapi": {
+            "type": "string",
+            "description": "DNAnexus API spec version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "name",
+          "dxapi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dx_jobs",
+      "title": "List DNAnexus dx jobs",
+      "description": "Retrieve a paginated list of dx jobs from DNAnexus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/job"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dx jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dx_job",
+      "title": "Get DNAnexus dx job",
+      "description": "Fetch full details for one DNAnexus dx job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/job/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "DNAnexus dx job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dx_jobs",
+      "title": "Search DNAnexus dx jobs",
+      "description": "Search and filter DNAnexus dx jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/job/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for dx jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dx_job",
+      "title": "Delete DNAnexus dx job",
+      "description": "Permanently delete a dx job from DNAnexus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/job/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "DNAnexus dx job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dx_databases",
+      "title": "List DNAnexus dx databases",
+      "description": "Retrieve a paginated list of dx databases from DNAnexus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/database"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dx databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dx_database",
+      "title": "Get DNAnexus dx database",
+      "description": "Fetch full details for one DNAnexus dx database by db_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/database/{db_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_id": {
+            "type": "string",
+            "description": "DNAnexus dx database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "db_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dx_database",
+      "title": "Create DNAnexus dx database",
+      "description": "Create a new dx database record in DNAnexus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/database"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Apollo cohort Spark database name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Parent project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "name",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dx_database",
+      "title": "Delete DNAnexus dx database",
+      "description": "Permanently delete a dx database from DNAnexus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/database/{db_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_id": {
+            "type": "string",
+            "description": "DNAnexus dx database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "db_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_dx_applet",
+      "title": "Run DNAnexus genomic applet",
+      "description": "Launch a containerized variant-calling or QC applet on specified input files.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{applet_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applet_id": {
+            "type": "string",
+            "description": "DNAnexus applet ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Target project ID"
+          },
+          "input": {
+            "type": "object",
+            "description": "Input file links and options"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "applet_id",
+          "project",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "describe_dx_file",
+      "title": "Describe DNAnexus file metadata",
+      "description": "Inspect checksums, archival state, and folder path of a genomic file.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/{file_id}/describe"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "DNAnexus file-xxxx ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnanexus.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,304 @@
+ok   S1-OFF-ENTRY s1h admin 390 dark empty
+ok   S1-OFF-ENTRY s1h admin 390 dark nonempty
+ok   S1-OFF-ENTRY s1b admin 390 dark empty
+ok   S1-OFF-ENTRY s1b admin 390 dark nonempty
+ok   S1-OFF-ENTRY s1-neutral admin 390 dark empty
+ok   S1-OFF-ENTRY s1-neutral admin 390 dark nonempty
+ok   S1-OFF-ENTRY s3m member 390 dark empty
+ok   S1-OFF-ENTRY s3m member 390 dark nonempty
+ok   S1-OFF-ENTRY s1bm member 390 dark empty
+ok   S1-OFF-ENTRY s1bm member 390 dark nonempty
+ok   S1-OFF-ENTRY s1-neutral member 390 dark empty
+ok   S1-OFF-ENTRY s1-neutral member 390 dark nonempty
+ok   S2-GUIDE-READ s2a admin 1440 light
+ok   S2-GUIDE-READ s2a admin 390 light
+ok   S2-GUIDE-READ s2a admin 1440 dark
+ok   S2-GUIDE-READ s2a admin 390 dark
+ok   S2-GUIDE-READ s2a admin 1440 light list-only
+ok   S2-GUIDE-READ s2a admin 390 light list-only
+ok   S2-GUIDE-READ s2a admin 1440 dark list-only
+ok   S2-GUIDE-READ s2a admin 390 dark list-only
+ok   S3-MEMBER-JOURNEY s3m member 390 light
+ok   S3-MEMBER-JOURNEY s3m member 390 dark
+ok   R2-C1-ADMIN-LINE s2a admin 1440 light
+ok   R2-C1-ADMIN-LINE s2a admin 390 dark
+ok   R2-C1-ADMIN-LINE s1h admin 1440 light
+ok   R2-C1-ADMIN-LINE s1h admin 390 dark
+ok   R2-C1-ADMIN-LINE s3m member 1440 light
+ok   R2-C1-ADMIN-LINE s3m member 390 dark
+ok   R2-FOCUS-KBD s2a admin 1440 light same-and-copy
+ok   R2-FOCUS-KBD s2a admin 390 light same-and-copy
+FAIL R2-FOCUS-KBD s2a admin 1440 light guide-return
+ok   R2-FOCUS-KBD s2a admin 390 light guide-return
+FAIL R2-FOCUS-KBD s2a admin 1440 light guide-disappears
+FAIL R2-FOCUS-KBD s2a admin 390 light guide-disappears
+ok   R2-FOCUS-KBD s2a admin 1440 light list-only
+ok   R2-FOCUS-KBD s2a admin 390 light list-only
+ok   R2-FOCUS-KBD s9a admin 1440 light updates-return
+ok   R2-FOCUS-KBD s9a admin 390 light updates-return
+ok   R2-FOCUS-KBD s9a admin 1440 light updates-revoked
+ok   R2-FOCUS-KBD s9a admin 390 light updates-revoked
+ok   R2-CLIPBOARD-FALLBACK s1bm member 1440 light
+ok   R2-CLIPBOARD-FALLBACK s1bm member 390 light
+ok   R2-CLIPBOARD-FALLBACK s1bm member 390 dark
+FAIL S4-COPY-OUTCOMES s1bm member 390 light second-write-rejected
+FAIL S4-COPY-OUTCOMES s1bm member 390 dark second-write-rejected
+ok   S4-COPY-OUTCOMES s1bm member 390 light workspace-accept
+ok   S4-COPY-OUTCOMES s1bm member 390 dark workspace-accept
+ok   S4-COPY-OUTCOMES s1bm member 390 light workspace-reject
+ok   S4-COPY-OUTCOMES s1bm member 390 dark workspace-reject
+ok   S4-COPY-OUTCOMES s1bm member 390 light same-snapshot-accept
+ok   S4-COPY-OUTCOMES s1bm member 390 dark same-snapshot-accept
+ok   S4-COPY-OUTCOMES s1bm member 390 light same-snapshot-reject
+ok   S4-COPY-OUTCOMES s1bm member 390 dark same-snapshot-reject
+ok   R2-CLIPBOARD-FALLBACK s9a admin 1440 light
+ok   R2-CLIPBOARD-FALLBACK s9a admin 390 light
+ok   R2-CLIPBOARD-FALLBACK s9a admin 390 dark
+FAIL S4-COPY-OUTCOMES s9a admin 390 light second-write-rejected
+FAIL S4-COPY-OUTCOMES s9a admin 390 dark second-write-rejected
+ok   S4-COPY-OUTCOMES s9a admin 390 light workspace-accept
+ok   S4-COPY-OUTCOMES s9a admin 390 dark workspace-accept
+ok   S4-COPY-OUTCOMES s9a admin 390 light workspace-reject
+ok   S4-COPY-OUTCOMES s9a admin 390 dark workspace-reject
+ok   S4-COPY-OUTCOMES s9a admin 390 light permission-accept
+ok   S4-COPY-OUTCOMES s9a admin 390 dark permission-accept
+ok   S4-COPY-OUTCOMES s9a admin 390 light permission-reject
+ok   S4-COPY-OUTCOMES s9a admin 390 dark permission-reject
+ok   S4-COPY-OUTCOMES s9a admin 390 light same-snapshot-accept
+ok   S4-COPY-OUTCOMES s9a admin 390 dark same-snapshot-accept
+ok   S4-COPY-OUTCOMES s9a admin 390 light same-snapshot-reject
+ok   S4-COPY-OUTCOMES s9a admin 390 dark same-snapshot-reject
+ok   S4-COPY-OUTCOMES s9a admin 390 light diagnostic-timestamp
+ok   S4-COPY-OUTCOMES s9a admin 390 dark diagnostic-timestamp
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 1440 light same-passive
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 390 light same-passive
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 1440 dark same-passive
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 390 dark same-passive
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 1440 light changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 390 light changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 1440 dark changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s2a admin 390 dark changed-passive
+ok   COV-PARTIAL-SPINNER s2a admin 1440 light
+ok   COV-PARTIAL-SPINNER s2a admin 390 light
+ok   COV-PARTIAL-SPINNER s2a admin 1440 dark
+ok   COV-PARTIAL-SPINNER s2a admin 390 dark
+ok   COV-PARTIAL-LAST-CHECKED s3m member 1440 light same-passive
+ok   COV-PARTIAL-LAST-CHECKED s3m member 390 light same-passive
+ok   COV-PARTIAL-LAST-CHECKED s3m member 1440 dark same-passive
+ok   COV-PARTIAL-LAST-CHECKED s3m member 390 dark same-passive
+ok   COV-PARTIAL-LAST-CHECKED s3m member 1440 light changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s3m member 390 light changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s3m member 1440 dark changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s3m member 390 dark changed-passive
+ok   COV-PARTIAL-SPINNER s3m member 1440 light
+ok   COV-PARTIAL-SPINNER s3m member 390 light
+ok   COV-PARTIAL-SPINNER s3m member 1440 dark
+ok   COV-PARTIAL-SPINNER s3m member 390 dark
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 1440 light same-passive
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 390 light same-passive
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 1440 dark same-passive
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 390 dark same-passive
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 1440 light changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 390 light changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 1440 dark changed-passive
+ok   COV-PARTIAL-LAST-CHECKED s9a admin 390 dark changed-passive
+ok   COV-PARTIAL-SPINNER s9a admin 1440 light
+ok   COV-PARTIAL-SPINNER s9a admin 390 light
+ok   COV-PARTIAL-SPINNER s9a admin 1440 dark
+ok   COV-PARTIAL-SPINNER s9a admin 390 dark
+FAIL COV-PARTIAL-STATUS-503 s9a admin 1440 light
+FAIL COV-PARTIAL-STATUS-503 s9a admin 390 light
+FAIL COV-PARTIAL-STATUS-503 s9a admin 1440 dark
+FAIL COV-PARTIAL-STATUS-503 s9a admin 390 dark
+FAIL COV-PARTIAL-STATUS-503 s9e admin 1440 light
+FAIL COV-PARTIAL-STATUS-503 s9e admin 390 light
+FAIL COV-PARTIAL-STATUS-503 s9e admin 1440 dark
+FAIL COV-PARTIAL-STATUS-503 s9e admin 390 dark
+FAIL COV-PARTIAL-STATUS-503 s9m member 1440 light
+FAIL COV-PARTIAL-STATUS-503 s9m member 390 light
+FAIL COV-PARTIAL-STATUS-503 s9m member 1440 dark
+FAIL COV-PARTIAL-STATUS-503 s9m member 390 dark
+ok   COV-PARTIAL-UPDATES s9a admin 1440 light
+ok   COV-PARTIAL-UPDATES s9a admin 390 light
+ok   COV-PARTIAL-UPDATES s9a admin 1440 dark
+ok   COV-PARTIAL-UPDATES s9a admin 390 dark
+ok   COV-PARTIAL-UPDATES s9e admin 1440 light
+ok   COV-PARTIAL-UPDATES s9e admin 390 light
+ok   COV-PARTIAL-UPDATES s9e admin 1440 dark
+ok   COV-PARTIAL-UPDATES s9e admin 390 dark
+ok   COV-PARTIAL-UPDATES s9w workspace-admin 1440 light
+ok   COV-PARTIAL-UPDATES s9w workspace-admin 390 light
+ok   COV-PARTIAL-UPDATES s9w workspace-admin 1440 dark
+ok   COV-PARTIAL-UPDATES s9w workspace-admin 390 dark
+ok   COV-PARTIAL-UPDATES s9m member 1440 light
+ok   COV-PARTIAL-UPDATES s9m member 390 light
+ok   COV-PARTIAL-UPDATES s9m member 1440 dark
+ok   COV-PARTIAL-UPDATES s9m member 390 dark
+ok   COV-PARTIAL-ADMIN-NAME s3m member 1440 light no-roster
+ok   COV-PARTIAL-ADMIN-NAME s3m member 390 light no-roster
+ok   COV-PARTIAL-ADMIN-NAME s3m member 1440 dark no-roster
+ok   COV-PARTIAL-ADMIN-NAME s3m member 390 dark no-roster
+ok   COV-PARTIAL-ADMIN-NAME s3m member 1440 light stale-roster
+ok   COV-PARTIAL-ADMIN-NAME s3m member 390 light stale-roster
+ok   COV-PARTIAL-ADMIN-NAME s3m member 1440 dark stale-roster
+ok   COV-PARTIAL-ADMIN-NAME s3m member 390 dark stale-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 1440 light no-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 390 light no-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 1440 dark no-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 390 dark no-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 1440 light stale-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 390 light stale-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 1440 dark stale-roster
+ok   COV-PARTIAL-ADMIN-NAME s1bm member 390 dark stale-roster
+ok   S9-ADMIN-TO-MEMBER s9a admin 1440 light completed
+ok   S9-ADMIN-TO-MEMBER s9a admin 390 light completed
+ok   S9-ADMIN-TO-MEMBER s9a admin 390 dark completed
+ok   S9-ADMIN-TO-MEMBER s9a admin 1440 light manual-held
+ok   S9-ADMIN-TO-MEMBER s9a admin 390 light manual-held
+ok   S9-ADMIN-TO-MEMBER s9a admin 390 dark manual-held
+ok   S9-ADMIN-TO-MEMBER s9a admin 1440 light copy-held
+ok   S9-ADMIN-TO-MEMBER s9a admin 390 light copy-held
+ok   S9-ADMIN-TO-MEMBER s9a admin 390 dark copy-held
+ok   S9-ADMIN-TO-MEMBER s9e admin 1440 light completed
+ok   S9-ADMIN-TO-MEMBER s9e admin 390 light completed
+ok   S9-ADMIN-TO-MEMBER s9e admin 390 dark completed
+ok   S9-ADMIN-TO-MEMBER s9e admin 1440 light manual-held
+ok   S9-ADMIN-TO-MEMBER s9e admin 390 light manual-held
+ok   S9-ADMIN-TO-MEMBER s9e admin 390 dark manual-held
+ok   S9-ADMIN-TO-MEMBER s9e admin 1440 light copy-held
+ok   S9-ADMIN-TO-MEMBER s9e admin 390 light copy-held
+ok   S9-ADMIN-TO-MEMBER s9e admin 390 dark copy-held
+ok   BS-RESOLVER-FROZEN s1h admin 1440 light throw
+ok   BS-RESOLVER-FROZEN s1h admin 390 dark throw
+ok   BS-RESOLVER-FROZEN s1h admin 1440 light malformed
+ok   BS-RESOLVER-FROZEN s1h admin 390 dark malformed
+ok   BS-RESOLVER-FROZEN s1h admin 1440 light stale
+ok   BS-RESOLVER-FROZEN s1h admin 390 dark stale
+ok   BS-RESOLVER-FROZEN s1h member 1440 light throw
+ok   BS-RESOLVER-FROZEN s1h member 390 dark throw
+ok   BS-RESOLVER-FROZEN s1h member 1440 light malformed
+ok   BS-RESOLVER-FROZEN s1h member 390 dark malformed
+ok   BS-RESOLVER-FROZEN s1h member 1440 light stale
+ok   BS-RESOLVER-FROZEN s1h member 390 dark stale
+ok   R3-GAP-S1-WIRE-CONFLICT s1b admin 1440 light 409-canonical-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1b admin 390 light 409-canonical-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1bm member 1440 light 409-canonical-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1bm member 390 light 409-canonical-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1b admin 1440 light 409-stock-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1b admin 390 light 409-stock-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1bm member 1440 light 409-stock-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1bm member 390 light 409-stock-conflict
+ok   R3-GAP-S1-WIRE-CONFLICT s1b admin 1440 light 409-canonical-control
+ok   R3-GAP-S1-WIRE-CONFLICT s1b admin 390 light 409-canonical-control
+ok   R3-GAP-S1-WIRE-CONFLICT s1bm member 1440 light 409-canonical-control
+ok   R3-GAP-S1-WIRE-CONFLICT s1bm member 390 light 409-canonical-control
+ok   R3-B4-CONFLICT s1b admin 1440 light 409-conflict
+ok   R3-B4-CONFLICT s1b admin 390 dark 409-conflict
+ok   R3-B4-CONFLICT s1bm member 1440 light 409-conflict
+ok   R3-B4-CONFLICT s1bm member 390 dark 409-conflict
+ok   R3-B4-STOCK-SUBSTANTIVE s1b admin 1440 light 409-stock-substantive
+ok   R3-B4-STOCK-SUBSTANTIVE s1b admin 390 dark 409-stock-substantive
+ok   R3-B4-STOCK-SUBSTANTIVE s1bm member 1440 light 409-stock-substantive
+ok   R3-B4-STOCK-SUBSTANTIVE s1bm member 390 dark 409-stock-substantive
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 409-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 409-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 409-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 409-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 409-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 409-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 409-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 409-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 409-canonical-reason
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 409-canonical-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 409-canonical-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 409-canonical-reason
+ok   R3-B4-CONFLICT s1b admin 1440 light 503-conflict
+ok   R3-B4-CONFLICT s1b admin 390 dark 503-conflict
+ok   R3-B4-CONFLICT s1bm member 1440 light 503-conflict
+ok   R3-B4-CONFLICT s1bm member 390 dark 503-conflict
+ok   R3-B4-STOCK-SUBSTANTIVE s1b admin 1440 light 503-stock-substantive
+ok   R3-B4-STOCK-SUBSTANTIVE s1b admin 390 dark 503-stock-substantive
+ok   R3-B4-STOCK-SUBSTANTIVE s1bm member 1440 light 503-stock-substantive
+ok   R3-B4-STOCK-SUBSTANTIVE s1bm member 390 dark 503-stock-substantive
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 503-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 503-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 503-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 503-message-only
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 503-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 503-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 503-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 503-stock-reason
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 503-canonical-reason
+ok   R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 503-canonical-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 503-canonical-reason
+ok   R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 503-canonical-reason
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 1440 light accept-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 light accept-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 dark accept-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 1440 light reject-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 light reject-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 dark reject-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 1440 light replace-fallback
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 light replace-fallback
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 dark replace-fallback
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 1440 light accept-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 light accept-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 dark accept-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 1440 light reject-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 light reject-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 dark reject-stale
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 1440 light replace-fallback
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 light replace-fallback
+ok   R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 dark replace-fallback
+ok   L027 s2a admin 1440 light C1-to-C4-join
+ok   L027 s2a admin 390 light C1-to-C4-join
+ok   L002 s1b admin 390 light
+ok   L002 s1b admin 390 dark
+ok   L002 s1bm member 390 light
+ok   L002 s1bm member 390 dark
+ok   L003 s1b admin 1440 light
+ok   L005 s1b admin 1440 light
+ok   L006 s1b admin 390 light
+ok   L007 s1h admin 1440 dark
+ok   L007 s1b admin 1440 dark
+ok   L008 s1h admin 1440 light
+ok   L008 s1b admin 1440 light
+ok   L008 s3m member 1440 light
+ok   L008 s1bm member 1440 light
+ok   L009 s1bm member 390 light
+ok   L010 s1h admin 390 light
+ok   L010 s1b admin 390 light
+ok   L010 s1bm member 390 light
+ok   L011 s1h admin 1440 light
+ok   L012 s1bm member 390 light
+ok   L014 s1bm member 390 light
+ok   L015 s1b admin 1440 light
+ok   L015 s2a admin 1440 light
+ok   L024 s2a admin 1440 light
+ok   L015 s9a admin 1440 light
+ok   L024 s9a admin 1440 light
+ok   L013 s1b admin 1440 dark
+ok   L017 s1h admin 390 light
+ok   L017 s2a admin 390 light
+ok   L016 s1b admin 1440 light
+ok   L018 s2a admin 1440 dark
+ok   L019 s2a admin 1440 light
+ok   L020 s2a admin 390 dark
+ok   L021 s2a admin 1440 dark
+ok   L022 s2a admin 1440 light
+ok   L022 s2a admin 390 light
+ok   L023 s2a admin 1440 dark
+ok   L025 s2a admin 1440 light
+ok   L028 s2a admin 390 light
+ok   L028 s3m member 390 light
+ok   L029 s2a admin 390 light
+ok   L030 s2a admin 1440 dark
+ok   L031 s2a admin 390 dark
+ok   L032 s3m member 1440 light
+ok   L033 s3m member 1440 light
+ok   L034 s3m member 1440 dark
+ok   L035 s3m member 1440 light
+ok   L036 s3m member 390 dark
+ok   S3-HANDOFF-WRAP s3m member 390 light
+ok   S3-HANDOFF-WRAP s3m member 390 dark
+ok   L144 s2a admin 1440 dark

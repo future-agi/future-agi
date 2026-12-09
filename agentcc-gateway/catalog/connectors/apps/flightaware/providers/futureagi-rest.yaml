@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "flightaware"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/flightaware/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "FlightAware AeroAPI API key"
+      help: "API credential from your FlightAware AeroAPI developer settings."
+      helpUrl: "https://www.flightaware.com/commercial/aeroapi/documentation.rvt"
+  verify:
+    tool: "list_live_flights"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.flightaware.com/commercial/aeroapi/documentation.rvt"
+    format: "openapi-3"
+    sha256: "97fe37205547dd0d3f9cb3f3ded1ffdf3dd7d85ce558ccc65554729bf92dbc14"
+    licence: "Vendor API specification at flightaware.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.flightaware.com/commercial/aeroapi/documentation.rvt"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

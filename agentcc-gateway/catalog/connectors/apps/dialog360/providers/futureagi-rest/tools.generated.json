@@ -1,0 +1,638 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.360dialog.com/",
+    "sha256": "ec6af661f1f65571386c47f07bf4fa119ec70a667f6cd49c30ef3dea3f475dff"
+  },
+  "tools": [
+    {
+      "name": "list_d360_messages",
+      "title": "List 360dialog d360 messages",
+      "description": "Retrieve a paginated list of d360 messages from 360dialog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d360 messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d360_message",
+      "title": "Get 360dialog d360 message",
+      "description": "Fetch full details for one 360dialog d360 message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "360dialog d360 message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d360_message",
+      "title": "Create 360dialog d360 message",
+      "description": "Create a new d360 message record in 360dialog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messaging_product": {
+            "type": "string",
+            "description": "whatsapp"
+          },
+          "to": {
+            "type": "string",
+            "description": "Recipient E.164 phone"
+          },
+          "type": {
+            "type": "string",
+            "description": "text, template, or interactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "messaging_product",
+          "to",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d360_message",
+      "title": "Delete 360dialog d360 message",
+      "description": "Permanently delete a d360 message from 360dialog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "360dialog d360 message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d360_templates",
+      "title": "List 360dialog d360 templates",
+      "description": "Retrieve a paginated list of d360 templates from 360dialog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d360 templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d360_template",
+      "title": "Get 360dialog d360 template",
+      "description": "Fetch full details for one 360dialog d360 template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "360dialog d360 template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d360_template",
+      "title": "Create 360dialog d360 template",
+      "description": "Create a new d360 template record in 360dialog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/configs/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Template slug"
+          },
+          "language": {
+            "type": "string",
+            "description": "en_US"
+          },
+          "category": {
+            "type": "string",
+            "description": "UTILITY or MARKETING"
+          },
+          "components": {
+            "type": "array",
+            "description": "Header/body/button components",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "name",
+          "language",
+          "category",
+          "components"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d360_template",
+      "title": "Delete 360dialog d360 template",
+      "description": "Permanently delete a d360 template from 360dialog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/configs/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "360dialog d360 template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d360_media",
+      "title": "List 360dialog d360 media",
+      "description": "Retrieve a paginated list of d360 media from 360dialog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d360 media per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d360_media_item",
+      "title": "Get 360dialog d360 media item",
+      "description": "Fetch full details for one 360dialog d360 media item by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "360dialog d360 media item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d360_media_item",
+      "title": "Create 360dialog d360 media item",
+      "description": "Create a new d360 media item record in 360dialog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messaging_product": {
+            "type": "string",
+            "description": "whatsapp"
+          },
+          "type": {
+            "type": "string",
+            "description": "image/png or application/pdf"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "messaging_product",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d360_media_item",
+      "title": "Delete 360dialog d360 media item",
+      "description": "Permanently delete a d360 media item from 360dialog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "360dialog d360 media item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_waba_webhooks",
+      "title": "List 360dialog waba webhooks",
+      "description": "Retrieve a paginated list of waba webhooks from 360dialog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs/webhook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum waba webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_waba_webhook",
+      "title": "Get 360dialog waba webhook",
+      "description": "Fetch full details for one 360dialog waba webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs/webhook/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "360dialog waba webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_waba_webhook",
+      "title": "Create 360dialog waba webhook",
+      "description": "Create a new waba webhook record in 360dialog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/configs/webhook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Inbound WhatsApp webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_waba_webhook",
+      "title": "Update 360dialog waba webhook",
+      "description": "Update fields on an existing 360dialog waba webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/configs/webhook/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "360dialog waba webhook identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Inbound WhatsApp webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_d360_message_read",
+      "title": "Mark 360dialog message read",
+      "description": "Send blue-tick read receipt confirmation for an incoming WhatsApp message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messaging_product": {
+            "type": "string",
+            "description": "whatsapp"
+          },
+          "status": {
+            "type": "string",
+            "description": "read"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Inbound WAMID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io",
+        "required": [
+          "messaging_product",
+          "status",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d360_health_status",
+      "title": "Check 360dialog WABA health status",
+      "description": "Verify WhatsApp Business phone quality rating, tier limit, and webhook status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/health_status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://waba-v2.360dialog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

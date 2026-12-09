@@ -8,14 +8,14 @@ import structlog
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
-from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.member_sockets import MemberSocketMixin
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 
 logger = structlog.get_logger(__name__)
 
 
-class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
+class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     """
     Dedicated WebSocket consumer for simulation grid updates.
 
@@ -61,10 +61,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=4003)
             return
 
-        # The per-user group lets membership changes close this socket.
-        self.user_group_name = user_socket_group(user.id)
-        await self.channel_layer.group_add(self.user_group_name, self.channel_name)
-        self._membership.mark_validated(resolved_at)
+        await self.join_member_group(self.organization_id)
         await self.accept()
         logger.info(
             "simulation_ws_connected",
@@ -94,33 +91,18 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             test_id=self.test_id,
             close_code=close_code,
         )
-        try:
-            if self.user_group_name:
-                await self.channel_layer.group_discard(
-                    self.user_group_name, self.channel_name
-                )
-        finally:
-            await self._stop_subscriber()
-            if self._pubsub:
-                await self._pubsub.unsubscribe()
-                await self._pubsub.close()
-            if self._redis:
-                await self._redis.close()
-
-    async def _stop_subscriber(self):
-        """Stop forwarding simulation updates to this socket."""
-
-        task = self._subscriber_task
-        if task is None:
-            return
-        self._subscriber_task = None
-        if task is asyncio.current_task():
-            return
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        await self.leave_member_group()
+        if self._subscriber_task:
+            self._subscriber_task.cancel()
+            try:
+                await self._subscriber_task
+            except asyncio.CancelledError:
+                pass
+        if self._pubsub:
+            await self._pubsub.unsubscribe()
+            await self._pubsub.close()
+        if self._redis:
+            await self._redis.close()
 
     async def _subscribe_redis(self):
         channel = f"simulation_updates:{self.organization_id}:{self.test_id}"

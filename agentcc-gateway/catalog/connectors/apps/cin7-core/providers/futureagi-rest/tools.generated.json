@@ -1,0 +1,734 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dearinventory.docs.apiary.io/",
+    "sha256": "c7a4434060446ac9e8f1e3dd3389f306c7884d8b84b3ca8f59b0346b01f466c4"
+  },
+  "tools": [
+    {
+      "name": "list_cin7_products",
+      "title": "List Cin7 Core cin7 products",
+      "description": "Retrieve a paginated list of cin7 products from Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cin7 products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cin7_product",
+      "title": "Get Cin7 Core cin7 product",
+      "description": "Fetch full details for one Cin7 Core cin7 product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Cin7 Core cin7 product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cin7_products",
+      "title": "Search Cin7 Core cin7 products",
+      "description": "Search and filter Cin7 Core cin7 products by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/product/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cin7 products"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cin7_product",
+      "title": "Create Cin7 Core cin7 product",
+      "description": "Create a new cin7 product record in Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ExternalApi/v2/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Inventory item SKU"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product display name"
+          },
+          "costing_method": {
+            "type": "string",
+            "description": "FIFO or FEFO costing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "sku",
+          "name",
+          "costing_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cin7_product",
+      "title": "Update Cin7 Core cin7 product",
+      "description": "Update fields on an existing Cin7 Core cin7 product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ExternalApi/v2/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Cin7 Core cin7 product identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Inventory item SKU"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product display name"
+          },
+          "costing_method": {
+            "type": "string",
+            "description": "FIFO or FEFO costing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sale_orders",
+      "title": "List Cin7 Core sale orders",
+      "description": "Retrieve a paginated list of sale orders from Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/sale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sale orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sale_order",
+      "title": "Get Cin7 Core sale order",
+      "description": "Fetch full details for one Cin7 Core sale order by sale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/sale/{sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sale_id": {
+            "type": "string",
+            "description": "Cin7 Core sale order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sale_orders",
+      "title": "Search Cin7 Core sale orders",
+      "description": "Search and filter Cin7 Core sale orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/sale/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sale orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sale_order",
+      "title": "Create Cin7 Core sale order",
+      "description": "Create a new sale order record in Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ExternalApi/v2/sale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "type": "string",
+            "description": "Wholesale buyer account name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Fulfilling warehouse name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "customer",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sale_order",
+      "title": "Update Cin7 Core sale order",
+      "description": "Update fields on an existing Cin7 Core sale order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ExternalApi/v2/sale/{sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sale_id": {
+            "type": "string",
+            "description": "Cin7 Core sale order identifier"
+          },
+          "customer": {
+            "type": "string",
+            "description": "Wholesale buyer account name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Fulfilling warehouse name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_transfers",
+      "title": "List Cin7 Core stock transfers",
+      "description": "Retrieve a paginated list of stock transfers from Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/stockTransfer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_transfer",
+      "title": "Get Cin7 Core stock transfer",
+      "description": "Fetch full details for one Cin7 Core stock transfer by transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/stockTransfer/{transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Cin7 Core stock transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stock_transfer",
+      "title": "Create Cin7 Core stock transfer",
+      "description": "Create a new stock transfer record in Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ExternalApi/v2/stockTransfer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_location": {
+            "type": "string",
+            "description": "Source warehouse name"
+          },
+          "to_location": {
+            "type": "string",
+            "description": "Destination warehouse name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "from_location",
+          "to_location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stock_transfer",
+      "title": "Update Cin7 Core stock transfer",
+      "description": "Update fields on an existing Cin7 Core stock transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ExternalApi/v2/stockTransfer/{transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Cin7 Core stock transfer identifier"
+          },
+          "from_location": {
+            "type": "string",
+            "description": "Source warehouse name"
+          },
+          "to_location": {
+            "type": "string",
+            "description": "Destination warehouse name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_finished_assemblies",
+      "title": "List Cin7 Core finished assemblies",
+      "description": "Retrieve a paginated list of finished assemblies from Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/finishedGoods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finished assemblies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finished_assembly",
+      "title": "Get Cin7 Core finished assembly",
+      "description": "Fetch full details for one Cin7 Core finished assembly by assembly_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/finishedGoods/{assembly_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assembly_id": {
+            "type": "string",
+            "description": "Cin7 Core finished assembly identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "assembly_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_finished_assembly",
+      "title": "Create Cin7 Core finished assembly",
+      "description": "Create a new finished assembly record in Cin7 Core.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ExternalApi/v2/finishedGoods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Assembled finished SKU"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Production batch quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "product_code",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_finished_assembly",
+      "title": "Update Cin7 Core finished assembly",
+      "description": "Update fields on an existing Cin7 Core finished assembly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ExternalApi/v2/finishedGoods/{assembly_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assembly_id": {
+            "type": "string",
+            "description": "Cin7 Core finished assembly identifier"
+          },
+          "product_code": {
+            "type": "string",
+            "description": "Assembled finished SKU"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Production batch quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "assembly_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_cin7_availability",
+      "title": "Check Cin7 stock availability",
+      "description": "Retrieve on-hand, allocated, and on-order units by warehouse location.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ExternalApi/v2/ref/productavailability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_stock_take",
+      "title": "Post Cin7 cycle count adjustment",
+      "description": "Commit verified warehouse stocktake variances to the inventory ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ExternalApi/v2/stockAdjustment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "Warehouse name"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Adjusted SKU quantity records",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inventory.dearsystems.com",
+        "required": [
+          "location",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

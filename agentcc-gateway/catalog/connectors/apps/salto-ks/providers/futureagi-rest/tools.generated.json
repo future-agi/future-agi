@@ -1,0 +1,823 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.saltoks.com/",
+    "sha256": "1522302982ed7d04dcb2b2847f9d45cb1cd068dd10aac02e752e70ca55939c85"
+  },
+  "tools": [
+    {
+      "name": "list_salto_locks",
+      "title": "List Salto KS salto locks",
+      "description": "Retrieve a paginated list of salto locks from Salto KS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/locks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salto locks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salto_lock",
+      "title": "Get Salto KS salto lock",
+      "description": "Fetch full details for one Salto KS salto lock by lock_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/locks/{lock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "lock_id": {
+            "type": "string",
+            "description": "Salto KS salto lock identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_salto_locks",
+      "title": "Search Salto KS salto locks",
+      "description": "Search and filter Salto KS salto locks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/locks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for salto locks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_salto_lock",
+      "title": "Update Salto KS salto lock",
+      "description": "Update fields on an existing Salto KS salto lock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.1/sites/{site_id}/locks/{lock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "lock_id": {
+            "type": "string",
+            "description": "Salto KS salto lock identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Salto wireless lock title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_salto_groups",
+      "title": "List Salto KS salto groups",
+      "description": "Retrieve a paginated list of salto groups from Salto KS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/access_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salto groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salto_group",
+      "title": "Get Salto KS salto group",
+      "description": "Fetch full details for one Salto KS salto group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/access_groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Salto KS salto group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_salto_group",
+      "title": "Create Salto KS salto group",
+      "description": "Create a new salto group record in Salto KS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/sites/{site_id}/access_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Access role group title"
+          },
+          "lock_ids": {
+            "type": "array",
+            "description": "Authorized lock UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "name",
+          "lock_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_salto_group",
+      "title": "Update Salto KS salto group",
+      "description": "Update fields on an existing Salto KS salto group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.1/sites/{site_id}/access_groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Salto KS salto group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Access role group title"
+          },
+          "lock_ids": {
+            "type": "array",
+            "description": "Authorized lock UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_salto_group",
+      "title": "Delete Salto KS salto group",
+      "description": "Permanently delete a salto group from Salto KS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.1/sites/{site_id}/access_groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Salto KS salto group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_salto_users",
+      "title": "List Salto KS salto users",
+      "description": "Retrieve a paginated list of salto users from Salto KS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salto users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salto_user",
+      "title": "Get Salto KS salto user",
+      "description": "Fetch full details for one Salto KS salto user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Salto KS salto user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_salto_user",
+      "title": "Create Salto KS salto user",
+      "description": "Create a new salto user record in Salto KS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/sites/{site_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Keyholder email address"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "email",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_salto_user",
+      "title": "Update Salto KS salto user",
+      "description": "Update fields on an existing Salto KS salto user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.1/sites/{site_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Salto KS salto user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Keyholder email address"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_salto_user",
+      "title": "Delete Salto KS salto user",
+      "description": "Permanently delete a salto user from Salto KS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.1/sites/{site_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Salto KS salto user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rfid_tags",
+      "title": "List Salto KS rfid tags",
+      "description": "Retrieve a paginated list of rfid tags from Salto KS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rfid tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rfid_tag",
+      "title": "Get Salto KS rfid tag",
+      "description": "Fetch full details for one Salto KS rfid tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/sites/{site_id}/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Salto KS rfid tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rfid_tag",
+      "title": "Create Salto KS rfid tag",
+      "description": "Create a new rfid tag record in Salto KS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/sites/{site_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "tag_number": {
+            "type": "string",
+            "description": "MIFARE DESFire tag serial"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Assigned user UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "tag_number",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rfid_tag",
+      "title": "Delete Salto KS rfid tag",
+      "description": "Permanently delete a rfid tag from Salto KS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.1/sites/{site_id}/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Salto KS site UUID"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Salto KS rfid tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remote_open_salto",
+      "title": "Remote open Salto KS door",
+      "description": "Send a real-time IQ gateway unlock signal to a Salto wireless lock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/sites/{site_id}/locks/{lock_id}/open"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site UUID"
+          },
+          "lock_id": {
+            "type": "string",
+            "description": "Lock UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "block_lost_rfid_tag",
+      "title": "Block lost Salto RFID key",
+      "description": "Immediately revoke a lost or stolen MIFARE key tag across all site doors.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/sites/{site_id}/tags/{tag_id}/block"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site UUID"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "RFID tag UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.saltoks.com",
+        "required": [
+          "site_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

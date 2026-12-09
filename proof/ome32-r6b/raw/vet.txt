@@ -1,0 +1,2 @@
+$ go vet ./internal/models/... ./internal/privacy/...   (at 449d1c1345d1810f781e3e601e9003d9d880e634)
+exit 0

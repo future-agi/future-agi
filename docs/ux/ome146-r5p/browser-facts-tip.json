@@ -1,0 +1,418 @@
+{
+  "legacy-saved": {
+    "1440x900": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 1440,
+      "scrollWidth": 1440,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane Legacy: Completed experiment 1",
+        "Lane Legacy: Completed experiment 2"
+      ],
+      "productionCheckbox": false,
+      "classicProductionUnavailable": true,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/"
+      ]
+    },
+    "390x844": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 390,
+      "scrollWidth": 390,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane Legacy: Completed experiment 1",
+        "Lane Legacy: Completed experiment 2"
+      ],
+      "productionCheckbox": false,
+      "classicProductionUnavailable": true,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/"
+      ]
+    },
+    "360x780": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 360,
+      "scrollWidth": 360,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane Legacy: Completed experiment 1",
+        "Lane Legacy: Completed experiment 2"
+      ],
+      "productionCheckbox": false,
+      "classicProductionUnavailable": true,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/"
+      ]
+    }
+  },
+  "legacy-missing": {
+    "1440x900": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "legacyExperimentsLink": true,
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 1440,
+      "scrollWidth": 1440,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane Classic: Classic experiment 00000003",
+        "Lane Classic: Classic experiment 00000004"
+      ],
+      "productionCheckbox": false,
+      "classicProductionUnavailable": true,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/"
+      ]
+    },
+    "390x844": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "legacyExperimentsLink": true,
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 390,
+      "scrollWidth": 390,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane Classic: Classic experiment 00000003",
+        "Lane Classic: Classic experiment 00000004"
+      ],
+      "productionCheckbox": false,
+      "classicProductionUnavailable": true,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/"
+      ]
+    },
+    "360x780": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "legacyExperimentsLink": true,
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 360,
+      "scrollWidth": 360,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane Classic: Classic experiment 00000003",
+        "Lane Classic: Classic experiment 00000004"
+      ],
+      "productionCheckbox": false,
+      "classicProductionUnavailable": true,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/"
+      ]
+    }
+  },
+  "sdk": {
+    "1440x900": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 1440,
+      "scrollWidth": 1440,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane #1A",
+        "Lane #2A"
+      ],
+      "productionCheckbox": true,
+      "classicProductionUnavailable": false,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/"
+      ]
+    },
+    "390x844": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 390,
+      "scrollWidth": 390,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane #1A",
+        "Lane #2A"
+      ],
+      "productionCheckbox": true,
+      "classicProductionUnavailable": false,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/"
+      ]
+    },
+    "360x780": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 360,
+      "scrollWidth": 360,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane #1A",
+        "Lane #2A"
+      ],
+      "productionCheckbox": true,
+      "classicProductionUnavailable": false,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/"
+      ]
+    }
+  },
+  "exec": {
+    "1440x900": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 1440,
+      "scrollWidth": 1440,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane #1A",
+        "Lane #2A"
+      ],
+      "productionCheckbox": true,
+      "classicProductionUnavailable": false,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/"
+      ]
+    },
+    "390x844": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 390,
+      "scrollWidth": 390,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane #1A",
+        "Lane #2A"
+      ],
+      "productionCheckbox": true,
+      "classicProductionUnavailable": false,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/"
+      ]
+    },
+    "360x780": {
+      "consoleErrors": [],
+      "unknownRequests": [],
+      "externalRequests": [],
+      "taskIdCopy": {
+        "present": true,
+        "visible": true
+      },
+      "expected": {
+        "present": true,
+        "visible": true
+      },
+      "viewportWidth": 360,
+      "scrollWidth": 360,
+      "noHorizontalOverflow": true,
+      "allHeaderActionsWithinViewport": true,
+      "clippedHeaderActions": [],
+      "pickerShown": "2 shown · up to 4",
+      "laneCheckboxCount": 2,
+      "laneCheckboxLabels": [
+        "Lane #1A",
+        "Lane #2A"
+      ],
+      "productionCheckbox": true,
+      "classicProductionUnavailable": false,
+      "mockRequests": [
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/task-compare/review/",
+        "GET /api/capabilities/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/runs/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/",
+        "GET /model-hub/datasets/241c0000-0000-4000-8000-000000000001/results/analysis/"
+      ]
+    }
+  }
+}

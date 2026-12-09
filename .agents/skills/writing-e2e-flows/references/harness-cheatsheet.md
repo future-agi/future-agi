@@ -39,7 +39,9 @@ provisionActor(req: APIRequestContext, label: string): Promise<TestActor>
 
 Signs up `e2e-<label>-<runId>@futureagi.com` (`POST /accounts/signup/`), logs in
 (`POST /accounts/token/`), reads `GET /accounts/user-info/` for the org and default workspace, then
-`GET /accounts/keys/` for the API/secret pair. `api` already carries `Authorization`,
+creates the actor's own API/secret pair with `POST /accounts/key/generate_secret_key/` (`{key_name}`)
+from that signed-in session (`e2e/lib/personal-key.ts:createPersonalKey`). `GET /accounts/keys/` is
+retired: it answers 410 with the `KEYS_ORG_RETIRED` refusal and mints nothing. `api` already carries `Authorization`,
 `X-Organization-Id` and `X-Workspace-Id`. The caller owns `req` and must dispose it. Throws if
 `default_workspace_id` is still null after one retry.
 

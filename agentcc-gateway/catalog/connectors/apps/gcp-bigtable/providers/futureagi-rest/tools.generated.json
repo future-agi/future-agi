@@ -1,0 +1,914 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/bigtable/docs/reference/admin/rest",
+    "sha256": "48f14977416a88117f1553cd6d45e98ac8d89e0796e7bf4442ebfe24d6e2100e"
+  },
+  "tools": [
+    {
+      "name": "list_bt_instances",
+      "title": "List Google Cloud Bigtable bt instances",
+      "description": "Retrieve a paginated list of bt instances from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_instance",
+      "title": "Get Google Cloud Bigtable bt instance",
+      "description": "Fetch full details for one Google Cloud Bigtable bt instance by instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_instance",
+      "title": "Create Google Cloud Bigtable bt instance",
+      "description": "Create a new bt instance record in Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Bigtable instance ID"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display label"
+          },
+          "clusters": {
+            "type": "object",
+            "description": "Cluster zone definitions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instanceId",
+          "displayName",
+          "clusters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bt_instance",
+      "title": "Update Google Cloud Bigtable bt instance",
+      "description": "Update fields on an existing Google Cloud Bigtable bt instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt instance identifier"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Bigtable instance ID"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display label"
+          },
+          "clusters": {
+            "type": "object",
+            "description": "Cluster zone definitions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bt_instance",
+      "title": "Delete Google Cloud Bigtable bt instance",
+      "description": "Permanently delete a bt instance from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_clusters",
+      "title": "List Google Cloud Bigtable bt clusters",
+      "description": "Retrieve a paginated list of bt clusters from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances/{instance}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_cluster",
+      "title": "Get Google Cloud Bigtable bt cluster",
+      "description": "Fetch full details for one Google Cloud Bigtable bt cluster by cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances/{instance}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_cluster",
+      "title": "Create Google Cloud Bigtable bt cluster",
+      "description": "Create a new bt cluster record in Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/instances/{instance}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP zone URI"
+          },
+          "serveNodes": {
+            "type": "integer",
+            "description": "Serving node count"
+          },
+          "defaultStorageType": {
+            "type": "string",
+            "description": "SSD or HDD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "clusterId",
+          "location",
+          "serveNodes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bt_cluster",
+      "title": "Update Google Cloud Bigtable bt cluster",
+      "description": "Update fields on an existing Google Cloud Bigtable bt cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project}/instances/{instance}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt cluster identifier"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP zone URI"
+          },
+          "serveNodes": {
+            "type": "integer",
+            "description": "Serving node count"
+          },
+          "defaultStorageType": {
+            "type": "string",
+            "description": "SSD or HDD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bt_cluster",
+      "title": "Delete Google Cloud Bigtable bt cluster",
+      "description": "Permanently delete a bt cluster from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/instances/{instance}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_tables",
+      "title": "List Google Cloud Bigtable bt tables",
+      "description": "Retrieve a paginated list of bt tables from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances/{instance}/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_table",
+      "title": "Get Google Cloud Bigtable bt table",
+      "description": "Fetch full details for one Google Cloud Bigtable bt table by table.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances/{instance}/tables/{table}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "table": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "table"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_table",
+      "title": "Create Google Cloud Bigtable bt table",
+      "description": "Create a new bt table record in Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/instances/{instance}/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "tableId": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "columnFamilies": {
+            "type": "object",
+            "description": "Column family GC rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "tableId",
+          "columnFamilies"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bt_table",
+      "title": "Delete Google Cloud Bigtable bt table",
+      "description": "Permanently delete a bt table from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/instances/{instance}/tables/{table}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "table": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt table identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "table"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_app_profiles",
+      "title": "List Google Cloud Bigtable bt app profiles",
+      "description": "Retrieve a paginated list of bt app profiles from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances/{instance}/appProfiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt app profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_app_profile",
+      "title": "Get Google Cloud Bigtable bt app profile",
+      "description": "Fetch full details for one Google Cloud Bigtable bt app profile by app_profile.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/instances/{instance}/appProfiles/{app_profile}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "app_profile": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt app profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "app_profile"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_app_profile",
+      "title": "Create Google Cloud Bigtable bt app profile",
+      "description": "Create a new bt app profile record in Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/instances/{instance}/appProfiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "appProfileId": {
+            "type": "string",
+            "description": "App profile ID"
+          },
+          "multiClusterRoutingUseAny": {
+            "type": "object",
+            "description": "Routing policy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "appProfileId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bt_app_profile",
+      "title": "Delete Google Cloud Bigtable bt app profile",
+      "description": "Permanently delete a bt app profile from Google Cloud Bigtable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/instances/{instance}/appProfiles/{app_profile}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "app_profile": {
+            "type": "string",
+            "description": "Google Cloud Bigtable bt app profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "app_profile"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "drop_bt_row_range",
+      "title": "Drop Bigtable row key prefix",
+      "description": "Bulk-delete rows matching a prefix in a Google Cloud Bigtable table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/instances/{instance}/tables/{table}:dropRowRange"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "table": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "rowKeyPrefix": {
+            "type": "string",
+            "description": "Base64 key prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "table",
+          "rowKeyPrefix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_bt_consistency",
+      "title": "Check Bigtable replication consistency",
+      "description": "Generate and verify a replication consistency token across Bigtable clusters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/instances/{instance}/tables/{table}:generateConsistencyToken"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "table": {
+            "type": "string",
+            "description": "Table ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bigtableadmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "table"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

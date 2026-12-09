@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "logicgate"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/logicgate/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "LogicGate Risk Cloud API key"
+      help: "API credential from your LogicGate Risk Cloud developer settings."
+      helpUrl: "https://developer.logicgate.com/"
+  verify:
+    tool: "list_lg_records"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.logicgate.com/"
+    format: "openapi-3"
+    sha256: "1e882a1fd7a7e432a3e71625f233be75f72b2f97f47f3cc964d67d4304e910f4"
+    licence: "Vendor API specification at logicgate.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.logicgate.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,627 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.bitmovin.com/encoding/reference",
+    "sha256": "436d1a839f23022fe0cf25e04ef58025d9e00d2cd3701da805872b2501801134"
+  },
+  "tools": [
+    {
+      "name": "list_encoding_jobs",
+      "title": "List Bitmovin encoding jobs",
+      "description": "Retrieve a paginated list of encoding jobs from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/encodings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum encoding jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_encoding_job",
+      "title": "Get Bitmovin encoding job",
+      "description": "Fetch full details for one Bitmovin encoding job by encoding_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/encodings/{encoding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encoding_id": {
+            "type": "string",
+            "description": "Bitmovin encoding job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "encoding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_encoding_job",
+      "title": "Create Bitmovin encoding job",
+      "description": "Create a new encoding job record in Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/encoding/encodings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Encoding pipeline name"
+          },
+          "cloud_region": {
+            "type": "string",
+            "description": "Target cloud encoding region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "name",
+          "cloud_region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_encoding_job",
+      "title": "Delete Bitmovin encoding job",
+      "description": "Permanently delete a encoding job from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/encoding/encodings/{encoding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encoding_id": {
+            "type": "string",
+            "description": "Bitmovin encoding job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "encoding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_codec_configs",
+      "title": "List Bitmovin codec configs",
+      "description": "Retrieve a paginated list of codec configs from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/configurations/video/h264"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum codec configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_codec_config",
+      "title": "Get Bitmovin codec config",
+      "description": "Fetch full details for one Bitmovin codec config by config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/configurations/video/h264/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Bitmovin codec config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_codec_config",
+      "title": "Create Bitmovin codec config",
+      "description": "Create a new codec config record in Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/encoding/configurations/video/h264"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Codec configuration label"
+          },
+          "bitrate": {
+            "type": "integer",
+            "description": "Target bitrate in bps"
+          },
+          "width": {
+            "type": "integer",
+            "description": "Output video width"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "name",
+          "bitrate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_codec_config",
+      "title": "Delete Bitmovin codec config",
+      "description": "Permanently delete a codec config from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/encoding/configurations/video/h264/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Bitmovin codec config identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_storage_inputs",
+      "title": "List Bitmovin storage inputs",
+      "description": "Retrieve a paginated list of storage inputs from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/inputs/s3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum storage inputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_storage_input",
+      "title": "Get Bitmovin storage input",
+      "description": "Fetch full details for one Bitmovin storage input by input_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/inputs/s3/{input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_id": {
+            "type": "string",
+            "description": "Bitmovin storage input identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_storage_input",
+      "title": "Create Bitmovin storage input",
+      "description": "Create a new storage input record in Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/encoding/inputs/s3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ingest bucket alias"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "Cloud storage bucket name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "name",
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_storage_input",
+      "title": "Delete Bitmovin storage input",
+      "description": "Permanently delete a storage input from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/encoding/inputs/s3/{input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_id": {
+            "type": "string",
+            "description": "Bitmovin storage input identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hls_manifests",
+      "title": "List Bitmovin hls manifests",
+      "description": "Retrieve a paginated list of hls manifests from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/manifests/hls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hls manifests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hls_manifest",
+      "title": "Get Bitmovin hls manifest",
+      "description": "Fetch full details for one Bitmovin hls manifest by manifest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/manifests/hls/{manifest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manifest_id": {
+            "type": "string",
+            "description": "Bitmovin hls manifest identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "manifest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hls_manifest",
+      "title": "Create Bitmovin hls manifest",
+      "description": "Create a new hls manifest record in Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/encoding/manifests/hls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "HLS master manifest name"
+          },
+          "manifest_name": {
+            "type": "string",
+            "description": "Output m3u8 filename"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "name",
+          "manifest_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hls_manifest",
+      "title": "Delete Bitmovin hls manifest",
+      "description": "Permanently delete a hls manifest from Bitmovin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/encoding/manifests/hls/{manifest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manifest_id": {
+            "type": "string",
+            "description": "Bitmovin hls manifest identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "manifest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_bitmovin_encoding",
+      "title": "Start Bitmovin encoding job",
+      "description": "Kick off cloud encoding workers for a configured Bitmovin encoding.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/encoding/encodings/{encoding_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encoding_id": {
+            "type": "string",
+            "description": "Encoding ID to start"
+          },
+          "per_title": {
+            "type": "boolean",
+            "description": "Enable per-title ladder optimization"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "encoding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_encoding_status",
+      "title": "Inspect Bitmovin encoding progress",
+      "description": "Check real-time percentage progress, subtasks, and error logs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/encoding/encodings/{encoding_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encoding_id": {
+            "type": "string",
+            "description": "Encoding ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitmovin.com",
+        "required": [
+          "encoding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

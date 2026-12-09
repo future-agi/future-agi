@@ -1,0 +1,134 @@
+[
+  {
+    "name": "00-trace-list-pager",
+    "viewport": [1440, 900],
+    "pager": {
+      "innerHeight": 900,
+      "innerWidth": 1440,
+      "mainBottom": 844,
+      "parts": {
+        "next": {
+          "top": 731.578125,
+          "bottom": 763.578125,
+          "left": 1342,
+          "right": 1405
+        },
+        "range": {
+          "top": 739.578125,
+          "bottom": 755.578125,
+          "left": 1174,
+          "right": 1218
+        },
+        "size": {
+          "top": 731.390625,
+          "bottom": 763.78125,
+          "left": 328,
+          "right": 384
+        }
+      },
+      "maxBottom": 763.78125,
+      "maxRight": 1405,
+      "insideViewport": true,
+      "insideMain": true
+    }
+  },
+  {
+    "name": "00-trace-list-pager",
+    "viewport": [390, 844],
+    "pager": {
+      "innerHeight": 844,
+      "innerWidth": 390,
+      "mainBottom": 788,
+      "parts": {
+        "next": {
+          "top": 667.390625,
+          "bottom": 699.390625,
+          "left": 303,
+          "right": 366
+        },
+        "range": {
+          "top": 675.390625,
+          "bottom": 691.390625,
+          "left": 135,
+          "right": 179
+        },
+        "size": {
+          "top": 667.1875,
+          "bottom": 699.578125,
+          "left": 79,
+          "right": 135
+        }
+      },
+      "maxBottom": 699.578125,
+      "maxRight": 366,
+      "insideViewport": true,
+      "insideMain": true
+    }
+  },
+  {
+    "name": "01-span-list-pager",
+    "viewport": [1440, 900],
+    "pager": {
+      "innerHeight": 900,
+      "innerWidth": 1440,
+      "mainBottom": 844,
+      "parts": {
+        "next": {
+          "top": 731.578125,
+          "bottom": 763.578125,
+          "left": 1342,
+          "right": 1405
+        },
+        "range": {
+          "top": 739.578125,
+          "bottom": 755.578125,
+          "left": 1174,
+          "right": 1218
+        },
+        "size": {
+          "top": 731.390625,
+          "bottom": 763.78125,
+          "left": 328,
+          "right": 384
+        }
+      },
+      "maxBottom": 763.78125,
+      "maxRight": 1405,
+      "insideViewport": true,
+      "insideMain": true
+    }
+  },
+  {
+    "name": "01-span-list-pager",
+    "viewport": [390, 844],
+    "pager": {
+      "innerHeight": 844,
+      "innerWidth": 390,
+      "mainBottom": 788,
+      "parts": {
+        "next": {
+          "top": 667.390625,
+          "bottom": 699.390625,
+          "left": 303,
+          "right": 366
+        },
+        "range": {
+          "top": 675.390625,
+          "bottom": 691.390625,
+          "left": 135,
+          "right": 179
+        },
+        "size": {
+          "top": 667.1875,
+          "bottom": 699.578125,
+          "left": 79,
+          "right": 135
+        }
+      },
+      "maxBottom": 699.578125,
+      "maxRight": 366,
+      "insideViewport": true,
+      "insideMain": true
+    }
+  }
+]

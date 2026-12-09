@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bls-gov"
+version: "1.0.0"
+name: "Bureau of Labor Statistics"
+description: "Retrieve official US CPI/PPI inflation, unemployment, payrolls, and wage series from BLS."
+vendor:
+  name: "U.S. Department of Labor"
+  domains:
+    - "bls.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "labor-economics"
+  - "inflation"
+tags:
+  - "bls"
+  - "cpi"
+  - "unemployment"
+  - "wages"
+docsUrl: "https://www.bls.gov/developers/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.bls.gov/developers/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

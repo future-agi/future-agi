@@ -1,0 +1,57 @@
+V-cost, round 2 — FAIL
+TIP ce9686663ccbd524c710b6a292a95bdda26ed579
+F9  f9cbb8b6f19277441169b43362b1689409162f07
+R5  0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+
+Cases: 26 (VC01–VC16 original, VC17–VC26 added). All sizes are MiB.
+Go 1.26.10, GOMAXPROCS=1, revisions run sequentially. At each size,
+use the fastest of three calls and the TotalAlloc delta and output byte
+count from that call. Setup and explicit garbage collection are untimed.
+TIME: t16/t4 > 6. ALLOC: TotalAlloc/input bytes > 16 at any size.
+GROWTH: output/input bytes > 8/6 at any size. Thresholds use raw integers.
+
+Every initially flagged case was repeated three times at TIP and measured
+three times each at F9 and R5. A metric is KEPT if it was flagged initially
+and in at least two of the three TIP repeats; OK otherwise. A KEPT metric
+is EXISTING if flagged in at least two R5 trials, NEW otherwise. F9 is an
+additional check for end-to-end growth. The TSV records flags per trial
+and the case's final TIP status/classification. A case with any NEW metric
+is classified NEW; EXISTING metrics are still listed separately.
+
+Initial flags: VC07,VC12,VC13,VC15,VC17,VC18,VC19,VC20,VC26
+EXISTING: VC12,VC13
+NEW: VC17,VC18,VC19,VC20,VC26
+VC13 growth: F9 KEPT, R5 KEPT.
+
+VC01 OK
+VC02 OK
+VC03 OK
+VC04 OK
+VC05 OK
+VC06 OK
+VC07 OK
+VC08 OK
+VC09 OK
+VC10 OK
+VC11 OK
+VC12 KEPT
+VC13 KEPT
+VC14 OK
+VC15 OK
+VC16 OK
+VC17 KEPT
+VC18 KEPT
+VC19 KEPT
+VC20 KEPT
+VC21 OK
+VC22 OK
+VC23 OK
+VC24 OK
+VC25 OK
+VC26 KEPT
+
+Reproduce from the gateway module after placing the included test file in
+internal/models/ and sourcing /srv/fleet/work/tc/env.sh:
+  set -o pipefail
+  REDACT_VCOST=1 GOMAXPROCS=1 go test ./internal/models -run '^TestRedactVCost$' -count=1 -v 2>&1 |
+    awk '/^VCOST[[:blank:]]+VC[0-9][0-9][[:blank:]]+[0-9]+[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+$/ {print}'

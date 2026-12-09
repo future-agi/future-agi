@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "browserstack"
+version: "1.0.0"
+name: "BrowserStack"
+description: "Manage BrowserStack Automate web builds, App Automate mobile runs, sessions, and local tunnels."
+vendor:
+  name: "BrowserStack"
+  domains:
+    - "browserstack.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "browser-testing"
+  - "mobile-testing"
+tags:
+  - "browserstack"
+  - "automate"
+  - "appium"
+  - "devices"
+docsUrl: "https://www.browserstack.com/docs/automate/api-reference/selenium/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.browserstack.com/docs/automate/api-reference/selenium/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

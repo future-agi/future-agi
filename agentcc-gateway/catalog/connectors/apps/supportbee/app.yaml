@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "supportbee"
+version: "1.0.0"
+name: "SupportBee"
+description: "Collaborative customer support inbox focused on fast email ticketing, labels, and snippets."
+vendor:
+  name: "SupportBee"
+  domains:
+    - "supportbee.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "shared-inbox"
+  - "ticketing"
+tags:
+  - "email-support"
+  - "tickets"
+  - "labels"
+  - "snippets"
+docsUrl: "https://developers.supportbee.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.supportbee.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

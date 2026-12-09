@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.forem.com/api/v1",
+    "sha256": "634733973f4bed521cbe069350bb3916072b5b4ae1a5b8dc5e782dffbeb004f0"
+  },
+  "tools": [
+    {
+      "name": "list_forem_articles",
+      "title": "List DEV Community forem articles",
+      "description": "Retrieve a paginated list of forem articles from DEV Community.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forem articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forem_article",
+      "title": "Get DEV Community forem article",
+      "description": "Fetch full details for one DEV Community forem article by article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "DEV Community forem article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_forem_article",
+      "title": "Create DEV Community forem article",
+      "description": "Create a new forem article record in DEV Community.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Article title"
+          },
+          "body_markdown": {
+            "type": "string",
+            "description": "Markdown with frontmatter"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Publish immediately"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Up to 4 DEV tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "title",
+          "body_markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forem_article",
+      "title": "Update DEV Community forem article",
+      "description": "Update fields on an existing DEV Community forem article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "DEV Community forem article identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Article title"
+          },
+          "body_markdown": {
+            "type": "string",
+            "description": "Markdown with frontmatter"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Publish immediately"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Up to 4 DEV tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_forem_article",
+      "title": "Delete DEV Community forem article",
+      "description": "Permanently delete a forem article from DEV Community.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "DEV Community forem article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_forem_comments",
+      "title": "List DEV Community forem comments",
+      "description": "Retrieve a paginated list of forem comments from DEV Community.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forem comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forem_comment",
+      "title": "Get DEV Community forem comment",
+      "description": "Fetch full details for one DEV Community forem comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "DEV Community forem comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_forem_comments",
+      "title": "Search DEV Community forem comments",
+      "description": "Search and filter DEV Community forem comments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/comments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for forem comments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_forem_comment",
+      "title": "Delete DEV Community forem comment",
+      "description": "Permanently delete a forem comment from DEV Community.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "DEV Community forem comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_forem_podcasts",
+      "title": "List DEV Community forem podcasts",
+      "description": "Retrieve a paginated list of forem podcasts from DEV Community.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/podcast_episodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forem podcasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forem_podcast",
+      "title": "Get DEV Community forem podcast",
+      "description": "Fetch full details for one DEV Community forem podcast by episode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/podcast_episodes/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "DEV Community forem podcast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_forem_podcasts",
+      "title": "Search DEV Community forem podcasts",
+      "description": "Search and filter DEV Community forem podcasts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/podcast_episodes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for forem podcasts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forem_podcast",
+      "title": "Update DEV Community forem podcast",
+      "description": "Update fields on an existing DEV Community forem podcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/podcast_episodes/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "DEV Community forem podcast identifier"
+          },
+          "username": {
+            "type": "string",
+            "description": "Podcast slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reading_list_items",
+      "title": "List DEV Community reading list items",
+      "description": "Retrieve a paginated list of reading list items from DEV Community.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/readinglist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reading list items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reading_list_item",
+      "title": "Get DEV Community reading list item",
+      "description": "Fetch full details for one DEV Community reading list item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/readinglist/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "DEV Community reading list item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reading_list_item",
+      "title": "Create DEV Community reading list item",
+      "description": "Create a new reading list item record in DEV Community.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/readinglist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "integer",
+            "description": "Bookmarked article ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reading_list_item",
+      "title": "Delete DEV Community reading list item",
+      "description": "Permanently delete a reading list item from DEV Community.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/readinglist/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "DEV Community reading list item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unpublish_devto_article",
+      "title": "Unpublish DEV Community article",
+      "description": "Revert a live DEV Community technical article back into draft status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/articles/{article_id}/unpublish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "integer",
+            "description": "Article ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Moderation or author note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_devto_my_articles",
+      "title": "List authenticated DEV author posts",
+      "description": "Retrieve published and draft articles authored by the authenticated user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/articles/me/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "per_page": {
+            "type": "integer",
+            "description": "Articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.to"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

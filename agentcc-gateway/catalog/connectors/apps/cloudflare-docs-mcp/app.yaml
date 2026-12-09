@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-docs-mcp"
+version: "1.0.0"
+name: "Cloudflare Docs MCP"
+description: "Official Cloudflare remote MCP server for searching Cloudflare Workers, Pages, and API docs."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-docs"
+  - "edge-compute"
+  - "mcp"
+tags:
+  - "cloudflare"
+  - "docs"
+  - "workers"
+  - "mcp"
+docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

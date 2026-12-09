@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "eagle-eye-vms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/eagle-eye-vms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Eagle Eye Networks API key"
+      help: "API credential from your Eagle Eye Networks developer settings."
+      helpUrl: "https://developer.eagleeyenetworks.com/"
+  verify:
+    tool: "list_een_cameras"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.eagleeyenetworks.com/"
+    format: "openapi-3"
+    sha256: "af5a31d462be20e0e0aa4daa027487b888a144dfe3632ca9668d4ef3fb5fddca"
+    licence: "Vendor API specification at een.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.eagleeyenetworks.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

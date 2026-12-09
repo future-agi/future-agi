@@ -200,10 +200,12 @@ async def main():
 asyncio.run(main())
 """
 
+# The evicting cache Redis (6379), not REDIS_URL: that names the gateway's
+# appendonly Redis (6380), whose state in /data survives an update.
 REDIS_OPERATION = """
 import sys,os,json,redis
 a=json.load(sys.stdin)
-r=redis.Redis.from_url(os.environ['REDIS_URL'],socket_connect_timeout=5,socket_timeout=5)
+r=redis.Redis.from_url(os.environ['REDIS_CACHE_URL'],socket_connect_timeout=5,socket_timeout=5)
 assert r.config_get('appendonly').get('appendonly')=='no'
 assert r.config_get('save').get('save')==''
 if a['action']=='seed':
@@ -1117,7 +1119,7 @@ class ShippingRehearsal:
             for mount in service.get('volumes',[]):
                 if mount['type']=='bind' and sys.platform=='darwin':
                     # The shipped /dev/null bind is intentionally NOT rewritten.
-                    p.need(Path(mount['source']).is_relative_to(Path('/Users/nikhilpareek')),'home-only Docker bind required')
+                    p.need(Path(mount['source']).is_relative_to(Path.home()),'home-only Docker bind required')
         from deploy.update.manifest import parse_image_ref
         dependencies=[]
         for name,service in model['services'].items():

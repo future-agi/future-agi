@@ -1,0 +1,726 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.constantcontact.com/api_guide/index.html",
+    "sha256": "f6a948d6b881641f07099bfda407497931d49892d968f2d0e278aa015c8a4866"
+  },
+  "tools": [
+    {
+      "name": "list_cc_contacts",
+      "title": "List Constant Contact cc contacts",
+      "description": "Retrieve a paginated list of cc contacts from Constant Contact.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_contact",
+      "title": "Get Constant Contact cc contact",
+      "description": "Fetch full details for one Constant Contact cc contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Constant Contact cc contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_contact",
+      "title": "Create Constant Contact cc contact",
+      "description": "Create a new cc contact record in Constant Contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "object",
+            "description": "Email address object"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "list_memberships": {
+            "type": "array",
+            "description": "Contact list UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cc_contact",
+      "title": "Update Constant Contact cc contact",
+      "description": "Update fields on an existing Constant Contact cc contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Constant Contact cc contact identifier"
+          },
+          "email_address": {
+            "type": "object",
+            "description": "Email address object"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "list_memberships": {
+            "type": "array",
+            "description": "Contact list UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_contact",
+      "title": "Delete Constant Contact cc contact",
+      "description": "Permanently delete a cc contact from Constant Contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Constant Contact cc contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_contact_lists",
+      "title": "List Constant Contact cc contact lists",
+      "description": "Retrieve a paginated list of cc contact lists from Constant Contact.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contact_lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc contact lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_contact_list",
+      "title": "Get Constant Contact cc contact list",
+      "description": "Fetch full details for one Constant Contact cc contact list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contact_lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Constant Contact cc contact list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_contact_list",
+      "title": "Create Constant Contact cc contact list",
+      "description": "Create a new cc contact list record in Constant Contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/contact_lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Audience list name"
+          },
+          "description": {
+            "type": "string",
+            "description": "List description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cc_contact_list",
+      "title": "Update Constant Contact cc contact list",
+      "description": "Update fields on an existing Constant Contact cc contact list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/contact_lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Constant Contact cc contact list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Audience list name"
+          },
+          "description": {
+            "type": "string",
+            "description": "List description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_contact_list",
+      "title": "Delete Constant Contact cc contact list",
+      "description": "Permanently delete a cc contact list from Constant Contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/contact_lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Constant Contact cc contact list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_email_campaigns",
+      "title": "List Constant Contact email campaigns",
+      "description": "Retrieve a paginated list of email campaigns from Constant Contact.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/emails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum email campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_email_campaign",
+      "title": "Get Constant Contact email campaign",
+      "description": "Fetch full details for one Constant Contact email campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/emails/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Constant Contact email campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_email_campaign",
+      "title": "Create Constant Contact email campaign",
+      "description": "Create a new email campaign record in Constant Contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/emails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Email campaign title"
+          },
+          "email_campaign_activities": {
+            "type": "array",
+            "description": "Primary email content",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "name",
+          "email_campaign_activities"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_email_campaign",
+      "title": "Update Constant Contact email campaign",
+      "description": "Update fields on an existing Constant Contact email campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/emails/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Constant Contact email campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Email campaign title"
+          },
+          "email_campaign_activities": {
+            "type": "array",
+            "description": "Primary email content",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_contact_tags",
+      "title": "List Constant Contact contact tags",
+      "description": "Retrieve a paginated list of contact tags from Constant Contact.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contact_tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contact tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contact_tag",
+      "title": "Get Constant Contact contact tag",
+      "description": "Fetch full details for one Constant Contact contact tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contact_tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Constant Contact contact tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contact_tag",
+      "title": "Create Constant Contact contact tag",
+      "description": "Create a new contact tag record in Constant Contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/contact_tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Contact tag label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_contact_tag",
+      "title": "Delete Constant Contact contact tag",
+      "description": "Permanently delete a contact tag from Constant Contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/contact_tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Constant Contact contact tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "schedule_cc_campaign",
+      "title": "Schedule Constant Contact campaign",
+      "description": "Schedule an email campaign activity for immediate or future dispatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/emails/activities/{campaign_activity_id}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_activity_id": {
+            "type": "string",
+            "description": "Campaign activity UUID"
+          },
+          "scheduled_date": {
+            "type": "string",
+            "description": "ISO datetime or 0 for now"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email",
+        "required": [
+          "campaign_activity_id",
+          "scheduled_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_campaign_report",
+      "title": "Get Constant Contact campaign stats",
+      "description": "Retrieve open, click, bounce, and opt-out counts for email campaigns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reports/summary_reports/email_campaign_summaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Max summaries",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cc.email"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

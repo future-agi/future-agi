@@ -1,0 +1,651 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.zocdoc.com/",
+    "sha256": "810678c4666e05c25b16534b69cd0006ddaf5437e1973a03a8b520363ed89f2a"
+  },
+  "tools": [
+    {
+      "name": "list_zocdoc_providers",
+      "title": "List Zocdoc zocdoc providers",
+      "description": "Retrieve a paginated list of zocdoc providers from Zocdoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/providers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zocdoc providers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zocdoc_provider",
+      "title": "Get Zocdoc zocdoc provider",
+      "description": "Fetch full details for one Zocdoc zocdoc provider by provider_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/providers/{provider_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Zocdoc zocdoc provider identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "provider_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zocdoc_providers",
+      "title": "Search Zocdoc zocdoc providers",
+      "description": "Search and filter Zocdoc zocdoc providers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/providers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for zocdoc providers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zocdoc_provider",
+      "title": "Update Zocdoc zocdoc provider",
+      "description": "Update fields on an existing Zocdoc zocdoc provider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/providers/{provider_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Zocdoc zocdoc provider identifier"
+          },
+          "specialty_id": {
+            "type": "string",
+            "description": "Clinical specialty code"
+          },
+          "accepting_new": {
+            "type": "boolean",
+            "description": "Accepting new patients flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "provider_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_booking_slots",
+      "title": "List Zocdoc booking slots",
+      "description": "Retrieve a paginated list of booking slots from Zocdoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/providers/{provider_id}/slots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Zocdoc provider ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum booking slots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "provider_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_booking_slot",
+      "title": "Get Zocdoc booking slot",
+      "description": "Fetch full details for one Zocdoc booking slot by slot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/providers/{provider_id}/slots/{slot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Zocdoc provider ID"
+          },
+          "slot_id": {
+            "type": "string",
+            "description": "Zocdoc booking slot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "provider_id",
+          "slot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_booking_slot",
+      "title": "Create Zocdoc booking slot",
+      "description": "Create a new booking slot record in Zocdoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/providers/{provider_id}/slots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Zocdoc provider ID"
+          },
+          "start_iso": {
+            "type": "string",
+            "description": "Available appointment start ISO"
+          },
+          "visit_reason_id": {
+            "type": "string",
+            "description": "Mapped visit reason ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "provider_id",
+          "start_iso",
+          "visit_reason_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_booking_slot",
+      "title": "Delete Zocdoc booking slot",
+      "description": "Permanently delete a booking slot from Zocdoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/providers/{provider_id}/slots/{slot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Zocdoc provider ID"
+          },
+          "slot_id": {
+            "type": "string",
+            "description": "Zocdoc booking slot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "provider_id",
+          "slot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_patient_bookings",
+      "title": "List Zocdoc patient bookings",
+      "description": "Retrieve a paginated list of patient bookings from Zocdoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum patient bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_patient_booking",
+      "title": "Get Zocdoc patient booking",
+      "description": "Fetch full details for one Zocdoc patient booking by booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/appointments/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Zocdoc patient booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_patient_booking",
+      "title": "Create Zocdoc patient booking",
+      "description": "Create a new patient booking record in Zocdoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slot_id": {
+            "type": "string",
+            "description": "Selected slot identifier"
+          },
+          "insurance_plan_id": {
+            "type": "string",
+            "description": "Verified insurance plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "slot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_patient_booking",
+      "title": "Update Zocdoc patient booking",
+      "description": "Update fields on an existing Zocdoc patient booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/appointments/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Zocdoc patient booking identifier"
+          },
+          "slot_id": {
+            "type": "string",
+            "description": "Selected slot identifier"
+          },
+          "insurance_plan_id": {
+            "type": "string",
+            "description": "Verified insurance plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_patient_booking",
+      "title": "Delete Zocdoc patient booking",
+      "description": "Permanently delete a patient booking from Zocdoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/appointments/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Zocdoc patient booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_accepted_plans",
+      "title": "List Zocdoc accepted plans",
+      "description": "Retrieve a paginated list of accepted plans from Zocdoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insurance_plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum accepted plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_accepted_plan",
+      "title": "Get Zocdoc accepted plan",
+      "description": "Fetch full details for one Zocdoc accepted plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insurance_plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Zocdoc accepted plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_accepted_plans",
+      "title": "Search Zocdoc accepted plans",
+      "description": "Search and filter Zocdoc accepted plans by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insurance_plans/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for accepted plans"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_zocdoc_booking",
+      "title": "Confirm Zocdoc appointment",
+      "description": "Acknowledge and confirm an inbound Zocdoc patient booking into clinic EHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/appointments/{booking_id}/confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Zocdoc booking UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_in_network_plan",
+      "title": "Verify Zocdoc in-network status",
+      "description": "Check whether a patient insurance plan is in-network for a clinic provider.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/providers/{provider_id}/insurance_check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Provider ID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Insurance plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zocdoc.com",
+        "required": [
+          "provider_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

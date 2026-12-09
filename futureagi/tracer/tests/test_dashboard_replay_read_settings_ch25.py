@@ -126,7 +126,9 @@ def test_both_strategies_publish_identical_rows_over_many_parts(
     assert sorted(map(repr, hashed)) == sorted(map(repr, finalized))
     survivors = [latency for _, latency in POPULATION if latency is not None]
     assert len(hashed) == 1
-    assert hashed[0][-1] == pytest.approx(sum(survivors) / len(survivors))
+    _, value, estimated = hashed[0]
+    assert value == pytest.approx(sum(survivors) / len(survivors))
+    assert not estimated
 
 
 def test_shipped_text_hashes_and_restored_text_streams(ch_client, many_parts_table):

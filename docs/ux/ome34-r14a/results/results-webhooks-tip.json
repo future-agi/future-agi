@@ -1,0 +1,1849 @@
+[
+  {
+    "item": 1,
+    "scenario": "acknowledged-rename-stale-edit",
+    "build": "tip",
+    "width": 1440,
+    "observed": {
+      "states": [
+        {
+          "phase": "rename-acknowledged-before-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 1104,
+                "y": 760,
+                "width": 320,
+                "height": 58
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 1306,
+              "y": 20,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 232,
+              "y": 213,
+              "width": 133,
+              "height": 18
+            },
+            "action:g14-renamed": {
+              "x": 1323,
+              "y": 219.5,
+              "width": 28,
+              "height": 28
+            }
+          }
+        },
+        {
+          "phase": "second-edit-after-readback",
+          "dialogOpen": true,
+          "dialogTitle": "Edit webhook",
+          "formName": "g14-renamed",
+          "primaryLabel": "Save",
+          "primaryDisabled": false,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": false
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 744,
+                "y": 674,
+                "width": 320,
+                "height": 58
+              },
+              "overlaps": {
+                "dialog": {
+                  "overlaps": true,
+                  "area": 18560
+                },
+                "primary": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": {
+              "x": 360,
+              "y": 32,
+              "width": 720,
+              "height": 836
+            },
+            "primary": {
+              "x": 1007,
+              "y": 824,
+              "width": 53,
+              "height": 32
+            },
+            "emptyState": null,
+            "createWebhook": {
+              "x": 1306,
+              "y": 20,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": {
+              "x": 380,
+              "y": 118,
+              "width": 680,
+              "height": 32.390625
+            },
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 232,
+              "y": 213,
+              "width": 133,
+              "height": 18
+            },
+            "action:g14-renamed": {
+              "x": 1323,
+              "y": 219.5,
+              "width": 28,
+              "height": 28
+            }
+          }
+        },
+        {
+          "phase": "description-save-acknowledged",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": true
+          },
+          "loadingIndicator": false,
+          "feedback": [],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 1306,
+              "y": 20,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 232,
+              "y": 213,
+              "width": 133,
+              "height": 18
+            },
+            "action:g14-renamed": {
+              "x": 1323,
+              "y": 219.5,
+              "width": 28,
+              "height": 28
+            }
+          }
+        }
+      ],
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i1-rename-ack-tip-1440.png",
+        "/srv/fleet/work/r14a/shots/i1-rename-reopen-tip-1440.png",
+        "/srv/fleet/work/r14a/shots/i1-rename-result-tip-1440.png"
+      ],
+      "previewStatus": 200,
+      "refreshHeldAtAck": true,
+      "editOpenedViaRowName": "g14-renamed",
+      "editReopenedWhileReadHeld": true,
+      "reopenedNameBeforeReadback": "g14-renamed",
+      "secondPatchCarriesOldName": false,
+      "secondPatchHasDescription": true,
+      "acknowledgedNamePreserved": true,
+      "patchCount": 2,
+      "postCount": 0,
+      "writes": [
+        {
+          "method": "PATCH",
+          "body": {
+            "name": "g14-renamed",
+            "description": "Synthetic alert receiver",
+            "url": "https://hooks.example.com/gateway/prod-alerts",
+            "events": ["error.occurred"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-renamed"
+        },
+        {
+          "method": "PATCH",
+          "body": {
+            "name": "g14-renamed",
+            "description": "Only the description changes in this edit.",
+            "url": "https://hooks.example.com/gateway/prod-alerts",
+            "events": ["error.occurred"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-renamed"
+        }
+      ],
+      "listReads": [
+        {
+          "afterWriteCount": 0,
+          "names": ["prod-alerts"],
+          "held": false,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 1,
+          "names": ["g14-renamed"],
+          "held": true,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 2,
+          "names": ["g14-renamed"],
+          "held": false,
+          "status": 200
+        }
+      ],
+      "finalServerName": "g14-renamed"
+    },
+    "verdict_hint": "rename preserved without waiting in the original dialog"
+  },
+  {
+    "item": 5,
+    "scenario": "first-create-false-empty",
+    "build": "tip",
+    "width": 1440,
+    "observed": {
+      "states": [
+        {
+          "phase": "initial-empty-list",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": "No webhooks yet",
+          "emptyStateExposed": true,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": {
+              "x": 765,
+              "y": 237,
+              "width": 110,
+              "height": 20
+            },
+            "createWebhook": {
+              "x": 761,
+              "y": 313,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "create-post-in-flight",
+          "dialogOpen": true,
+          "dialogTitle": "Create webhook",
+          "formName": "g14-first-hook",
+          "primaryLabel": "Saving…",
+          "primaryDisabled": true,
+          "saving": true,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [],
+          "controlBoxes": {
+            "dialog": {
+              "x": 360,
+              "y": 32,
+              "width": 720,
+              "height": 836
+            },
+            "primary": {
+              "x": 986,
+              "y": 824,
+              "width": 74,
+              "height": 32
+            },
+            "emptyState": null,
+            "createWebhook": {
+              "x": 761,
+              "y": 295,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": {
+              "x": 380,
+              "y": 118,
+              "width": 680,
+              "height": 32.390625
+            },
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "create-acknowledged-before-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Refreshing webhooks…\n\nThe webhook was created and will appear when the list is up to date.",
+              "kind": "inline",
+              "box": {
+                "x": 216,
+                "y": 121,
+                "width": 1208,
+                "height": 222
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            },
+            {
+              "text": "The webhook was created and will appear when the list is up to date.",
+              "kind": "inline",
+              "box": {
+                "x": 626.5,
+                "y": 261,
+                "width": 387,
+                "height": 18
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            },
+            {
+              "text": "Webhook created",
+              "kind": "toast",
+              "box": {
+                "x": 823.4375,
+                "y": 760,
+                "width": 320,
+                "height": 58
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": null,
+            "nameField": null,
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "created-row-after-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-first-hook"],
+          "editControlsAccessible": {
+            "g14-first-hook": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook created",
+              "kind": "toast",
+              "box": {
+                "x": 1104,
+                "y": 760,
+                "width": 320,
+                "height": 58
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:g14-first-hook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-first-hook": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 1306,
+              "y": 20,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:g14-first-hook": {
+              "x": 232,
+              "y": 213,
+              "width": 133,
+              "height": 18
+            },
+            "action:g14-first-hook": {
+              "x": 1323,
+              "y": 219.5,
+              "width": 28,
+              "height": 28
+            }
+          }
+        }
+      ],
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i5-first-create-pending-tip-1440.png",
+        "/srv/fleet/work/r14a/shots/i5-first-create-ack-tip-1440.png",
+        "/srv/fleet/work/r14a/shots/i5-first-create-result-tip-1440.png"
+      ],
+      "previewStatus": 200,
+      "refreshHeldAtAck": true,
+      "emptyCopyRenderedDuringPost": false,
+      "emptyCopyRenderedAfterAck": false,
+      "emptyCopyExposedAfterAck": false,
+      "successAndExposedEmptyStateAfterAck": false,
+      "createdRowRenderedBeforeReadback": false,
+      "patchCount": 0,
+      "postCount": 1,
+      "writes": [
+        {
+          "method": "POST",
+          "body": {
+            "name": "g14-first-hook",
+            "description": "",
+            "url": "https://hooks.example.com/gateway/first",
+            "events": ["request.completed"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-first-hook"
+        }
+      ],
+      "listReads": [
+        {
+          "afterWriteCount": 0,
+          "names": [],
+          "held": false,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 1,
+          "names": ["g14-first-hook"],
+          "held": true,
+          "status": 200
+        }
+      ],
+      "finalServerName": "g14-first-hook"
+    },
+    "verdict_hint": "empty-state copy absent during POST and after acknowledgement"
+  },
+  {
+    "item": 1,
+    "scenario": "acknowledged-rename-stale-edit",
+    "build": "tip",
+    "width": 390,
+    "observed": {
+      "states": [
+        {
+          "phase": "rename-acknowledged-before-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 358,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 29,
+              "y": 288,
+              "width": 227,
+              "height": 20
+            },
+            "action:g14-renamed": {
+              "x": 329,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        },
+        {
+          "phase": "second-edit-after-readback",
+          "dialogOpen": true,
+          "dialogTitle": "Edit webhook",
+          "formName": "g14-renamed",
+          "primaryLabel": "Save",
+          "primaryDisabled": false,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": false
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 151,
+                "width": 358,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": {
+                  "overlaps": true,
+                  "area": 15974
+                },
+                "primary": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": true,
+                  "area": 1770
+                },
+                "nameField": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": {
+              "x": 32,
+              "y": 32,
+              "width": 326,
+              "height": 780
+            },
+            "primary": {
+              "x": 285,
+              "y": 756,
+              "width": 53,
+              "height": 44
+            },
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": {
+              "x": 52,
+              "y": 118,
+              "width": 286,
+              "height": 32.390625
+            },
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 29,
+              "y": 288,
+              "width": 227,
+              "height": 20
+            },
+            "action:g14-renamed": {
+              "x": 329,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        },
+        {
+          "phase": "description-save-acknowledged",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 358,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 29,
+              "y": 288,
+              "width": 227,
+              "height": 20
+            },
+            "action:g14-renamed": {
+              "x": 329,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        }
+      ],
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i1-rename-ack-tip-390.png",
+        "/srv/fleet/work/r14a/shots/i1-rename-reopen-tip-390.png",
+        "/srv/fleet/work/r14a/shots/i1-rename-result-tip-390.png"
+      ],
+      "previewStatus": 200,
+      "refreshHeldAtAck": true,
+      "editOpenedViaRowName": "g14-renamed",
+      "editReopenedWhileReadHeld": true,
+      "reopenedNameBeforeReadback": "g14-renamed",
+      "secondPatchCarriesOldName": false,
+      "secondPatchHasDescription": true,
+      "acknowledgedNamePreserved": true,
+      "patchCount": 2,
+      "postCount": 0,
+      "writes": [
+        {
+          "method": "PATCH",
+          "body": {
+            "name": "g14-renamed",
+            "description": "Synthetic alert receiver",
+            "url": "https://hooks.example.com/gateway/prod-alerts",
+            "events": ["error.occurred"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-renamed"
+        },
+        {
+          "method": "PATCH",
+          "body": {
+            "name": "g14-renamed",
+            "description": "Only the description changes in this edit.",
+            "url": "https://hooks.example.com/gateway/prod-alerts",
+            "events": ["error.occurred"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-renamed"
+        }
+      ],
+      "listReads": [
+        {
+          "afterWriteCount": 0,
+          "names": ["prod-alerts"],
+          "held": false,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 1,
+          "names": ["g14-renamed"],
+          "held": true,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 2,
+          "names": ["g14-renamed"],
+          "held": false,
+          "status": 200
+        }
+      ],
+      "finalServerName": "g14-renamed"
+    },
+    "verdict_hint": "rename preserved without waiting in the original dialog"
+  },
+  {
+    "item": 5,
+    "scenario": "first-create-false-empty",
+    "build": "tip",
+    "width": 390,
+    "observed": {
+      "states": [
+        {
+          "phase": "initial-empty-list",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": "No webhooks yet",
+          "emptyStateExposed": true,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": {
+              "x": 140,
+              "y": 287,
+              "width": 110,
+              "height": 20
+            },
+            "createWebhook": {
+              "x": 136,
+              "y": 363,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "create-post-in-flight",
+          "dialogOpen": true,
+          "dialogTitle": "Create webhook",
+          "formName": "g14-first-hook",
+          "primaryLabel": "Saving…",
+          "primaryDisabled": true,
+          "saving": true,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [],
+          "controlBoxes": {
+            "dialog": {
+              "x": 32,
+              "y": 32,
+              "width": 326,
+              "height": 780
+            },
+            "primary": {
+              "x": 264,
+              "y": 756,
+              "width": 74,
+              "height": 44
+            },
+            "emptyState": null,
+            "createWebhook": {
+              "x": 136,
+              "y": 345,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": {
+              "x": 52,
+              "y": 118,
+              "width": 286,
+              "height": 32.390625
+            },
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "create-acknowledged-before-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Refreshing webhooks…\n\nThe webhook was created and will appear when the list is up to date.",
+              "kind": "inline",
+              "box": {
+                "x": 16,
+                "y": 187,
+                "width": 358,
+                "height": 208
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            },
+            {
+              "text": "The webhook was created and will appear when the list is up to date.",
+              "kind": "inline",
+              "box": {
+                "x": 32,
+                "y": 311,
+                "width": 326,
+                "height": 36
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            },
+            {
+              "text": "Webhook created",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 358,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": null,
+            "nameField": null,
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "created-row-after-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-first-hook"],
+          "editControlsAccessible": {
+            "g14-first-hook": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook created",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 358,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:g14-first-hook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-first-hook": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:g14-first-hook": {
+              "x": 29,
+              "y": 288,
+              "width": 227,
+              "height": 20
+            },
+            "action:g14-first-hook": {
+              "x": 329,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        }
+      ],
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i5-first-create-pending-tip-390.png",
+        "/srv/fleet/work/r14a/shots/i5-first-create-ack-tip-390.png",
+        "/srv/fleet/work/r14a/shots/i5-first-create-result-tip-390.png"
+      ],
+      "previewStatus": 200,
+      "refreshHeldAtAck": true,
+      "emptyCopyRenderedDuringPost": false,
+      "emptyCopyRenderedAfterAck": false,
+      "emptyCopyExposedAfterAck": false,
+      "successAndExposedEmptyStateAfterAck": false,
+      "createdRowRenderedBeforeReadback": false,
+      "patchCount": 0,
+      "postCount": 1,
+      "writes": [
+        {
+          "method": "POST",
+          "body": {
+            "name": "g14-first-hook",
+            "description": "",
+            "url": "https://hooks.example.com/gateway/first",
+            "events": ["request.completed"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-first-hook"
+        }
+      ],
+      "listReads": [
+        {
+          "afterWriteCount": 0,
+          "names": [],
+          "held": false,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 1,
+          "names": ["g14-first-hook"],
+          "held": true,
+          "status": 200
+        }
+      ],
+      "finalServerName": "g14-first-hook"
+    },
+    "verdict_hint": "empty-state copy absent during POST and after acknowledgement"
+  },
+  {
+    "item": 1,
+    "scenario": "acknowledged-rename-stale-edit",
+    "build": "tip",
+    "width": 360,
+    "observed": {
+      "states": [
+        {
+          "phase": "rename-acknowledged-before-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 328,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 29,
+              "y": 288,
+              "width": 197,
+              "height": 20
+            },
+            "action:g14-renamed": {
+              "x": 299,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        },
+        {
+          "phase": "second-edit-after-readback",
+          "dialogOpen": true,
+          "dialogTitle": "Edit webhook",
+          "formName": "g14-renamed",
+          "primaryLabel": "Save",
+          "primaryDisabled": false,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": false
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 151,
+                "width": 328,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": {
+                  "overlaps": true,
+                  "area": 14504
+                },
+                "primary": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": true,
+                  "area": 1770
+                },
+                "nameField": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": {
+              "x": 32,
+              "y": 32,
+              "width": 296,
+              "height": 716
+            },
+            "primary": {
+              "x": 255,
+              "y": 692,
+              "width": 53,
+              "height": 44
+            },
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": {
+              "x": 52,
+              "y": 118,
+              "width": 256,
+              "height": 32.390625
+            },
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 29,
+              "y": 288,
+              "width": 197,
+              "height": 20
+            },
+            "action:g14-renamed": {
+              "x": 299,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        },
+        {
+          "phase": "description-save-acknowledged",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-renamed"],
+          "editControlsAccessible": {
+            "prod-alerts": false,
+            "g14-renamed": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook saved",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 328,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:prod-alerts": null,
+                "action:prod-alerts": null,
+                "row:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-renamed": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:prod-alerts": null,
+            "action:prod-alerts": null,
+            "row:g14-renamed": {
+              "x": 29,
+              "y": 288,
+              "width": 197,
+              "height": 20
+            },
+            "action:g14-renamed": {
+              "x": 299,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        }
+      ],
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i1-rename-ack-tip-360.png",
+        "/srv/fleet/work/r14a/shots/i1-rename-reopen-tip-360.png",
+        "/srv/fleet/work/r14a/shots/i1-rename-result-tip-360.png"
+      ],
+      "previewStatus": 200,
+      "refreshHeldAtAck": true,
+      "editOpenedViaRowName": "g14-renamed",
+      "editReopenedWhileReadHeld": true,
+      "reopenedNameBeforeReadback": "g14-renamed",
+      "secondPatchCarriesOldName": false,
+      "secondPatchHasDescription": true,
+      "acknowledgedNamePreserved": true,
+      "patchCount": 2,
+      "postCount": 0,
+      "writes": [
+        {
+          "method": "PATCH",
+          "body": {
+            "name": "g14-renamed",
+            "description": "Synthetic alert receiver",
+            "url": "https://hooks.example.com/gateway/prod-alerts",
+            "events": ["error.occurred"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-renamed"
+        },
+        {
+          "method": "PATCH",
+          "body": {
+            "name": "g14-renamed",
+            "description": "Only the description changes in this edit.",
+            "url": "https://hooks.example.com/gateway/prod-alerts",
+            "events": ["error.occurred"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-renamed"
+        }
+      ],
+      "listReads": [
+        {
+          "afterWriteCount": 0,
+          "names": ["prod-alerts"],
+          "held": false,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 1,
+          "names": ["g14-renamed"],
+          "held": true,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 2,
+          "names": ["g14-renamed"],
+          "held": false,
+          "status": 200
+        }
+      ],
+      "finalServerName": "g14-renamed"
+    },
+    "verdict_hint": "rename preserved without waiting in the original dialog"
+  },
+  {
+    "item": 5,
+    "scenario": "first-create-false-empty",
+    "build": "tip",
+    "width": 360,
+    "observed": {
+      "states": [
+        {
+          "phase": "initial-empty-list",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": "No webhooks yet",
+          "emptyStateExposed": true,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": {
+              "x": 125,
+              "y": 287,
+              "width": 110,
+              "height": 20
+            },
+            "createWebhook": {
+              "x": 121,
+              "y": 363,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "create-post-in-flight",
+          "dialogOpen": true,
+          "dialogTitle": "Create webhook",
+          "formName": "g14-first-hook",
+          "primaryLabel": "Saving…",
+          "primaryDisabled": true,
+          "saving": true,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [],
+          "controlBoxes": {
+            "dialog": {
+              "x": 32,
+              "y": 32,
+              "width": 296,
+              "height": 716
+            },
+            "primary": {
+              "x": 234,
+              "y": 692,
+              "width": 74,
+              "height": 44
+            },
+            "emptyState": null,
+            "createWebhook": {
+              "x": 121,
+              "y": 345,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": {
+              "x": 52,
+              "y": 118,
+              "width": 256,
+              "height": 32.390625
+            },
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "create-acknowledged-before-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": false,
+          "createActionEnabled": false,
+          "rowNamesRendered": [],
+          "editControlsAccessible": {
+            "g14-first-hook": false
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Refreshing webhooks…\n\nThe webhook was created and will appear when the list is up to date.",
+              "kind": "inline",
+              "box": {
+                "x": 16,
+                "y": 187,
+                "width": 328,
+                "height": 208
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            },
+            {
+              "text": "The webhook was created and will appear when the list is up to date.",
+              "kind": "inline",
+              "box": {
+                "x": 32,
+                "y": 311,
+                "width": 296,
+                "height": 36
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            },
+            {
+              "text": "Webhook created",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 328,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": null,
+                "nameField": null,
+                "row:g14-first-hook": null,
+                "action:g14-first-hook": null
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": null,
+            "nameField": null,
+            "row:g14-first-hook": null,
+            "action:g14-first-hook": null
+          }
+        },
+        {
+          "phase": "created-row-after-readback",
+          "dialogOpen": false,
+          "dialogTitle": null,
+          "formName": null,
+          "primaryLabel": null,
+          "primaryDisabled": null,
+          "saving": false,
+          "emptyStateText": null,
+          "emptyStateExposed": false,
+          "createActionAccessible": true,
+          "createActionEnabled": true,
+          "rowNamesRendered": ["g14-first-hook"],
+          "editControlsAccessible": {
+            "g14-first-hook": true
+          },
+          "loadingIndicator": false,
+          "feedback": [
+            {
+              "text": "Webhook created",
+              "kind": "toast",
+              "box": {
+                "x": 16,
+                "y": 56,
+                "width": 328,
+                "height": 49
+              },
+              "overlaps": {
+                "dialog": null,
+                "primary": null,
+                "emptyState": null,
+                "createWebhook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "nameField": null,
+                "row:g14-first-hook": {
+                  "overlaps": false,
+                  "area": 0
+                },
+                "action:g14-first-hook": {
+                  "overlaps": false,
+                  "area": 0
+                }
+              }
+            }
+          ],
+          "controlBoxes": {
+            "dialog": null,
+            "primary": null,
+            "emptyState": null,
+            "createWebhook": {
+              "x": 16,
+              "y": 134,
+              "width": 118,
+              "height": 32
+            },
+            "nameField": null,
+            "row:g14-first-hook": {
+              "x": 29,
+              "y": 288,
+              "width": 197,
+              "height": 20
+            },
+            "action:g14-first-hook": {
+              "x": 299,
+              "y": 288,
+              "width": 32,
+              "height": 32
+            }
+          }
+        }
+      ],
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i5-first-create-pending-tip-360.png",
+        "/srv/fleet/work/r14a/shots/i5-first-create-ack-tip-360.png",
+        "/srv/fleet/work/r14a/shots/i5-first-create-result-tip-360.png"
+      ],
+      "previewStatus": 200,
+      "refreshHeldAtAck": true,
+      "emptyCopyRenderedDuringPost": false,
+      "emptyCopyRenderedAfterAck": false,
+      "emptyCopyExposedAfterAck": false,
+      "successAndExposedEmptyStateAfterAck": false,
+      "createdRowRenderedBeforeReadback": false,
+      "patchCount": 0,
+      "postCount": 1,
+      "writes": [
+        {
+          "method": "POST",
+          "body": {
+            "name": "g14-first-hook",
+            "description": "",
+            "url": "https://hooks.example.com/gateway/first",
+            "events": ["request.completed"],
+            "is_active": true
+          },
+          "status": 200,
+          "acknowledgedName": "g14-first-hook"
+        }
+      ],
+      "listReads": [
+        {
+          "afterWriteCount": 0,
+          "names": [],
+          "held": false,
+          "status": 200
+        },
+        {
+          "afterWriteCount": 1,
+          "names": ["g14-first-hook"],
+          "held": true,
+          "status": 200
+        }
+      ],
+      "finalServerName": "g14-first-hook"
+    },
+    "verdict_hint": "empty-state copy absent during POST and after acknowledgement"
+  }
+]

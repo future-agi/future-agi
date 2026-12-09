@@ -214,6 +214,9 @@ class TestFeedSurvivesTracerPgDrop:
         assert task.delay.called
 
 
+# status() also reads the durable background-analysis row in Postgres, so
+# these tests need database access.
+@pytest.mark.django_db
 class TestDeepAnalysisState:
     """The transient per-trace marker that replaces Trace.error_analysis_status."""
 

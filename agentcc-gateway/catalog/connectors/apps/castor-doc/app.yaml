@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "castor-doc"
+version: "1.0.0"
+name: "CastorDoc"
+description: "AI-assisted data catalog, automated SQL lineage, and knowledge curation."
+vendor:
+  name: "CastorDoc"
+  domains:
+    - "castordoc.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-catalog"
+  - "lineage"
+  - "metadata"
+tags:
+  - "castordoc"
+  - "catalog"
+  - "ai-analyst"
+  - "lineage"
+docsUrl: "https://docs.castordoc.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.castordoc.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

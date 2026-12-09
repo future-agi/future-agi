@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "justuno"
+version: "1.0.0"
+name: "Justuno"
+description: "Onsite conversion optimization platform building personalized popups, banners, and quizzes."
+vendor:
+  name: "Justuno"
+  domains:
+    - "justuno.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "onsite-conversion"
+  - "popups"
+  - "ecommerce-marketing"
+tags:
+  - "cro"
+  - "workflows"
+  - "popups"
+  - "lead-capture"
+docsUrl: "https://docs.justuno.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.justuno.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

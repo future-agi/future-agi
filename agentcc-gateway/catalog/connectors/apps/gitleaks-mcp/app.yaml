@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gitleaks-mcp"
+version: "1.0.0"
+name: "Gitleaks Scanner MCP"
+description: "Local stdio MCP server running Gitleaks scans to detect hardcoded repository secrets."
+vendor:
+  name: "Gitleaks"
+  domains:
+    - "gitleaks.io"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "secrets"
+  - "appsec"
+  - "security"
+tags:
+  - "gitleaks"
+  - "secret-detection"
+  - "git-security"
+docsUrl: "https://github.com/gitleaks/gitleaks"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/gitleaks/gitleaks"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

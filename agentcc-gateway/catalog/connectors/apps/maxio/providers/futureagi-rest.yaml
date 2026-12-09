@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "maxio"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/maxio/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Maxio API key"
+      help: "API credential from your Maxio developer settings."
+      helpUrl: "https://developers.maxio.com/docs/api-docs/"
+  verify:
+    tool: "list_maxio_subs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.maxio.com/docs/api-docs/"
+    format: "openapi-3"
+    sha256: "428914fc7a6b98b1640b2c012c18b0ee16fdafa10040490bda595503bef142a9"
+    licence: "Vendor API specification at maxio.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.maxio.com/docs/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

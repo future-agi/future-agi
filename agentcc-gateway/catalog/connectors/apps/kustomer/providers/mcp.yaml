@@ -1,0 +1,80 @@
+# Kustomer's hosted MCP server (Streamable HTTP, read-only tools). The
+# authorization server advertises dynamic registration, but sign-in completes
+# only for clients Kustomer has approved (named hosted platforms, or any local
+# client with a localhost callback). FutureAGI's hosted callback is not
+# approved, so clientApproval has no approvedAt. An org admin must also
+# install the Kustomer MCP server app. The general URL picks the org at
+# sign-in; no per-org host is needed. EE and OSS get none.
+schema: "connector-manifest/v1#provider"
+app: kustomer
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://server.mcp.kustomerapp.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  help: "A Kustomer admin must install the Kustomer MCP server app, and Kustomer must approve this client before sign-in completes. Access stays within the signing-in user's Kustomer permissions."
+  oauth2:
+    authorizeUrl: https://server.mcp.kustomerapp.com/oauth/authorize
+    tokenUrl: https://server.mcp.kustomerapp.com/oauth/token
+    scopes:
+      - org.permission.customer.read
+      - org.permission.conversation.read
+      - offline_access
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+  clientApproval:
+    required: true
+    program: "Kustomer approved-client list for its MCP server"
+    url: https://developer.kustomer.com/docs/ai/mcp-server
+    source: https://developer.kustomer.com/docs/ai/mcp-server
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.kustomer.com/docs/ai/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://server.mcp.kustomerapp.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://developer.kustomer.com/docs/ai/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developer.kustomer.com/docs/ai/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://server.mcp.kustomerapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://server.mcp.kustomerapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://server.mcp.kustomerapp.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://server.mcp.kustomerapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://server.mcp.kustomerapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://server.mcp.kustomerapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.clientApproval
+    url: https://developer.kustomer.com/docs/ai/mcp-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

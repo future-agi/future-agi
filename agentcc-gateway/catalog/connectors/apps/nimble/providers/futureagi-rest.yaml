@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "nimble"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nimble/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Nimble API key"
+      help: "API credential from your Nimble developer settings."
+      helpUrl: "https://www.nimble.com/developers/"
+  verify:
+    tool: "list_relationship_contacts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.nimble.com/developers/"
+    format: "openapi-3"
+    sha256: "ae8e49d0d12c39b77d5db750fd08c8423c1755fea81705eaed9dc589710d84ae"
+    licence: "Vendor API specification at nimble.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.nimble.com/developers/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

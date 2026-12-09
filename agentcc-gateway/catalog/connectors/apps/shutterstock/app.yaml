@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shutterstock"
+version: "1.0.0"
+name: "Shutterstock"
+description: "Search and license commercial photos, 4K video clips, editorial media, and audio on Shutterstock."
+vendor:
+  name: "Shutterstock"
+  domains:
+    - "shutterstock.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "stock-media"
+  - "audio"
+  - "footage"
+tags:
+  - "shutterstock"
+  - "licensing"
+  - "editorial"
+  - "music"
+docsUrl: "https://api-reference.shutterstock.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-reference.shutterstock.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

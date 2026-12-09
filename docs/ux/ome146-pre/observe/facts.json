@@ -1,0 +1,453 @@
+{
+  "area": "observe",
+  "arm": "base",
+  "seeds": {
+    "populated": {
+      "name": "Support assistant 0-mx1ej15u",
+      "id": "57da882d-9e44-446c-b0b3-eee2c4261ab5"
+    },
+    "empty": {
+      "name": "Uninstrumented project 0-mx1ej15u",
+      "id": "8ce04e96-d943-4a93-996a-3ccfa65c23ae"
+    },
+    "traces": [
+      {
+        "traceId": "0f93cc55-eab9-4c6b-978b-39d1ac6c479a",
+        "spanIds": ["6edd3a7f5a11afbb", "11a7771851ecc8bd"],
+        "projectName": "Support assistant 0-mx1ej15u",
+        "rootName": "Answer a shipping question"
+      },
+      {
+        "traceId": "45d36a74-ab52-492f-a26d-6980f5226e50",
+        "spanIds": ["a2c70f7487e97ae2", "ffca3aa85bc61ebc"],
+        "projectName": "Support assistant 0-mx1ej15u",
+        "rootName": "Explain the return window"
+      }
+    ],
+    "externalSessionId": "support-conversation-0-mx1ej15u",
+    "sessionId": "a7925469-98e5-5f5e-bdcb-c22d1308421d"
+  },
+  "issues": [],
+  "steps": [
+    {
+      "step": "01-traces-list",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?tab=traces",
+      "reached": [
+        "project row: Support assistant 0-mx1ej15u",
+        "open Support assistant 0-mx1ej15u",
+        "trace row: Answer a shipping question"
+      ],
+      "observations": [
+        "Visible trace names: [\"Answer a shipping question\",\"Explain the return window\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "01-traces-list-1440x900-light-observe-landing.png",
+        "01-traces-list-1440x900-light-trace-list.png"
+      ]
+    },
+    {
+      "step": "02-trace-tree",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "root span selected",
+        "nested child span"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-trace-tree-1440x900-light-trace-tree.png"]
+    },
+    {
+      "step": "03-span-input-output",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "Input card",
+        "Output card"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-span-input-output-1440x900-light-input-and-span-details.png",
+        "03-span-input-output-1440x900-light-output.png"
+      ]
+    },
+    {
+      "step": "04-span-raw",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "Input card",
+        "Input Raw mode",
+        "long Raw input",
+        "horizontal scroll cue"
+      ],
+      "observations": [
+        "Raw input: {\"whiteSpace\":\"pre\",\"overflowWrap\":\"normal\",\"tailPresent\":true,\"cueVisible\":true,\"scrollRegion\":true}",
+        "Raw scroll region: {\"width\":450,\"content\":4856,\"left\":0,\"leftAfter\":4406}"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-span-raw-1440x900-light-raw-input.png",
+        "04-span-raw-1440x900-light-after-sideways-scroll.png"
+      ]
+    },
+    {
+      "step": "05-trace-return",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "close trace drawer",
+        "trace row after closing"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["05-trace-return-1440x900-light-after-close-attempt.png"]
+    },
+    {
+      "step": "06-sessions",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": ["Sessions tab"],
+      "observations": [
+        "open Sessions: target missing, disabled or not hittable"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["06-sessions-1440x900-light-sessions.png"]
+    },
+    {
+      "step": "07-empty-project",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/observe/8ce04e96-d943-4a93-996a-3ccfa65c23ae/llm-tracing?selectedTab=trace&tab=traces",
+      "reached": ["empty trace grid"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["07-empty-project-1440x900-light-empty-trace-grid.png"]
+    },
+    {
+      "step": "01-traces-list",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": [
+        "project row: Support assistant 0-mx1ej15u",
+        "open Support assistant 0-mx1ej15u",
+        "trace row: Answer a shipping question"
+      ],
+      "observations": [
+        "Visible trace names: [\"Answer a shipping question\",\"Explain the return window\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "01-traces-list-390x844-light-observe-landing.png",
+        "01-traces-list-390x844-light-trace-list.png"
+      ]
+    },
+    {
+      "step": "02-trace-tree",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "root span selected",
+        "nested child span"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-trace-tree-390x844-light-trace-tree.png"]
+    },
+    {
+      "step": "03-span-input-output",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "Input card",
+        "Output card"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-span-input-output-390x844-light-input-and-span-details.png",
+        "03-span-input-output-390x844-light-output.png"
+      ]
+    },
+    {
+      "step": "04-span-raw",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "Input card",
+        "Input Raw mode",
+        "long Raw input"
+      ],
+      "observations": [
+        "Raw input: {\"whiteSpace\":\"pre-wrap\",\"overflowWrap\":\"anywhere\",\"tailPresent\":true,\"cueVisible\":false,\"scrollRegion\":false}"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["04-span-raw-390x844-light-raw-input.png"]
+    },
+    {
+      "step": "05-trace-return",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "Back to spans",
+        "trace tree restored",
+        "close trace drawer",
+        "trace row after closing"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-trace-return-390x844-light-back-to-spans.png",
+        "05-trace-return-390x844-light-after-close-attempt.png"
+      ]
+    },
+    {
+      "step": "06-sessions",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/sessions?tab=sessions&sessionCellHeight=Short&sessionShowCompare=false",
+      "reached": ["Sessions tab", "open Sessions", "Sessions list result"],
+      "observations": [
+        "Visible session row labels: [\"support-conversation-0-mx1ej15u\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["06-sessions-390x844-light-sessions.png"]
+    },
+    {
+      "step": "07-empty-project",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/observe/8ce04e96-d943-4a93-996a-3ccfa65c23ae/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": ["empty trace grid"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["07-empty-project-390x844-light-empty-trace-grid.png"]
+    },
+    {
+      "step": "01-traces-list",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": [
+        "project row: Support assistant 0-mx1ej15u",
+        "open Support assistant 0-mx1ej15u",
+        "trace row: Answer a shipping question"
+      ],
+      "observations": [
+        "Visible trace names: [\"Answer a shipping question\",\"Explain the return window\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "01-traces-list-1440x900-dark-observe-landing.png",
+        "01-traces-list-1440x900-dark-trace-list.png"
+      ]
+    },
+    {
+      "step": "02-trace-tree",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "root span selected",
+        "nested child span"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-trace-tree-1440x900-dark-trace-tree.png"]
+    },
+    {
+      "step": "03-span-input-output",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "Input card",
+        "Output card"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-span-input-output-1440x900-dark-input-and-span-details.png",
+        "03-span-input-output-1440x900-dark-output.png"
+      ]
+    },
+    {
+      "step": "04-span-raw",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short&traceDetailDrawerOpen=%7B%22traceId%22%3A%220f93cc55-eab9-4c6b-978b-39d1ac6c479a%22%2C%22projectId%22%3A%2257da882d-9e44-446c-b0b3-eee2c4261ab5%22%2C%22filters%22%3A%5B%7B%22column_id%22%3A%22created_at%22%2C%22filter_config%22%3A%7B%22filter_type%22%3A%22datetime%22%2C%22filter_op%22%3A%22between%22%2C%22filter_value%22%3A%5B%222026-11-22T05%3A00%3A00.000Z%22%2C%222026-11-30T00%3A00%3A00.000Z%22%5D%7D%7D%5D%7D",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "Input card",
+        "Input Raw mode",
+        "long Raw input",
+        "horizontal scroll cue"
+      ],
+      "observations": [
+        "Raw input: {\"whiteSpace\":\"pre\",\"overflowWrap\":\"normal\",\"tailPresent\":true,\"cueVisible\":true,\"scrollRegion\":true}",
+        "Raw scroll region: {\"width\":450,\"content\":4856,\"left\":0,\"leftAfter\":4406}"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-span-raw-1440x900-dark-raw-input.png",
+        "04-span-raw-1440x900-dark-after-sideways-scroll.png"
+      ]
+    },
+    {
+      "step": "05-trace-return",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": [
+        "trace row: Answer a shipping question",
+        "open trace",
+        "trace drawer content",
+        "Trace Tree",
+        "child span: Compose support reply",
+        "select child span",
+        "close trace drawer",
+        "trace row after closing"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["05-trace-return-1440x900-dark-after-close-attempt.png"]
+    },
+    {
+      "step": "06-sessions",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/observe/57da882d-9e44-446c-b0b3-eee2c4261ab5/sessions?tab=sessions&sessionCellHeight=Short&sessionShowCompare=false",
+      "reached": ["Sessions tab", "open Sessions", "Sessions list result"],
+      "observations": [
+        "Visible session row labels: [\"support-conversation-0-mx1ej15u\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["06-sessions-1440x900-dark-sessions.png"]
+    },
+    {
+      "step": "07-empty-project",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/observe/8ce04e96-d943-4a93-996a-3ccfa65c23ae/llm-tracing?selectedTab=trace&tab=traces&viewMode=%22graph%22&cellHeight=Short",
+      "reached": ["empty trace grid"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["07-empty-project-1440x900-dark-empty-trace-grid.png"]
+    }
+  ]
+}

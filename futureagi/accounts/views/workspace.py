@@ -12,9 +12,14 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import allows_no_workspace
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     WorkspaceCreateRequestSerializer,
@@ -28,19 +33,20 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
 )
-from accounts.services.member_role_service import (
-    MemberRoleUpdateError,
-    _refuse_peer_workspace_admin_rows,
+from accounts.services.hard_erase_issuance_entry import request_issuance_entry
+from accounts.services.identity_issuance import create_person, issue_membership
+from accounts.services.offboarding import (
+    actor_outranks_in_workspace,
+    holds_workspace_admin_seat,
+    workspace_rank,
 )
+from accounts.services.workspace_landing import resolve_user_workspace
 from accounts.services.workspace_membership import create_workspace_membership
-from accounts.utils import (
-    generate_password,
-    lock_account_and_membership,
-    resolve_org,
-    resolve_org_role,
-)
+from accounts.utils import generate_password, persist_pending_org_invite, resolve_org, resolve_org_role
+from accounts.services.invitation_links import make_invitation_token
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -53,6 +59,16 @@ logger = structlog.get_logger(__name__)
 class WorkspaceManagementView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+    # Mounted with and without {workspace_id}: POST creates on the collection
+    # route, PUT and DELETE act on the detail route.
+    swagger_route_operation_ids = {
+        (
+            "post",
+            "/accounts/workspaces/{workspace_id}/",
+        ): "accounts_workspaces_detail_create",
+        ("put", "/accounts/workspaces/"): "accounts_workspaces_collection_update",
+        ("delete", "/accounts/workspaces/"): "accounts_workspaces_collection_delete",
+    }
 
     @validated_request(
         responses={
@@ -128,12 +144,14 @@ class WorkspaceManagementView(APIView):
 
         return self._gm.success_response(response)
 
+    @allows_no_workspace("POST")
     @validated_request(
         request_serializer=WorkspaceCreateRequestSerializer,
         responses={201: WorkspaceCreateResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
     @transaction.atomic
+    @request_issuance_entry
     def post(self, request, *args, **kwargs):
         """Create a new workspace"""
         if kwargs.get("workspace_id"):
@@ -148,15 +166,9 @@ class WorkspaceManagementView(APIView):
                 get_error_message("USER_ORGANIZATION_CONNECTION_ERROR")
             )
 
-        # Check permissions: only org-level OWNER/ADMIN can create workspaces
-        # Workspace admins cannot create new workspaces
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
-
-        if not has_org_permission:
+        # The POST-only empty-landing marker permits bootstrap, not authority:
+        # recheck the live global role here before any workspace can be created.
+        if not user.has_global_workspace_access(organization):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
         workspace_name = request.validated_data.get("name")
@@ -209,6 +221,19 @@ class WorkspaceManagementView(APIView):
         ):
             return self._gm.bad_request(
                 f"Invalid role. Must be either an organization-level role ({', '.join([r.value for r in organization_level_roles])}) or a workspace-level role ({', '.join([r.value for r in workspace_level_roles])})"
+            )
+
+        # Nobody invites people at an organization role above their own.
+        if (
+            emails
+            and role in organization_level_roles
+            and not can_invite_at_level(
+                Level.STRING_TO_LEVEL.get(resolve_org_role(user, organization), 0),
+                Level.STRING_TO_LEVEL[role],
+            )
+        ):
+            return self._gm.forbidden_response(
+                get_error_message("INVITE_LEVEL_FORBIDDEN")
             )
 
         try:
@@ -379,14 +404,14 @@ class WorkspaceManagementView(APIView):
                                 org_role = None
 
                             # Create new user
-                            new_member = User.objects.create(
+                            new_member = create_person(
                                 email=email,
                                 name=name,
                                 organization=organization,
                                 organization_role=org_role,
                                 is_active=False,  # User needs to activate account
                                 invited_by=user,
-                                config={"defaultWorkspaceId": str(workspace.id)},
+                                config={},
                             )
 
                             # Set password
@@ -400,9 +425,20 @@ class WorkspaceManagementView(APIView):
                                 role=role,
                                 invited_by=user,
                             )
+                            landing_workspace = resolve_user_workspace(
+                                new_member, organization
+                            )
+                            if landing_workspace is not None:
+                                new_member.config["defaultWorkspaceId"] = str(
+                                    landing_workspace.id
+                                )
+                                new_member.save(update_fields=["config"])
 
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            token = default_token_generator.make_token(new_member)
+                            invite = persist_pending_org_invite(
+                                organization, email, org_role, role, [workspace], user,
+                            )
+                            token = make_invitation_token(new_member, invite)
 
                             # Send invitation email with credentials
                             ssl_context = ssl.create_default_context()
@@ -494,8 +530,8 @@ class WorkspaceManagementView(APIView):
                 workspace_membership = WorkspaceMembership.no_workspace_objects.get(
                     workspace=workspace, user=user, is_active=True
                 )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                has_workspace_permission = seat_admits_workspace_admin(
+                    workspace_membership
                 )
             except WorkspaceMembership.DoesNotExist:
                 pass
@@ -556,13 +592,16 @@ class WorkspaceManagementView(APIView):
             return self._gm.bad_request("Cannot delete default workspace")
 
         # Soft delete workspace
-        workspace.is_active = False
-        workspace.save()
+        # The deployment grants of the workspace end with it (a post_save hook
+        # in agentcc), in the same transaction.
+        with transaction.atomic():
+            workspace.is_active = False
+            workspace.save()
 
-        # Remove all workspace memberships
-        WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
-            is_active=False
-        )
+            # Remove all workspace memberships
+            WorkspaceMembership.no_workspace_objects.filter(
+                workspace=workspace
+            ).update(is_active=False)
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
@@ -570,6 +609,18 @@ class WorkspaceManagementView(APIView):
 class WorkspaceMembershipView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+    # Mounted with and without {member_id}: POST adds on the members route,
+    # DELETE removes on the member route.
+    swagger_route_operation_ids = {
+        (
+            "post",
+            "/accounts/workspaces/{workspace_id}/members/{member_id}/",
+        ): "accounts_workspaces_members_detail_create",
+        (
+            "delete",
+            "/accounts/workspaces/{workspace_id}/members/",
+        ): "accounts_workspaces_members_collection_delete",
+    }
 
     @validated_request(
         responses={
@@ -606,8 +657,8 @@ class WorkspaceMembershipView(APIView):
                 workspace_membership = WorkspaceMembership.no_workspace_objects.get(
                     workspace=workspace, user=user, is_active=True
                 )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                has_workspace_permission = seat_admits_workspace_admin(
+                    workspace_membership
                 )
             except WorkspaceMembership.DoesNotExist:
                 pass
@@ -660,6 +711,7 @@ class WorkspaceMembershipView(APIView):
         reject_unknown_fields=True,
     )
     @transaction.atomic
+    @request_issuance_entry
     def post(self, request, workspace_id, *args, **kwargs):
         """Add users to workspace"""
         if kwargs.get("member_id"):
@@ -688,17 +740,11 @@ class WorkspaceMembershipView(APIView):
             OrganizationRoles.ADMIN,
         ]
 
-        has_workspace_permission = False
-        if not has_org_permission:
-            try:
-                workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                    workspace=workspace, user=user, is_active=True
-                )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
-                )
-            except WorkspaceMembership.DoesNotExist:
-                pass
+        # Below organization Admin, the actor must hold a Workspace Admin seat
+        # here: Workspace Admin role text and a rank of Workspace Admin.
+        has_workspace_permission = not has_org_permission and (
+            holds_workspace_admin_seat(user, workspace)
+        )
 
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
@@ -714,6 +760,49 @@ class WorkspaceMembershipView(APIView):
             OrganizationRoles.MEMBER,
             OrganizationRoles.MEMBER_VIEW_ONLY,
         ]
+        workspace_level_roles = [
+            OrganizationRoles.WORKSPACE_ADMIN,
+            OrganizationRoles.WORKSPACE_MEMBER,
+            OrganizationRoles.WORKSPACE_VIEWER,
+        ]
+        # Before any write: an existing member's seat changes only for people
+        # the actor outranks, every role is a known one, and none is above the
+        # actor's own.
+        known_roles = organization_level_roles + workspace_level_roles
+        actor_level = Level.STRING_TO_LEVEL.get(org_role, 0)
+        ws_cap = workspace_rank(org_role, user, workspace)
+        for user_data in users_data:
+            role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+            existing = (
+                WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace,
+                    user__email=str(user_data.get("email") or "").lower(),
+                    is_active=True,
+                )
+                .select_related("user")
+                .first()
+            )
+            if (
+                existing is not None
+                and existing.role != role
+                and not actor_outranks_in_workspace(
+                    org_role, user, existing.user, workspace
+                )
+            ):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+            if role not in known_roles:
+                return self._gm.bad_request(
+                    "Invalid role. Must be one of: "
+                    + ", ".join(r.value for r in known_roles)
+                )
+            cap = actor_level if role in organization_level_roles else ws_cap
+            if not can_invite_at_level(cap, Level.STRING_TO_LEVEL[role]):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+
         added_users = []
         errors = []
 
@@ -776,7 +865,9 @@ class WorkspaceMembershipView(APIView):
                                         org_role = None
 
                                     # Create invitation to organization
-                                    OrganizationMembership.objects.create(
+                                    issue_membership(
+                                        OrganizationMembership.objects,
+                                        "create",
                                         user=user_in_other_org,
                                         organization=organization,
                                         role=org_role,
@@ -833,14 +924,14 @@ class WorkspaceMembershipView(APIView):
                                     org_role = None
 
                                 # Create new user
-                                target_user = User.objects.create(
+                                target_user = create_person(
                                     email=user_email,
                                     name=name,
                                     organization=organization,
                                     invited_by=user,
                                     organization_role=org_role,
                                     is_active=False,  # User needs to activate account
-                                    config={"defaultWorkspaceId": str(workspace.id)},
+                                    config={},
                                 )
 
                                 # Set password
@@ -850,7 +941,10 @@ class WorkspaceMembershipView(APIView):
                                 uidb64 = urlsafe_base64_encode(
                                     force_bytes(target_user.pk)
                                 )
-                                token = default_token_generator.make_token(target_user)
+                                invite = persist_pending_org_invite(
+                                    organization, user_email, org_role, user_role, [workspace], user,
+                                )
+                                token = make_invitation_token(target_user, invite)
 
                                 # Send invitation email with credentials
                                 ssl_context = ssl.create_default_context()
@@ -887,9 +981,10 @@ class WorkspaceMembershipView(APIView):
                 ).first()
 
                 if existing_membership:
-                    # Update role if different
+                    # Update role if different; the stored level follows it.
                     if existing_membership.role != user_role:
                         existing_membership.role = user_role
+                        existing_membership.level = Level.STRING_TO_LEVEL[user_role]
                         existing_membership.save()
                         added_users.append(
                             {
@@ -924,6 +1019,16 @@ class WorkspaceMembershipView(APIView):
                             "action": "added",
                         }
                     )
+                if not (target_user.config or {}).get("defaultWorkspaceId"):
+                    landing_workspace = resolve_user_workspace(
+                        target_user, organization
+                    )
+                    if landing_workspace is not None:
+                        target_user.config = {
+                            **(target_user.config or {}),
+                            "defaultWorkspaceId": str(landing_workspace.id),
+                        }
+                        target_user.save(update_fields=["config"])
 
             except Exception as e:
                 errors.append(
@@ -979,8 +1084,8 @@ class WorkspaceMembershipView(APIView):
                 workspace_membership = WorkspaceMembership.no_workspace_objects.get(
                     workspace=workspace, user=user, is_active=True
                 )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                has_workspace_permission = seat_admits_workspace_admin(
+                    workspace_membership
                 )
             except WorkspaceMembership.DoesNotExist:
                 pass
@@ -998,22 +1103,22 @@ class WorkspaceMembershipView(APIView):
         if target_user is None:
             return self._gm.not_found("User not found in workspace")
 
-        with transaction.atomic():
-            # The member's account row, then the membership rows, in the order
-            # the other member-changing paths take them. Everything below is
-            # read after these locks, so a removal of the same member running
-            # alongside is seen before anything is decided.
-            lock_account_and_membership(organization, target_user)
-            # The member's row here and every active Workspace Admin row of
-            # this workspace, in one statement in id order, so two removals of
-            # different admins wait on each other and the second counts what
-            # the first left, and neither holds a row the other needs first.
-            list(
-                WorkspaceMembership.no_workspace_objects.select_for_update()
-                .filter(
-                    Q(user_id=member_id) | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
-                    workspace=workspace,
-                    is_active=True,
+        # A member may leave; anyone else's seat follows the workspace rank rule.
+        if membership.user_id != user.id and not actor_outranks_in_workspace(
+            org_role, user, membership.user, workspace
+        ):
+            return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
+
+        # Prevent removing the last admin
+        if membership.role == OrganizationRoles.WORKSPACE_ADMIN:
+            admin_count = WorkspaceMembership.no_workspace_objects.filter(
+                workspace=workspace,
+                role=OrganizationRoles.WORKSPACE_ADMIN,
+                is_active=True,
+            ).count()
+            if admin_count <= 1:
+                return self._gm.bad_request(
+                    "Cannot remove the last admin from workspace"
                 )
                 .order_by("pk")
                 .values_list("pk", flat=True)

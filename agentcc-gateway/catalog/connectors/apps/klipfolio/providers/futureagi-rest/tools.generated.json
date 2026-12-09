@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.klipfolio.com",
+    "sha256": "5eb471623545024f371e352c82a011e64fde7a34b83a8a9986c882975840325a"
+  },
+  "tools": [
+    {
+      "name": "list_klip_widgets",
+      "title": "List Klipfolio klip widgets",
+      "description": "Retrieve a paginated list of klip widgets from Klipfolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/klips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum klip widgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klip_widget",
+      "title": "Get Klipfolio klip widget",
+      "description": "Fetch full details for one Klipfolio klip widget by klip_widget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/klips/{klip_widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klip_widget_id": {
+            "type": "string",
+            "description": "Klipfolio klip widget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "klip_widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_klip_widget",
+      "title": "Create Klipfolio klip widget",
+      "description": "Create a new klip widget record in Klipfolio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/klips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Klip title"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Klip layout and formula schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "title",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_klip_widget",
+      "title": "Update Klipfolio klip widget",
+      "description": "Update fields on an existing Klipfolio klip widget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/klips/{klip_widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klip_widget_id": {
+            "type": "string",
+            "description": "Klipfolio klip widget identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Klip title"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Klip layout and formula schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "klip_widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_klip_widget",
+      "title": "Delete Klipfolio klip widget",
+      "description": "Permanently delete a klip widget from Klipfolio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/klips/{klip_widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klip_widget_id": {
+            "type": "string",
+            "description": "Klipfolio klip widget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "klip_widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_klip_tabs",
+      "title": "List Klipfolio klip tabs",
+      "description": "Retrieve a paginated list of klip tabs from Klipfolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/tabs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum klip tabs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klip_tab",
+      "title": "Get Klipfolio klip tab",
+      "description": "Fetch full details for one Klipfolio klip tab by klip_tab_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/tabs/{klip_tab_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klip_tab_id": {
+            "type": "string",
+            "description": "Klipfolio klip tab identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "klip_tab_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_klip_tab",
+      "title": "Create Klipfolio klip tab",
+      "description": "Create a new klip tab record in Klipfolio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/tabs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Dashboard tab title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_klip_tab",
+      "title": "Update Klipfolio klip tab",
+      "description": "Update fields on an existing Klipfolio klip tab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/tabs/{klip_tab_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klip_tab_id": {
+            "type": "string",
+            "description": "Klipfolio klip tab identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dashboard tab title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "klip_tab_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_power_metrics",
+      "title": "List Klipfolio power metrics",
+      "description": "Retrieve a paginated list of power metrics from Klipfolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/powermetrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum power metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_power_metric",
+      "title": "Get Klipfolio power metric",
+      "description": "Fetch full details for one Klipfolio power metric by power_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/powermetrics/{power_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "power_metric_id": {
+            "type": "string",
+            "description": "Klipfolio power metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "power_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_power_metric",
+      "title": "Create Klipfolio power metric",
+      "description": "Create a new power metric record in Klipfolio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/powermetrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Metric name"
+          },
+          "data_source_id": {
+            "type": "string",
+            "description": "Datasource ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "name",
+          "data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_power_metric",
+      "title": "Update Klipfolio power metric",
+      "description": "Update fields on an existing Klipfolio power metric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/powermetrics/{power_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "power_metric_id": {
+            "type": "string",
+            "description": "Klipfolio power metric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Metric name"
+          },
+          "data_source_id": {
+            "type": "string",
+            "description": "Datasource ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "power_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_klip_datasources",
+      "title": "List Klipfolio klip datasources",
+      "description": "Retrieve a paginated list of klip datasources from Klipfolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/datasources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum klip datasources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klip_datasource",
+      "title": "Get Klipfolio klip datasource",
+      "description": "Fetch full details for one Klipfolio klip datasource by klip_datasource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/datasources/{klip_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klip_datasource_id": {
+            "type": "string",
+            "description": "Klipfolio klip datasource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "klip_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_klip_datasource",
+      "title": "Create Klipfolio klip datasource",
+      "description": "Create a new klip datasource record in Klipfolio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/datasources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Datasource name"
+          },
+          "connector": {
+            "type": "string",
+            "description": "Connector slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "name",
+          "connector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_klip_datasource",
+      "title": "Refresh Klipfolio datasource",
+      "description": "Force an immediate data refresh on a Klipfolio datasource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/datasource-instances/{datasource_id}/@/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datasource_id": {
+            "type": "string",
+            "description": "Datasource ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "share_klip_tab",
+      "title": "Share Klipfolio dashboard tab",
+      "description": "Grant view or edit permissions for a dashboard tab to a group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/tabs/{tab_id}/share-rights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tab_id": {
+            "type": "string",
+            "description": "Tab ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.klipfolio.com",
+        "required": [
+          "tab_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

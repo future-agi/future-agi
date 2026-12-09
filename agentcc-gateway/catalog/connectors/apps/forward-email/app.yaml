@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "forward-email"
+version: "1.0.0"
+name: "Forward Email"
+description: "Open-source privacy-first custom domain email forwarding, IMAP/POP3, and sending API."
+vendor:
+  name: "Forward Email"
+  domains:
+    - "forwardemail.net"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "email-routing"
+  - "transactional-email"
+  - "privacy-email"
+tags:
+  - "open-source-email"
+  - "aliases"
+  - "smtp"
+  - "domains"
+docsUrl: "https://forwardemail.net/en/email-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://forwardemail.net/en/email-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

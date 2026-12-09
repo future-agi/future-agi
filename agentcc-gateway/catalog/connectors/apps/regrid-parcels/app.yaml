@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "regrid-parcels"
+version: "1.0.0"
+name: "Regrid Parcels"
+description: "Look up US land parcel boundaries, APNs, standardized zoning codes, and owners via Regrid."
+vendor:
+  name: "Regrid"
+  domains:
+    - "regrid.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "real-estate"
+  - "land-parcels"
+  - "zoning"
+tags:
+  - "regrid"
+  - "apn"
+  - "zoning"
+  - "geojson"
+docsUrl: "https://regrid.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://regrid.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

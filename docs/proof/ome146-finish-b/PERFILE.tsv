@@ -1,0 +1,556 @@
+file	base_total	base_passed	base_failed	base_skipped	base_collect_error	tip_total	tip_passed	tip_failed	tip_skipped	tip_collect_error
+src/components/traceDetail/__tests__/SpanDetailPane.phoneRaw.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	17	17	0	0	
+src/layouts/dashboard/__tests__/settings-nav-api-keys.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	16	16	0	0	
+src/routes/sections/__tests__/personal-key-routing.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	17	17	0	0	
+src/sections/common/EvaluationDrawer/__tests__/EvaluationDrawer.phone-layer.test.jsx	2	2	0	0		7	7	0	0	
+src/sections/common/Lenses/__tests__/ome146-call-phone.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	3	3	0	0	
+src/sections/evals/components/TracingTestMode.mapping-row-long-name.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	17	17	0	0	
+src/sections/experiment-detail/ExperimentData/__tests__/evaluation-drawer-baseline.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	5	5	0	0	
+src/sections/experiment-detail/__tests__/ome146-compare-entry.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	11	11	0	0	
+src/sections/experiment-detail/results/__tests__/eval-baseline-chips.test.jsx	14	14	0	0		21	21	0	0	
+src/sections/projects/Alerts/__tests__/alert-create-flow-390-footer.test.jsx	6	5	1	0		9	9	0	0	
+src/sections/projects/Alerts/__tests__/alert-create-focus-above-footer-390.test.jsx	3	3	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-alert-type-width.test.jsx	3	3	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/ome146-alert-chart-strip.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	7	7	0	0	
+src/sections/projects/Alerts/__tests__/ome146-alert-focus-reveal.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	4	4	0	0	
+src/sections/projects/Alerts/__tests__/ome146-alert-wizard-step2.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	6	6	0	0	
+src/sections/task-compare/__tests__/legacyCompare.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/task-compare/__tests__/ome146-phone-steps.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	14	13	1	0	
+src/sections/task-compare/__tests__/ome146-recorded-call.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	6	6	0	0	
+src/sections/task-compare/__tests__/r5o-legacy-lanes-state.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/r5p-no-example-row.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/r5q-expected-card-fit.test.jsx	5	5	0	0		6	6	0	0	
+src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx	7	7	0	0		7	7	0	0	
+src/sections/task-compare/__tests__/r5r-mixed-compare-lanes.test.jsx	20	5	15	0		20	20	0	0	
+src/theme/overrides/components/__tests__/ome146-connectors-status.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	8	8	0	0	
+src/sections/task-compare/__tests__/canonicalRunIds.test.js	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/fixStepHrefCause.test.js	1	1	0	0		1	1	0	0	
+src/sections/task-compare/__tests__/itR1G4.test.js	8	8	0	0		8	8	0	0	
+src/sections/task-compare/__tests__/itR4G4.test.js	4	4	0	0		4	4	0	0	
+src/sections/task-compare/__tests__/itR5G4.test.js	6	6	0	0		6	6	0	0	
+src/sections/task-compare/__tests__/laneEvidence.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/task-compare/__tests__/legacyLanes.test.js	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/r4Trajectory.test.js	5	5	0	0		5	5	0	0	
+src/sections/task-compare/__tests__/r5n-back-without-runs.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/r5o-header-wrap.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx	16	16	0	0		16	16	0	0	
+src/sections/task-compare/__tests__/r5r-ran-not-scored.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/task-compare/__tests__/r5r-same-payload-same-label.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/reviewOwnership.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/stepsMatchText.test.js	3	3	0	0		3	3	0	0	
+src/sections/task-compare/__tests__/traceScope.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/task-compare/__tests__/w5-b-setup-tab.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/common/Lenses/__tests__/audioLensReadouts.test.js	2	2	0	0		2	2	0	0	
+src/sections/common/Lenses/__tests__/docModel.test.js	9	9	0	0		9	9	0	0	
+src/sections/common/Lenses/__tests__/lensKind.test.js	3	3	0	0		3	3	0	0	
+src/sections/common/Lenses/__tests__/lensModel.test.js	21	21	0	0		21	21	0	0	
+src/sections/experiment-detail/__tests__/ExperimentBar.phone.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/__tests__/columnHeader.snakeCase.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/experiment-detail/__tests__/compare-analysis-owner.matrix.test.jsx	7	7	0	0		7	7	0	0	
+src/sections/experiment-detail/__tests__/compare-analysis-owner.test.jsx					no json (rc=124)	41	41	0	0	
+src/sections/experiment-detail/__tests__/compare-heading-toast.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx	27	27	0	0		27	27	0	0	
+src/sections/experiment-detail/__tests__/dataGridAgentColumns.snakeCase.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/experiment-detail/__tests__/dataToolbar.snakeCase.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/experiment-detail/__tests__/developExperimentSelect.number.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/__tests__/eval-version-launch-gates.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/experiment-detail/__tests__/experimentDescription-g6.test.js	1	1	0	0		1	1	0	0	
+src/sections/experiment-detail/__tests__/experimentHeader.phone.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/experiment-detail/__tests__/experimentNotFoundModel.test.js	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/__tests__/experimentRunHistory.test.jsx	22	22	0	0		22	22	0	0	
+src/sections/experiment-detail/__tests__/failedRowsHttpAcknowledgement.test.jsx	28	28	0	0		28	28	0	0	
+src/sections/experiment-detail/__tests__/individual-summary-choose-winner.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/experiment-detail/__tests__/leaderboardCrumbs.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/experiment-detail/__tests__/linkedRunsHeader.test.jsx	9	9	0	0		9	9	0	0	
+src/sections/experiment-detail/__tests__/perRunHeldHeaderStop.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/experiment-detail/__tests__/r5i-compare-picker-left-out.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/experiment-detail/__tests__/rerun-paused-resume.test.jsx	21	21	0	0		21	21	0	0	
+src/sections/experiment-detail/__tests__/results-owner-doors.test.jsx	7	7	0	0		7	7	0	0	
+src/sections/experiment-detail/__tests__/rowDrawer.snakeCase.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/experiment-detail/__tests__/rowDrawerDiff.snakeCase.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/experiment-detail/__tests__/stop-without-run-control.test.jsx	16	16	0	0		16	16	0	0	
+src/sections/experiment-detail/__tests__/stopAllRunsWithoutRunControl.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/experiment-detail/__tests__/stopConfirmRunsEnded.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/experiment-detail/__tests__/stopConsistency.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/experiment-detail/__tests__/stopDefaultPathRowsInFlight.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/experiment-detail/__tests__/stopRequestsBothRunControlStates.test.jsx	9	9	0	0		9	9	0	0	
+src/sections/experiment-detail/__tests__/summary.snakeCase.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/__tests__/trace-launch-gates.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/experiment-detail/__tests__/w4-header-matrix-scope.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/experiment-detail/ExperimentData/ExperimentDetailDrawer.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/experiment-detail/ExperimentData/__tests__/experimentRowShape.test.js	4	4	0	0		4	4	0	0	
+src/sections/experiment-detail/ExperimentData/__tests__/results-status-line-loading.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/ExperimentData/experiment_rows_read.test.js	8	8	0	0		8	8	0	0	
+src/sections/experiment-detail/ExperimentData/legacy_experiment_row_read.test.js	8	8	0	0		8	8	0	0	
+src/sections/experiment-detail/ExperimentBarRightSection/__tests__/ExperimentBarSummaryRightSection.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/experiment-detail/ExperimentBarRightSection/__tests__/changedConfigItem.test.js	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/ExperimentBarRightSection/__tests__/rerunHere.test.js	6	6	0	0		6	6	0	0	
+src/sections/experiment-detail/ExperimentBarRightSection/__tests__/rerunMenu.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/experiment-detail/ExperimentBarRightSection/__tests__/rerunMenuFE0.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/experiment-detail/ExperimentBarRightSection/__tests__/rerunPlan.infra.test.js	4	4	0	0		4	4	0	0	
+src/sections/common/EvaluationDrawer/DuplicateEvals.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/common/EvaluationDrawer/__tests__/ConfirmRunEvaluations.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/common/EvaluationDrawer/__tests__/CustomEvalsPlayground.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/common/EvaluationDrawer/__tests__/DuplicateEvals.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/common/EvaluationDrawer/__tests__/EvaluationDrawer.decision-bindings.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/common/EvaluationDrawer/__tests__/SavedEvalsList.test.jsx	19	19	0	0		19	19	0	0	
+src/sections/common/EvaluationDrawer/__tests__/classic-edit-answer.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/common/EvaluationDrawer/__tests__/classic-no-rescore.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/common/EvaluationDrawer/__tests__/classic-run-refusal.real.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/common/EvaluationDrawer/__tests__/classic-run-together.real.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/common/EvaluationDrawer/__tests__/editAnswer.test.js	5	5	0	0		5	5	0	0	
+src/sections/common/EvaluationDrawer/__tests__/ho-d11-saved-eval-line.test.js	5	5	0	0		5	5	0	0	
+src/sections/common/EvaluationDrawer/__tests__/l5-saved-evals-gates.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/common/EvaluationDrawer/__tests__/mapping-preview.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/common/EvaluationDrawer/__tests__/qa5-evaluation-read-error.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/common/EvaluationDrawer/__tests__/saved-eval-scoring-save.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/common/EvaluationDrawer/__tests__/saved-evals-version-notice.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/common/EvaluationDrawer/__tests__/w1-rerun-confirm-first.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-anomaly-detection-validation.test.js	19	19	0	0		19	19	0	0	
+src/sections/projects/Alerts/__tests__/alert-anomaly-state-and-history.test.jsx	24	24	0	0		24	24	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-legend-color.test.js	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-local-time.test.jsx	15	15	0	0		15	15	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-series-name.test.js	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-chart-threshold-words.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-choice-field-visibility.test.jsx	16	16	0	0		16	16	0	0	
+src/sections/projects/Alerts/__tests__/alert-confirm-remove-row.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-create-flow-phone-width.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-date-range-phone-width.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-define-alert-phone-width.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-390-fit.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-percentage-rule.test.jsx	9	9	0	0		9	9	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-phone-width.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-provider-cannot-fire.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-share-cannot-fire.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-details-threshold-words.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-duplicate-phone-width.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-below-and-eval-name.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-earlier-rule.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-keeps-threshold-words.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-preview-range-sentence.test.jsx	7	4	3	0		7	6	1	0	
+src/sections/projects/Alerts/__tests__/alert-edit-provider-range.test.jsx	7	7	0	0		7	7	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-provider-side.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-edit-without-warning.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-eval-metric-empty-state.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-event-fields.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-feedback-score-defaults.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-feedback-score-metric.test.js	12	12	0	0		12	12	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-bar.test.js	10	10	0	0		10	10	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-chips.test.jsx	1	1	0	0		1	1	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-hydration.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-filter-operators.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/projects/Alerts/__tests__/alert-issues-table-phone-width.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-issues-toolbar-phone-width.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-list-earlier-rule.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-list-name-390.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-never-fired.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-chart-series-name.test.jsx	10	10	0	0		10	10	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-earlier-label.test.js	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-side-wording.test.js	9	9	0	0		9	9	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-threshold-minus.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-provider-threshold-range.test.js	11	11	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/alert-rate-threshold-fields.test.jsx	48	48	0	0		48	48	0	0	
+src/sections/projects/Alerts/__tests__/alert-saved-without-warning.test.js	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-share-axis-range.test.jsx	14	13	1	0		14	14	0	0	
+src/sections/projects/Alerts/__tests__/alert-share-axis-unit.test.jsx	12	11	1	0		12	12	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-chart-time-axis.test.jsx	26	26	0	0		26	26	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-chip-column-width.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-exclusion-updater.test.js	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-issue-status.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-resolve-selection.test.js	12	12	0	0		12	12	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-view-edit-metric-type.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-sheet-view-trace-button.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-step-number-contrast.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-step-tabs-phone-width.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alert-system-metric-transition.test.js	6	6	0	0		6	6	0	0	
+src/sections/projects/Alerts/__tests__/alert-threshold-direction-keeps-values.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alert-threshold-fields-phone-width.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-threshold-type-labels.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-trace-link.test.js	16	16	0	0		16	16	0	0	
+src/sections/projects/Alerts/__tests__/alert-unconfigured-destination-form.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alert-unconfigured-destination.test.js	7	7	0	0		7	7	0	0	
+src/sections/projects/Alerts/__tests__/alert-webhook-notification.test.js	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alerts-create-shows-new-alert.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/alerts-create-viewer-reason.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-name-ellipsis.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-selection-sync.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alerts-list-toolbar-phone-width.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/alerts-toolbar-icon-names.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/dynatrace-notification.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/projects/Alerts/__tests__/empty-alerts-viewer-reason.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/__tests__/eval-choice-threshold.test.js	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/filter-contract.test.js	9	9	0	0		9	9	0	0	
+src/sections/projects/Alerts/__tests__/list-filter-params.test.js	8	8	0	0		8	8	0	0	
+src/sections/projects/Alerts/__tests__/monitor-filters-to-trace-rows.test.js	13	13	0	0		13	13	0	0	
+src/sections/projects/Alerts/__tests__/monitor-secret-masking.test.js	11	11	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/pagerduty-notification.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/projects/Alerts/__tests__/r5l-alert-select-tab-closes.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/projects/Alerts/__tests__/r5m-alert-create-picker-layout.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/projects/Alerts/__tests__/r5o-alert-menus-overlay.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/projects/Alerts/__tests__/threshold-preview-values.test.js	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/components/AlertDateRangeStrip.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/projects/Alerts/components/ThresholdPreview.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/experiment-detail/results/__tests__/addColumn.calm.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/experiment-detail/results/__tests__/addToDatasetCopy.test.js	24	24	0	0		24	24	0	0	
+src/sections/experiment-detail/results/__tests__/agentInputCell.test.jsx	16	16	0	0		16	16	0	0	
+src/sections/experiment-detail/results/__tests__/agentOutput-react31.test.jsx	8	8	0	0		8	8	0	0	
+src/sections/experiment-detail/results/__tests__/baseline-counts.test.jsx	10	10	0	0		10	10	0	0	
+src/sections/experiment-detail/results/__tests__/candidate-match-door-off.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/results/__tests__/cellHelpers.test.js	10	10	0	0		10	10	0	0	
+src/sections/experiment-detail/results/__tests__/erroredTries-g6.test.js	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/results/__tests__/external-run-handoff.test.jsx	11	11	0	0		11	11	0	0	
+src/sections/experiment-detail/results/__tests__/ho-match-door.test.jsx	7	7	0	0		7	7	0	0	
+src/sections/experiment-detail/results/__tests__/honest-lines-results-runs-held.test.jsx	2	2	0	0		2	2	0	0	
+src/sections/experiment-detail/results/__tests__/http-selected-rerun-confirmation.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/results/__tests__/itR5G3.test.js	15	15	0	0		15	15	0	0	
+src/sections/experiment-detail/results/__tests__/k4f-b-dialog-error.test.jsx	9	9	0	0		9	9	0	0	
+src/sections/experiment-detail/results/__tests__/k4f-b-dialog-plan.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/results/__tests__/k4f-b-dialog-try.test.jsx	3	3	0	0		3	3	0	0	
+src/sections/experiment-detail/results/__tests__/k4f-b-dialog.test.jsx	13	13	0	0		13	13	0	0	
+src/sections/experiment-detail/results/__tests__/l7b-run-lifecycle-sourcelines.test.js	9	9	0	0		9	9	0	0	
+src/sections/experiment-detail/results/__tests__/liveCountShare.test.js	10	10	0	0		10	10	0	0	
+src/sections/experiment-detail/results/__tests__/liveModel.test.js	5	5	0	0		5	5	0	0	
+src/sections/experiment-detail/results/__tests__/m6-resultsCollab.test.jsx	4	4	0	0		4	4	0	0	
+src/sections/experiment-detail/results/__tests__/metric-display-names.test.js	4	4	0	0		4	4	0	0	
+src/sections/experiment-detail/results/__tests__/oneViewResults.test.js	16	16	0	0		16	16	0	0	
+src/sections/experiment-detail/results/__tests__/pairwise-judge-viewer.test.jsx	5	5	0	0		5	5	0	0	
+src/sections/experiment-detail/results/__tests__/pairwise-judge.test.jsx	6	6	0	0		6	6	0	0	
+src/sections/experiment-detail/results/__tests__/pairwise.test.jsx	15	15	0	0		15	15	0	0	
+src/sections/experiment-detail/results/__tests__/r5l-toolbar-phone-wrap.test.jsx	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-add-to-dataset-outcome.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-aggregates-offered.test.js	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-column-sort-and-na-rate.test.js	6	6	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-delta-sort-request.test.js	1	1	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-filter-bar.test.jsx	23	23	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-filter-expression-request.test.js	18	18	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-g6.test.js	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-movement-filter-request.test.js	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-per-try-aggregates.test.js	19	19	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-review-queue-next-show.test.jsx	12	12	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-show-falls-back-without-baseline.test.jsx	6	6	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-show-not-offered.test.jsx	11	11	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-shows-need-a-baseline.test.jsx	24	24	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-sort-fits-view.test.jsx	8	8	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-sort-link-offered.test.jsx	9	9	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-sort-menu-offered.test.jsx	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-sort-offered.test.js	15	15	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/results-trace-id-paths.test.jsx	12	12	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/resultsModels.test.js	19	19	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/resultsRollups.test.js	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/resultsSimple.test.js	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/retestModel.test.js	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/rowFailureWords.test.jsx	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/runBar-open-experiment.test.jsx	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/runResultsView-error-fail-closed.test.jsx	35	35	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/runResultsView-hide-empty-more.test.jsx	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/runSourceLines.test.js	13	13	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/selection-bar-assign-not-offered.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/selection-bar-hide-empty-more.test.jsx	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/selection-bar-hide-empty-settles.test.jsx	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/selection-bar-settles.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/shareLink.test.js	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/triageRun.test.js	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/trialOutcome.wire.test.js	10	10	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/usePausedResults.test.jsx	10	10	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/voiceResults.test.js	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/w11-hide-empty-blocked.test.jsx	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/results/__tests__/zeroStepsChips.test.jsx	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.classification.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.copy.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.deadEnds.test.jsx	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.design.test.jsx	9	9	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.fabOnPhone.test.jsx	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.failureMessage.test.jsx	9	9	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.hideEmpty.test.jsx	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.names.test.jsx	8	8	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.ops.test.jsx	10	10	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round2.test.jsx	10	10	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round3.banner.test.jsx	6	6	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round3.copy.test.jsx	6	6	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round3.states.test.jsx	8	8	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round3.units.test.jsx	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round4.test.jsx	16	16	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round5.test.jsx	11	11	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.round6.test.jsx	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/ExperimentAnalysisView.sharedEvaluations.test.jsx	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/SummaryVerdicts.oneVerdict.test.jsx	1	1	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/allRunsModel.pricePrecision.test.js	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/allRunsModel.test.js	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/compareWith-g6.test.js	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/failsOnCards.nothingCounted.test.jsx	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/failsOnModel.nothingCounted.test.js	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/failsOnModel.test.js	1	1	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/fr-summary-winner-door.test.jsx	23	23	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/sectionSummaries.test.js	9	9	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/summary-notices-pickers-format.test.jsx	6	6	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/experiment-detail/ExperimentSummary/Analysis/__tests__/summaryStyles.contrast.test.js	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/analysis.ops.test.js	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/audit-export.test.js	11	11	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/comment-contract-workflow.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/dataset-version-sample.test.js	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/dataset-versions-pagination.test.jsx	8	8	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/develop-detail.test.js	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/experiment-metadata.test.js	22	22	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/experiment-requests.real.test.js	16	16	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/experiment-run-control.test.js	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/experiment-stop-scope.test.js	13	13	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/experiment-wizard-versions-read.test.jsx	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/honest-lines-held-field.test.jsx	7	7	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/iterate-body.contract.test.js	11	11	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/matrixPending.test.js	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/prompt.test.js	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/quick-test-body.contract.test.js	10	10	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/r2.test.js	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/results-custom-sort-workflow.test.jsx	11	11	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/results-hide-empty-show-counts.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/results-query-values.test.jsx	53	53	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/results-sort-offered.test.js	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/results-trial-spread-sorts.test.js	10	10	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/results-variance-link-names-its-parts.test.js	15	15	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/review-example-ids-pagination.test.js	13	13	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/row-view-search.test.js	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/run-results-add.test.jsx	5	5	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/runs-version-pages.test.js	2	2	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/runs.test.js	3	3	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/src-http-optional-catalogs.test.jsx	15	15	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/taskCompareNotServed.test.jsx	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/version-environment-read.test.jsx	1	1	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/__tests__/w11-hide-empty-rows.test.jsx	4	4	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/external-run-handoff.test.js	12	12	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/run-results.http-rerun.test.jsx	36	36	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/api/develop/run-results.test.js	1	1	0	0		NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/AddTagsPopover.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/BreakdownRow.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/ChatMessageView.anthropic.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/ChatMessageView.imageParts.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/ChatMessageView.mediaReference.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/ChatMessageView.recordedMessages.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/DeleteTracesDialog.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/DrawerHeader.phoneWidth.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/DrawerHeader.share.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/DrawerHeader.shortcuts.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/DrawerToolbar.createTab.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/DrawerToolbar.phoneWidth.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/EvalsTabView.errorLocalization.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/EvalsTabView.falcon-capability.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/EvalsTabView.layout.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/EvalsTabView.phone-width.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/EvalsTabView.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/MediaReference.playback.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/MediaReference.refresh.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SaveViewDialog.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SmartPreview.adversarial.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SmartPreview.flattenedMessages.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SmartPreview.malformed.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SmartPreview.output.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SmartPreview.plainPrompt.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SmartPreview.recordedMessages.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SmartPreview.roles.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.annotations.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.cacheReasoning.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.evals.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.logViewKeyboard.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.narrowLayout.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.phoneCardHeader.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.phoneChips.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.readOnly.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.readOnlyAnnotations.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanDetailPane.searchHighlights.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanTreeTimeline.evalVerdicts.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/SpanTreeTimeline.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.bookmark.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.compare.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.displayPanel.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.filter-panel.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.filteredSelection.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.hiddenSpans.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.imagineReturn.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.loadedFind.regressions.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.loadedFind.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.observeComments.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.open-in-new-tab.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.openNewTab.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.phoneOnePane.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.phoneWidth.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.pinned-span.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.readOnly.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.rerunCompare.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.savedViews.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.storedTraceId.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceDetailDrawerV2.viewSwitch.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceLeftPanel.agentGraphSplit.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/TraceTreeV2.timing.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/addEvalsHref.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/buildTraceGraph.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/evalScores-w1.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/evalScores.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/loadedTraceMatches.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/message-text.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/nativeCaptureCoverage.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/promptFromSpan.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/r4AdditiveProps.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/spanMetrics.evalsAnnotationsEvents.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/spanRows.keyboard.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/components/traceDetail/__tests__/trace_detail_error.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalCreatePage.draft-retry.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalCreatePage.name.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalCreatePage.phone-split.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalCreatePage.remote-off.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalCreatePage.typed-name.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalDetailPage.composite-version.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalDetailPage.phone-split.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalFilterPanel.error-state.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalFilterPanel.labels.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalPages.dev-parity.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalsListView.created-by-filter.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalsListView.created-by-sort.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalsListView.pending.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/EvalsListView.read-failed.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/SimulationTestMode.mapping-row-phone.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/SimulationTestMode.pagination.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/TracingTestMode.exact-attribute.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/TracingTestMode.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/CodeEvalEditor.ai-writer-limit.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/CodeEvalEditor.language-help.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/CodeEvalEditor.language-select.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/CompositeDetailPanel.bp-copy.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/CompositeDetailPanel.multiSelect.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/CustomJsonInput.mapping-row-phone.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/CustomJsonInput.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/DatasetTestMode.code.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/DatasetTestMode.column-mapping.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/DatasetTestMode.mapping-row-phone.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/DatasetTestMode.row-navigation.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalCreatePage.code-tab.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalCreatePage.jev.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalDetailPage.description.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalDetailPage.jev.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalDetailPage.test-unsaved.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalDetailPage.testStatus.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalFeedbackTab.close-name.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalFeedbackTab.edit-access.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalFeedbackTab.note.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalFeedbackTab.search-scope.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalFeedbackTab.sort-affordance.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalGroundTruthTab.auto-load.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalGroundTruthTab.delete.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalGroundTruthTab.jev.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalGroundTruthTab.keyboard.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalGroundTruthTab.pagination.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalGroundTruthTab.preview-paging.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalGroundTruthTab.upload-feedback.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalPages.presentation.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalResultDisplay.jev.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalUsageTab.exact-state.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalUsageTab.search-scope.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalUsageTab.sourceNavigation.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/EvalsList.presentation.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/InstructionEditor.ai-writer-limit.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/InstructionEditor.echo.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/LLMPromptEditor.ai-writer-limit.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/MessageEditorBlock.echo.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/MessageEditorBlock.typed-text.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/ModelSelector.decision-hosts.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/ModelSelector.decisions.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/ModelSelector.hosted.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/ModelSelector.key-hint-names.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/ModelSelector.keys.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/ModelSelector.summary-pending.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/ModelSelector.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/OutputTypeConfig.jev.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/TestPlayground.code.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/TestPlayground.presentation.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/TestPlayground.systemVersions.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/TestPlayground.unsaved-definition.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/TracingTestMode.mapping-row-phone.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/UsageChart.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/compositeRuntimeConfig.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/decision-catalog-pages.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/evalExtras.failed-reads.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/m10-version-chip.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/recordedVersionCopy.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/shouldTriggerEmbed.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/w3a-evals-selection-identity.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/w3a-usage-feedback-identity.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/__tests__/w3a-version-deselect-unsaved.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/columnTree.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/datasetCellValue.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/evalFilterAdapter.labels.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/evalFilterAdapter.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/ground_truth_dataset_pagination.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/useExactEvalAttributeFields.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/evals/components/virtualOutputModel.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/SkipLink.r9.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/RouteSkeleton.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/compact-settings-shell.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/config-navigation.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/dashboard-layout-omega.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/document-title.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/fa-mobile-bar.g4b.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/falcon-launcher-placement.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/falcon-nav-item.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/falcon-selection-action.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/narrow-routes.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-baseline.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-distinct-icons.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-gateway-catalog.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-gateway-integrations-restore.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-gateway.g4.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-gateway.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-omega-gateway-probe.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-omega-off-current.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-omega.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/nav-settings-early-access.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/phone-drawer-tap-targets.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/responsive-navigation.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/search-commands-button.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/settings-nav-falcon-connectors.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/settings-nav-hosted-sandboxes.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/settings-nav-integrations.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/settings-nav-sentence-case.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/settings-panel-switcher-overlap.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/shortcut-sheet-command-key.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/simulate-hosted-sandboxes-off.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/workspace-search-keyboard.r7.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/__tests__/workspace-switcher-keyboard.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/gateway-mobile.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/layouts/dashboard/nav-mini.r6b.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/dashboard-routes.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/l7b-absent-sweep-routes.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/omega-hub-console-withheld.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/omega-rollout-gate.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/omega-routes.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/router-omega-probe-pending.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/router-restricted.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/sections/__tests__/settings-offered-routes.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/__tests__/simulate-environments-paths.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/gateway-billing-access.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/gateway-not-found.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/routes/gateway-routes.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/ActionMenu.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/CreateApiKey.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/KeyExpiryStatus.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/SecretKeyRenderer.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/api-base-url.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/copy-feedback.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/key-actions-menu-closes.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/key-read-scope.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/keyExpiry.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/keys-default-name-unique.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/keys-list-hint.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/keys-narrow-cards.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/keys-page-polish.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/keys-walk-fixes.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/no-key-bootstrap.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/personal-key-flow.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/personal-key-union.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/sections/keys/view/__tests__/snippet-clipboard.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/button-dark-primary.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/chip.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/control-contrast.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/disabled-button-contrast.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/focused-label-inset.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/focused-label.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/skeleton-dark.test.jsx	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN
+src/theme/overrides/components/__tests__/skeleton.test.js	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN	NOT_RUN

@@ -1,0 +1,768 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.arangodb.com/stable/arangograph/",
+    "sha256": "3ab5c2d7a10e343fa8bace2039614f848061c9859fb3c4297e654e0b62c15ab5"
+  },
+  "tools": [
+    {
+      "name": "list_arango_deployments",
+      "title": "List ArangoGraph arango deployments",
+      "description": "Retrieve a paginated list of arango deployments from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/projects/{project_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ArangoGraph project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum arango deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_arango_deployment",
+      "title": "Get ArangoGraph arango deployment",
+      "description": "Fetch full details for one ArangoGraph arango deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/projects/{project_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ArangoGraph project ID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "ArangoGraph arango deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_arango_deployment",
+      "title": "Create ArangoGraph arango deployment",
+      "description": "Create a new arango deployment record in ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/data/v1/projects/{project_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ArangoGraph project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "Cloud region ID"
+          },
+          "model": {
+            "type": "object",
+            "description": "OneShard or Cluster sizing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "name",
+          "region_id",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_arango_deployment",
+      "title": "Update ArangoGraph arango deployment",
+      "description": "Update fields on an existing ArangoGraph arango deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/data/v1/projects/{project_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ArangoGraph project ID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "ArangoGraph arango deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "Cloud region ID"
+          },
+          "model": {
+            "type": "object",
+            "description": "OneShard or Cluster sizing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_arango_deployment",
+      "title": "Delete ArangoGraph arango deployment",
+      "description": "Permanently delete a arango deployment from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/data/v1/projects/{project_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ArangoGraph project ID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "ArangoGraph arango deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_arango_backups",
+      "title": "List ArangoGraph arango backups",
+      "description": "Retrieve a paginated list of arango backups from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/deployments/{deployment_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum arango backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_arango_backup",
+      "title": "Get ArangoGraph arango backup",
+      "description": "Fetch full details for one ArangoGraph arango backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/deployments/{deployment_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "ArangoGraph arango backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "deployment_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_arango_backup",
+      "title": "Create ArangoGraph arango backup",
+      "description": "Create a new arango backup record in ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/data/v1/deployments/{deployment_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Backup label"
+          },
+          "upload": {
+            "type": "boolean",
+            "description": "Upload to off-cluster storage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "deployment_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_arango_backup",
+      "title": "Delete ArangoGraph arango backup",
+      "description": "Permanently delete a arango backup from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/data/v1/deployments/{deployment_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "ArangoGraph arango backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "deployment_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_arango_allowlists",
+      "title": "List ArangoGraph arango allowlists",
+      "description": "Retrieve a paginated list of arango allowlists from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/projects/{project_id}/ipallowlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum arango allowlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_arango_allowlist",
+      "title": "Get ArangoGraph arango allowlist",
+      "description": "Fetch full details for one ArangoGraph arango allowlist by allowlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/projects/{project_id}/ipallowlists/{allowlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "allowlist_id": {
+            "type": "string",
+            "description": "ArangoGraph arango allowlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "allowlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_arango_allowlist",
+      "title": "Create ArangoGraph arango allowlist",
+      "description": "Create a new arango allowlist record in ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/data/v1/projects/{project_id}/ipallowlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "IP allowlist name"
+          },
+          "cidr_ranges": {
+            "type": "array",
+            "description": "Allowed IPv4 CIDRs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "name",
+          "cidr_ranges"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_arango_allowlist",
+      "title": "Delete ArangoGraph arango allowlist",
+      "description": "Permanently delete a arango allowlist from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/data/v1/projects/{project_id}/ipallowlists/{allowlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "allowlist_id": {
+            "type": "string",
+            "description": "ArangoGraph arango allowlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "allowlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_arango_cacerts",
+      "title": "List ArangoGraph arango cacerts",
+      "description": "Retrieve a paginated list of arango cacerts from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/projects/{project_id}/cacertificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum arango cacerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_arango_cacert",
+      "title": "Get ArangoGraph arango cacert",
+      "description": "Fetch full details for one ArangoGraph arango cacert by cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/data/v1/projects/{project_id}/cacertificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cert_id": {
+            "type": "string",
+            "description": "ArangoGraph arango cacert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_arango_cacert",
+      "title": "Create ArangoGraph arango cacert",
+      "description": "Create a new arango cacert record in ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/data/v1/projects/{project_id}/cacertificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "CA certificate name"
+          },
+          "lifetime": {
+            "type": "string",
+            "description": "Certificate TTL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_arango_cacert",
+      "title": "Delete ArangoGraph arango cacert",
+      "description": "Permanently delete a arango cacert from ArangoGraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/data/v1/projects/{project_id}/cacertificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cert_id": {
+            "type": "string",
+            "description": "ArangoGraph arango cacert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "project_id",
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_arango_deployment",
+      "title": "Pause ArangoGraph deployment",
+      "description": "Hibernate compute servers for an ArangoGraph database deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/data/v1/deployments/{deployment_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_arango_from_backup",
+      "title": "Clone ArangoGraph from backup",
+      "description": "Spin up a new ArangoGraph deployment restored from an existing backup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/data/v1/backups/{backup_id}/clone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backup_id": {
+            "type": "string",
+            "description": "Source backup ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "New deployment name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.arangodb.com",
+        "required": [
+          "backup_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

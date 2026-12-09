@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "soundcloud"
+version: "1.0.0"
+name: "SoundCloud"
+description: "Open audio creator platform API for uploading tracks, playlists, timed comments, and streams."
+vendor:
+  name: "SoundCloud"
+  domains:
+    - "soundcloud.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "audio-publishing"
+  - "music-platform"
+  - "creator-media"
+tags:
+  - "audio"
+  - "tracks"
+  - "playlists"
+  - "creators"
+docsUrl: "https://developers.soundcloud.com/docs/api/explorer/open-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.soundcloud.com/docs/api/explorer/open-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

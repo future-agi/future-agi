@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "iterable"
+version: "1.0.0"
+name: "Iterable"
+description: "Cross-channel growth marketing platform orchestrating email, SMS, push, and in-app journeys."
+vendor:
+  name: "Iterable"
+  domains:
+    - "iterable.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "lifecycle-marketing"
+  - "cross-channel"
+  - "customer-engagement"
+tags:
+  - "journeys"
+  - "email"
+  - "push"
+  - "catalogs"
+docsUrl: "https://api.iterable.com/api/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.iterable.com/api/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

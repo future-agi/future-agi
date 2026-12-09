@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pusher"
+version: "1.0.0"
+name: "Pusher"
+description: "Hosted WebSocket Channels and Beams mobile push notification API for live app experiences."
+vendor:
+  name: "MessageBird"
+  domains:
+    - "pusher.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "realtime-messaging"
+  - "push-notifications"
+  - "websockets"
+tags:
+  - "channels"
+  - "beams"
+  - "websockets"
+  - "realtime"
+docsUrl: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

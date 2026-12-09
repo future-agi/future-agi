@@ -573,7 +573,7 @@ jobs:
       verify-command: |
         uv --version
         git --version
-        python -c "import daytona, e2b, httpx_ws, stripe, flower, vertexai, langchain_community, channels_rabbitmq, claude_agent_sdk, presidio_analyzer, presidio_anonymizer, en_core_web_sm"
+        python -c "import daytona, e2b, httpx_ws, stripe, flower, vertexai, langchain_community, channels_rabbitmq, claude_agent_sdk, datasets, presidio_analyzer, presidio_anonymizer, en_core_web_sm"
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1289,11 +1289,11 @@ jobs:
               test "$(yq ".$component.image.digest" "$file")" != 'null'
             done
             case "$(yq '.backend.image.repository' "$file")" in
-              futureagi/future-agi-ee|us-east5-docker.pkg.dev/futureagiprimary/dockerhub-mirror/futureagi/future-agi-ee) ;;
+              futureagi/future-agi-ee|us-east5-docker.pkg.dev/*/dockerhub-mirror/futureagi/future-agi-ee) ;;
               *) echo "::error::Unexpected backend repository in $file"; exit 1 ;;
             esac
             case "$(yq '.fiCollector.image.repository' "$file")" in
-              futureagi/fi-collector|us-east5-docker.pkg.dev/futureagiprimary/dockerhub-mirror/futureagi/fi-collector) ;;
+              futureagi/fi-collector|us-east5-docker.pkg.dev/*/dockerhub-mirror/futureagi/fi-collector) ;;
               *) echo "::error::Unexpected collector repository in $file"; exit 1 ;;
             esac
             yq -i '.backend.image.digest = strenv(BACKEND_DIGEST) | .fiCollector.image.digest = strenv(COLLECTOR_DIGEST)' "$file"

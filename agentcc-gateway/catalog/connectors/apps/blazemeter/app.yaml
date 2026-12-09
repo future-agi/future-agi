@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "blazemeter"
+version: "1.0.0"
+name: "Perforce BlazeMeter"
+description: "Run Perforce BlazeMeter JMeter performance tests, multi-tests, private locations, and mock services."
+vendor:
+  name: "Perforce"
+  domains:
+    - "blazemeter.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "load-testing"
+  - "performance-testing"
+  - "qa-testing"
+tags:
+  - "blazemeter"
+  - "jmeter"
+  - "load-testing"
+  - "mock-services"
+docsUrl: "https://guide.blazemeter.com/hc/en-us/sections/200315235-BlazeMeter-API"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://guide.blazemeter.com/hc/en-us/sections/200315235-BlazeMeter-API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

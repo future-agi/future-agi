@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "linkedin-ads"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/linkedin-ads/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "LinkedIn Marketing Solutions API key"
+      help: "API credential from your LinkedIn Marketing Solutions developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/linkedin/marketing/"
+  verify:
+    tool: "list_li_ad_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/linkedin/marketing/"
+    format: "openapi-3"
+    sha256: "3be55e9e7bfde9b56fefb55c59b899ebf612464709e75d4b096be8ef7a9b77e2"
+    licence: "Vendor API specification at business.linkedin.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/linkedin/marketing/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "onelogin"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/onelogin/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "OneLogin API key"
+      help: "API credential from your OneLogin developer settings."
+      helpUrl: "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview"
+  verify:
+    tool: "list_ol_directory_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview"
+    format: "openapi-3"
+    sha256: "d47975af34bfa2fb0db0e1e10cfbaec3619375ae84d6cd3801f96d8380a14652"
+    licence: "Vendor API specification at onelogin.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

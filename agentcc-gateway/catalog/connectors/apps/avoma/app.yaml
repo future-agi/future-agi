@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "avoma"
+version: "1.0.0"
+name: "Avoma"
+description: "AI meeting assistant and revenue intelligence platform for sales calls and CRM note sync."
+vendor:
+  name: "Avoma"
+  domains:
+    - "avoma.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "conversation-intelligence"
+  - "sales"
+  - "meetings"
+tags:
+  - "ai-notes"
+  - "meetings"
+  - "coaching"
+  - "crm-sync"
+docsUrl: "https://api.avoma.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.avoma.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

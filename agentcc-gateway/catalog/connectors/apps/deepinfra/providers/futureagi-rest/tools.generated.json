@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://deepinfra.com/docs",
+    "sha256": "21e84fe54b7ec930aa1a06247961e54cebe7f42b68ecad1c5bf0014fcc445d80"
+  },
+  "tools": [
+    {
+      "name": "list_di_deployments",
+      "title": "List DeepInfra di deployments",
+      "description": "Retrieve a paginated list of di deployments from DeepInfra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum di deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_di_deployment",
+      "title": "Get DeepInfra di deployment",
+      "description": "Fetch full details for one DeepInfra di deployment by di_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deploy/{di_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_deployment_id": {
+            "type": "string",
+            "description": "DeepInfra di deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_di_deployment",
+      "title": "Create DeepInfra di deployment",
+      "description": "Create a new di deployment record in DeepInfra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Hugging Face model repo"
+          },
+          "gpu_type": {
+            "type": "string",
+            "description": "H100, A100, or L40S"
+          },
+          "min_instances": {
+            "type": "integer",
+            "description": "Warm replica floor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "model_name",
+          "gpu_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_di_deployment",
+      "title": "Update DeepInfra di deployment",
+      "description": "Update fields on an existing DeepInfra di deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deploy/{di_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_deployment_id": {
+            "type": "string",
+            "description": "DeepInfra di deployment identifier"
+          },
+          "model_name": {
+            "type": "string",
+            "description": "Hugging Face model repo"
+          },
+          "gpu_type": {
+            "type": "string",
+            "description": "H100, A100, or L40S"
+          },
+          "min_instances": {
+            "type": "integer",
+            "description": "Warm replica floor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_di_deployment",
+      "title": "Delete DeepInfra di deployment",
+      "description": "Permanently delete a di deployment from DeepInfra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/deploy/{di_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_deployment_id": {
+            "type": "string",
+            "description": "DeepInfra di deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_di_loras",
+      "title": "List DeepInfra di loras",
+      "description": "Retrieve a paginated list of di loras from DeepInfra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lora"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum di loras per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_di_lora",
+      "title": "Get DeepInfra di lora",
+      "description": "Fetch full details for one DeepInfra di lora by di_lora_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lora/{di_lora_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_lora_id": {
+            "type": "string",
+            "description": "DeepInfra di lora identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_lora_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_di_lora",
+      "title": "Create DeepInfra di lora",
+      "description": "Create a new di lora record in DeepInfra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lora"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "LoRA adapter name"
+          },
+          "base_model": {
+            "type": "string",
+            "description": "Base model ID"
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Adapter weights URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "name",
+          "base_model",
+          "source_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_di_lora",
+      "title": "Delete DeepInfra di lora",
+      "description": "Permanently delete a di lora from DeepInfra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/lora/{di_lora_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_lora_id": {
+            "type": "string",
+            "description": "DeepInfra di lora identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_lora_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_di_batch_runs",
+      "title": "List DeepInfra di batch runs",
+      "description": "Retrieve a paginated list of di batch runs from DeepInfra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum di batch runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_di_batch_run",
+      "title": "Get DeepInfra di batch run",
+      "description": "Fetch full details for one DeepInfra di batch run by di_batch_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{di_batch_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_batch_run_id": {
+            "type": "string",
+            "description": "DeepInfra di batch run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_batch_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_di_batch_run",
+      "title": "Create DeepInfra di batch run",
+      "description": "Create a new di batch run record in DeepInfra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_file_id": {
+            "type": "string",
+            "description": "Input JSONL file ID"
+          },
+          "model": {
+            "type": "string",
+            "description": "Model slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "input_file_id",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_di_scoped_tokens",
+      "title": "List DeepInfra di scoped tokens",
+      "description": "Retrieve a paginated list of di scoped tokens from DeepInfra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum di scoped tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_di_scoped_token",
+      "title": "Get DeepInfra di scoped token",
+      "description": "Fetch full details for one DeepInfra di scoped token by di_scoped_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tokens/{di_scoped_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_scoped_token_id": {
+            "type": "string",
+            "description": "DeepInfra di scoped token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_scoped_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_di_scoped_token",
+      "title": "Create DeepInfra di scoped token",
+      "description": "Create a new di scoped token record in DeepInfra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Token label"
+          },
+          "spending_limit": {
+            "type": "number",
+            "description": "USD spend cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_di_scoped_token",
+      "title": "Update DeepInfra di scoped token",
+      "description": "Update fields on an existing DeepInfra di scoped token.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tokens/{di_scoped_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "di_scoped_token_id": {
+            "type": "string",
+            "description": "DeepInfra di scoped token identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Token label"
+          },
+          "spending_limit": {
+            "type": "number",
+            "description": "USD spend cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "di_scoped_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "call_deepinfra_chat",
+      "title": "Call DeepInfra chat model",
+      "description": "Execute OpenAI-compatible chat inference across open-weight models.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/openai/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model repo slug"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat messages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rerank_deepinfra_docs",
+      "title": "Rerank documents with DeepInfra",
+      "description": "Score and reorder candidate passages against a search query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inference/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Reranker model slug"
+          },
+          "queries": {
+            "type": "array",
+            "description": "Search queries",
+            "items": {
+              "type": "string"
+            }
+          },
+          "documents": {
+            "type": "array",
+            "description": "Candidate passages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepinfra.com",
+        "required": [
+          "model_id",
+          "queries",
+          "documents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

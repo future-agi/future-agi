@@ -93,8 +93,8 @@ async function main() {
       () => window.location.pathname === "/dashboard/tasks/create",
       { timeout: 30000 },
     );
-    await expectVisibleText(page, "Create Task");
-    await expectVisibleText(page, "Task Name");
+    await expectVisibleText(page, "Create task");
+    await expectVisibleText(page, "Task name");
     await expectVisibleText(page, "Run evaluations on", { exact: true });
     await expectVisibleText(page, sample.traceId.slice(0, 8));
     await page.waitForFunction(
@@ -142,7 +142,7 @@ async function main() {
         response.request().method() === "POST" &&
         isEvalTaskCreateUrl(response.url()) &&
         response.status() < 400,
-      () => clickButtonWithText(page, "Create Task"),
+      () => clickButtonWithText(page, "Create task"),
     );
     const createBody = await createResponse.json();
     createdTaskId = createBody?.result?.id || createBody?.id;

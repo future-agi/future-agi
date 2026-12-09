@@ -1,0 +1,513 @@
+{
+  "area": "keys-shell",
+  "arm": "base",
+  "seeds": {
+    "seededKey": {
+      "id": "ba3aca40-ac66-43ea-9d6d-d36fe371d608",
+      "name": "e2e-pre-seed-mx1d7pnz-t3d8t"
+    }
+  },
+  "issues": [],
+  "steps": [
+    {
+      "step": "01-dashboard-landing",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": ["dashboard index resolves to Datasets"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-dashboard-landing-1440x900-light-landing.png"]
+    },
+    {
+      "step": "01-dashboard-landing",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": ["dashboard index resolves to Datasets"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-dashboard-landing-390x844-light-landing.png"]
+    },
+    {
+      "step": "01-dashboard-landing",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": ["dashboard index resolves to Datasets"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-dashboard-landing-1440x900-dark-landing.png"]
+    },
+    {
+      "step": "02-navigation-shell",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "expanded desktop navigation",
+        "collapse sidebar",
+        "collapsed desktop navigation",
+        "expand sidebar",
+        "expanded desktop navigation restored"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "02-navigation-shell-1440x900-light-nav-expanded.png",
+        "02-navigation-shell-1440x900-light-nav-collapsed.png",
+        "02-navigation-shell-1440x900-light-nav-expanded-again.png"
+      ]
+    },
+    {
+      "step": "02-navigation-shell",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": ["mobile navigation bar"],
+      "observations": ["desktop sidebar controls do not apply on phone"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-navigation-shell-390x844-light-mobile-bar.png"]
+    },
+    {
+      "step": "02-navigation-shell",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "expanded desktop navigation",
+        "collapse sidebar",
+        "collapsed desktop navigation",
+        "expand sidebar",
+        "expanded desktop navigation restored"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "02-navigation-shell-1440x900-dark-nav-expanded.png",
+        "02-navigation-shell-1440x900-dark-nav-collapsed.png",
+        "02-navigation-shell-1440x900-dark-nav-expanded-again.png"
+      ]
+    },
+    {
+      "step": "03-phone-nav-drawer",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": ["desktop navigation"],
+      "observations": ["phone drawer does not apply on desktop"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["03-phone-nav-drawer-1440x900-light-desktop-no-drawer.png"]
+    },
+    {
+      "step": "03-phone-nav-drawer",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "mobile navigation bar",
+        "open phone navigation",
+        "open phone navigation drawer",
+        "close phone navigation"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-phone-nav-drawer-390x844-light-before-open.png",
+        "03-phone-nav-drawer-390x844-light-drawer-open.png",
+        "03-phone-nav-drawer-390x844-light-after-close.png"
+      ]
+    },
+    {
+      "step": "03-phone-nav-drawer",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": ["desktop navigation"],
+      "observations": ["phone drawer does not apply on desktop"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["03-phone-nav-drawer-1440x900-dark-desktop-no-drawer.png"]
+    },
+    {
+      "step": "04-account-workspace-menu",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "shell menu entry point",
+        "open workspace and account menu",
+        "workspace and account menu",
+        "Account section of the shared menu",
+        "open account appearance submenu",
+        "appearance choices"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-account-workspace-menu-1440x900-light-shell-menu-entry.png",
+        "04-account-workspace-menu-1440x900-light-workspace-account-menu.png",
+        "04-account-workspace-menu-1440x900-light-appearance-choices.png"
+      ]
+    },
+    {
+      "step": "04-account-workspace-menu",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "shell menu entry point",
+        "open phone navigation",
+        "open workspace and account menu",
+        "workspace and account menu",
+        "Account section of the shared menu",
+        "open account appearance submenu",
+        "appearance choices"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-account-workspace-menu-390x844-light-shell-menu-entry.png",
+        "04-account-workspace-menu-390x844-light-workspace-account-menu.png",
+        "04-account-workspace-menu-390x844-light-appearance-choices.png"
+      ]
+    },
+    {
+      "step": "04-account-workspace-menu",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop",
+      "reached": [
+        "shell menu entry point",
+        "open workspace and account menu",
+        "workspace and account menu",
+        "Account section of the shared menu",
+        "open account appearance submenu",
+        "appearance choices"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-account-workspace-menu-1440x900-dark-shell-menu-entry.png",
+        "04-account-workspace-menu-1440x900-dark-workspace-account-menu.png",
+        "04-account-workspace-menu-1440x900-dark-appearance-choices.png"
+      ]
+    },
+    {
+      "step": "05-settings-sidebar",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": [
+        "shell menu entry point",
+        "open workspace and account menu",
+        "workspace and account menu",
+        "open Organization settings",
+        "Organization API keys link",
+        "follow Organization API keys link",
+        "Settings Keys page",
+        "API keys current in Settings"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-settings-sidebar-1440x900-light-settings-sidebar.png",
+        "05-settings-sidebar-1440x900-light-keys-from-settings.png",
+        "05-settings-sidebar-1440x900-light-settings-api-keys-selected.png"
+      ]
+    },
+    {
+      "step": "05-settings-sidebar",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": [
+        "shell menu entry point",
+        "open phone navigation",
+        "open workspace and account menu",
+        "Settings mobile navigation bar",
+        "open phone navigation",
+        "Organization API keys link",
+        "follow Organization API keys link",
+        "Settings Keys page",
+        "open phone navigation",
+        "API keys current in Settings"
+      ],
+      "observations": [
+        "workspace and account menu: not visible within 10000 ms",
+        "using the Settings index because the Organization settings control was unavailable"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-settings-sidebar-390x844-light-settings-sidebar.png",
+        "05-settings-sidebar-390x844-light-keys-from-settings.png",
+        "05-settings-sidebar-390x844-light-settings-api-keys-selected.png"
+      ]
+    },
+    {
+      "step": "05-settings-sidebar",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": [
+        "shell menu entry point",
+        "open workspace and account menu",
+        "workspace and account menu",
+        "open Organization settings",
+        "Organization API keys link",
+        "follow Organization API keys link",
+        "Settings Keys page",
+        "API keys current in Settings"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-settings-sidebar-1440x900-dark-settings-sidebar.png",
+        "05-settings-sidebar-1440x900-dark-keys-from-settings.png",
+        "05-settings-sidebar-1440x900-dark-settings-api-keys-selected.png"
+      ]
+    },
+    {
+      "step": "06-keys-list",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["keys heading", "seeded row in masked list"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["06-keys-list-1440x900-light-list-masked.png"]
+    },
+    {
+      "step": "06-keys-list",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["keys heading", "seeded row in masked list"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["06-keys-list-390x844-light-list-masked.png"]
+    },
+    {
+      "step": "06-keys-list",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["keys heading", "seeded row in masked list"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["06-keys-list-1440x900-dark-list-masked.png"]
+    },
+    {
+      "step": "07-create-reveal-copy",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["keys heading", "open create key form"],
+      "observations": ["create key form: not visible within 10000 ms"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["07-create-reveal-copy-1440x900-light-before-create.png"]
+    },
+    {
+      "step": "07-create-reveal-copy",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["keys heading", "open create key form"],
+      "observations": ["create key form: not visible within 10000 ms"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["07-create-reveal-copy-390x844-light-before-create.png"]
+    },
+    {
+      "step": "07-create-reveal-copy",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["keys heading", "open create key form"],
+      "observations": ["create key form: not visible within 10000 ms"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["07-create-reveal-copy-1440x900-dark-before-create.png"]
+    },
+    {
+      "step": "08-delete-confirmation",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": [],
+      "observations": [
+        "this viewport's created key: not visible within 20000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "08-delete-confirmation-1440x900-light-delete-target-missing.png"
+      ]
+    },
+    {
+      "step": "08-delete-confirmation",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": [],
+      "observations": [
+        "this viewport's created key: not visible within 20000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "08-delete-confirmation-390x844-light-delete-target-missing.png"
+      ]
+    },
+    {
+      "step": "08-delete-confirmation",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": [],
+      "observations": [
+        "this viewport's created key: not visible within 20000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "08-delete-confirmation-1440x900-dark-delete-target-missing.png"
+      ]
+    },
+    {
+      "step": "09-empty-state",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["empty API keys state", "open form from empty state"],
+      "observations": [
+        "create form from empty state: not visible within 10000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["09-empty-state-1440x900-light-empty.png"]
+    },
+    {
+      "step": "09-empty-state",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["empty API keys state", "open form from empty state"],
+      "observations": [
+        "create form from empty state: not visible within 10000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["09-empty-state-390x844-light-empty.png"]
+    },
+    {
+      "step": "09-empty-state",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/settings/keys",
+      "reached": ["empty API keys state", "open form from empty state"],
+      "observations": [
+        "create form from empty state: not visible within 10000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["09-empty-state-1440x900-dark-empty.png"]
+    },
+    {
+      "step": "10-not-found",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/setup",
+      "reached": ["app-wide not-found heading", "recover via Back to home"],
+      "observations": [
+        "home shell after recovery: not visible within 20000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "10-not-found-1440x900-light-not-found.png",
+        "10-not-found-1440x900-light-after-recovery.png"
+      ]
+    },
+    {
+      "step": "10-not-found",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/setup",
+      "reached": ["app-wide not-found heading", "recover via Back to home"],
+      "observations": [
+        "home shell after recovery: not visible within 20000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "10-not-found-390x844-light-not-found.png",
+        "10-not-found-390x844-light-after-recovery.png"
+      ]
+    },
+    {
+      "step": "10-not-found",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/setup",
+      "reached": ["app-wide not-found heading", "recover via Back to home"],
+      "observations": [
+        "home shell after recovery: not visible within 20000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "10-not-found-1440x900-dark-not-found.png",
+        "10-not-found-1440x900-dark-after-recovery.png"
+      ]
+    }
+  ]
+}

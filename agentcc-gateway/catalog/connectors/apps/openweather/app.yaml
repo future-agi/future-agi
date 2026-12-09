@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "openweather"
+version: "1.0.0"
+name: "OpenWeather"
+description: "Query One Call 3.0 weather forecasts, air pollution AQI, and solar irradiance via OpenWeather."
+vendor:
+  name: "OpenWeather"
+  domains:
+    - "openweathermap.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "weather"
+  - "climate"
+  - "geospatial"
+tags:
+  - "openweather"
+  - "onecall"
+  - "air-quality"
+  - "agromonitoring"
+docsUrl: "https://openweathermap.org/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://openweathermap.org/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

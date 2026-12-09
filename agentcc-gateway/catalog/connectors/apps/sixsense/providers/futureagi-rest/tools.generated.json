@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.6sense.com/hc/en-us/sections/360008456054-API-Documentation",
+    "sha256": "386a9444961f10e5748dd97c6f7dd4c0c600167bf6aef2e919c4c98b9526304f"
+  },
+  "tools": [
+    {
+      "name": "list_intent_segments",
+      "title": "List 6sense intent segments",
+      "description": "Retrieve a paginated list of intent segments from 6sense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intent segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intent_segment",
+      "title": "Get 6sense intent segment",
+      "description": "Fetch full details for one 6sense intent segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "6sense intent segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_intent_segment",
+      "title": "Create 6sense intent segment",
+      "description": "Create a new intent segment record in 6sense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Target account segment name"
+          },
+          "buying_stage": {
+            "type": "string",
+            "description": "Target buying stage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_intent_segment",
+      "title": "Update 6sense intent segment",
+      "description": "Update fields on an existing 6sense intent segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "6sense intent segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Target account segment name"
+          },
+          "buying_stage": {
+            "type": "string",
+            "description": "Target buying stage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_intent_segment",
+      "title": "Delete 6sense intent segment",
+      "description": "Permanently delete a intent segment from 6sense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "6sense intent segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_account_scores",
+      "title": "List 6sense account scores",
+      "description": "Retrieve a paginated list of account scores from 6sense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/accounts/scores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum account scores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_account_score",
+      "title": "Get 6sense account score",
+      "description": "Fetch full details for one 6sense account score by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/accounts/scores/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "6sense account score identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_account_score",
+      "title": "Create 6sense account score",
+      "description": "Create a new account score record in 6sense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/accounts/scores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Account domain"
+          },
+          "product_line": {
+            "type": "string",
+            "description": "Scoring model line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_account_score",
+      "title": "Update 6sense account score",
+      "description": "Update fields on an existing 6sense account score.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/accounts/scores/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "6sense account score identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Account domain"
+          },
+          "product_line": {
+            "type": "string",
+            "description": "Scoring model line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_keyword_bundles",
+      "title": "List 6sense keyword bundles",
+      "description": "Retrieve a paginated list of keyword bundles from 6sense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/keywords/bundles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keyword bundles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keyword_bundle",
+      "title": "Get 6sense keyword bundle",
+      "description": "Fetch full details for one 6sense keyword bundle by bundle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/keywords/bundles/{bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "string",
+            "description": "6sense keyword bundle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keyword_bundle",
+      "title": "Create 6sense keyword bundle",
+      "description": "Create a new keyword bundle record in 6sense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/keywords/bundles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Intent keyword bundle name"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "Branded and category terms",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "name",
+          "keywords"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keyword_bundle",
+      "title": "Delete 6sense keyword bundle",
+      "description": "Permanently delete a keyword bundle from 6sense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/keywords/bundles/{bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "string",
+            "description": "6sense keyword bundle identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_buying_stage_alerts",
+      "title": "List 6sense buying stage alerts",
+      "description": "Retrieve a paginated list of buying stage alerts from 6sense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum buying stage alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_buying_stage_alert",
+      "title": "Get 6sense buying stage alert",
+      "description": "Fetch full details for one 6sense buying stage alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "6sense buying stage alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_buying_stage_alert",
+      "title": "Create 6sense buying stage alert",
+      "description": "Create a new buying stage alert record in 6sense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Monitored segment ID"
+          },
+          "target_stage": {
+            "type": "string",
+            "description": "Trigger stage e.g. Decision"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "segment_id",
+          "target_stage"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_buying_stage_alert",
+      "title": "Update 6sense buying stage alert",
+      "description": "Update fields on an existing 6sense buying stage alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "6sense buying stage alert identifier"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Monitored segment ID"
+          },
+          "target_stage": {
+            "type": "string",
+            "description": "Trigger stage e.g. Decision"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "score_sixsense_lead",
+      "title": "Score lead via 6sense",
+      "description": "Fetch real-time predictive fit, intent grade, and buying stage for a lead.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/lead/score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Lead business email"
+          },
+          "company_domain": {
+            "type": "string",
+            "description": "Account domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "identify_sixsense_company",
+      "title": "Identify anonymous account",
+      "description": "Resolve a web session IP to 6sense account firmographics and buying stage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/company/details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string",
+            "description": "Client IP address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://scribe.6sense.com",
+        "required": [
+          "ip"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

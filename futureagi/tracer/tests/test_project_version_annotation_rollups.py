@@ -48,7 +48,7 @@ def _make_second_org_workspace(user):
     WorkspaceMembership.no_workspace_objects.create(
         user=user,
         workspace=workspace,
-        role="Workspace Owner",
+        role="workspace_admin",
         level=Level.OWNER,
         is_active=True,
         organization_membership=organization_membership,

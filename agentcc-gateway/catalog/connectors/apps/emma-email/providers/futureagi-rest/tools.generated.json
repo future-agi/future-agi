@@ -1,0 +1,824 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.myemma.com/",
+    "sha256": "9337ca291d3b8c78094c10af6966e4dced790bddce6bbbbf0ad4c15d23f304f3"
+  },
+  "tools": [
+    {
+      "name": "list_emma_members",
+      "title": "List Emma by Marigold emma members",
+      "description": "Retrieve a paginated list of emma members from Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emma members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emma_member",
+      "title": "Get Emma by Marigold emma member",
+      "description": "Fetch full details for one Emma by Marigold emma member by member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emma_member",
+      "title": "Create Emma by Marigold emma member",
+      "description": "Create a new emma member record in Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{account_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Member field values"
+          },
+          "group_ids": {
+            "type": "array",
+            "description": "Audience group IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_emma_member",
+      "title": "Update Emma by Marigold emma member",
+      "description": "Update fields on an existing Emma by Marigold emma member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{account_id}/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma member identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Member field values"
+          },
+          "group_ids": {
+            "type": "array",
+            "description": "Audience group IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_emma_member",
+      "title": "Delete Emma by Marigold emma member",
+      "description": "Permanently delete a emma member from Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{account_id}/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma member identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emma_groups",
+      "title": "List Emma by Marigold emma groups",
+      "description": "Retrieve a paginated list of emma groups from Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emma groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emma_group",
+      "title": "Get Emma by Marigold emma group",
+      "description": "Fetch full details for one Emma by Marigold emma group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emma_group",
+      "title": "Create Emma by Marigold emma group",
+      "description": "Create a new emma group record in Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{account_id}/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Audience group title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_emma_group",
+      "title": "Update Emma by Marigold emma group",
+      "description": "Update fields on an existing Emma by Marigold emma group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{account_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma group identifier"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Audience group title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_emma_group",
+      "title": "Delete Emma by Marigold emma group",
+      "description": "Permanently delete a emma group from Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{account_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emma_mailings",
+      "title": "List Emma by Marigold emma mailings",
+      "description": "Retrieve a paginated list of emma mailings from Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/mailings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emma mailings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emma_mailing",
+      "title": "Get Emma by Marigold emma mailing",
+      "description": "Fetch full details for one Emma by Marigold emma mailing by mailing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/mailings/{mailing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "mailing_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma mailing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "mailing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emma_mailing",
+      "title": "Create Emma by Marigold emma mailing",
+      "description": "Create a new emma mailing record in Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{account_id}/mailings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject line"
+          },
+          "group_ids": {
+            "type": "array",
+            "description": "Target group IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "subject",
+          "group_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_emma_mailing",
+      "title": "Delete Emma by Marigold emma mailing",
+      "description": "Permanently delete a emma mailing from Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{account_id}/mailings/{mailing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "mailing_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma mailing identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "mailing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emma_searches",
+      "title": "List Emma by Marigold emma searches",
+      "description": "Retrieve a paginated list of emma searches from Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emma searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emma_search",
+      "title": "Get Emma by Marigold emma search",
+      "description": "Fetch full details for one Emma by Marigold emma search by search_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "search_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emma_search",
+      "title": "Create Emma by Marigold emma search",
+      "description": "Create a new emma search record in Emma by Marigold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{account_id}/searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dynamic segment search name"
+          },
+          "criteria": {
+            "type": "string",
+            "description": "JSON filter tree"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "name",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_emma_search",
+      "title": "Update Emma by Marigold emma search",
+      "description": "Update fields on an existing Emma by Marigold emma search.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{account_id}/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "search_id": {
+            "type": "string",
+            "description": "Emma by Marigold emma search identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dynamic segment search name"
+          },
+          "criteria": {
+            "type": "string",
+            "description": "JSON filter tree"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emma_mailing_response",
+      "title": "Get Emma mailing response metrics",
+      "description": "Fetch opens, clicks, shares, bounces, and opt-outs for a dispatched mailing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{account_id}/response/{mailing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "mailing_id": {
+            "type": "integer",
+            "description": "Mailing ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "mailing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "optout_emma_member",
+      "title": "Opt out Emma audience member",
+      "description": "Permanently move an audience member into opt-out status across an account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/{account_id}/members/email/optout/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Emma by Marigold account id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2ma.net",
+        "required": [
+          "account_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,262 @@
+"""Retention matrix for committed import-slot images (real Postgres and MinIO)."""
+
+from datetime import timedelta
+from io import StringIO
+
+import pytest
+from django.core.management import call_command
+from django.db import connection, transaction
+from rest_framework import status
+
+from model_hub.models.choices import CellStatus
+from model_hub.models.dataset_imports import ImportImageSlotClaim
+from model_hub.models.develop_dataset import Cell, Row
+from model_hub.services import import_image_slots
+from model_hub.tests.test_image_upload_worker_redrive import _stored_bytes
+from model_hub.tests.test_image_upload_worker_redrive import (
+    image_events as image_events,
+)
+from model_hub.tests.test_image_upload_worker_redrive import (
+    image_objects as image_objects,
+)
+from model_hub.tests.test_image_upload_worker_redrive import (
+    import_slot as import_slot,
+)
+from model_hub.tests.test_image_upload_worker_redrive import (
+    one_split_image as one_split_image,
+)
+from model_hub.tests.test_import_image_slot_ownership import (
+    COPY_PATHS,
+    _assert_owns_its_object,
+    _db_now,
+    _image_dataset,
+    _key,
+    _objects_under,
+    _remove,
+)
+from model_hub.tests.test_import_image_slot_ownership import (
+    source_image as source_image,
+)
+
+pytestmark = [
+    pytest.mark.requires_ee,
+    # Real commits, so the post_delete purge runs after the delete commits.
+    # The API views also need the user, tenant and workspace apps.
+    pytest.mark.django_db(
+        transaction=True,
+        available_apps=[
+            "django.contrib.auth",
+            "django.contrib.contenttypes",
+            "accounts",
+            "model_hub",
+        ],
+    ),
+]
+
+
+PATHS = (
+    "duplicate-rows",
+    "duplicate-rows-x2",
+    "duplicate-dataset",
+    "merge",
+    "clone",
+    "add-existing",
+    "orm-value",
+    "copy-of-copy",
+    "merge-then-duplicate",
+    "adopt-once",
+    "adopt-twice",
+)
+ROW_REMOVALS = ("sweep-row", "hard-row", "raw-row-sweep")
+ALL_REMOVALS = (
+    "sweep-row", "sweep-column", "sweep-dataset",
+    "hard-row", "hard-column", "hard-dataset", "raw-row-sweep",
+)
+STATES = ("live", "restorable-10d", "error")
+CASES = [
+    (path, removal, state)
+    for path in PATHS
+    # Row duplicates share the original column and dataset. Deleting either
+    # parent deletes the copy itself, not just its source.
+    for removal in (ROW_REMOVALS if path.startswith("duplicate-rows") else ALL_REMOVALS)
+    for state in STATES
+]
+
+
+def _slot(cell):
+    return cell.dataset, cell.row, cell.column
+
+
+def _post(client, url, body):
+    response = client.post(url, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return response.json()["result"]
+
+
+def _copy(path, source, auth_client, organization, workspace, monkeypatch):
+    """Return final image holders and any intermediate copy to be removed too."""
+    dataset = source.dataset
+    if path in COPY_PATHS:
+        return [COPY_PATHS[path](auth_client, _slot(source), organization, workspace)], []
+    if path == "duplicate-rows-x2":
+        _post(
+            auth_client,
+            f"/model-hub/datasets/{dataset.id}/duplicate-rows/",
+            {"row_ids": [str(source.row_id)], "num_copies": 2},
+        )
+        copies = list(
+            Cell.objects.filter(dataset=dataset, column_id=source.column_id)
+            .exclude(row_id=source.row_id)
+        )
+        assert len(copies) == 2
+        assert len({c.row_id for c in copies}) == len({c.value for c in copies}) == 2
+        return copies, []
+    if path == "clone":
+        result = _post(
+            auth_client,
+            f"/model-hub/develops/clone-dataset/{dataset.id}/",
+            {"new_dataset_name": "Synthetic clone"},
+        )
+        return [Cell.objects.get(dataset_id=result["dataset_id"])], []
+    if path in ("copy-of-copy", "merge-then-duplicate"):
+        first_path = "merge" if path == "merge-then-duplicate" else "duplicate-dataset"
+        first = COPY_PATHS[first_path](auth_client, _slot(source), organization, workspace)
+        result = _post(
+            auth_client,
+            f"/model-hub/datasets/{first.dataset_id}/duplicate/",
+            {"name": "Synthetic second copy", "row_ids": [], "selected_all_rows": True},
+        )
+        return [Cell.objects.get(dataset_id=result["new_dataset_id"])], [first]
+
+    target, column = _image_dataset(organization, workspace, "Synthetic holder")
+    if path == "add-existing":
+        monkeypatch.setattr(
+            "model_hub.views.datasets.add_rows.existing_dataset."
+            "log_and_deduct_cost_for_resource_request", None,
+        )
+        result = _post(
+            auth_client,
+            f"/model-hub/develops/{target.id}/add_rows_from_existing_dataset/",
+            {"source_dataset_id": str(dataset.id),
+             "column_mapping": {str(source.column_id): str(column.id)}},
+        )
+        assert result["rows_added"] == 1
+        return [Cell.objects.get(dataset=target, column=column)], []
+
+    assert path in ("orm-value", "adopt-once", "adopt-twice")
+    holder = Cell.objects.create(
+        dataset=target, column=column, row=Row.objects.create(dataset=target, order=0),
+        value=source.value,
+    )
+    return [holder], []
+
+
+def _run_adoption(path, holder, source_claim, organization):
+    out = StringIO()
+    call_command("adopt_shared_image_slot_objects", "--organization", str(organization.pk), stdout=out)
+    assert "adopted: 1" in out.getvalue().splitlines(), out.getvalue()
+    holder.refresh_from_db()
+    _assert_owns_its_object(holder, source_claim)
+    if path == "adopt-twice":
+        snapshot = holder.value, ImportImageSlotClaim.objects.count()
+        out = StringIO()
+        call_command("adopt_shared_image_slot_objects", "--organization", str(organization.pk), stdout=out)
+        holder.refresh_from_db()
+        assert "adopted: 0" in out.getvalue().splitlines(), out.getvalue()
+        assert (holder.value, ImportImageSlotClaim.objects.count()) == snapshot
+
+
+def _raw_delete_row(row):
+    # Postgres checks the deferred cell FK on commit. Delete its dependent
+    # cells in the same SQL transaction, without invoking Django signals.
+    quote = connection.ops.quote_name
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {quote(Cell._meta.db_table)} WHERE row_id = %s", [row.pk])
+        assert cursor.rowcount == 1
+        cursor.execute(f"DELETE FROM {quote(Row._meta.db_table)} WHERE id = %s", [row.pk])
+        assert cursor.rowcount == 1
+    assert not Row.all_objects.filter(pk=row.pk).exists()
+
+
+def _remove_origin(origin, claim, removal, now):
+    if removal == "raw-row-sweep":
+        _raw_delete_row(origin.row)
+        assert ImportImageSlotClaim.objects.filter(pk=claim.pk).exists()
+        assert _objects_under(claim.object_prefix) == [claim.stored_key]
+    else:
+        how, kind = removal.split("-")
+        obj = getattr(origin, kind)
+        if how == "hard":
+            _remove(obj, "hard-delete")
+            return
+        assert type(obj).all_objects.filter(pk=obj.pk).update(
+            deleted=True, deleted_at=now - timedelta(days=91)
+        ) == 1
+
+    totals = import_image_slots.sweep_orphaned_slots(now=now)
+    assert not set(totals["kept"]) & import_image_slots.SWEEP_FAILURES, totals
+
+
+def _read_after_removal(holder, original, removal, state, now):
+    try:
+        cell = Cell.all_objects.get(pk=holder.pk)
+        data = _stored_bytes(cell.value)
+    except Exception as error:
+        pytest.fail(f"RETENTION_LOST: read failed after {removal} on {state} holder: {error!r}")
+    assert data == original, f"RETENTION_LOST: bytes differed after {removal} on {state} holder"
+    if state == "restorable-10d":
+        assert cell.deleted and cell.deleted_at == now - timedelta(days=10)
+    else:
+        assert not cell.deleted
+        assert cell.status == (CellStatus.ERROR.value if state == "error" else CellStatus.PASS.value)
+
+
+@pytest.mark.parametrize(
+    "path,removal,state",
+    [pytest.param(*case, id=f"V{i}-{'-'.join(case)}") for i, case in enumerate(CASES, 1)],
+)
+def test_retention(source_image, auth_client, organization, workspace, monkeypatch, path, removal, state):
+    _, source_claim, source, original = source_image()
+    holders, intermediates = _copy(path, source, auth_client, organization, workspace, monkeypatch)
+    assert original
+    now = _db_now() + timedelta(days=2)
+    for holder in holders:
+        if state == "restorable-10d":
+            assert Cell.all_objects.filter(pk=holder.pk).update(
+                deleted=True, deleted_at=now - timedelta(days=10)
+            ) == 1
+        elif state == "error":
+            assert Cell.all_objects.filter(pk=holder.pk).update(status=CellStatus.ERROR.value) == 1
+        holder.refresh_from_db()
+    if path.startswith("adopt-"):
+        _run_adoption(path, holders[0], source_claim, organization)
+
+    by_reference = path in {"clone", "add-existing", "orm-value"}
+    for holder in holders:
+        if by_reference:
+            assert holder.value == source.value
+        elif not path.startswith("adopt-"):
+            _assert_owns_its_object(holder, source_claim)
+        assert _stored_bytes(holder.value) == original  # Baseline before deletion.
+
+    # Observe the real guard, so we know that cleanup reached this slot even
+    # when keeping the object is the expected result. Do not change its result.
+    checks = []
+    real_referenced_keys = import_image_slots.referenced_keys
+
+    def observe(claim, keys, **kwargs):
+        kept = real_referenced_keys(claim, keys, **kwargs)
+        checks.append((claim.pk, list(keys), kept))
+        return kept
+
+    monkeypatch.setattr(import_image_slots, "referenced_keys", observe)
+    for origin in [source, *intermediates]:
+        claim = source_claim if origin.pk == source.pk else ImportImageSlotClaim.objects.get(
+            cell_id=origin.pk, stored_key=_key(origin.value)
+        )
+        _remove_origin(origin, claim, removal, now)
+        for holder in holders:
+            _read_after_removal(holder, original, removal, state, now)
+        retained = {claim.stored_key} if by_reference else set()
+        assert (claim.pk, [claim.stored_key], retained) in checks
+        assert _objects_under(claim.object_prefix) == sorted(retained)

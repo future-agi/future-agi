@@ -1,0 +1,110 @@
++ git -C /srv/fleet/work/w1 log --all --ancestry-path 431d16eb.. --format=%H%n%s%n%b (safe stack/build/deploy matching lines only)
+9d05a4e92b0a50b90b83ce720271f87737a1cfb1	Hosted connect end-user walk screenshots for every step at 1440 and 390, light and dark, round 13
+8ec93b096e590f2b5168e8de899adbecdc89c462	Keep the walk sources formatted and the catalog locations current
+560322540b40813a66fc13b5497ed86ecf2a2298	Keep the walk journal ports separate from the telemetry sinks
+a977791d3daff29b9a88808caa389b9f1172185f	docs(ux): hosted connect end-user walk screenshots for every step at 1440 and 390, light and dark, round 12
+0202e760f4b2bf950766e76bacbf6f1992680ff4	test(hosted-connect): the walk registers Acme Travel's website and logo with its return origin, expects the vendor's consent to show the website's host and the logo the stack serves, the continue page's line naming the app via Future AGI as expected before the hand-off, what the app will be able to do on start and continue, and where to disconnect on success; round 12 shots go to docs/ux/hosted-connect-end-user-walk-r12
+b221ba16f0c5f88cc5ce1d216dd9470eddbc4eb1	nothing when there is none (never a return origin or a host of this deployment),
+b221ba16f0c5f88cc5ce1d216dd9470eddbc4eb1	logo served from this deployment (else the app's mark). A changed profile
+a204db205912e0c9eda8b3bbeb287f35c4f549f0	test: the 0108 dispatch qualifier and its registry reason say the swap validates existing rows and puts referential triggers on the organization table
+6bb0d490afc0d0eabb488da72c2faaa6b4085f73	test: the 0108 foreign key swap and the old-image erase probe are classified SQL sites, 0108 is listed after the bridge, and the 0108 reverse/re-apply test reports its own failure
+6bb0d490afc0d0eabb488da72c2faaa6b4085f73	  FK test's organization DELETE is test-database-only SQL, sent on the checked
+6bb0d490afc0d0eabb488da72c2faaa6b4085f73	  test_database_connection.
+6bb0d490afc0d0eabb488da72c2faaa6b4085f73	- test_migration_bridge_offline: AFTER_BRIDGE lists prism 0108.
+6bb0d490afc0d0eabb488da72c2faaa6b4085f73	- test_0108_reverses_and_reapplies_with_the_cascading_fk: a failing step is
+746f95bff038e887604ec12acafd754c0722023c	After an image rollback, the previous image's organization erase does not
+746f95bff038e887604ec12acafd754c0722023c	RELEASE_BOUNDARY moves to 0108, this image's prism leaf, so the hosted
+746f95bff038e887604ec12acafd754c0722023c	schema, backfill and check phases accept the image.
+4cca67540ce0201e28b35513f18681a0e9caed03	test(agentcc): the previous image's organization erase runs from its own connection
+4cca67540ce0201e28b35513f18681a0e9caed03	process's Django connection before PostgreSQL sees it. The previous image
+668e4889037d1049f7cc52e1d346aeaf736ba3c8	test(agentcc): per-app upstream clients go with their organization in the database, and the hosted phases accept 0108
+668e4889037d1049f7cc52e1d346aeaf736ba3c8	previous image's organization erase (a plain DELETE that does not know the
+308b025f5f6e8f5e5ec2d0916759defcbe4e554b	docs(ux): hosted connect end-user walk screenshots for every step at 1440 and 390, light and dark, round 11
+e8a04d31e223848a842a71b5f8cd135b45a97517	test(hosted-connect): the walk expects the confirmed page after the wait, the long wait's plain line with Return first and Keep waiting second, the new start and success lines, the one-line declined page with Try again, the used link's not-connected line and explained reference ID with a small Copy chip that is still easy to tap, the developer app's proof-failed advice naming Start over, and the unnamed paused page's headline and Close action
+8b1ad5c750a633d28e0e4b3f805567d242d6294f	docs(ux): hosted connect end-user walk screenshots for every step at 1440 and 390, light and dark, round 10
+397e9f15c4a7c52e8c637480298abe20333cc248	test: the 0108 dispatch qualifier and its registry reason say the swap validates existing rows and puts referential triggers on the organization table
+3543a6bf9117c15a121f53e08debec43fcaebd69	test(hosted-connect): the walk expects the vendor consent headed "Authorize <App>" with its host and "via Future AGI" on one line, the plain custody line on start and success, the waiting page's way back to the app and its taking-longer hint, the declined page saying the person chose not to let the app in with Try again naming the vendor, when an already connected account connected, a used link's copyable reference ID and the paused app's headline; the developer app's proof-failed page sends the person back to the browser they started in with Start over as its one action
+b026a77a274f1aa6e9e974fe776f1e631da8441e	test: the 0108 foreign key swap and the old-image erase probe are classified SQL sites, 0108 is listed after the bridge, and the 0108 reverse/re-apply test reports its own failure
+b026a77a274f1aa6e9e974fe776f1e631da8441e	  FK test's organization DELETE is test-database-only SQL, sent on the checked
+b026a77a274f1aa6e9e974fe776f1e631da8441e	  test_database_connection.
+b026a77a274f1aa6e9e974fe776f1e631da8441e	- test_migration_bridge_offline: AFTER_BRIDGE lists prism 0108.
+b026a77a274f1aa6e9e974fe776f1e631da8441e	- test_0108_reverses_and_reapplies_with_the_cascading_fk: a failing step is
+fc4dcb7bc7721b617af4917981b32c0bd0305032	fix(hosted-connect): the vendor's consent names the app plainly: an app's client registers as "<App>" with its mark and site, and a signed software statement whose issuer is Future AGI carries the intermediary (asked again without it if the vendor refuses the statement); start and success say Future AGI keeps the access the vendor grants so the app can act for you, a declined sign-in says you chose not to let the app access your account, the waiting page offers Return to the app and says when it is taking longer than usual, the identity row stacks the app and vendor on narrow screens, the Copy chip is 44px and the error mark has higher contrast, a reused link shows when the account connected or a copyable reference ID, and a paused app's page says the app has paused account connections
+13a0a1219d459155ecfd5b09cf0186e36f95b8e4	test(mcpmock): the e2e mock vendor keeps a registered client's software statement and shows its consent the way a vendor renders client metadata: "Authorize <client_name>" on one line beside the logo, one host line with the client_uri host and "via <publisher>" from the statement, readable permissions, and policy and terms links when registered (test code only)
+954aa5686048d2fb2fbd60209423f1dd89c72286	docs(ux): hosted connect end-user walk screenshots for every step at 1440 and 390, light and dark, round 9
+8630d5c860bfa85a90afe009b731ac47bdbe343e	test(hosted-connect): the walk shows the waiting page checking by itself, moving on once the app confirms and its final state after a minute; the developer app's proof-failed page sits on the shared card with the app and vendor row, a copyable reference ID and Back beside Try again; a reused link shows its definite state, the declined page leads with Return, and the stopped-preview page names the app for a link minted before the stop
+657e35f32a70e5dc55842b0bf780a790919fa6e8	After an image rollback, the previous image's organization erase does not
+657e35f32a70e5dc55842b0bf780a790919fa6e8	RELEASE_BOUNDARY moves to 0108, this image's prism leaf, so the hosted
+657e35f32a70e5dc55842b0bf780a790919fa6e8	schema, backfill and check phases accept the image.
+971637080b501b3a439534f3972ca7e2c2bcf6e5	test(agentcc): the previous image's organization erase runs from its own connection
+971637080b501b3a439534f3972ca7e2c2bcf6e5	process's Django connection before PostgreSQL sees it. The previous image
+5ae44580a7c422f5e441c7855c52eb2285abb821	test(agentcc): per-app upstream clients go with their organization in the database, and the hosted phases accept 0108
+5ae44580a7c422f5e441c7855c52eb2285abb821	previous image's organization erase (a plain DELETE that does not know the
+a2f1e67e81ab805a81f8b7300a19fb318756fac2	docs(ux): hosted connect end-user walk screenshots for every step at 1440 and 390, light and dark, round 8
+95fb3dcac5c75f7015973f72c22d6cc282df9554	test(hosted-connect): the walk expects the app-named vendor consent with its mark, permissions and neutral return address, the new page lines, and shoots every step at 1440 and 390 in light and dark; the developer app's proof-failed page gives the likely cause and a support link
+
++ git ls-tree -r --name-only <distinct containing commit> -- proof e2e/walks (only evidence-looking names, no substantive read)
+0435d7e9245df83fedf66f7c3934152dfe15fedb	e2e/walks/hosted/docker-compose.hosted-walk.yml
+0435d7e9245df83fedf66f7c3934152dfe15fedb	e2e/walks/hosted/hosted-env.d.mts
+0435d7e9245df83fedf66f7c3934152dfe15fedb	e2e/walks/hosted/hosted-env.mjs
+0435d7e9245df83fedf66f7c3934152dfe15fedb	e2e/walks/hosted/run-hosted.sh
+2b53e72990c4413e84d7a402744afcc99a0bc716	e2e/walks/hosted/docker-compose.hosted-walk.yml
+2b53e72990c4413e84d7a402744afcc99a0bc716	e2e/walks/hosted/hosted-env.d.mts
+2b53e72990c4413e84d7a402744afcc99a0bc716	e2e/walks/hosted/hosted-env.mjs
+2b53e72990c4413e84d7a402744afcc99a0bc716	e2e/walks/hosted/run-hosted.sh
+308b025f5f6e8f5e5ec2d0916759defcbe4e554b	e2e/walks/hosted/docker-compose.hosted-walk.yml
+308b025f5f6e8f5e5ec2d0916759defcbe4e554b	e2e/walks/hosted/hosted-env.d.mts
+308b025f5f6e8f5e5ec2d0916759defcbe4e554b	e2e/walks/hosted/hosted-env.mjs
+308b025f5f6e8f5e5ec2d0916759defcbe4e554b	e2e/walks/hosted/run-hosted.sh
+355e7822c03878d32e3a7194fd5703814fbddecf	e2e/walks/hosted/docker-compose.hosted-walk.yml
+355e7822c03878d32e3a7194fd5703814fbddecf	e2e/walks/hosted/hosted-env.d.mts
+355e7822c03878d32e3a7194fd5703814fbddecf	e2e/walks/hosted/hosted-env.mjs
+355e7822c03878d32e3a7194fd5703814fbddecf	e2e/walks/hosted/run-hosted.sh
+397e9f15c4a7c52e8c637480298abe20333cc248	e2e/walks/hosted/docker-compose.hosted-walk.yml
+397e9f15c4a7c52e8c637480298abe20333cc248	e2e/walks/hosted/hosted-env.d.mts
+397e9f15c4a7c52e8c637480298abe20333cc248	e2e/walks/hosted/hosted-env.mjs
+397e9f15c4a7c52e8c637480298abe20333cc248	e2e/walks/hosted/run-hosted.sh
+3d4c2846e03f6fe01975a6e65b40e399e5446569	e2e/walks/hosted/docker-compose.hosted-walk.yml
+3d4c2846e03f6fe01975a6e65b40e399e5446569	e2e/walks/hosted/hosted-env.d.mts
+3d4c2846e03f6fe01975a6e65b40e399e5446569	e2e/walks/hosted/hosted-env.mjs
+3d4c2846e03f6fe01975a6e65b40e399e5446569	e2e/walks/hosted/run-hosted.sh
+6c96201a23188eacec20f19155f9af974316b830	e2e/walks/hosted/docker-compose.hosted-walk.yml
+6c96201a23188eacec20f19155f9af974316b830	e2e/walks/hosted/hosted-env.d.mts
+6c96201a23188eacec20f19155f9af974316b830	e2e/walks/hosted/hosted-env.mjs
+6c96201a23188eacec20f19155f9af974316b830	e2e/walks/hosted/run-hosted.sh
+736727ea94411699233724d1eeca393d01bd6427	e2e/walks/hosted/docker-compose.hosted-walk.yml
+736727ea94411699233724d1eeca393d01bd6427	e2e/walks/hosted/hosted-env.d.mts
+736727ea94411699233724d1eeca393d01bd6427	e2e/walks/hosted/hosted-env.mjs
+736727ea94411699233724d1eeca393d01bd6427	e2e/walks/hosted/run-hosted.sh
+8b1ad5c750a633d28e0e4b3f805567d242d6294f	e2e/walks/hosted/docker-compose.hosted-walk.yml
+8b1ad5c750a633d28e0e4b3f805567d242d6294f	e2e/walks/hosted/hosted-env.d.mts
+8b1ad5c750a633d28e0e4b3f805567d242d6294f	e2e/walks/hosted/hosted-env.mjs
+8b1ad5c750a633d28e0e4b3f805567d242d6294f	e2e/walks/hosted/run-hosted.sh
+954aa5686048d2fb2fbd60209423f1dd89c72286	e2e/walks/hosted/docker-compose.hosted-walk.yml
+954aa5686048d2fb2fbd60209423f1dd89c72286	e2e/walks/hosted/hosted-env.d.mts
+954aa5686048d2fb2fbd60209423f1dd89c72286	e2e/walks/hosted/hosted-env.mjs
+954aa5686048d2fb2fbd60209423f1dd89c72286	e2e/walks/hosted/run-hosted.sh
+9d05a4e92b0a50b90b83ce720271f87737a1cfb1	e2e/walks/hosted/docker-compose.hosted-walk.yml
+9d05a4e92b0a50b90b83ce720271f87737a1cfb1	e2e/walks/hosted/hosted-env.d.mts
+9d05a4e92b0a50b90b83ce720271f87737a1cfb1	e2e/walks/hosted/hosted-env.mjs
+9d05a4e92b0a50b90b83ce720271f87737a1cfb1	e2e/walks/hosted/run-hosted.sh
+a2f1e67e81ab805a81f8b7300a19fb318756fac2	e2e/walks/hosted/docker-compose.hosted-walk.yml
+a2f1e67e81ab805a81f8b7300a19fb318756fac2	e2e/walks/hosted/hosted-env.d.mts
+a2f1e67e81ab805a81f8b7300a19fb318756fac2	e2e/walks/hosted/hosted-env.mjs
+a2f1e67e81ab805a81f8b7300a19fb318756fac2	e2e/walks/hosted/run-hosted.sh
+a977791d3daff29b9a88808caa389b9f1172185f	e2e/walks/hosted/docker-compose.hosted-walk.yml
+a977791d3daff29b9a88808caa389b9f1172185f	e2e/walks/hosted/hosted-env.d.mts
+a977791d3daff29b9a88808caa389b9f1172185f	e2e/walks/hosted/hosted-env.mjs
+a977791d3daff29b9a88808caa389b9f1172185f	e2e/walks/hosted/run-hosted.sh
+aab68b5a1d60347f087a4f3e29f056b9c50dd40e	e2e/walks/hosted/docker-compose.hosted-walk.yml
+aab68b5a1d60347f087a4f3e29f056b9c50dd40e	e2e/walks/hosted/hosted-env.d.mts
+aab68b5a1d60347f087a4f3e29f056b9c50dd40e	e2e/walks/hosted/hosted-env.mjs
+aab68b5a1d60347f087a4f3e29f056b9c50dd40e	e2e/walks/hosted/run-hosted.sh
+ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d	e2e/walks/hosted/docker-compose.hosted-walk.yml
+ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d	e2e/walks/hosted/hosted-env.d.mts
+ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d	e2e/walks/hosted/hosted-env.mjs
+ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d	e2e/walks/hosted/run-hosted.sh
+f7a969b57de4def97768e86012542242b61c2136	e2e/walks/hosted/docker-compose.hosted-walk.yml
+f7a969b57de4def97768e86012542242b61c2136	e2e/walks/hosted/hosted-env.d.mts
+f7a969b57de4def97768e86012542242b61c2136	e2e/walks/hosted/hosted-env.mjs
+f7a969b57de4def97768e86012542242b61c2136	e2e/walks/hosted/run-hosted.sh

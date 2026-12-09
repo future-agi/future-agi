@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: pagerduty
+version: 1.0.1
+name: PagerDuty
+description: "Incidents, services, escalation policies and on-call schedules."
+vendor:
+  name: PagerDuty
+  domains: [pagerduty.com]
+eeCategory: developer
+group: other
+categories: [developer, incident-management]
+tags: [incidents, on-call, services]
+docsUrl: https://support.pagerduty.com/main/docs/pagerduty-mcp-server
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#06AC38" d="M16.965 1.18C15.085.164 13.769 0 10.683 0H3.73v14.55h6.926c2.743 0 4.8-.164 6.61-1.37 1.975-1.303 3.004-3.484 3.004-6.007 0-2.716-1.262-4.896-3.305-5.994zm-5.5 10.326h-4.21V3.113l3.977-.027c3.62-.028 5.43 1.234 5.43 4.128 0 3.113-2.248 4.292-5.197 4.292zM3.73 17.61h3.525V24H3.73Z"/></svg>'
+  color: '#06AC38'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/pagerduty.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://support.pagerduty.com/main/docs/pagerduty-mcp-server
+    fetchedAt: 2026-11-11
+  - fact: vendor.domains
+    url: https://docs.pagerduty.com/developer/mcp-tooling-remote-server
+    fetchedAt: 2026-11-11

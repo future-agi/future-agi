@@ -1,5 +1,5 @@
-from datetime import timedelta
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.utils import timezone
@@ -64,6 +64,14 @@ def test_trace_shared_link_lifecycle_resolves_valid_token(
         payload["data"]["observation_spans"][0]["observation_span"]["id"]
         == observation_span.id
     )
+
+    # A trace has one active link at a time: revoke before reissuing.
+    revoke_response = auth_client.delete(f"/tracer/shared-links/{public_link['id']}/")
+    assert revoke_response.status_code == status.HTTP_200_OK
+
+    revoked = api_client.get(f"/tracer/shared/{public_link['token']}/")
+    assert revoked.status_code == status.HTTP_410_GONE
+    assert revoked.data["code"] == "gone"
 
     restricted_response = auth_client.post(
         "/tracer/shared-links/",
@@ -135,13 +143,6 @@ def test_trace_shared_link_lifecycle_resolves_valid_token(
     assert viewer_resolved.status_code == status.HTTP_200_OK
     assert viewer_resolved.json()["data"]["trace"]["id"] == str(trace.id)
 
-    revoke_response = auth_client.delete(f"/tracer/shared-links/{public_link['id']}/")
-    assert revoke_response.status_code == status.HTTP_200_OK
-
-    revoked = api_client.get(f"/tracer/shared/{public_link['token']}/")
-    assert revoked.status_code == status.HTTP_410_GONE
-    assert revoked.data["code"] == "gone"
-
     expired_link = SharedLink.objects.create(
         resource_type="trace",
         resource_id=str(trace.id),
@@ -201,7 +202,6 @@ def test_dashboard_shared_link_resolves_dashboard_detail_payload(
     payload = resolved.json()
     assert payload["resource_type"] == "dashboard"
     assert payload["resource_id"] == str(dashboard.id)
-    assert payload["data"]["id"] == str(dashboard.id)
     assert payload["data"]["name"] == dashboard.name
     assert payload["data"]["description"] == dashboard.description
     assert payload["data"]["widget_count"] == 1

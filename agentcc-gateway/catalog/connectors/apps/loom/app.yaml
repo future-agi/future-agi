@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "loom"
+version: "1.0.0"
+name: "Loom"
+description: "Organize async Loom screen recordings, workspace spaces, AI transcripts, and video shares."
+vendor:
+  name: "Atlassian Loom"
+  domains:
+    - "loom.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video"
+  - "async-video"
+  - "screen-recording"
+tags:
+  - "loom"
+  - "recordings"
+  - "transcripts"
+  - "clips"
+docsUrl: "https://dev.loom.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.loom.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

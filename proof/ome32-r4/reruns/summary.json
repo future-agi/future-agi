@@ -1,0 +1,243 @@
+{
+ "catalogrefresh@base": [
+  [
+   1,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   2,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   3,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   4,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   5,
+   "1",
+   {
+    "TestCatalogRefreshRateLimited": "fail"
+   }
+  ]
+ ],
+ "p2f_TestNewOrgDefaultNeedsAManagedProvider@base": [
+  [
+   1,
+   "",
+   {
+    "TestNewOrgDefaultNeedsAManagedProvider/example_as_shipped": "fail"
+   }
+  ]
+ ],
+ "p2f_TestOrgIPACLAppliesWithGlobalIPACLDisabled@base": [
+  [
+   1,
+   "1",
+   {
+    "TestOrgIPACLAppliesWithGlobalIPACLDisabled": "fail"
+   }
+  ]
+ ],
+ "p2f_TestOrgIPACLUpdateAppliesToNextRequest@base": [
+  [
+   1,
+   "",
+   {
+    "TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API": "fail"
+   }
+  ]
+ ],
+ "streamhold-msgpt@base": [
+  [
+   1,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   2,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   3,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   4,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   5,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ]
+ ],
+ "streamhold-parent@base": [
+  [
+   1,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/chat": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused/responses,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   2,
+   "",
+   {}
+  ]
+ ],
+ "catalogrefresh@tip": [
+  [
+   1,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   2,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   3,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   4,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ],
+  [
+   5,
+   "0",
+   {
+    "TestCatalogRefreshRateLimited": "pass"
+   }
+  ]
+ ],
+ "p2f_TestNewOrgDefaultNeedsAManagedProvider@tip": [
+  [
+   1,
+   "",
+   {
+    "TestNewOrgDefaultNeedsAManagedProvider/example_as_shipped": "fail"
+   }
+  ]
+ ],
+ "p2f_TestOrgIPACLAppliesWithGlobalIPACLDisabled@tip": [
+  [
+   1,
+   "1",
+   {
+    "TestOrgIPACLAppliesWithGlobalIPACLDisabled": "fail"
+   }
+  ]
+ ],
+ "p2f_TestOrgIPACLUpdateAppliesToNextRequest@tip": [
+  [
+   1,
+   "",
+   {
+    "TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API": "fail"
+   }
+  ]
+ ],
+ "streamhold-msgpt@tip": [
+  [
+   1,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   2,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   3,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   4,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ],
+  [
+   5,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ]
+ ],
+ "streamhold-parent@tip": [
+  [
+   1,
+   "1",
+   {
+    "TestStreamHold_AnswerOverTheBoundIsRefused/chat": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused/messages,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused/responses,_pass-through": "fail",
+    "TestStreamHold_AnswerOverTheBoundIsRefused": "fail"
+   }
+  ]
+ ]
+}

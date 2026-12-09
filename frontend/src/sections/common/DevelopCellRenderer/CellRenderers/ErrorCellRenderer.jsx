@@ -10,6 +10,13 @@ import { ShowComponent } from "src/components/show";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useNavigate } from "react-router-dom";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { EXECUTE_CODE_COLUMN_OFFERED } from "src/sections/develop-detail/AddColumn/common";
+import { codeCellReason } from "src/sections/develop-detail/AddColumn/ExecuteCode/codeCellReason";
+import {
+  OPEN_SETTINGS_LABEL,
+  SELF_HOST_USAGE_LIMIT_MESSAGE,
+} from "src/constants/usageCopy";
 
 // Error codes emitted by backend's usage pre-check (see CheckResult.error_code).
 const USAGE_LIMIT_CTA = {
@@ -46,14 +53,19 @@ const ErrorCellRenderer = ({
   onRerun,
 }) => {
   const navigate = useNavigate();
+  // Use the same deployment answer as the router's cloud-only pricing gate.
+  const { isCloud } = useDeploymentMode();
   const canRerunAtCell = props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT;
+  // Experiment grid columns carry the raw column_config (origin_type) and its
+  // rows the rows-API row_id; the camelCase keys are the dataset grid's.
+  const col = props?.colDef?.col;
   const showRerun = ["experiment", "evaluation"].includes(
-    props?.colDef?.col?.originType,
+    col?.originType ?? col?.origin_type,
   );
 
-  const columnId = props?.colDef?.col?.id;
+  const columnId = col?.id;
 
-  const rowId = props?.data?.rowId;
+  const rowId = props?.data?.row_id ?? props?.data?.rowId;
 
   const cellData = props?.data?.[props?.column?.colId];
   const valueInfos = parseValueInfos(
@@ -62,15 +74,20 @@ const ErrorCellRenderer = ({
   const errorCode = valueInfos?.error_code;
   const isUsageLimit = USAGE_LIMIT_ERROR_CODES.has(errorCode);
   const upgradeCta = valueInfos?.upgrade_cta || valueInfos?.upgradeCta;
-  const ctaText =
-    USAGE_LIMIT_CTA[errorCode] || upgradeCta?.text || "Upgrade for more usage";
+  const ctaText = isCloud
+    ? USAGE_LIMIT_CTA[errorCode] || upgradeCta?.text || "Upgrade for more usage"
+    : SELF_HOST_USAGE_LIMIT_MESSAGE;
   const limitMessage =
     valueInfos?.reason ||
     (typeof cellData?.value === "string" ? cellData.value : "Limit reached");
 
   const handleUpgrade = (e) => {
     e.stopPropagation();
-    navigate(paths.dashboard.settings.pricing);
+    navigate(
+      isCloud
+        ? paths.dashboard.settings.pricing
+        : paths.dashboard.settings.root,
+    );
   };
 
   if (isUsageLimit) {
@@ -116,8 +133,48 @@ const ErrorCellRenderer = ({
               },
             }}
           >
-            Upgrade
+            {isCloud ? "Upgrade" : OPEN_SETTINGS_LABEL}
           </Button>
+        </Box>
+      </CustomTooltip>
+    );
+  }
+
+  const codeReason =
+    EXECUTE_CODE_COLUMN_OFFERED &&
+    (col?.originType ?? col?.origin_type) === "python_code"
+      ? codeCellReason(cellData)
+      : "";
+
+  if (codeReason) {
+    return (
+      <CustomTooltip
+        show={true}
+        title={codeReason}
+        enterDelay={500}
+        arrow
+        type="black"
+        size="small"
+        slotProps={tooltipSlotProp}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            height: "100%",
+            width: "100%",
+            px: 1,
+            minWidth: 0,
+          }}
+        >
+          <Typography
+            typography="s1"
+            color="error.main"
+            noWrap
+            sx={{ minWidth: 0 }}
+          >
+            {codeReason}
+          </Typography>
         </Box>
       </CustomTooltip>
     );

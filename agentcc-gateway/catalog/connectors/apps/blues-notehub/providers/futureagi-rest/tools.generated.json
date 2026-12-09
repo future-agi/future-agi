@@ -1,0 +1,785 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.blues.io/api-reference/notehub-api/api-introduction/",
+    "sha256": "353a5a071393c3759b6c0af8869ae8992aa79d477f96fdb21ae03f9a2e6ceefc"
+  },
+  "tools": [
+    {
+      "name": "list_notehub_projects",
+      "title": "List Blues Notehub notehub projects",
+      "description": "Retrieve a paginated list of notehub projects from Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum notehub projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_notehub_project",
+      "title": "Get Blues Notehub notehub project",
+      "description": "Fetch full details for one Blues Notehub notehub project by project_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Blues Notehub notehub project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_notehub_project",
+      "title": "Create Blues Notehub notehub project",
+      "description": "Create a new notehub project record in Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Notehub IoT project title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_notehub_project",
+      "title": "Update Blues Notehub notehub project",
+      "description": "Update fields on an existing Blues Notehub notehub project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Blues Notehub notehub project identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Notehub IoT project title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_notecards",
+      "title": "List Blues Notehub notecards",
+      "description": "Retrieve a paginated list of notecards from Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum notecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_notecard",
+      "title": "Get Blues Notehub notecard",
+      "description": "Fetch full details for one Blues Notehub notecard by device_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}/devices/{device_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "device_uid": {
+            "type": "string",
+            "description": "Blues Notehub notecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "device_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_notecard",
+      "title": "Update Blues Notehub notecard",
+      "description": "Update fields on an existing Blues Notehub notecard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_uid}/devices/{device_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "device_uid": {
+            "type": "string",
+            "description": "Blues Notehub notecard identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Field Notecard display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "device_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_notecard",
+      "title": "Delete Blues Notehub notecard",
+      "description": "Permanently delete a notecard from Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_uid}/devices/{device_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "device_uid": {
+            "type": "string",
+            "description": "Blues Notehub notecard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "device_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_notehub_fleets",
+      "title": "List Blues Notehub notehub fleets",
+      "description": "Retrieve a paginated list of notehub fleets from Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}/fleets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum notehub fleets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_notehub_fleet",
+      "title": "Get Blues Notehub notehub fleet",
+      "description": "Fetch full details for one Blues Notehub notehub fleet by fleet_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}/fleets/{fleet_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "fleet_uid": {
+            "type": "string",
+            "description": "Blues Notehub notehub fleet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "fleet_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_notehub_fleet",
+      "title": "Create Blues Notehub notehub fleet",
+      "description": "Create a new notehub fleet record in Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_uid}/fleets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Logical fleet group label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_notehub_fleet",
+      "title": "Update Blues Notehub notehub fleet",
+      "description": "Update fields on an existing Blues Notehub notehub fleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_uid}/fleets/{fleet_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "fleet_uid": {
+            "type": "string",
+            "description": "Blues Notehub notehub fleet identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Logical fleet group label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "fleet_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_notehub_fleet",
+      "title": "Delete Blues Notehub notehub fleet",
+      "description": "Permanently delete a notehub fleet from Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_uid}/fleets/{fleet_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "fleet_uid": {
+            "type": "string",
+            "description": "Blues Notehub notehub fleet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "fleet_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_routes",
+      "title": "List Blues Notehub data routes",
+      "description": "Retrieve a paginated list of data routes from Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_route",
+      "title": "Get Blues Notehub data route",
+      "description": "Fetch full details for one Blues Notehub data route by route_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}/routes/{route_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "route_uid": {
+            "type": "string",
+            "description": "Blues Notehub data route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "route_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_route",
+      "title": "Create Blues Notehub data route",
+      "description": "Create a new data route record in Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_uid}/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Cloud route name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Destination HTTPS webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "label",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_data_route",
+      "title": "Update Blues Notehub data route",
+      "description": "Update fields on an existing Blues Notehub data route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_uid}/routes/{route_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "route_uid": {
+            "type": "string",
+            "description": "Blues Notehub data route identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Cloud route name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Destination HTTPS webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "route_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_data_route",
+      "title": "Delete Blues Notehub data route",
+      "description": "Permanently delete a data route from Blues Notehub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_uid}/routes/{route_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Notehub project UID"
+          },
+          "route_uid": {
+            "type": "string",
+            "description": "Blues Notehub data route identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "route_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "queue_inbound_note",
+      "title": "Send JSON Note to Notecard",
+      "description": "Enqueue a cloud-to-device JSON Note into a Notecard inbound .qi file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_uid}/devices/{device_uid}/notes/{notefile}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Project UID"
+          },
+          "device_uid": {
+            "type": "string",
+            "description": "Notecard UID"
+          },
+          "notefile": {
+            "type": "string",
+            "description": "Target inbound notefile e.g. config.qi"
+          },
+          "body": {
+            "type": "object",
+            "description": "JSON note payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid",
+          "device_uid",
+          "notefile",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_notehub_events",
+      "title": "Fetch Notehub sensor events",
+      "description": "Retrieve recent Notecard sensor JSON events and tower triangulation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_uid}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uid": {
+            "type": "string",
+            "description": "Project UID"
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional notefile filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.notefile.net",
+        "required": [
+          "project_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

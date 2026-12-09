@@ -1,0 +1,23 @@
+\echo upstream client constraints
+SELECT conname, contype, confdeltype, confupdtype, confmatchtype,
+       condeferrable, condeferred, convalidated, pg_get_constraintdef(oid)
+FROM pg_constraint
+WHERE conrelid = 'public.agentcc_mcp_upstream_client'::regclass
+ORDER BY conname;
+
+\echo upstream client indexes
+SELECT schemaname, tablename, indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public' AND tablename = 'agentcc_mcp_upstream_client'
+ORDER BY indexname;
+
+\echo internal RI triggers belonging to the app_organization FK (without names or OIDs)
+SELECT t.tgrelid::regclass AS trigger_relation, t.tgfoid::regproc AS trigger_function,
+       t.tgtype, t.tgdeferrable, t.tginitdeferred
+FROM pg_trigger t
+JOIN pg_constraint c ON c.oid = t.tgconstraint
+JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+WHERE t.tgisinternal AND c.contype = 'f' AND a.attname = 'app_organization_id'
+  AND c.conrelid = 'public.agentcc_mcp_upstream_client'::regclass
+  AND t.tgrelid IN ('public.agentcc_mcp_upstream_client'::regclass, 'public.accounts_organization'::regclass)
+ORDER BY t.tgrelid::regclass::text, t.tgfoid::regproc::text, t.tgtype;

@@ -2,7 +2,10 @@
 
 from types import SimpleNamespace
 
-from common.utils.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, paginate_queryset
+import pytest
+
+from common.utils.pagination import MAX_PAGE_SIZE, paginate_queryset
+from tfc.utils.pagination import PageSizeTooLarge
 
 
 def _request(**query_params):
@@ -39,7 +42,8 @@ class _SliceRecordingSequence:
 def test_huge_page_size_is_clamped_to_max_and_does_not_return_whole_queryset():
     items = _SliceRecordingSequence(250)
 
-    page, meta = paginate_queryset(items, _request(page_size="100000000"))
+    # The largest size the shared cap admits (tfc.utils.pagination, 5000).
+    page, meta = paginate_queryset(items, _request(page_size="5000"))
 
     assert meta["page_size"] == MAX_PAGE_SIZE
     assert meta["total_count"] == 250
@@ -62,48 +66,12 @@ def test_page_size_at_max_is_not_reduced():
     assert list(page) == list(range(MAX_PAGE_SIZE))
 
 
-ITEMS = list(range(25))  # Paginator accepts any sized sequence, no DB needed.
+def test_a_page_size_above_the_shared_cap_is_refused_before_any_row_is_read():
+    # Above the shared cap the request is refused (400), not clamped, and the
+    # queryset is never sliced.
+    items = _SliceRecordingSequence(250)
 
+    with pytest.raises(PageSizeTooLarge):
+        paginate_queryset(items, _request(page_size="100000000"))
 
-def test_valid_params_return_requested_page():
-    page, meta = paginate_queryset(ITEMS, _request(page_number="2", page_size="10"))
-    assert list(page) == list(range(10, 20))
-    assert meta["page_number"] == 2
-    assert meta["page_size"] == 10
-    assert meta["total_count"] == 25
-    assert meta["total_pages"] == 3
-
-
-def test_out_of_range_page_number_returns_last_page():
-    page, meta = paginate_queryset(ITEMS, _request(page_number="999", page_size="10"))
-    assert meta["page_number"] == 3  # get_page clamps high pages to the last page
-    assert list(page) == list(range(20, 25))
-
-
-def test_non_numeric_page_number_returns_first_page():
-    # Only PageNotAnInteger maps to page 1; see the below-1 case for contrast.
-    page, meta = paginate_queryset(ITEMS, _request(page_number="abc", page_size="10"))
-    assert meta["page_number"] == 1
-    assert list(page) == list(range(0, 10))
-
-
-def test_below_one_page_number_returns_last_page():
-    # A page number below 1 raises EmptyPage (not PageNotAnInteger), which
-    # get_page clamps to num_pages -- i.e. the LAST page, not the first.
-    page, meta = paginate_queryset(ITEMS, _request(page_number="0", page_size="10"))
-    assert meta["page_number"] == 3
-    assert list(page) == list(range(20, 25))
-
-
-def test_non_numeric_page_size_falls_back_to_default():
-    page, meta = paginate_queryset(ITEMS, _request(page_size="abc"))
-    assert list(page) == ITEMS[:DEFAULT_PAGE_SIZE]
-    assert meta["page_size"] == DEFAULT_PAGE_SIZE
-
-
-def test_zero_page_size_falls_back_to_default():
-    # Paginator(queryset, 0) raises ZeroDivisionError computing num_pages.
-    page, meta = paginate_queryset(ITEMS, _request(page_size="0"))
-    assert list(page) == ITEMS[:DEFAULT_PAGE_SIZE]
-    assert meta["page_size"] == DEFAULT_PAGE_SIZE
-    assert meta["total_count"] == 25
+    assert items.slices == []

@@ -892,6 +892,10 @@ def _resolve_continuous_rows(
             "filters": ui_filters,
             "bounded_internal_scan": True,
         }
+        if task.row_type in (RowType.SPANS, RowType.VOICE_CALLS):
+            # Keep late arrivals in C so reconciliation can remove stale pending
+            # entries; exclude them only from current-state membership M.
+            builder_kwargs["exclude_late_spans"] = True
         annotation_label_ids = _annotation_label_ids_for_filters(
             str(task.project_id), ui_filters
         )
@@ -1163,6 +1167,10 @@ def _resolve_bounded_historical_span_ids(
         "bounded_sampling_rate": float(sampling_rate),
         "annotation_label_ids": list(annotation_label_ids),
     }
+    if row_type in (RowType.SPANS, RowType.VOICE_CALLS):
+        # Classify eligibility before the reader counts its sampled prefix.
+        # Retain the option in builder_kwargs for every reconstruction.
+        builder_kwargs["exclude_late_spans"] = True
     if eval_config_ids is not None and row_type in {
         RowType.SPANS,
         RowType.TRACES,
@@ -1757,19 +1765,14 @@ def _build_sample_query(
     # Continuous bounds are passed directly to ``build_id_query`` so they bind
     # on arrival time (``created_at``). Injecting the floor into ``ui_filters``
     # would make ``parse_time_range`` apply it to historical ``start_time``.
-    source_kwargs = {}
-    if resolved_source is not None:
-        if (
-            resolved_source is not ResolvedSpanSource.SAMPLING
-            or source_table is not None
-        ):
-            raise ValueError("Unsupported resolved sampling source")
-        source_table = resolved_source.value
-        if row_type == RowType.SESSIONS:
-            source_kwargs["resolved_source"] = resolved_source
-    builder = get_v2_class(query_type)(
-        project_id=str(project_id), filters=ui_filters, **source_kwargs
-    )
+    builder_kwargs: dict[str, Any] = {
+        "project_id": str(project_id),
+        "filters": ui_filters,
+    }
+    if row_type in (RowType.SPANS, RowType.VOICE_CALLS):
+        # Filter current-state IDs before outer sampling, ordering and LIMIT.
+        builder_kwargs["exclude_late_spans"] = True
+    builder = get_v2_class(query_type)(**builder_kwargs)
     if source_table is not None:
         if source_table != "sampling_source":
             raise ValueError("Unsupported internal sampling source")

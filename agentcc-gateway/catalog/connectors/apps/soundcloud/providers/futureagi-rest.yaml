@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "soundcloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/soundcloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "OAuth "
+      secret: true
+      label: "SoundCloud API key"
+      help: "API credential from your SoundCloud developer settings."
+      helpUrl: "https://developers.soundcloud.com/docs/api/explorer/open-api"
+  verify:
+    tool: "list_sc_tracks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.soundcloud.com/docs/api/explorer/open-api"
+    format: "openapi-3"
+    sha256: "64ab60a7876ac8073186468e75f0fa83c8138b23835e5adb8c6a57b4b7fca69d"
+    licence: "Vendor API specification at soundcloud.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.soundcloud.com/docs/api/explorer/open-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

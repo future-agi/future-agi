@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "yodlee"
+version: "1.0.0"
+name: "Envestnet Yodlee"
+description: "Financial data aggregation API connecting 17,000+ banking, wealth, and credit sources."
+vendor:
+  name: "Envestnet"
+  domains:
+    - "yodlee.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "open-banking"
+  - "wealth"
+  - "fintech"
+tags:
+  - "yodlee"
+  - "aggregation"
+  - "account-verification"
+  - "holdings"
+docsUrl: "https://developer.yodlee.com/docs/api/1.1/getting-started"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.yodlee.com/docs/api/1.1/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

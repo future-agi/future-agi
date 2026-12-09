@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nomic-ai"
+version: "1.0.0"
+name: "Nomic"
+description: "Open-weights Nomic Embed models and Atlas visual maps for unstructured datasets."
+vendor:
+  name: "Nomic AI"
+  domains:
+    - "nomic.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "embeddings"
+  - "vector-maps"
+  - "unstructured-data"
+tags:
+  - "nomic"
+  - "atlas"
+  - "embeddings"
+  - "clusters"
+docsUrl: "https://docs.nomic.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nomic.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

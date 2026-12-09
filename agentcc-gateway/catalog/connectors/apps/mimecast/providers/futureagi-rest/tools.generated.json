@@ -1,0 +1,625 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://integrations.mimecast.com/documentation/api-overview/",
+    "sha256": "bcdeec21b71fd00cca4864cd68e1ebc5d7102bd557e758143ce12f3a0ab540c0"
+  },
+  "tools": [
+    {
+      "name": "list_mimecast_held_msgs",
+      "title": "List Mimecast Email Security mimecast held msgs",
+      "description": "Retrieve a paginated list of mimecast held msgs from Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gateway/get-hold-message-list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Include admin-held queue"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mimecast held msgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimecast_held_msg",
+      "title": "Get Mimecast Email Security mimecast held msg",
+      "description": "Fetch full details for one Mimecast Email Security mimecast held msg by mimecast_held_msg_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gateway/get-hold-message-list/{mimecast_held_msg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Include admin-held queue"
+          },
+          "mimecast_held_msg_id": {
+            "type": "string",
+            "description": "Mimecast Email Security mimecast held msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "mimecast_held_msg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mimecast_held_msgs",
+      "title": "Search Mimecast Email Security mimecast held msgs",
+      "description": "Search and filter Mimecast Email Security mimecast held msgs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gateway/get-hold-message-list/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Include admin-held queue"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mimecast held msgs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mimecast_blocked_senders",
+      "title": "List Mimecast Email Security mimecast blocked senders",
+      "description": "Retrieve a paginated list of mimecast blocked senders from Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/managedsender/permit-or-block-sender"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mimecast blocked senders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimecast_blocked_sender",
+      "title": "Get Mimecast Email Security mimecast blocked sender",
+      "description": "Fetch full details for one Mimecast Email Security mimecast blocked sender by mimecast_blocked_sender_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/managedsender/permit-or-block-sender/{mimecast_blocked_sender_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mimecast_blocked_sender_id": {
+            "type": "string",
+            "description": "Mimecast Email Security mimecast blocked sender identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "mimecast_blocked_sender_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mimecast_blocked_sender",
+      "title": "Create Mimecast Email Security mimecast blocked sender",
+      "description": "Create a new mimecast blocked sender record in Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/managedsender/permit-or-block-sender"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender": {
+            "type": "string",
+            "description": "Sender email or domain"
+          },
+          "to": {
+            "type": "string",
+            "description": "Recipient address"
+          },
+          "action": {
+            "type": "string",
+            "description": "block or permit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "sender",
+          "to",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mimecast_blocked_sender",
+      "title": "Delete Mimecast Email Security mimecast blocked sender",
+      "description": "Permanently delete a mimecast blocked sender from Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/managedsender/permit-or-block-sender/{mimecast_blocked_sender_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mimecast_blocked_sender_id": {
+            "type": "string",
+            "description": "Mimecast Email Security mimecast blocked sender identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "mimecast_blocked_sender_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mimecast_ttp_urls",
+      "title": "List Mimecast Email Security mimecast ttp urls",
+      "description": "Retrieve a paginated list of mimecast ttp urls from Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/ttp/url/get-logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO-8601 date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mimecast ttp urls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimecast_ttp_url",
+      "title": "Get Mimecast Email Security mimecast ttp url",
+      "description": "Fetch full details for one Mimecast Email Security mimecast ttp url by mimecast_ttp_url_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/ttp/url/get-logs/{mimecast_ttp_url_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO-8601 date"
+          },
+          "mimecast_ttp_url_id": {
+            "type": "string",
+            "description": "Mimecast Email Security mimecast ttp url identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "mimecast_ttp_url_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mimecast_ttp_urls",
+      "title": "Search Mimecast Email Security mimecast ttp urls",
+      "description": "Search and filter Mimecast Email Security mimecast ttp urls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/ttp/url/get-logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO-8601 date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mimecast ttp urls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mimecast_dir_groups",
+      "title": "List Mimecast Email Security mimecast dir groups",
+      "description": "Retrieve a paginated list of mimecast dir groups from Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/directory/find-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "cloud or ldap"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mimecast dir groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimecast_dir_group",
+      "title": "Get Mimecast Email Security mimecast dir group",
+      "description": "Fetch full details for one Mimecast Email Security mimecast dir group by mimecast_dir_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/directory/find-groups/{mimecast_dir_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "cloud or ldap"
+          },
+          "mimecast_dir_group_id": {
+            "type": "string",
+            "description": "Mimecast Email Security mimecast dir group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "mimecast_dir_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mimecast_dir_group",
+      "title": "Create Mimecast Email Security mimecast dir group",
+      "description": "Create a new mimecast dir group record in Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/directory/find-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "cloud or ldap"
+          },
+          "description": {
+            "type": "string",
+            "description": "Profile group name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mimecast_dir_group",
+      "title": "Delete Mimecast Email Security mimecast dir group",
+      "description": "Permanently delete a mimecast dir group from Mimecast Email Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/directory/find-groups/{mimecast_dir_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "cloud or ldap"
+          },
+          "mimecast_dir_group_id": {
+            "type": "string",
+            "description": "Mimecast Email Security mimecast dir group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "mimecast_dir_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "release_mimecast_msg",
+      "title": "Release Held Mimecast Message",
+      "description": "Release a false-positive quarantined email from Mimecast hold queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/gateway/hold-release"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Held message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remediate_mimecast_incident",
+      "title": "Remediate Mimecast Threat",
+      "description": "Purge malicious emails matching a search criterion across mailboxes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/ttp/remediation/create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_reason": {
+            "type": "string",
+            "description": "Remediation reason"
+          },
+          "hash_or_subject": {
+            "type": "string",
+            "description": "Match criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "search_reason",
+          "hash_or_subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "decode_mimecast_url",
+      "title": "Decode Mimecast Protected URL",
+      "description": "Inspect and decode a Mimecast TTP rewritten link.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/ttp/url/decode-url"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Mimecast protect URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.services.mimecast.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

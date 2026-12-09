@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.proposify.com/",
+    "sha256": "5171a5f19528e708b04de885f548b0299a257690867b7a640b3467498567fb4c"
+  },
+  "tools": [
+    {
+      "name": "list_sales_proposals",
+      "title": "List Proposify sales proposals",
+      "description": "Retrieve a paginated list of sales proposals from Proposify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/proposals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sales proposals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sales_proposal",
+      "title": "Get Proposify sales proposal",
+      "description": "Fetch full details for one Proposify sales proposal by proposal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/proposals/{proposal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "description": "Proposify sales proposal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "proposal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sales_proposal",
+      "title": "Create Proposify sales proposal",
+      "description": "Create a new sales proposal record in Proposify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/proposals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Proposal title"
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Template ID"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sales_proposal",
+      "title": "Update Proposify sales proposal",
+      "description": "Update fields on an existing Proposify sales proposal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/proposals/{proposal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "description": "Proposify sales proposal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Proposal title"
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Template ID"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "proposal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sales_proposal",
+      "title": "Delete Proposify sales proposal",
+      "description": "Permanently delete a sales proposal from Proposify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/proposals/{proposal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "description": "Proposify sales proposal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "proposal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_proposal_templates",
+      "title": "List Proposify proposal templates",
+      "description": "Retrieve a paginated list of proposal templates from Proposify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum proposal templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proposal_template",
+      "title": "Get Proposify proposal template",
+      "description": "Fetch full details for one Proposify proposal template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Proposify proposal template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_proposal_template",
+      "title": "Create Proposify proposal template",
+      "description": "Create a new proposal template record in Proposify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Template folder"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_proposal_template",
+      "title": "Update Proposify proposal template",
+      "description": "Update fields on an existing Proposify proposal template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Proposify proposal template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Template folder"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_proposal_clients",
+      "title": "List Proposify proposal clients",
+      "description": "Retrieve a paginated list of proposal clients from Proposify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum proposal clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proposal_client",
+      "title": "Get Proposify proposal client",
+      "description": "Fetch full details for one Proposify proposal client by client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clients/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Proposify proposal client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_proposal_client",
+      "title": "Create Proposify proposal client",
+      "description": "Create a new proposal client record in Proposify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "Client company name"
+          },
+          "contact_email": {
+            "type": "string",
+            "description": "Signer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "company_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_proposal_client",
+      "title": "Update Proposify proposal client",
+      "description": "Update fields on an existing Proposify proposal client.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clients/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Proposify proposal client identifier"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Client company name"
+          },
+          "contact_email": {
+            "type": "string",
+            "description": "Signer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_content_sections",
+      "title": "List Proposify content sections",
+      "description": "Retrieve a paginated list of content sections from Proposify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_section",
+      "title": "Get Proposify content section",
+      "description": "Fetch full details for one Proposify content section by section_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "description": "Proposify content section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_section",
+      "title": "Create Proposify content section",
+      "description": "Create a new content section record in Proposify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reusable section title"
+          },
+          "body_html": {
+            "type": "string",
+            "description": "Section content HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "name",
+          "body_html"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_content_section",
+      "title": "Delete Proposify content section",
+      "description": "Permanently delete a content section from Proposify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "description": "Proposify content section identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_proposify_proposal",
+      "title": "Send Proposify proposal",
+      "description": "Email a finalized Proposify sales proposal to prospective signers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/proposals/{proposal_id}/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "integer",
+            "description": "Proposal ID"
+          },
+          "recipient_email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "proposal_id",
+          "recipient_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proposify_views",
+      "title": "Get Proposify proposal engagement",
+      "description": "Retrieve section-by-section view time and signer activity metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/proposals/{proposal_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "integer",
+            "description": "Proposal ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proposify.com",
+        "required": [
+          "proposal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

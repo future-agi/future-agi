@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "microsoft-sentinel"
+version: "1.0.0"
+name: "Microsoft Sentinel"
+description: "Cloud-native SIEM and SOAR service for security analytics, watchlists, and incident automation."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "microsoft.com"
+    - "azure.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "siem"
+  - "soar"
+  - "security"
+tags:
+  - "sentinel"
+  - "azure-security"
+  - "soc"
+  - "playbooks"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/securityinsights/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/securityinsights/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

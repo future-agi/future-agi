@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "gatling-enterprise"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gatling-enterprise/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Gatling Enterprise API key"
+      help: "API credential from your Gatling Enterprise developer settings."
+      helpUrl: "https://docs.gatling.io/reference/execute/cloud/user/api/"
+  verify:
+    tool: "list_gat_simulations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.gatling.io/reference/execute/cloud/user/api/"
+    format: "openapi-3"
+    sha256: "bf5ac36f0a971a3b49df7bab168cb3d89d6f83c9eb6481f40ebd1f38a0aadbba"
+    licence: "Vendor API specification at gatling.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.gatling.io/reference/execute/cloud/user/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -122,10 +122,13 @@ class V2AnalyticsQueryService(AnalyticsQueryService):
         self,
         span_ids: list[str],
         timeout_ms: int = 5000,
+        *,
+        project_id: str | None = None,
     ) -> list[dict]:
         return super().get_children_eval_metrics_ch(
             span_ids,
             timeout_ms=timeout_ms,
+            project_id=project_id,
             eval_logger_table=self._configured_eval_logger_table(),
         )
 
@@ -152,11 +155,14 @@ class V2AnalyticsQueryService(AnalyticsQueryService):
         trace_ids: list[str],
         config_ids: list[str],
         timeout_ms: int = 5000,
+        *,
+        project_id: str | None = None,
     ) -> list[dict]:
         return super().get_trace_eval_scores_ch(
             trace_ids,
             config_ids,
             timeout_ms=timeout_ms,
+            project_id=project_id,
             eval_logger_table=self._configured_eval_logger_table(),
         )
 

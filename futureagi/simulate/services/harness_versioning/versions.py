@@ -116,7 +116,7 @@ class Pieces:
 
 
 def versioning_enabled() -> bool:
-    return bool(getattr(settings, "HARNESS_VERSIONING_ENABLED", False))
+    return bool(getattr(settings, "HARNESS_VERSIONING_ENABLED", True))
 
 
 def actors_enabled() -> bool:

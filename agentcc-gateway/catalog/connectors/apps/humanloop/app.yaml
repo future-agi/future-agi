@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "humanloop"
+version: "1.0.0"
+name: "Humanloop"
+description: "Enterprise LLM prompt engineering, offline evaluations, and production logging."
+vendor:
+  name: "Humanloop"
+  domains:
+    - "humanloop.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-evals"
+  - "prompt-management"
+  - "ai-ops"
+tags:
+  - "humanloop"
+  - "prompts"
+  - "evaluators"
+  - "datasets"
+docsUrl: "https://humanloop.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://humanloop.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

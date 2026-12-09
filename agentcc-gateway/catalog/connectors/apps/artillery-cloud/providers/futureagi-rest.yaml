@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "artillery-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/artillery-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Artillery Cloud API key"
+      help: "API credential from your Artillery Cloud developer settings."
+      helpUrl: "https://www.artillery.io/docs/reference/cloud"
+  verify:
+    tool: "list_art_test_runs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.artillery.io/docs/reference/cloud"
+    format: "openapi-3"
+    sha256: "adc271eb480b5e632279396ba17665831465f3939c6529529b48b9f54c70b4c5"
+    licence: "Vendor API specification at artillery.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.artillery.io/docs/reference/cloud"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

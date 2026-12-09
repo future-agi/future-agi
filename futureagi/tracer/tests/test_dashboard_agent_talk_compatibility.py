@@ -103,6 +103,16 @@ def _expected_expression(builder):
     return expression
 
 
+def _expected_sampling_ratio(builder):
+    if builder is DashboardQueryBuilderV2:
+        strings, numbers = "attrs_string", "attrs_number"
+    else:
+        strings, numbers = "span_attr_str", "span_attr_num"
+    ratio = f"{numbers}['fi.sampling.ratio']"
+    marker = f"{strings}['fi.sampling.ratio.validated']"
+    return f"if({marker} = 'true' AND {ratio} > 0 AND {ratio} <= 1, {ratio}, 1.0)"
+
+
 def _build(builder, metric, config):
     before = deepcopy((metric, config))
     instance = builder(config)
@@ -141,7 +151,7 @@ def test_agent_talk_reuses_shared_root_math_with_final_finite_guard():
     "aggregation,template",
     [
         ("avg", "avg({col})"),
-        ("count", "count()"),
+        ("count", "sum(1.0 / {ratio})"),
         ("p95", "quantileExact(0.95)({col})"),
         ("sum", "sum({col})"),
     ],
@@ -152,7 +162,8 @@ def test_agent_talk_metric_has_local_eligibility_and_no_second_rescale(
     metric = _metric(aggregation=aggregation)
     instance, sql, _ = _build(builder, metric, config)
     expression = _expected_expression(builder)
-    assert f"{template.format(col=expression)} AS value" in sql
+    expected = template.format(col=expression, ratio=_expected_sampling_ratio(builder))
+    assert f"{expected} AS value" in sql
     assert f"isNotNull({expression})" in sql.split("WHERE", 1)[1]
     assert "custom_metric_attr_key" not in sql
     result = instance.format_results([(instance.metric_info(metric), [])])["metrics"][0]
@@ -190,7 +201,7 @@ def test_agent_talk_filter_keeps_nullable_root_expression_and_bound_value(
     expression = _expected_expression(builder)
     assert f"{expression} {suffix}" in sql
     assert f"isNotNull({expression})" not in sql  # In particular, retain is_not_set.
-    assert "count() AS value" in sql
+    assert f"sum(1.0 / {_expected_sampling_ratio(builder)}) AS value" in sql
     if value is not None:
         assert params["f_0_val"] == value
 
@@ -203,7 +214,7 @@ def test_agent_talk_breakdown_does_not_drop_other_metric_null_bucket(builder, co
     _, sql, _ = _build(builder, _metric("cost", "count"), config)
     expression = _expected_expression(builder)
     assert f"{expression} AS breakdown_value" in sql
-    assert "count() AS value" in sql
+    assert f"sum(1.0 / {_expected_sampling_ratio(builder)}) AS value" in sql
     assert "GROUP BY time_bucket, breakdown_value" in sql
     assert f"isNotNull({expression})" not in sql
 
@@ -212,8 +223,8 @@ def test_agent_talk_breakdown_does_not_drop_other_metric_null_bucket(builder, co
     "name,aggregation,expected",
     [
         ("cost", "avg", "avg(cost)"),
-        ("cost", "count", "count()"),
-        ("input_tokens", "sum", "sum(prompt_tokens)"),
+        ("cost", "count", "sum(1.0 / {ratio})"),
+        ("input_tokens", "sum", "sum(prompt_tokens / {ratio})"),
         ("latency", "avg", "avg(latency_ms)"),
         (
             "error_rate",
@@ -226,7 +237,7 @@ def test_other_metric_domains_and_rate_scaling_are_unchanged(
     builder, config, name, aggregation, expected
 ):
     _, sql, _ = _build(builder, _metric(name, aggregation), config)
-    assert f"{expected} AS value" in sql
+    assert f"{expected.format(ratio=_expected_sampling_ratio(builder))} AS value" in sql
     assert "call.talk_ratio" not in sql
     assert "isFinite" not in sql
     assert ("parent_span_id" in sql) == (name == "latency")

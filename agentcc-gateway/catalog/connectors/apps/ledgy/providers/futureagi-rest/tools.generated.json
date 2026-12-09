@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ledgy.com/",
+    "sha256": "6f80cd9450dc4401ecdaa60db0c14902f465b4d6c51b112b33ab8a2734eb1beb"
+  },
+  "tools": [
+    {
+      "name": "list_ledgy_stakeholders",
+      "title": "List Ledgy ledgy stakeholders",
+      "description": "Retrieve a paginated list of ledgy stakeholders from Ledgy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stakeholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "Employee/Founder/Investor"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ledgy stakeholders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ledgy_stakeholder",
+      "title": "Get Ledgy ledgy stakeholder",
+      "description": "Fetch full details for one Ledgy ledgy stakeholder by ledgy_stakeholder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stakeholders/{ledgy_stakeholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "Employee/Founder/Investor"
+          },
+          "ledgy_stakeholder_id": {
+            "type": "string",
+            "description": "Ledgy ledgy stakeholder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_stakeholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ledgy_stakeholder",
+      "title": "Create Ledgy ledgy stakeholder",
+      "description": "Create a new ledgy stakeholder record in Ledgy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stakeholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "Employee/Founder/Investor"
+          },
+          "name": {
+            "type": "string",
+            "description": "Stakeholder name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          },
+          "country": {
+            "type": "string",
+            "description": "Tax residency ISO code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ledgy_stakeholder",
+      "title": "Delete Ledgy ledgy stakeholder",
+      "description": "Permanently delete a ledgy stakeholder from Ledgy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stakeholders/{ledgy_stakeholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "Employee/Founder/Investor"
+          },
+          "ledgy_stakeholder_id": {
+            "type": "string",
+            "description": "Ledgy ledgy stakeholder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_stakeholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ledgy_grants",
+      "title": "List Ledgy ledgy grants",
+      "description": "Retrieve a paginated list of ledgy grants from Ledgy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ledgy grants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ledgy_grant",
+      "title": "Get Ledgy ledgy grant",
+      "description": "Fetch full details for one Ledgy ledgy grant by ledgy_grant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/grants/{ledgy_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ledgy_grant_id": {
+            "type": "string",
+            "description": "Ledgy ledgy grant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ledgy_grant",
+      "title": "Create Ledgy ledgy grant",
+      "description": "Create a new ledgy grant record in Ledgy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stakeholder_id": {
+            "type": "string",
+            "description": "Stakeholder UUID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "ESOP/VSOP/EMI plan UUID"
+          },
+          "number": {
+            "type": "integer",
+            "description": "Granted units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "stakeholder_id",
+          "plan_id",
+          "number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ledgy_grant",
+      "title": "Delete Ledgy ledgy grant",
+      "description": "Permanently delete a ledgy grant from Ledgy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/grants/{ledgy_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ledgy_grant_id": {
+            "type": "string",
+            "description": "Ledgy ledgy grant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ledgy_transactions",
+      "title": "List Ledgy ledgy transactions",
+      "description": "Retrieve a paginated list of ledgy transactions from Ledgy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "share_class_id": {
+            "type": "string",
+            "description": "Filter by share class"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ledgy transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ledgy_transaction",
+      "title": "Get Ledgy ledgy transaction",
+      "description": "Fetch full details for one Ledgy ledgy transaction by ledgy_transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{ledgy_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "share_class_id": {
+            "type": "string",
+            "description": "Filter by share class"
+          },
+          "ledgy_transaction_id": {
+            "type": "string",
+            "description": "Ledgy ledgy transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ledgy_transaction",
+      "title": "Create Ledgy ledgy transaction",
+      "description": "Create a new ledgy transaction record in Ledgy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "share_class_id": {
+            "type": "string",
+            "description": "Filter by share class"
+          },
+          "type": {
+            "type": "string",
+            "description": "issue/transfer/convert/exercise"
+          },
+          "date": {
+            "type": "string",
+            "description": "Effective date"
+          },
+          "number": {
+            "type": "integer",
+            "description": "Share quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "type",
+          "date",
+          "number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ledgy_transaction",
+      "title": "Update Ledgy ledgy transaction",
+      "description": "Update fields on an existing Ledgy ledgy transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transactions/{ledgy_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "share_class_id": {
+            "type": "string",
+            "description": "Filter by share class"
+          },
+          "ledgy_transaction_id": {
+            "type": "string",
+            "description": "Ledgy ledgy transaction identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "issue/transfer/convert/exercise"
+          },
+          "date": {
+            "type": "string",
+            "description": "Effective date"
+          },
+          "number": {
+            "type": "integer",
+            "description": "Share quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ledgy_kpis",
+      "title": "List Ledgy ledgy kpis",
+      "description": "Retrieve a paginated list of ledgy kpis from Ledgy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/investor-kpis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ledgy kpis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ledgy_kpi",
+      "title": "Get Ledgy ledgy kpi",
+      "description": "Fetch full details for one Ledgy ledgy kpi by ledgy_kpi_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/investor-kpis/{ledgy_kpi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ledgy_kpi_id": {
+            "type": "string",
+            "description": "Ledgy ledgy kpi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_kpi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ledgy_kpi",
+      "title": "Create Ledgy ledgy kpi",
+      "description": "Create a new ledgy kpi record in Ledgy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/investor-kpis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Investor KPI metric"
+          },
+          "period": {
+            "type": "string",
+            "description": "YYYY-MM"
+          },
+          "value": {
+            "type": "number",
+            "description": "Reported metric value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "name",
+          "period",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ledgy_kpi",
+      "title": "Update Ledgy ledgy kpi",
+      "description": "Update fields on an existing Ledgy ledgy kpi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/investor-kpis/{ledgy_kpi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ledgy_kpi_id": {
+            "type": "string",
+            "description": "Ledgy ledgy kpi identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Investor KPI metric"
+          },
+          "period": {
+            "type": "string",
+            "description": "YYYY-MM"
+          },
+          "value": {
+            "type": "number",
+            "description": "Reported metric value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "ledgy_kpi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ledgy_dilution",
+      "title": "Calculate Ledgy Cap Table Ownership",
+      "description": "Retrieve fully diluted European cap table percentages as of a date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/captable"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_ledgy_vesting",
+      "title": "Compute Ledgy Vesting Ledger",
+      "description": "Calculate vested vs unvested ESOP/VSOP units across stakeholders.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vesting/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "description": "Vesting cutoff date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ledgy.com",
+        "required": [
+          "as_of_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

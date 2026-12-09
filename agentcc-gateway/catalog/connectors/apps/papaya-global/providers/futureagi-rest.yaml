@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "papaya-global"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/papaya-global/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Papaya Global API key"
+      help: "API credential from your Papaya Global developer settings."
+      helpUrl: "https://docs.papayaglobal.com"
+  verify:
+    tool: "list_papaya_workers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.papayaglobal.com"
+    format: "openapi-3"
+    sha256: "04b5f294d182568e103b816f5329d4fcdaa037c13c62051f2979c9bf1644729e"
+    licence: "Vendor API specification at papayaglobal.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.papayaglobal.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

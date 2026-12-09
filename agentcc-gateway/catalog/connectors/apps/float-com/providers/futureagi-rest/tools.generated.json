@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.float.com",
+    "sha256": "c47f4ddb4c377edec084c704882e3a26f463aa38003dfaebe0f8f2f0d1bc1423"
+  },
+  "tools": [
+    {
+      "name": "list_resource_allocations",
+      "title": "List Float resource allocations",
+      "description": "Retrieve a paginated list of resource allocations from Float.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum resource allocations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_resource_allocation",
+      "title": "Get Float resource allocation",
+      "description": "Fetch full details for one Float resource allocation by resource_allocation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/tasks/{resource_allocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_allocation_id": {
+            "type": "string",
+            "description": "Float resource allocation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "resource_allocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_resource_allocation",
+      "title": "Create Float resource allocation",
+      "description": "Create a new resource allocation record in Float.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "people_id": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Daily hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "project_id",
+          "people_id",
+          "start_date",
+          "end_date",
+          "hours"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_resource_allocation",
+      "title": "Update Float resource allocation",
+      "description": "Update fields on an existing Float resource allocation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/tasks/{resource_allocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_allocation_id": {
+            "type": "string",
+            "description": "Float resource allocation identifier"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "people_id": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Daily hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "resource_allocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_resource_allocation",
+      "title": "Delete Float resource allocation",
+      "description": "Permanently delete a resource allocation from Float.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/tasks/{resource_allocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_allocation_id": {
+            "type": "string",
+            "description": "Float resource allocation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "resource_allocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_float_people",
+      "title": "List Float float people",
+      "description": "Retrieve a paginated list of float people from Float.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum float people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_float_person",
+      "title": "Get Float float person",
+      "description": "Fetch full details for one Float float person by float_person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/people/{float_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "float_person_id": {
+            "type": "string",
+            "description": "Float float person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "float_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_float_person",
+      "title": "Create Float float person",
+      "description": "Create a new float person record in Float.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Person full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "job_title": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_float_person",
+      "title": "Update Float float person",
+      "description": "Update fields on an existing Float float person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/people/{float_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "float_person_id": {
+            "type": "string",
+            "description": "Float float person identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Person full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "job_title": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "float_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_float_projects",
+      "title": "List Float float projects",
+      "description": "Retrieve a paginated list of float projects from Float.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum float projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_float_project",
+      "title": "Get Float float project",
+      "description": "Fetch full details for one Float float project by float_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/projects/{float_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "float_project_id": {
+            "type": "string",
+            "description": "Float float project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "float_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_float_project",
+      "title": "Create Float float project",
+      "description": "Create a new float project record in Float.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_float_project",
+      "title": "Update Float float project",
+      "description": "Update fields on an existing Float float project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/projects/{float_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "float_project_id": {
+            "type": "string",
+            "description": "Float float project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "float_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_float_timeoffs",
+      "title": "List Float float timeoffs",
+      "description": "Retrieve a paginated list of float timeoffs from Float.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/timeoffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum float timeoffs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_float_timeoff",
+      "title": "Get Float float timeoff",
+      "description": "Fetch full details for one Float float timeoff by float_timeoff_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/timeoffs/{float_timeoff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "float_timeoff_id": {
+            "type": "string",
+            "description": "Float float timeoff identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "float_timeoff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_float_timeoff",
+      "title": "Create Float float timeoff",
+      "description": "Create a new float timeoff record in Float.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/timeoffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "people_ids": {
+            "type": "array",
+            "description": "Person IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "people_ids",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_float_utilization",
+      "title": "Fetch Float utilization report",
+      "description": "Calculate scheduled vs billable capacity across departments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reports/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_float_actuals",
+      "title": "Log Float actual hours",
+      "description": "Record completed actual hours against a scheduled project allocation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/logged-time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "people_id": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Actual hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.float.com",
+        "required": [
+          "project_id",
+          "people_id",
+          "date",
+          "hours"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

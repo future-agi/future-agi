@@ -1,0 +1,586 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.withings.com/api-reference/",
+    "sha256": "0a421bb36994a222bdda3d641559a1edfd3095468625c0d32287c0b5f874b5c4"
+  },
+  "tools": [
+    {
+      "name": "list_rpm_measures",
+      "title": "List Withings rpm measures",
+      "description": "Retrieve a paginated list of rpm measures from Withings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/measure"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rpm measures per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rpm_measure",
+      "title": "Get Withings rpm measure",
+      "description": "Fetch full details for one Withings rpm measure by measure_grp_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/measure/{measure_grp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "measure_grp_id": {
+            "type": "string",
+            "description": "Withings rpm measure identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "measure_grp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rpm_measures",
+      "title": "Search Withings rpm measures",
+      "description": "Search and filter Withings rpm measures by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/measure/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rpm measures"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecg_recordings",
+      "title": "List Withings ecg recordings",
+      "description": "Retrieve a paginated list of ecg recordings from Withings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/heart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecg recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecg_recording",
+      "title": "Get Withings ecg recording",
+      "description": "Fetch full details for one Withings ecg recording by signal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/heart/{signal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_id": {
+            "type": "string",
+            "description": "Withings ecg recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "signal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ecg_recordings",
+      "title": "Search Withings ecg recordings",
+      "description": "Search and filter Withings ecg recordings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/heart/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ecg recordings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rpm_devices",
+      "title": "List Withings rpm devices",
+      "description": "Retrieve a paginated list of rpm devices from Withings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/dropshipment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rpm devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rpm_device",
+      "title": "Get Withings rpm device",
+      "description": "Fetch full details for one Withings rpm device by device_mac.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/dropshipment/{device_mac}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_mac": {
+            "type": "string",
+            "description": "Withings rpm device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "device_mac"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rpm_device",
+      "title": "Create Withings rpm device",
+      "description": "Create a new rpm device record in Withings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/dropshipment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_ref": {
+            "type": "string",
+            "description": "Patient RPM fulfillment reference"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Cellular BPM or Body Pro SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "order_ref",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rpm_device",
+      "title": "Delete Withings rpm device",
+      "description": "Permanently delete a rpm device from Withings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/dropshipment/{device_mac}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_mac": {
+            "type": "string",
+            "description": "Withings rpm device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "device_mac"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_notify_hooks",
+      "title": "List Withings notify hooks",
+      "description": "Retrieve a paginated list of notify hooks from Withings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/notify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum notify hooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_notify_hook",
+      "title": "Get Withings notify hook",
+      "description": "Fetch full details for one Withings notify hook by hook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/notify/{hook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hook_id": {
+            "type": "string",
+            "description": "Withings notify hook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "hook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_notify_hook",
+      "title": "Create Withings notify hook",
+      "description": "Create a new notify hook record in Withings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/notify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "callbackurl": {
+            "type": "string",
+            "description": "HTTPS telemetry webhook URL"
+          },
+          "appli": {
+            "type": "integer",
+            "description": "Withings notification family code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "callbackurl",
+          "appli"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_notify_hook",
+      "title": "Delete Withings notify hook",
+      "description": "Permanently delete a notify hook from Withings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/notify/{hook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hook_id": {
+            "type": "string",
+            "description": "Withings notify hook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "hook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_cellular_sim",
+      "title": "Activate Withings cellular device",
+      "description": "Bind a dropshipped cellular RPM device IMEI to a remote care patient.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/user/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mac_address": {
+            "type": "string",
+            "description": "Device MAC identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Clinic patient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "mac_address",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sleep_apnea_index",
+      "title": "Fetch Withings sleep apnea data",
+      "description": "Retrieve nocturnal breathing disturbance and apnea-hypopnea metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sleep"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "startdateymd": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          },
+          "enddateymd": {
+            "type": "string",
+            "description": "YYYY-MM-DD end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "startdateymd",
+          "enddateymd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ecg_waveform",
+      "title": "Download Withings ECG waveform",
+      "description": "Retrieve raw 300Hz ECG signal array and AFib classification result.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/heart/signal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_id": {
+            "type": "string",
+            "description": "ECG signal ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://wbsapi.withings.net",
+        "required": [
+          "signal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "buildbuddy"
+version: "1.0.0"
+name: "BuildBuddy"
+description: "Inspect BuildBuddy Bazel invocations, Remote Build Execution targets, logs, and workflows."
+vendor:
+  name: "BuildBuddy"
+  domains:
+    - "buildbuddy.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "build-systems"
+  - "bazel"
+  - "ci-cd"
+tags:
+  - "buildbuddy"
+  - "bazel"
+  - "rbe"
+  - "remote-cache"
+docsUrl: "https://www.buildbuddy.io/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.buildbuddy.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bluenotary"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bluenotary/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "BlueNotary API key"
+      help: "API credential from your BlueNotary developer settings."
+      helpUrl: "https://bluenotary.us/api-docs/"
+  verify:
+    tool: "list_bn_sessions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://bluenotary.us/api-docs/"
+    format: "openapi-3"
+    sha256: "ffae5ae8bac6a0509201a0a006d5783dcae3b15179775d22567494ac0e8f83a4"
+    licence: "Vendor API specification at bluenotary.us"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://bluenotary.us/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

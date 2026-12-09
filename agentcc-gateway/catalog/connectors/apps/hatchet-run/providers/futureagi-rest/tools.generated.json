@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.hatchet.run",
+    "sha256": "d3fbb6b463fa077b104c2335fe37535b406c6e793942a492ca445105863280a1"
+  },
+  "tools": [
+    {
+      "name": "list_hatchet_workflows",
+      "title": "List Hatchet hatchet workflows",
+      "description": "Retrieve a paginated list of hatchet workflows from Hatchet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hatchet workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hatchet_workflow",
+      "title": "Get Hatchet hatchet workflow",
+      "description": "Fetch full details for one Hatchet hatchet workflow by hatchet_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workflows/{hatchet_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "hatchet_workflow_id": {
+            "type": "string",
+            "description": "Hatchet hatchet workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "hatchet_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hatchet_workflows",
+      "title": "Search Hatchet hatchet workflows",
+      "description": "Search and filter Hatchet hatchet workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for hatchet workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hatchet_runs",
+      "title": "List Hatchet hatchet runs",
+      "description": "Retrieve a paginated list of hatchet runs from Hatchet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workflows/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hatchet runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hatchet_run",
+      "title": "Get Hatchet hatchet run",
+      "description": "Fetch full details for one Hatchet hatchet run by hatchet_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workflows/runs/{hatchet_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "hatchet_run_id": {
+            "type": "string",
+            "description": "Hatchet hatchet run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "hatchet_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hatchet_run",
+      "title": "Create Hatchet hatchet run",
+      "description": "Create a new hatchet run record in Hatchet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tenants/{tenant}/workflows/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "workflow_name": {
+            "type": "string",
+            "description": "Workflow slug"
+          },
+          "input": {
+            "type": "object",
+            "description": "Run JSON input"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "workflow_name",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hatchet_run",
+      "title": "Update Hatchet hatchet run",
+      "description": "Update fields on an existing Hatchet hatchet run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tenants/{tenant}/workflows/runs/{hatchet_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "hatchet_run_id": {
+            "type": "string",
+            "description": "Hatchet hatchet run identifier"
+          },
+          "workflow_name": {
+            "type": "string",
+            "description": "Workflow slug"
+          },
+          "input": {
+            "type": "object",
+            "description": "Run JSON input"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "hatchet_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hatchet_run",
+      "title": "Delete Hatchet hatchet run",
+      "description": "Permanently delete a hatchet run from Hatchet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tenants/{tenant}/workflows/runs/{hatchet_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "hatchet_run_id": {
+            "type": "string",
+            "description": "Hatchet hatchet run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "hatchet_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hatchet_crons",
+      "title": "List Hatchet hatchet crons",
+      "description": "Retrieve a paginated list of hatchet crons from Hatchet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workflows/{workflow_id}/crons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hatchet crons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hatchet_cron",
+      "title": "Get Hatchet hatchet cron",
+      "description": "Fetch full details for one Hatchet hatchet cron by hatchet_cron_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workflows/{workflow_id}/crons/{hatchet_cron_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "hatchet_cron_id": {
+            "type": "string",
+            "description": "Hatchet hatchet cron identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "workflow_id",
+          "hatchet_cron_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hatchet_cron",
+      "title": "Create Hatchet hatchet cron",
+      "description": "Create a new hatchet cron record in Hatchet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tenants/{tenant}/workflows/{workflow_id}/crons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "cron_name": {
+            "type": "string",
+            "description": "Cron trigger label"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron expression"
+          },
+          "input": {
+            "type": "object",
+            "description": "Trigger input"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "workflow_id",
+          "cron_name",
+          "cron_expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hatchet_cron",
+      "title": "Delete Hatchet hatchet cron",
+      "description": "Permanently delete a hatchet cron from Hatchet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tenants/{tenant}/workflows/{workflow_id}/crons/{hatchet_cron_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "hatchet_cron_id": {
+            "type": "string",
+            "description": "Hatchet hatchet cron identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "workflow_id",
+          "hatchet_cron_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hatchet_workers",
+      "title": "List Hatchet hatchet workers",
+      "description": "Retrieve a paginated list of hatchet workers from Hatchet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hatchet workers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hatchet_worker",
+      "title": "Get Hatchet hatchet worker",
+      "description": "Fetch full details for one Hatchet hatchet worker by hatchet_worker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workers/{hatchet_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "hatchet_worker_id": {
+            "type": "string",
+            "description": "Hatchet hatchet worker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "hatchet_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hatchet_workers",
+      "title": "Search Hatchet hatchet workers",
+      "description": "Search and filter Hatchet hatchet workers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant}/workers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for hatchet workers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "emit_hatchet_event",
+      "title": "Emit Hatchet trigger event",
+      "description": "Push an event to trigger all subscribed Hatchet DAG workflows.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tenants/{tenant}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "key": {
+            "type": "string",
+            "description": "Event key"
+          },
+          "data": {
+            "type": "object",
+            "description": "Event payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "key",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_hatchet_runs",
+      "title": "Cancel Hatchet workflow runs",
+      "description": "Cancel one or more queued or active Hatchet workflow runs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tenants/{tenant}/workflows/runs/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "workflow_run_ids": {
+            "type": "array",
+            "description": "Run UUIDs to cancel",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.hatchet.run",
+        "required": [
+          "tenant",
+          "workflow_run_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

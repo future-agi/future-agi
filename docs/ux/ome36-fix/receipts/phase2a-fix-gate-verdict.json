@@ -1,0 +1,130 @@
+[
+  {
+    "lens": "ledger",
+    "verdict": "RED",
+    "checked": [
+      "Audited the staged unit and browser assertion changes against all 114 Phase 2A rows in /srv/fleet/work/w1/docs/ux/ome36-build/CHANGED-ASSERTIONS.md and their cited SPEC lines. No checked-in tests were deleted or skipped.",
+      "Ran all 20 staged Vitest files one at a time: 385 tests passed. The initial sweep timed out after 19 files; the final file passed separately. Results: /tmp/o36fix/verify/ledger/vitest-status.txt.",
+      "Ran focused probes for the original refusal race, the offline fixture, held diagnostics, the loosened Round 8 matchers, and the admin recipient guard. Removed all temporary repo probes; no tracked files were changed."
+    ],
+    "defects": [
+      {
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound11D2.test.jsx:100–132",
+        "severity": "blocker",
+        "what": "The refusal supersession test changes when its three-GET assertion applies, but has no Phase 2A ledger row.",
+        "repro": "Run the e311f908 test unchanged against the staged owner: immediately after the observer refetch it expects three list calls and gets two. The staged test passes because the new mock rejects on abort, draining the old transport before the same assertion. The transport fence may be correct; the ledger must record the changed timing contract instead of treating the assertion as unchanged. Receipt: /tmp/o36fix/verify/ledger/legacy-race-probe.log."
+      },
+      {
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound6.test.jsx:277–309,323–364",
+        "severity": "blocker",
+        "what": "The list poll/no-flicker and offline-pause tests no longer exercise a confirmed 503 recovery answer.",
+        "repro": "Both cases feed a synthetic OmegaError without HTTP provenance. The offline probe passed while explicitly asserting that the initial panel says “Couldn't show sandbox recovery.” and has no C3 status. Ledger row 39 codifies the fallback's disabled reason, so these cases can stay green if the confirmed 503 panel flickers or loses its held evidence. Keep the fallback test separately and drive the legacy 503 cases with a typed HTTP response. Receipt: /tmp/o36fix/verify/ledger/offline-fixture-probe.log."
+      },
+      {
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound11Page.test.jsx:200–222",
+        "severity": "blocker",
+        "what": "Ledger rows 109–110 replace the diagnostic-presence assertion with a status-only check, dropping coverage that the C3 diagnostic is retained after a failed re-read.",
+        "repro": "Hide “Show what will be copied” after the manual HTTP 500 and leave the visible status and C8 result intact. The staged held-answer test still passes; the old test required the diagnostic to remain visible. SPEC lines 606 and 666–670 change the diagnostic's placement, not its availability after C8. The migrated test should open the disclosure and verify the held diagnostic and payload. Receipt: /tmp/o36fix/verify/ledger/diagnostic-disclosure-probe.log."
+      },
+      {
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound8.test.jsx:572–575,841,870–872",
+        "severity": "blocker",
+        "what": "Three existing Round 8 assertions were loosened beyond the copy changes required by ledger rows 19, 22 and 23.",
+        "repro": "The focused probe passed R8-5 with “HTTP 503” and a contained Updates link, R8-10c with only “14:32:15 UTC” and no date, and R8-10d with the retired “Set up a sandbox host” accessible label. SPEC requires the exact status, secondary Updates, the full absolute timestamp, and “Open setup guide.” Stronger assertions in other tests do not make these migrated assertions equivalent. Receipt: /tmp/o36fix/verify/ledger/round8-assertion-probe.log."
+      },
+      {
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/__tests__/Unavailable.test.jsx:409–438,509–518",
+        "severity": "blocker",
+        "what": "The migrated admin host case drops the existing assertion that there is no workspace-admin Copy action; ledger row 97 misidentifies the old guard as barring deployment Copy.",
+        "repro": "Append a “Copy request for your workspace admin” button to the admin's confirmed-host panel. The revised test still passes, while the old helper's zero-match assertion against COPY_REQUEST would fail. SPEC lines 568 and 583 allow one deployment-admin Copy action for this case, not an additional workspace-admin handoff. Receipt: /tmp/o36fix/verify/ledger/admin-recipient-probe.log."
+      },
+      {
+        "where": "/srv/fleet/work/w1/docs/ux/ome36-build/CHANGED-ASSERTIONS.md:79",
+        "severity": "blocker",
+        "what": "The member upgrade row says a missing-host finding is required in the body; its cited SPEC requires the upgrade finding instead.",
+        "repro": "Compare the non-null upgrade case at /srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound10C2b.test.jsx:296–324 with SPEC line 594. The upgrade branch checks the upgrade draft, and the host-body assertion runs only for null. Line 594 requires “Sandboxes are paused during an upgrade.” for the upgrade body, not a missing-host claim."
+      }
+    ]
+  },
+  {
+    "lens": "defects",
+    "verdict": "RED",
+    "checked": [
+      "Ran 18 independent Vitest probes against the exact staged SandboxesListPage snapshot. Ten passed; eight failed across the seven defects below. Receipt: /tmp/o36fix/verify/defects/staged-probe.log. The temporary repo test was removed.",
+      "The explicit resolver-override test rejects stale cross-workspace output; the default resolver path used by the rendered list still accepts it.",
+      "Organization readiness flips in both directions preserved the same drawer, typed draft, and focused input. The Updates access probe respected readiness and permission revocation without remounting the off panel or issuing another list GET.",
+      "Fresh healthy lists consumed matching and mismatched sign-in intents, focusing the heading only on a match. A fresh off list focused Check again. The separate warm-cache return defect is below.",
+      "Expected member Settings denial produced exactly one legacy blocked result. A delayed C1-to-typed-refusal join held the host answer and made exactly one Settings GET. Ordinary cancellation cleared busy without announcing cached results.",
+      "Focused Chromium checks passed 48/48, including the exact 503 status row, L028 action-cell spacing, and the Copied icon at 390 dark and 1440 light. The icon-to-label gap was 4 px at both widths and button geometry did not change. Receipt: /tmp/o36fix/verify/defects/chromium.json. The checked-in default runner passed 97/97 on retry: /tmp/o36fix/verify/defects/default-retry.json.",
+      "Unavailable.test.jsx passed 62/62, including the corrected URL projection over fetch calls. Receipt: /tmp/o36fix/verify/defects/unavailable.log."
+    ],
+    "defects": [
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/lib/recoveryGuard.js:337,363–364; /srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:472",
+        "what": "The rendered list still accepts a stale same-cause recovery model from another workspace. The projection comparison only runs when an alternate resolver is passed explicitly, not on the default path used by the adapter.",
+        "repro": "Fault-inject the default resolver so it returns a previously captured member HOST model for Retired Lab. Switch to New Lab and settle a fresh HOST GET with the same viewer authority. Expected neutral fallback and no clipboard write. Actual: Copy remained enabled and wrote `Workspace: Retired Lab` with the old checked time."
+      },
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:443–447,535–540,771–787",
+        "what": "A rejected deployment-off response can bypass migrated recovery and show its non-allowlisted reason in the legacy banner.",
+        "repro": "Start with a healthy list, then poll a 200 deployment-off response with `sandboxes: [null]` and reason `Sandboxes are paused for this region.` Expected the incomplete response not to publish its raw reason: hold the confirmed view or use neutral fallback. Actual: New sandbox was disabled, but the legacy refusal banner displayed the raw reason."
+      },
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:348–351,405–409; /srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/api/queries.js:106–119; /srv/fleet/work/w1/frontend/src/app.jsx:56–65",
+        "what": "A quick return to the same workspace can leave the list loading without starting the fresh GET that the new owner requires.",
+        "repro": "Load a healthy list, leave, and return within the app's five-second cache freshness window. Expected a fresh scoped GET on return. Actual: the GET count stayed at one and the page showed Loading sandboxes. TanStack skipped the mount refetch because the cache was fresh, but the list disregarded the cached rows and had to wait for later revalidation."
+      },
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:544–557,584–587,800–802; /srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/components/CreateRefusalBanner.jsx:225–231,273–276",
+        "what": "One typed-refusal check publishes two polite failure results with different next steps.",
+        "repro": "Open a typed size refusal as a member with an expected Settings denial on the initial read. Click the banner's Check again and return an unexpected Settings 403. Expected one failure announcement. Actual: the banner told the user to ask the deployment admin, while a separate Sandbox creation check told them to try again. The same two live regions appeared when the list sibling was cancelled before Settings failed."
+      },
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:531–540,771–787",
+        "what": "If the first required Settings read fails, the list keeps treating the typed refusal as pending and removes its retry.",
+        "repro": "Open the list directly on a typed size refusal, then settle its required Settings GET with a 504. Expected creation to stay blocked with a visible explanation and a way to check again. Actual: the page showed the empty list with New sandbox disabled, but no banner or Check again. Also reproduced with an unexpected Settings 403."
+      },
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:566–583; /srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/lib/recoveryRead.js:423–457",
+        "what": "Clicking Check again during the Settings leg of an existing list join issues a duplicate list GET.",
+        "repro": "Start on a confirmed typed refusal. Trigger passive list revalidation and let its list GET finish while holding Settings. Click the banner's Check again and release Settings. Expected the manual check to adopt the in-flight join, leaving total counts at two list GETs and two Settings GETs including initial load. Actual: Settings stayed at two, but the list made a third GET because the legacy callback refetched after the owner had already adopted the join."
+      },
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:544–557,580–587",
+        "what": "The staged banner check stays disabled after cancellation when an older cancelled transport has not drained.",
+        "repro": "On a typed refusal, start a passive list GET and cancel it while deliberately holding its transport promise. Start Check again, let its Settings leg settle, then cancel the current list query before releasing the old transport. Expected an enabled Check again and no result. Actual: the query was idle, but the banner was still disabled at Checking… because its callback waited for the owner to settle."
+      }
+    ]
+  },
+  {
+    "lens": "browser",
+    "verdict": "RED",
+    "checked": [
+      "Chromium Phase 2A: the requested run with screenshots hit its time limit after 122 checks (114 passed, 8 timed out). The full retry finished 301/302 in /tmp/o36fix/verify/browser/gate2a-retry.json. Its sole failure was a 1.5-second click timeout in the held S9 role-change case; the same case passed in isolation in /tmp/o36fix/verify/browser/s9-role-rerun.json. Both C1→C4 join cases passed with one Settings GET and no writes.",
+      "Chromium smoke: 10/12 initially, with two shell waits timing out; 12/12 on retry in /tmp/o36fix/verify/browser/smoke-retry.json. Default: the first run hit its time limit after 86 passes; the retry completed 97/97 in /tmp/o36fix/verify/browser/default-retry.json.",
+      "Audited the staged harness diff and reviewed s1h, s1b, s2a, s3m, and s9a at 390 dark and 1440 light. The stock fixtures showed no overlap, detached Copied icon, or second primary. The corrected status locator checks the full label; the 8 px assertion measures action cells, and copied-icon spacing uses the actual rendered text rather than its reserved box.",
+      "The list-only R2-SIGNIN-RESULT browser path is absent: /srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/__tests__/browser/harness-entry.jsx:189 always returns a successful mint, so the green cases do not establish the signed-out mint or login-return flow. No tracked files were changed by this verification."
+    ],
+    "defects": [
+      {
+        "severity": "blocker",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:409",
+        "what": "A quick return to Sandboxes gets stuck on loading rows until the 15-second poll. The list discards the cached HTTP 200 answer but does not force a fresh read on remount.",
+        "repro": "Open s2a, navigate to a sibling Dashboard route, then go back within five seconds. With the production QueryClient stale time of 5,000 ms, Chromium recorded no second list GET on return, no off panel, and no Check again. Those remained absent until the periodic read. Expected an immediate fresh scoped GET and recovery controls once it answers. The same probe with the checked-in harness's zero stale time issued the GET immediately, masking the regression. See /tmp/o36fix/verify/browser/remount-poll-probe.json and /tmp/o36fix/verify/browser/s2a-remount-poll-5000.png."
+      },
+      {
+        "severity": "minor",
+        "where": "/srv/fleet/work/w1/frontend/src/sections/omega/sandboxes/components/SandboxesOffState.jsx:673",
+        "what": "A long unbroken workspace name clips the member handoff sentence on both sides at 390 px.",
+        "repro": "Open s3m as a member in dark mode at 390×844 with display name NorthAmericaWorkspaceRevenueObservabilityPlatformEngineeringTeam. The handoff sentence should wrap inside the 16 px page gutters. Its rendered bounds were x=-14.5 to 404.5, clipping three lines, while all action buttons still fit. The browser assertions check the action cells, cause, and help text, but do not measure the handoff sentence. See /tmp/o36fix/verify/browser/clipping-probe.json and /tmp/o36fix/verify/browser/clipped-workspace-s3m-dark-390.png."
+      }
+    ]
+  }
+]

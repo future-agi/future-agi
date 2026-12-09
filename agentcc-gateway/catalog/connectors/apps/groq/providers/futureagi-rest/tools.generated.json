@@ -1,0 +1,148 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://console.groq.com/docs/api-reference",
+    "sha256": "6513eca89bd3d110c8ba28625fc2b147f0066bec2e6fa15f7c63bc77e74a8a4b"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List Groq LPU models",
+      "description": "List fast-inference models hosted on Groq LPUs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openai/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.groq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_completion",
+      "title": "Run Groq chat completion",
+      "description": "Run high-throughput chat completion on Groq LPUs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openai/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Groq model ID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat messages",
+            "items": {
+              "type": "object"
+            }
+          },
+          "max_completion_tokens": {
+            "type": "integer",
+            "description": "Max tokens",
+            "minimum": 1,
+            "maximum": 32768
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "messages"
+        ],
+        "x-origin": "https://api.groq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transcribe_audio",
+      "title": "Transcribe audio via Groq Whisper",
+      "description": "Run ultra-fast Whisper speech-to-text transcription on Groq.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/openai/v1/audio/transcriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "whisper-large-v3-turbo"
+          },
+          "url": {
+            "type": "string",
+            "description": "Audio file URL"
+          },
+          "language": {
+            "type": "string",
+            "description": "Optional ISO-639-1 language"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "url"
+        ],
+        "x-origin": "https://api.groq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batches",
+      "title": "List Groq batch jobs",
+      "description": "List asynchronous Groq Batch API jobs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openai/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.groq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

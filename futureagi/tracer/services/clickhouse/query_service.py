@@ -32,6 +32,7 @@ from tracer.services.clickhouse.client import (
     get_clickhouse_client,
     is_clickhouse_enabled,
 )
+from tracer.services.eval_quality import ch_eval_not_assessed_expr
 from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_live_state_columns,
     eval_logger_source,
@@ -79,6 +80,28 @@ def _eval_lifecycle_projection(table: str, alias: str = "eval_scan") -> str:
     if table.endswith("_v2"):
         return "'completed' AS status, CAST(NULL, 'Nullable(String)') AS skipped_reason"
     return f"{alias}.status, {alias}.skipped_reason"
+
+
+def _eval_not_assessed(
+    alias: str, window_sql: str, project_id: str | None
+) -> tuple[str, dict]:
+    """``(SQL, params)`` not-assessed expression for the eval rows of ``alias``.
+
+    ``window_sql`` is the caller's own scope over the eval rows it scores. The
+    late-span lookup is always scoped to the caller's authorized project, so
+    a read without one fails here instead of scanning the spans table
+    unscoped (``(trace_id, id) IN`` alone cannot use the sort key and would
+    rest on id uniqueness instead of tenancy).
+    """
+
+    if not project_id:
+        raise ValueError(
+            "eval quality reads need the caller's project scope (project_id)"
+        )
+    sql, params = ch_eval_not_assessed_expr(
+        alias, window_sql, project_param="project_id", spans_table=_SPANS_TABLE
+    )
+    return sql, {**params, "project_id": str(project_id)}
 
 
 class QueryType(StrEnum):
@@ -788,6 +811,7 @@ class AnalyticsQueryService:
         timeout_ms: int = 5000,
         *,
         eval_logger_table: str | None = None,
+        project_id: str | None = None,
     ) -> list[dict]:
         """Per-span eval rows for a set of child observation spans."""
         if not span_ids:
@@ -801,6 +825,14 @@ class AnalyticsQueryService:
         eval_version = eval_logger_version_column(eval_table)
         live_projection = _eval_live_projection(eval_table)
         lifecycle_projection = _eval_lifecycle_projection(eval_table)
+        not_assessed_sql, not_assessed_params = _eval_not_assessed(
+            "latest_eval",
+            f"SELECT toString(window_scan.trace_id), ifNull(window_scan.observation_span_id, '') "
+            f"FROM {eval_table} AS window_scan "
+            "WHERE window_scan.observation_span_id IN %(span_ids)s "
+            "AND window_scan.target_type = 'span'",
+            project_id,
+        )
         query = f"""
             SELECT
                 toString(observation_span_id) AS span_id,
@@ -826,6 +858,8 @@ class AnalyticsQueryService:
                     eval_scan.error,
                     eval_scan.error_message,
                     eval_scan.output_str,
+                    eval_scan.target_type,
+                    eval_scan.trace_id,
                     {lifecycle_projection},
                     {live_projection}
                 FROM {eval_table} AS eval_scan
@@ -834,10 +868,11 @@ class AnalyticsQueryService:
                 LIMIT 1 BY eval_scan.id
             ) AS latest_eval
             WHERE {eval_nd}
+            AND NOT {not_assessed_sql}
         """
         result = self.execute_ch_query(
             query,
-            {"span_ids": span_ids},
+            {"span_ids": span_ids, **not_assessed_params},
             timeout_ms=timeout_ms,
             settings=_PAGE_EVAL_READ_SETTINGS,
         )
@@ -903,7 +938,18 @@ class AnalyticsQueryService:
             table=eval_logger_table,
         )
         eval_version = eval_logger_version_column(eval_table)
+        lifecycle_projection = _eval_lifecycle_projection(eval_table)
         live_projection = _eval_live_projection(eval_table)
+        not_assessed_sql, not_assessed_params = _eval_not_assessed(
+            "latest_eval",
+            "SELECT toString(window_scan.trace_id), ifNull(window_scan.observation_span_id, '') "
+            f"FROM {eval_table} AS window_scan "
+            "WHERE window_scan.observation_span_id = %(span_id)s "
+            "AND window_scan.custom_eval_config_id = %(config_id)s "
+            "AND window_scan.trace_id = toUUID(%(trace_id)s) "
+            "AND window_scan.target_type = 'span'",
+            project_id,
+        )
         query = f"""
             SELECT
                 toString(id) AS id,
@@ -921,6 +967,7 @@ class AnalyticsQueryService:
                     eval_scan.observation_span_id,
                     eval_scan.custom_eval_config_id,
                     eval_scan.target_type,
+                    eval_scan.trace_id,
                     eval_scan.output_float,
                     eval_scan.output_bool,
                     eval_scan.output_str_list,
@@ -931,6 +978,7 @@ class AnalyticsQueryService:
                     eval_scan.output_metadata,
                     eval_scan.created_at,
                     eval_scan.updated_at,
+                    {lifecycle_projection},
                     {live_projection}
                 FROM {eval_table} AS eval_scan
                 WHERE eval_scan.observation_span_id = %(span_id)s
@@ -941,6 +989,7 @@ class AnalyticsQueryService:
                 LIMIT 1 BY eval_scan.id
             ) AS latest_eval
             WHERE {eval_nd}
+              AND NOT {not_assessed_sql}
             ORDER BY created_at DESC, updated_at DESC, id DESC
             LIMIT 1
         """
@@ -950,6 +999,7 @@ class AnalyticsQueryService:
                 "span_id": str(span_id),
                 "config_id": str(config_id),
                 "trace_id": trace_id,
+                **not_assessed_params,
             },
             timeout_ms=remaining_timeout_ms(),
             settings={
@@ -980,6 +1030,7 @@ class AnalyticsQueryService:
         timeout_ms: int = 5000,
         *,
         eval_logger_table: str | None = None,
+        project_id: str | None = None,
     ) -> list[dict]:
         """Per-(trace, config) aggregated eval scores for a session's traces."""
         if not (trace_ids and config_ids):
@@ -993,6 +1044,15 @@ class AnalyticsQueryService:
         eval_version = eval_logger_version_column(eval_table)
         live_projection = _eval_live_projection(eval_table)
         lifecycle_projection = _eval_lifecycle_projection(eval_table)
+        not_assessed_sql, not_assessed_params = _eval_not_assessed(
+            "latest_eval",
+            "SELECT toString(window_scan.trace_id), ifNull(window_scan.observation_span_id, '') "
+            f"FROM {eval_table} AS window_scan "
+            "WHERE window_scan.trace_id IN %(trace_ids)s "
+            "AND window_scan.custom_eval_config_id IN %(config_ids)s "
+            "AND window_scan.target_type = 'span'",
+            project_id,
+        )
         query = f"""
             SELECT
                 toString(trace_id) AS trace_id,
@@ -1002,24 +1062,29 @@ class AnalyticsQueryService:
                 -- for a NULL bool), which would otherwise fabricate a score for
                 -- a queued/running eval. The per-status counts below still see
                 -- those rows so the caller can render the lifecycle state.
+                -- Not-assessed rows (late span) are left out of every score and
+                -- count here and reported only in not_assessed_count.
                 round(avgIf(output_float,
-                    error = 0 AND ifNull(output_str, '') != 'ERROR'
+                    NOT nk_not_assessed AND error = 0 AND ifNull(output_str, '') != 'ERROR'
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')) * 100, 2) AS float_score,
                 round(avgIf(CASE WHEN output_bool = 1 THEN 100.0
                                  WHEN output_bool = 0 THEN 0.0
                                  ELSE NULL END,
-                    error = 0 AND ifNull(output_str, '') != 'ERROR'
+                    NOT nk_not_assessed AND error = 0 AND ifNull(output_str, '') != 'ERROR'
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')), 2) AS bool_score,
-                countIf(output_float IS NOT NULL AND error = 0 AND ifNull(output_str, '') != 'ERROR'
+                countIf(NOT nk_not_assessed AND output_float IS NOT NULL AND error = 0 AND ifNull(output_str, '') != 'ERROR'
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS float_count,
-                countIf(output_bool IS NOT NULL AND error = 0 AND ifNull(output_str, '') != 'ERROR'
+                countIf(NOT nk_not_assessed AND output_bool IS NOT NULL AND error = 0 AND ifNull(output_str, '') != 'ERROR'
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS bool_count,
-                countIf(error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored') AS error_count,
-                countIf(status = 'skipped') AS skipped_count,
-                countIf(status = 'running') AS running_count,
-                countIf(status = 'pending') AS pending_count,
-                anyIf(skipped_reason, status = 'skipped') AS skipped_reason
+                countIf(NOT nk_not_assessed AND (error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored')) AS error_count,
+                countIf(NOT nk_not_assessed AND status = 'skipped') AS skipped_count,
+                countIf(NOT nk_not_assessed AND status = 'running') AS running_count,
+                countIf(NOT nk_not_assessed AND status = 'pending') AS pending_count,
+                anyIf(skipped_reason, NOT nk_not_assessed AND status = 'skipped') AS skipped_reason,
+                countIf(nk_not_assessed) AS not_assessed_count
             FROM (
+              SELECT latest_eval.*, {not_assessed_sql} AS nk_not_assessed
+              FROM (
                 SELECT
                     eval_scan.id,
                     eval_scan.trace_id,
@@ -1028,6 +1093,8 @@ class AnalyticsQueryService:
                     eval_scan.output_bool,
                     eval_scan.output_str,
                     eval_scan.error,
+                    eval_scan.target_type,
+                    eval_scan.observation_span_id,
                     {lifecycle_projection},
                     {live_projection}
                 FROM {eval_table} AS eval_scan
@@ -1037,11 +1104,12 @@ class AnalyticsQueryService:
                 LIMIT 1 BY eval_scan.id
             ) AS latest_eval
             WHERE {eval_nd}
+            ) AS scored_eval
             GROUP BY trace_id, custom_eval_config_id
         """
         result = self.execute_ch_query(
             query,
-            {"trace_ids": trace_ids, "config_ids": config_ids},
+            {"trace_ids": trace_ids, "config_ids": config_ids, **not_assessed_params},
             timeout_ms=timeout_ms,
             settings={
                 **_PAGE_EVAL_READ_SETTINGS,

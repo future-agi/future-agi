@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "duckdb-mcp"
+version: "1.0.0"
+name: "DuckDB MCP"
+description: "Local in-process analytical SQL over Parquet, CSV, JSON, and DuckDB files."
+vendor:
+  name: "DuckDB Foundation"
+  domains:
+    - "duckdb.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "olap"
+  - "local-sql"
+  - "parquet"
+tags:
+  - "duckdb"
+  - "parquet"
+  - "sql"
+  - "olap"
+docsUrl: "https://duckdb.org/docs"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://duckdb.org/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

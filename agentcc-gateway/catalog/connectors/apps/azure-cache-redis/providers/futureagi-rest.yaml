@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "azure-cache-redis"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/azure-cache-redis/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Azure Cache for Redis API key"
+      help: "API credential from your Azure Cache for Redis developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/rest/api/redis/"
+  verify:
+    tool: "list_azredis_caches"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/rest/api/redis/"
+    format: "openapi-3"
+    sha256: "8d4e853d1f04b0efed35a3f8e1b824a6ef8eea99a730c4531e13018383a5fbbb"
+    licence: "Vendor API specification at azure.microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/rest/api/redis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

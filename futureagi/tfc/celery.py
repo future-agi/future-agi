@@ -94,6 +94,26 @@ celery_app.conf.task_queues = [
 # Load task modules from all registered Django app configs.
 celery_app.autodiscover_tasks(lambda: settings.INSTALLED_APPS)
 celery_app.conf.beat_schedule = {
+    "reconcile_mcp_approvals": {
+        "task": "agentcc.reconcile_mcp_approvals",
+        "schedule": 15.0,
+        "options": {"expires": 15.0},
+    },
+    "revoke_lapsed_ee_credentials": {
+        "task": "agentcc.revoke_lapsed_ee_credentials",
+        "schedule": 300.0,
+        "options": {"expires": 300.0},
+    },
+    "sweep_version_evaluations": {
+        "task": "model_hub.sweep_version_evaluations",
+        "schedule": 300.0,
+        "options": {"expires": 300.0},
+    },
+    "revoke_rotated_ee_agent_keys": {
+        "task": "agentcc.revoke_rotated_ee_agent_keys",
+        "schedule": 60.0,
+        "options": {"expires": 60.0},
+    },
     # ==========================================================================
     # MODEL_HUB tasks - MIGRATED TO TEMPORAL
     # See: tfc/temporal/schedules/model_hub.py

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "tiktok-ads"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tiktok-ads/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Access-Token"
+      secret: true
+      label: "TikTok for Business API key"
+      help: "API credential from your TikTok for Business developer settings."
+      helpUrl: "https://business-api.tiktok.com/portal/docs"
+  verify:
+    tool: "list_tt_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://business-api.tiktok.com/portal/docs"
+    format: "openapi-3"
+    sha256: "5f6c6d7c48ecdb9547793d4d57698ef01c5d030788bf3f6bd413ae9755d054c1"
+    licence: "Vendor API specification at ads.tiktok.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://business-api.tiktok.com/portal/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

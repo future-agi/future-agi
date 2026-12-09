@@ -1,0 +1,739 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://go2docs.graylog.org/current/setting_up_graylog/rest_api.html",
+    "sha256": "45922c7b0a6a041f51ebafd52a354fe645bff6c6cd267db6a219e356185b801c"
+  },
+  "tools": [
+    {
+      "name": "list_gl_streams",
+      "title": "List Graylog gl streams",
+      "description": "Retrieve a paginated list of gl streams from Graylog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gl streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gl_stream",
+      "title": "Get Graylog gl stream",
+      "description": "Fetch full details for one Graylog gl stream by stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Graylog gl stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gl_stream",
+      "title": "Create Graylog gl stream",
+      "description": "Create a new gl stream record in Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Log stream title"
+          },
+          "index_set_id": {
+            "type": "string",
+            "description": "Target index set ID"
+          },
+          "matching_type": {
+            "type": "string",
+            "description": "AND or OR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "title",
+          "index_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gl_stream",
+      "title": "Update Graylog gl stream",
+      "description": "Update fields on an existing Graylog gl stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Graylog gl stream identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Log stream title"
+          },
+          "index_set_id": {
+            "type": "string",
+            "description": "Target index set ID"
+          },
+          "matching_type": {
+            "type": "string",
+            "description": "AND or OR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gl_stream",
+      "title": "Delete Graylog gl stream",
+      "description": "Permanently delete a gl stream from Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Graylog gl stream identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gl_inputs",
+      "title": "List Graylog gl inputs",
+      "description": "Retrieve a paginated list of gl inputs from Graylog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/system/inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gl inputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gl_input",
+      "title": "Get Graylog gl input",
+      "description": "Fetch full details for one Graylog gl input by input_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/system/inputs/{input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_id": {
+            "type": "string",
+            "description": "Graylog gl input identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gl_input",
+      "title": "Create Graylog gl input",
+      "description": "Create a new gl input record in Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/system/inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Input name"
+          },
+          "type": {
+            "type": "string",
+            "description": "GELF or Syslog input class"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Bind address and port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "title",
+          "type",
+          "configuration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gl_input",
+      "title": "Delete Graylog gl input",
+      "description": "Permanently delete a gl input from Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/system/inputs/{input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_id": {
+            "type": "string",
+            "description": "Graylog gl input identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gl_index_sets",
+      "title": "List Graylog gl index sets",
+      "description": "Retrieve a paginated list of gl index sets from Graylog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/system/indices/index_sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gl index sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gl_index_set",
+      "title": "Get Graylog gl index set",
+      "description": "Fetch full details for one Graylog gl index set by index_set_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/system/indices/index_sets/{index_set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_set_id": {
+            "type": "string",
+            "description": "Graylog gl index set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "index_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gl_index_set",
+      "title": "Create Graylog gl index set",
+      "description": "Create a new gl index set record in Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/system/indices/index_sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Index set title"
+          },
+          "index_prefix": {
+            "type": "string",
+            "description": "Index prefix slug"
+          },
+          "shards": {
+            "type": "integer",
+            "description": "Shard count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "title",
+          "index_prefix",
+          "shards"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gl_index_set",
+      "title": "Delete Graylog gl index set",
+      "description": "Permanently delete a gl index set from Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/system/indices/index_sets/{index_set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_set_id": {
+            "type": "string",
+            "description": "Graylog gl index set identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "index_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gl_event_defs",
+      "title": "List Graylog gl event defs",
+      "description": "Retrieve a paginated list of gl event defs from Graylog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/events/definitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gl event defs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gl_event_def",
+      "title": "Get Graylog gl event def",
+      "description": "Fetch full details for one Graylog gl event def by event_def_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/events/definitions/{event_def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_def_id": {
+            "type": "string",
+            "description": "Graylog gl event def identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "event_def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gl_event_def",
+      "title": "Create Graylog gl event def",
+      "description": "Create a new gl event def record in Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/events/definitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Event alert title"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Severity 1-3"
+          },
+          "config": {
+            "type": "object",
+            "description": "Filter/aggregation spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "title",
+          "priority",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gl_event_def",
+      "title": "Update Graylog gl event def",
+      "description": "Update fields on an existing Graylog gl event def.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/events/definitions/{event_def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_def_id": {
+            "type": "string",
+            "description": "Graylog gl event def identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Event alert title"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Severity 1-3"
+          },
+          "config": {
+            "type": "object",
+            "description": "Filter/aggregation spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "event_def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gl_event_def",
+      "title": "Delete Graylog gl event def",
+      "description": "Permanently delete a gl event def from Graylog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/events/definitions/{event_def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_def_id": {
+            "type": "string",
+            "description": "Graylog gl event def identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "event_def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gl_messages",
+      "title": "Search Graylog log messages",
+      "description": "Execute a Lucene search across Graylog streams within a relative window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/search/universal/relative"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Graylog query string"
+          },
+          "range": {
+            "type": "integer",
+            "description": "Relative seconds window"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max messages",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "query",
+          "range"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_gl_stream",
+      "title": "Start Graylog log stream",
+      "description": "Activate routing of incoming messages into a paused Graylog stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/streams/{stream_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Stream ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graylog.cloud",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

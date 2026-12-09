@@ -6,18 +6,34 @@ Tasks for creating datasets from observation spans.
 
 import json
 import uuid
+from datetime import timedelta
 
 import structlog
 from django.db import close_old_connections, transaction
+from django.db.models import F, Q
+from django.utils import timezone
 
 from tfc.temporal import temporal_activity
-from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+from tracer.utils.media_offload import resolve_media
 
 logger = structlog.get_logger(__name__)
+
+
+class SpansUnavailableForExport(RuntimeError):
+    """ClickHouse returned fewer of the requested spans than were found earlier.
+
+    Usually replication lag, so a retry can succeed. A ``RuntimeError``, so
+    callers that catch that keep working.
+    """
+
 
 CHUNK_SIZE = 500  # Process 500 spans at a time
 CH_EXPORT_READ_BATCH_SIZE = 25
 CH_CHILD_TREE_TRACE_BATCH_SIZE = 5
+DATASET_IMPORT_CHUNK_KEY = "_dataset_import_chunk"
+_DATASET_IMPORT_USAGE_NAMESPACE = uuid.UUID("14b691f7-b00d-42df-a7ce-1eeecf863fe8")
+_IMPORT_CHUNK_DRAIN_AGE = timedelta(minutes=5)
+_IMPORT_CHUNK_DRAIN_LIMIT = 100
 
 # Fields to include when serializing a child span
 _CHILD_SPAN_FIELDS = [
@@ -191,7 +207,8 @@ def _mapped_span_fields(column_span_mapping_data):
     virtual_fields = {"child_spans", "eval_metrics", "annotation_metrics"}
     fields = set()
     for mapping in column_span_mapping_data:
-        field_name = mapping.get("span_field") or mapping.get("column_name")
+        # Explicit None leaves a cell blank; only an omitted key falls back.
+        field_name = mapping.get("span_field", mapping.get("column_name"))
         if field_name and field_name not in virtual_fields:
             fields.add(field_name)
     return fields
@@ -383,6 +400,23 @@ def _serialize_cell_value(value):
     return str(value)
 
 
+def _parse_import_chunk(import_chunk):
+    """Normalize a serialized chunk pair, treating malformed identities as absent."""
+    if not isinstance(import_chunk, (list, tuple)) or len(import_chunk) != 2:
+        return None
+    operation_id, chunk_index = import_chunk
+    if type(chunk_index) is not int or not 0 <= chunk_index <= 2**31 - 1:
+        return None
+    if isinstance(operation_id, str):
+        try:
+            operation_id = uuid.UUID(operation_id)
+        except ValueError:
+            return None
+    if not isinstance(operation_id, uuid.UUID):
+        return None
+    return operation_id, chunk_index
+
+
 @temporal_activity(
     max_retries=3,
     time_limit=1800,
@@ -394,6 +428,151 @@ def process_spans_chunk_task(
     column_span_mapping_data,
     project_id=None,
     org_id=None,
+    source_context=None,
+    import_chunk=None,
+):
+    """Run a chunk with an optional (import operation ID, chunk index) identity."""
+    # Keep accepting the trailing argument from already-queued activities.
+    if import_chunk is None and column_span_mapping_data:
+        import_chunk = column_span_mapping_data[0].get(DATASET_IMPORT_CHUNK_KEY)
+    try:
+        close_old_connections()
+        result = write_spans_to_dataset(
+            span_ids,
+            dataset_id,
+            column_span_mapping_data,
+            project_id=project_id,
+            org_id=org_id,
+            source_context=source_context,
+            import_chunk=import_chunk,
+        )
+        # Preserve the existing activity result contract.
+        return {key: result[key] for key in ("rows_created", "cells_created")}
+    finally:
+        close_old_connections()
+
+
+def _emit_dataset_storage_usage(
+    dataset_id, data_size, rows_created, *, event_id=None, organization_id=None
+):
+    """Publish after commit and report whether the publisher returned normally."""
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+
+        if organization_id is None:
+            from model_hub.models.develop_dataset import Dataset
+
+            organization_id = Dataset.objects.only("organization_id").get(
+                id=dataset_id
+            ).organization_id
+        emit(
+            UsageEvent(
+                **({"event_id": event_id} if event_id else {}),
+                org_id=str(organization_id),
+                event_type="dataset_row_from_spans",
+                amount=data_size,
+                properties={
+                    "source": "dataset_from_spans",
+                    "source_id": str(dataset_id),
+                    "rows_created": rows_created,
+                },
+            )
+        )
+    except Exception:
+        logger.warning("emit_dataset_storage_event_failed", dataset_id=str(dataset_id))
+        return False
+    return True
+
+
+def _import_chunk_receipts():
+    from tracer.models.dataset_import import DatasetImportChunkReceipt
+
+    # This is both the idempotency lookup and the outbox; a replica could miss
+    # a committed receipt just when a worker or the drain needs to find it.
+    return DatasetImportChunkReceipt.objects.using("default")
+
+
+def _publish_import_chunk_receipt(receipt_id):
+    pending = _import_chunk_receipts().filter(pk=receipt_id, published_at__isnull=True)
+    with transaction.atomic(using=pending.db):
+        # Claim only the receipt, so a drain and a redelivery cannot both emit
+        # it and publishers for other receipts of the same dataset can proceed.
+        # Resolve the owner via the join even if the dataset is soft deleted.
+        receipt = (
+            pending.select_for_update(of=("self",), skip_locked=True)
+            .select_related("dataset")
+            .only("dataset__organization_id", "data_size", "rows_created", "event_id")
+            .first()
+        )
+        if receipt is None:
+            return False
+        if not _emit_dataset_storage_usage(
+            receipt.dataset_id,
+            receipt.data_size,
+            receipt.rows_created,
+            event_id=str(receipt.event_id),
+            organization_id=receipt.dataset.organization_id,
+        ):
+            return False
+        # A crash after emit but before commit can still lead to a retry;
+        # the consumer handles it using the same event ID.
+        return bool(pending.update(published_at=timezone.now()))
+
+
+def publish_pending_import_chunk_receipts(limit):
+    """In autocommit, retry up to ``limit`` intents older than five minutes.
+
+    Return the number of receipts marked as published by this drain.
+    """
+    if limit <= 0:
+        return 0
+    receipt_ids = list(
+        _import_chunk_receipts()
+        .filter(
+            published_at__isnull=True,
+            created_at__lt=timezone.now() - _IMPORT_CHUNK_DRAIN_AGE,
+        )
+        .order_by("created_at", "pk")
+        .values_list("pk", flat=True)[:limit]
+    )
+    return sum(_publish_import_chunk_receipt(receipt_id) for receipt_id in receipt_ids)
+
+
+@temporal_activity(time_limit=120, queue="tasks_s", max_retries=0)
+def drain_pending_import_chunk_receipts() -> int:
+    """Retry a bounded batch of stale receipts without chunk redelivery."""
+    return publish_pending_import_chunk_receipts(limit=_IMPORT_CHUNK_DRAIN_LIMIT)
+
+
+def _schedule_import_chunk_publish(receipt):
+    receipt_id = receipt.pk
+    transaction.on_commit(lambda: _publish_import_chunk_receipt(receipt_id))
+
+
+def _replay_import_chunk(receipt, dataset_id):
+    if receipt.dataset_id != uuid.UUID(str(dataset_id)):
+        raise ValueError("Import chunk identity already belongs to another dataset")
+    if receipt.published_at is None:
+        _schedule_import_chunk_publish(receipt)
+    return {
+        "rows_created": receipt.rows_created,
+        "cells_created": receipt.cells_created,
+        # The activity exposes counts only. Unkeyed direct callers still get
+        # the row IDs from the writes they perform.
+        "row_ids": [],
+    }
+
+
+def write_spans_to_dataset(
+    span_ids,
+    dataset_id,
+    column_span_mapping_data,
+    project_id=None,
+    org_id=None,
+    source_context=None,
+    *,
+    import_chunk=None,
 ):
     """
     Process a chunk of observation spans and create rows + cells.
@@ -406,22 +585,48 @@ def process_spans_chunk_task(
         dataset_id: Target dataset ID
         column_span_mapping_data: List of column mapping dicts with keys:
             - column_id: UUID of the column
-            - span_field: Field name on ObservationSpan
-            - column_name: Column name (fallback if span_field not provided)
+            - span_field: Field name on ObservationSpan, or None for a blank cell
+            - column_name: Column name (fallback if span_field key is omitted)
+        source_context: Optional row source context (v1) built by the import
+            request. When given, each new row's source is recorded with its
+            rows; ``None`` records nothing.
+        import_chunk: Optional (operation UUID, chunk index) for a replayable import.
 
     Returns:
-        Dict with rows_created and cells_created counts
+        Counts and the IDs written by this attempt (empty on receipt replay).
     """
     from model_hub.models.develop_dataset import Cell, Row
     from tracer.services.clickhouse.v2 import get_reader
 
     try:
-        close_old_connections()
+        chunk_lookup = None
+        identity = _parse_import_chunk(import_chunk)
+        if identity is not None:
+            operation_id, chunk_index = identity
+            chunk_lookup = {"operation_id": operation_id, "chunk_index": chunk_index}
+            # A redelivery may arrive after the source spans have aged out.
+            committed = _import_chunk_receipts().filter(**chunk_lookup).first()
+            if committed is not None:
+                return _replay_import_chunk(committed, dataset_id)
 
         # Span data comes from ClickHouse. Fetch only columns that are mapped to
         # dataset cells; hydrating full CHSpan rows reads fat payload columns
         # and can exceed CH memory limits on large exports.
         mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
+        if not project_id:
+            # Without a task project, each span's own project scopes what is
+            # copied with it; it comes back in the same batched span read.
+            mapped_span_fields = mapped_span_fields | {"project_id"}
+        # shared-edit(F54): an import with a source context also reads provenance.
+        if source_context is not None:
+            from model_hub.services.row_sources import provenance_span_fields
+
+            mapped_span_fields = mapped_span_fields | provenance_span_fields(
+                source_context,
+                dataset_id=dataset_id,
+                project_id=project_id,
+                org_id=org_id,
+            )
         with get_reader() as reader:
             by_id = {}
             for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
@@ -444,66 +649,117 @@ def process_spans_chunk_task(
         # transient CH lag; sustained misses surface as a real divergence
         # the operator must triage (rebackfill or rerun once CH catches up).
         if len(observation_spans) != len(span_ids):
-            missing = [str(s) for s in span_ids if str(s) not in by_id]
             logger.error(
                 "dataset_chunk_ch_spans_missing",
                 requested=len(span_ids),
                 found=len(observation_spans),
-                missing_count=len(missing),
-                missing_sample=missing[:10],
-                dataset_id=str(dataset_id),
             )
-            raise RuntimeError(
-                f"CH missing {len(missing)} of {len(span_ids)} requested spans "
-                f"for dataset {dataset_id}; refusing to silently drop rows. "
-                f"Sample missing ids: {missing[:5]}. "
-                f"Action: let Celery retry, OR re-run after rebackfill if "
-                f"misses are sustained beyond the dual-write window."
+            raise SpansUnavailableForExport(
+                "Some requested spans are no longer available for export."
             )
 
         rows_to_create = []
         cells_to_create = []
 
-        rows_count = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
+        last_order = (
+            Row.all_objects.filter(dataset_id=dataset_id)
+            .order_by("-order")
+            .values_list("order", flat=True)
+            .first()
+        )
+        start_order = 0 if last_order is None else last_order + 1
 
         # Check if any mapping needs child_spans
         needs_child_spans = any(
-            (m.get("span_field") or m.get("column_name")) == "child_spans"
+            m.get("span_field", m.get("column_name")) == "child_spans"
             for m in column_span_mapping_data
         )
 
         # Check if any mapping needs virtual eval/annotation fields
         needs_eval_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "eval_metrics"
+            m.get("span_field", m.get("column_name")) == "eval_metrics"
             for m in column_span_mapping_data
         )
         needs_annotation_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "annotation_metrics"
+            m.get("span_field", m.get("column_name")) == "annotation_metrics"
             for m in column_span_mapping_data
         )
+
+        from collections import defaultdict
+
+        # A span id can be held by more than one project, and eval rows,
+        # annotations and child trees are read by span or trace id. Each span
+        # copies only what belongs to its own project: the task's project, or
+        # the project read with the span when the task has none.
+        span_ids_by_project = defaultdict(list)
+        for observation_span in observation_spans:
+            span_project_id = project_id or observation_span.get("project_id")
+            if span_project_id:
+                span_ids_by_project[str(span_project_id)].append(
+                    str(observation_span["id"])
+                )
 
         # Pre-fetch child span trees if needed (batch to avoid N+1 CH queries)
         child_spans_cache = {}
         if needs_child_spans:
-            child_spans_cache = _serialize_span_trees_batch(
-                span_ids, project_id=project_id, org_id=org_id
-            )
+            if project_id:
+                child_spans_cache = _serialize_span_trees_batch(
+                    span_ids, project_id=project_id
+                )
+            else:
+                for span_project_id, project_span_ids in span_ids_by_project.items():
+                    child_spans_cache.update(
+                        _serialize_span_trees_batch(
+                            project_span_ids, project_id=span_project_id
+                        )
+                    )
 
         # Pre-fetch eval metrics (EvalLogger) if needed — single bulk query, no N+1
-        from collections import defaultdict
-
         eval_metrics_cache = defaultdict(dict)
-        if needs_eval_metrics:
+        if needs_eval_metrics and span_ids_by_project:
             from tracer.models.observation_span import EvalLogger
+            from tracer.services.eval_quality import (
+                is_not_assessed,
+                not_assessed_count,
+                not_assessed_marker,
+            )
 
+            # An eval run from a config belongs to the config's project (its
+            # trace may live only in ClickHouse); a row with no config, such as
+            # an imported score, belongs to its trace's project.
+            eval_scope = Q()
+            for span_project_id, project_span_ids in span_ids_by_project.items():
+                eval_scope |= Q(observation_span_id__in=project_span_ids) & (
+                    Q(custom_eval_config__project_id=span_project_id)
+                    | Q(
+                        custom_eval_config__isnull=True,
+                        trace__project_id=span_project_id,
+                    )
+                )
+            late_rows = defaultdict(list)
             # Primary: the copy is permanent, and a result the user sees (from
             # ClickHouse) may not have reached a lagging replica yet.
             for log in (
                 EvalLogger.objects.using("default")
-                .filter(observation_span_id__in=span_ids)
+                .filter(eval_scope)
+                .annotate(_span_attributes=F("observation_span__span_attributes"))
                 .order_by("created_at")
             ):  # ascending → most recent wins per key
                 key = log.eval_type_id or str(log.id)
+                row = {
+                    "span_attributes": log._span_attributes,
+                    "status": log.status,
+                    "skipped_reason": log.skipped_reason,
+                    "target_type": log.target_type,
+                    "span_id": log.observation_span_id,
+                    "trace_id": log.trace_id,
+                    "session_id": log.trace_session_id,
+                    "eval_config_id": log.custom_eval_config_id,
+                }
+                if is_not_assessed(row):
+                    # Left out of the score and counted, never a silent zero.
+                    late_rows[(log.observation_span_id, key)].append(row)
+                    continue
                 if log.output_float is not None:
                     score = log.output_float
                 elif log.output_bool is not None:
@@ -518,16 +774,41 @@ def process_spans_chunk_task(
                     "error": log.error,
                     "error_message": log.error_message if log.error else None,
                 }
+            for (span_id, key), rows in late_rows.items():
+                if key not in eval_metrics_cache[span_id]:
+                    eval_metrics_cache[span_id][key] = {
+                        "score": None,
+                        **not_assessed_marker(not_assessed_count(rows)),
+                    }
 
         # Pre-fetch annotation metrics (Score) if needed — single bulk query, no N+1
         annotation_metrics_cache = defaultdict(dict)
-        if needs_annotation_metrics:
+        if needs_annotation_metrics and span_ids_by_project:
             from model_hub.models.score import Score
+            from model_hub.utils.annotation_queue_helpers import (
+                scores_in_their_own_organization,
+            )
 
+            # A score belongs to the tracer project it records. One written
+            # before scores recorded it stays within the task's organization,
+            # as the score readers keep it. A score filed in one organization
+            # over another organization's project is not exported.
+            score_scope = Q()
+            for span_project_id, project_span_ids in span_ids_by_project.items():
+                project_scope = Q(tracer_project_id=span_project_id)
+                if org_id:
+                    project_scope |= Q(
+                        tracer_project_id__isnull=True, organization_id=org_id
+                    )
+                score_scope |= (
+                    Q(observation_span_id__in=project_span_ids) & project_scope
+                )
             for score in (
-                Score.objects.filter(
-                    observation_span_id__in=span_ids,
-                    deleted=False,
+                scores_in_their_own_organization(
+                    Score.objects.filter(
+                        score_scope,
+                        deleted=False,
+                    )
                 )
                 .select_related("label")
                 .order_by("created_at")
@@ -537,28 +818,63 @@ def process_spans_chunk_task(
                 ] = score.value
 
         # Create all Row objects for this chunk (in memory - no DB operation)
-        for i, observation_span in enumerate(observation_spans):
-            row = Row(id=uuid.uuid4(), dataset_id=dataset_id, order=rows_count + i)
+        for i, _observation_span in enumerate(observation_spans):
+            row = Row(id=uuid.uuid4(), dataset_id=dataset_id, order=start_order + i)
             rows_to_create.append(row)
+
+        # Offloaded media lands in cells as data URIs, never as tokens. Each
+        # span resolves against its own project, before the transaction:
+        # resolving reads object storage.
+        for index, observation_span in enumerate(observation_spans):
+            span_project_id = project_id or observation_span.get("project_id")
+            observation_spans[index] = resolve_media(observation_span, span_project_id)
+            observation_span_id = str(observation_span["id"])
+            if observation_span_id in child_spans_cache:
+                child_spans_cache[observation_span_id] = resolve_media(
+                    child_spans_cache[observation_span_id], span_project_id
+                )
 
         # Create all Rows and Cells in a single transaction for atomicity
         # If either fails, both roll back - prevents orphaned rows without cells
         with transaction.atomic():
+            receipt = None
+            if chunk_lookup is not None:
+                # The receipt is the first write. A concurrent insert waits
+                # on the unique key; get_or_create then retries the lookup
+                # after rolling back its savepoint, without writing rows.
+                receipt, created = _import_chunk_receipts().get_or_create(
+                    **chunk_lookup,
+                    defaults={
+                        "dataset_id": dataset_id,
+                        "event_id": uuid.uuid5(
+                            _DATASET_IMPORT_USAGE_NAMESPACE,
+                            f"{operation_id}:{chunk_index}",
+                        ),
+                        "rows_created": 0,
+                        "cells_created": 0,
+                        "data_size": 0,
+                    },
+                )
+                if not created:
+                    return _replay_import_chunk(receipt, dataset_id)
+
             # Bulk create rows (DB operation)
             created_rows = Row.objects.bulk_create(rows_to_create)
 
             # Create all Cell objects (in memory - no DB operation yet)
-            for observation_span, row in zip(observation_spans, created_rows):
+            for observation_span, row in zip(
+                observation_spans, created_rows, strict=False
+            ):
                 for column_mapping in column_span_mapping_data:
                     column_id = column_mapping["column_id"]
-                    span_field = column_mapping["span_field"]
-                    column_name = column_mapping["column_name"]
-
-                    # Use span_field if provided, otherwise fall back to column_name
-                    field_name = span_field or column_name
+                    field_name = column_mapping.get(
+                        "span_field", column_mapping.get("column_name")
+                    )
 
                     observation_span_id = str(observation_span["id"])
-                    if field_name == "child_spans":
+                    if field_name is None:
+                        value = None
+                    elif field_name == "child_spans":
                         # Virtual field: recursively collected child span data
                         value = child_spans_cache.get(observation_span_id, [])
                     elif field_name == "eval_metrics":
@@ -582,6 +898,31 @@ def process_spans_chunk_task(
 
             # Bulk create all cells (DB operation)
             Cell.objects.bulk_create(cells_to_create, batch_size=1000)
+            # hook(F54): record each new row's import source with its rows.
+            from model_hub.services.row_sources import record_row_sources
+
+            record_row_sources(
+                dataset_id=dataset_id,
+                rows=[
+                    (row.id, span)
+                    for row, span in zip(created_rows, observation_spans, strict=True)
+                ],
+                source_context=source_context,
+                project_id=project_id,
+            )
+
+            data_size = sum(len(str(c.value or "").encode()) for c in cells_to_create)
+            rows_created = len(created_rows)
+            cells_created = len(cells_to_create)
+            if receipt is not None:
+                receipt.data_size = data_size
+                receipt.rows_created = rows_created
+                receipt.cells_created = cells_created
+                receipt.save(
+                    using="default",
+                    update_fields=["data_size", "rows_created", "cells_created"],
+                )
+                _schedule_import_chunk_publish(receipt)
 
         logger.info(
             f"dataset_chunk_processed: chunk_size={len(span_ids)}, "
@@ -589,48 +930,19 @@ def process_spans_chunk_task(
             f"dataset_id={dataset_id}"
         )
 
-        # Emit storage usage event for dataset row creation
-        try:
-            from model_hub.models.develop_dataset import Database
-
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-
-            dataset = Database.objects.only("organization_id").get(id=dataset_id)
-            data_size = sum(len(str(c.value or "").encode()) for c in cells_to_create)
-            emit(
-                UsageEvent(
-                    org_id=str(dataset.organization_id),
-                    event_type="dataset_row_from_spans",
-                    amount=data_size,
-                    properties={
-                        "source": "dataset_from_spans",
-                        "source_id": str(dataset_id),
-                        "rows_created": len(created_rows),
-                    },
-                )
-            )
-        except Exception:
-            logger.debug(
-                "emit_dataset_storage_event_failed", dataset_id=str(dataset_id)
+        if receipt is None:
+            # Legacy callers have no identity and still emit a fresh event.
+            # A synchronous caller may have an enclosing write transaction.
+            transaction.on_commit(
+                lambda: _emit_dataset_storage_usage(dataset_id, data_size, rows_created)
             )
 
         return {
-            "rows_created": len(created_rows),
-            "cells_created": len(cells_to_create),
+            "rows_created": rows_created,
+            "cells_created": cells_created,
+            "row_ids": [str(row.id) for row in created_rows],
         }
 
     except Exception as exc:
-        logger.exception(
-            f"dataset_chunk_processing_failed: span_ids={span_ids[:5]}, "
-            f"dataset_id={dataset_id}, error={str(exc)}"
-        )
+        logger.error("dataset_chunk_processing_failed", error_type=type(exc).__name__)
         raise  # Re-raise for Temporal to handle retry
-    finally:
-        close_old_connections()

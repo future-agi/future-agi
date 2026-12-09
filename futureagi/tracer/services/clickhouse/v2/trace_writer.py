@@ -14,8 +14,9 @@ Design:
     is no open transaction, so the ``error_analysis.filter().update()`` path
     is covered too.
   • Best-effort. A CH hiccup must NEVER break PG ingestion. Every failure is
-    logged and swallowed; the periodic ch25 validate/doctor + a re-run of the
-    backfill reconcile any gap. PG remains the system of record.
+    logged and swallowed. A refused insert is first sent once more on a new
+    client. Nothing re-runs a failed batch later; an operator run of
+    ch25_backfill_traces fills the gap. PG remains the system of record.
   • Idempotent + amplification-aware. ReplacingMergeTree dedups by ``id``
     (latest ``_version`` wins, ``_version = updated_at`` in ns). Callers gate
     on created/changed so a 100-span trace doesn't fire 100 identical upserts.
@@ -29,7 +30,8 @@ import json
 import os
 import threading
 import time
-from datetime import UTC
+from contextlib import contextmanager
+from datetime import timezone
 from typing import Any, Iterable
 
 import structlog
@@ -69,6 +71,29 @@ _TRACE_COLUMNS: tuple[str, ...] = (
 _client = None
 _client_lock = threading.Lock()
 
+# A copy its caller's request waits for runs inside ``short_waits`` and goes
+# through a second client that gives up within seconds, so a ClickHouse that
+# accepts and never answers holds that request for one short wait.
+SHORT_CONNECT_TIMEOUT_S = 1
+SHORT_SEND_RECEIVE_TIMEOUT_S = 2
+_short_client = None
+_short_waits = threading.local()
+
+
+@contextmanager
+def short_waits():
+    """Inserts on this thread use the short-wait client, not the 15 s one."""
+    previous = getattr(_short_waits, "on", False)
+    _short_waits.on = True
+    try:
+        yield
+    finally:
+        _short_waits.on = previous
+
+
+def _waits_short() -> bool:
+    return getattr(_short_waits, "on", False)
+
 
 def _truthy(v: str | None) -> bool:
     return (
@@ -86,30 +111,65 @@ def dual_write_enabled() -> bool:
     return _truthy(os.getenv("CH25_DROP_LEGACY_CDC_CHAIN"))
 
 
+def _build_client(**timeouts):
+    import clickhouse_connect
+
+    cfg = get_v2_config()
+    # No session id. The span and trace mirrors share this client across
+    # threads, and clickhouse-connect refuses a second query while one is
+    # open on a session. Inserts use no session state.
+    return clickhouse_connect.get_client(
+        host=cfg["host"],
+        port=cfg["http_port"],
+        username=cfg["user"],
+        password=cfg["password"] or "",
+        database=cfg["database"],
+        autogenerate_session_id=False,
+        **timeouts,
+    )
+
+
 def _get_client():
     """Lazily build a cached clickhouse-connect client. Reset on error so a
-    transient CH outage doesn't wedge the cached handle permanently."""
-    global _client
-    if _client is not None:
-        return _client
+    transient CH outage doesn't wedge the cached handle permanently.
+
+    Inside ``short_waits`` it is the short-wait client, built without the
+    lock: on a hung ClickHouse a lock would queue each request behind the
+    build ahead of it, and two threads building at once cost one spare
+    client."""
+    global _client, _short_client
+    if _waits_short():
+        client = _short_client
+        if client is None:
+            client = _short_client = _build_client(
+                connect_timeout=SHORT_CONNECT_TIMEOUT_S,
+                send_receive_timeout=SHORT_SEND_RECEIVE_TIMEOUT_S,
+            )
+        return client
+    # Read the shared client once: another mirror's reset may set it back to
+    # None at any moment, so a second read could return None.
+    client = _client
+    if client is not None:
+        return client
     with _client_lock:
         if _client is None:
-            import clickhouse_connect
-
-            cfg = get_v2_config()
-            _client = clickhouse_connect.get_client(
-                host=cfg["host"],
-                port=cfg["http_port"],
-                username=cfg["user"],
-                password=cfg["password"] or "",
-                database=cfg["database"],
-                send_receive_timeout=15,
-            )
-    return _client
+            _client = _build_client(send_receive_timeout=15)
+        # Taken under the lock, which a reset also needs, so it is never None.
+        return _client
 
 
 def _reset_client() -> None:
-    global _client
+    """Drop the cached clients. Inside ``short_waits`` only the short-wait
+    one, so a request never waits for the lock a background build holds."""
+    global _client, _short_client
+    short, _short_client = _short_client, None
+    try:
+        if short is not None:
+            short.close()
+    except Exception:
+        pass
+    if _waits_short():
+        return
     with _client_lock:
         try:
             if _client is not None:
@@ -117,6 +177,25 @@ def _reset_client() -> None:
         except Exception:
             pass
         _client = None
+
+
+def insert_rows(table: str, rows: list, column_names: list[str]) -> None:
+    """Insert on the shared client; send a refused batch once more.
+
+    clickhouse-connect raises ProgrammingError, before sending anything, when
+    the client's session already has a query open. The client above carries no
+    session, but a refusal must not drop the batch, so the same rows go once
+    more on a new client. They keep their ``_version``, so a duplicate
+    collapses on merge. A second failure raises to the caller.
+    """
+    from clickhouse_connect.driver.exceptions import ProgrammingError
+
+    try:
+        _get_client().insert(table, rows, column_names=column_names)
+    except ProgrammingError:
+        log.warning("dual_write_insert_refused", table=table, n_rows=len(rows))
+        _reset_client()
+        _get_client().insert(table, rows, column_names=column_names)
 
 
 def _trace_to_row(t, *, version_from_updated_at: bool = False) -> list[Any]:
@@ -165,216 +244,19 @@ def _trace_to_row(t, *, version_from_updated_at: bool = False) -> list[Any]:
     ]
 
 
-def _freeze_intent_trace_rows(rows) -> tuple[tuple[tuple[Any, ...], ...], str]:
-    from datetime import datetime
-
-    from tracer.services.derived_metrics.base_list_current_source import (
-        MAX_BYTES,
-        MAX_ROWS,
-        SourceConflict,
-        canonical_bytes,
-        sha256,
-    )
-
-    if not isinstance(rows, (list, tuple)) or not 1 <= len(rows) <= MAX_ROWS:
-        raise SourceConflict("bounded trace batch required")
-    frozen = tuple(tuple(row) for row in rows)
-    encoded, size = [], 0
-    for row in frozen:
-        if len(row) != len(_TRACE_COLUMNS):
-            raise SourceConflict("trace column mismatch")
-        values = []
-        for value in row:
-            if isinstance(value, datetime):
-                if value.tzinfo is None:
-                    raise SourceConflict("aware trace timestamp required")
-                value = value.astimezone(UTC).isoformat()
-            elif value is not None and type(value) not in (str, int):
-                raise SourceConflict("immutable trace scalar required")
-            values.append(value)
-        data = canonical_bytes(values)
-        size += len(data) + 1
-        if size > MAX_BYTES - 2:
-            raise SourceConflict("trace payload byte bound exceeded")
-        encoded.append(data)
-    return frozen, sha256(b"[" + b",".join(encoded) + b"]")
-
-
-def trace_rows_sha256(rows) -> str:
-    """Digest of the exact frozen trace batch, including versions and timestamps."""
-    return _freeze_intent_trace_rows(rows)[1]
-
-
-def _source_intent_lane():
-    from django.conf import settings
-
-    from tracer.services.derived_metrics.base_list_current_source import (
-        SourceUnavailable,
-    )
-
-    if (
-        getattr(settings, "FI_SESSIONS_SOURCE_INTENTS_ENABLED", False) is not True
-        or getattr(settings, "FI_SESSIONS_SOURCE_INTENT_LANE", "")
-        != "direct-local-mergetree-v1"
-    ):
-        raise SourceUnavailable("source delivery lane disabled or unsupported")
-
-
-def inspect_trace_source_store(payload_sha256):
-    """Inspect a direct local server. NOT producer/dictionary/replica enrollment.
-
-    Deployment must pin this client's endpoint to a single server (no load
-    balancer/failover). A hostname check alone cannot establish that topology.
-    The default-OFF lane requires that separately reviewed routing prerequisite.
-    """
-    _source_intent_lane()
-    from tracer.services.derived_metrics.base_list_current_source_transport import (
-        lease_trace_source_client,
-    )
-
-    with lease_trace_source_client() as (client, _):
-        return _inspect_trace_source_store(client, payload_sha256)
-
-
-def _inspect_trace_source_store(client, payload_sha256):
-    from uuid import UUID
-
-    from tracer.services.derived_metrics.base_list_current_source import (
-        SelectedStore,
-        SourceUnavailable,
-        Store,
-        canonical_bytes,
-        sha256,
-    )
-
-    server, database = client.query(
-        "SELECT toString(serverUUID()), currentDatabase()"
-    ).result_rows[0]
-    tables = client.query(
-        "SELECT engine, toString(uuid), create_table_query FROM system.tables "
-        "WHERE database = currentDatabase() AND name = 'traces'"
-    ).result_rows
-    if len(tables) != 1 or tables[0][0] not in ("MergeTree", "ReplacingMergeTree"):
-        raise SourceUnavailable(
-            "only direct local synchronous trace stores are supported"
-        )
-    return SelectedStore(
-        UUID(server),
-        database,
-        Store.TRACES,
-        sha256(canonical_bytes(tables[0])),
-        payload_sha256,
-    )
-
-
-def insert_trace_rows(rows, *, source_intent=None, selected_store=None):
-    """Existing transport seam, optionally fenced by a committed A01 intent.
-
-    With the rollout off the legacy mirror is unchanged. With it on, omission
-    of the token fails BEFORE INSERT, even in the best-effort mirror caller.
-    Caller must freeze rows and register complete old/new images first. Current
-    PG mirror callers cannot supply old images and remain UNENROLLED; enabling
-    this lane is not activation consent and would block those unfenced sends.
-    No retry on uncertainty. No insert receipt certifies dictionary reloads.
-    """
-    from django.conf import settings
-
-    from tracer.services.derived_metrics.base_list_current_source import (
-        ReceiptKind,
-        SelectedServerReceipt,
-        SourceConflict,
-        SourceUnavailable,
-        acknowledge_selected_server,
-        claim_dispatch,
-        read_source_page,
-    )
-
-    enabled = getattr(settings, "FI_SESSIONS_SOURCE_INTENTS_ENABLED", False) is True
-    if not enabled and source_intent is None and selected_store is None:
-        return _get_client().insert("traces", rows, column_names=list(_TRACE_COLUMNS))
-    _source_intent_lane()
-    if source_intent is None or selected_store is None:
-        raise SourceUnavailable("unregistered trace send blocked")
-    frozen, digest = _freeze_intent_trace_rows(rows)
-    if digest != selected_store.payload_sha256:
-        raise SourceConflict("trace payload changed")
-    # Validate bounded new physical/canonical membership against dispatched rows.
-    # Old preimages still require the producer's independent completeness proof.
-    from tracer.models.metric_source_intent import MetricSourceIntent
-
-    intent = MetricSourceIntent.objects.using("default").get(id=source_intent.intent_id)
-    images: list[dict[str, Any]] = []
-    for ordinal in range(intent.page_count):
-        images.extend(
-            c["new"]
-            for c in json.loads(read_source_page(source_intent, ordinal))["changes"]
-            if c["new"] is not None and c["new"]["physical"]["store"] == "traces"
-        )
-    expected = sorted(
-        (tuple(i["physical"]["key"]), i["canonical"]["session_id"], i["state"])
-        for i in images
-    )
-    if any(r[14] not in (0, 1) for r in frozen):
-        raise SourceConflict("invalid trace tombstone state")
-    actual = sorted(
-        (
-            (str(r[1]), r[12].astimezone(UTC).strftime("%Y%m"), str(r[0])),
-            str(r[4]) if r[4] else None,
-            "tombstone" if r[14] == 1 else "live",
-        )
-        for r in frozen
-    )
-    if expected != actual or any(
-        str(r[1]) != str(source_intent.scope.project_id) for r in frozen
-    ):
-        raise SourceConflict("trace rows disagree with registered membership")
-    from tracer.services.derived_metrics.base_list_current_source_transport import (
-        lease_trace_source_client,
-    )
-
-    with lease_trace_source_client() as (client, pool):
-        if _inspect_trace_source_store(client, digest) != selected_store:
-            raise SourceConflict("selected trace store changed")
-        # Resolve driver schema BEFORE arming the one-shot request, never
-        # accidentally treat its DESCRIBE as the source mutation.
-        context = client.create_insert_context(
-            "traces", column_names=list(_TRACE_COLUMNS), data=frozen
-        )
-        ticket = claim_dispatch(source_intent, selected_store)  # commits BEFORE INSERT
-        context.settings = {
-            "async_insert": 0,
-            "wait_for_async_insert": 1,
-            "wait_end_of_query": 1,
-            "query_id": str(ticket.receipt_id),
-        }
-        pool.arm(str(ticket.receipt_id))
-        summary = client.insert(context=context)
-        # 1.1.1 exposes query_id as a METHOD. The owned pool additionally proves
-        # EOF, empty success body and absence of any ambiguous transport retry.
-        if summary.query_id() != str(ticket.receipt_id):
-            raise SourceUnavailable("insert lacks exact terminal query acknowledgement")
-        pool.disarm()
-        if _inspect_trace_source_store(client, digest) != selected_store:
-            raise SourceUnavailable("selected trace store changed during delivery")
-        receipt = SelectedServerReceipt(
-            ticket, ReceiptKind.LOCAL_SYNCHRONOUS_INSERT, str(ticket.receipt_id)
-        )
-        acknowledge_selected_server(source_intent, (receipt,))
-        return receipt
-
-
-def mirror_traces_to_clickhouse(trace_ids: Iterable[Any]) -> None:
+def mirror_traces_to_clickhouse(trace_ids: Iterable[Any]) -> bool:
     """Upsert the current PG state of the given trace ids into CH ``traces``.
 
     Best-effort: never raises. Re-reads PG so the row mirrored is exactly what
     committed (covers create + name promotion + status update in one place).
-    Call inside ``transaction.on_commit`` from the PG write sites.
+    Call inside ``transaction.on_commit`` from the PG write sites. Returns
+    False only when the copy failed, so a caller can skip what would follow.
     """
     if not dual_write_enabled():
-        return
+        return True
     ids = [str(i) for i in trace_ids if i]
     if not ids:
-        return
+        return True
     try:
         from tracer.models.trace import Trace
 
@@ -383,8 +265,10 @@ def mirror_traces_to_clickhouse(trace_ids: Iterable[Any]) -> None:
         manager = getattr(Trace, "all_objects", Trace.objects)
         rows = [_trace_to_row(t) for t in manager.using("default").filter(id__in=ids)]
         if not rows:
-            return
-        insert_trace_rows(rows)
+            return True
+        insert_rows("traces", rows, list(_TRACE_COLUMNS))
     except Exception as e:  # noqa: BLE001 — best-effort by design
         log.warning("trace_dual_write_failed", err=str(e), n=len(ids))
         _reset_client()
+        return False
+    return True

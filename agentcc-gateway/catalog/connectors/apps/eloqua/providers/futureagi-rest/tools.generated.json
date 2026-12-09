@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.oracle.com/en/cloud/saas/marketing/eloqua-develop/",
+    "sha256": "de30ccc12444368e8d8110f59800e8988b058bc3b559a36ab31f47e62ebfb9f6"
+  },
+  "tools": [
+    {
+      "name": "list_eloqua_contacts",
+      "title": "List Oracle Eloqua eloqua contacts",
+      "description": "Retrieve a paginated list of eloqua contacts from Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/data/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eloqua contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eloqua_contact",
+      "title": "Get Oracle Eloqua eloqua contact",
+      "description": "Fetch full details for one Oracle Eloqua eloqua contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/data/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Oracle Eloqua eloqua contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eloqua_contact",
+      "title": "Create Oracle Eloqua eloqua contact",
+      "description": "Create a new eloqua contact record in Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/REST/2.0/data/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "Contact email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eloqua_contact",
+      "title": "Update Oracle Eloqua eloqua contact",
+      "description": "Update fields on an existing Oracle Eloqua eloqua contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/REST/2.0/data/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Oracle Eloqua eloqua contact identifier"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Contact email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eloqua_contact",
+      "title": "Delete Oracle Eloqua eloqua contact",
+      "description": "Permanently delete a eloqua contact from Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/REST/2.0/data/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Oracle Eloqua eloqua contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eloqua_campaigns",
+      "title": "List Oracle Eloqua eloqua campaigns",
+      "description": "Retrieve a paginated list of eloqua campaigns from Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/assets/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eloqua campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eloqua_campaign",
+      "title": "Get Oracle Eloqua eloqua campaign",
+      "description": "Fetch full details for one Oracle Eloqua eloqua campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/assets/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Oracle Eloqua eloqua campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eloqua_campaign",
+      "title": "Create Oracle Eloqua eloqua campaign",
+      "description": "Create a new eloqua campaign record in Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/REST/2.0/assets/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Campaign canvas title"
+          },
+          "start_at": {
+            "type": "integer",
+            "description": "Start epoch timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eloqua_campaign",
+      "title": "Update Oracle Eloqua eloqua campaign",
+      "description": "Update fields on an existing Oracle Eloqua eloqua campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/REST/2.0/assets/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Oracle Eloqua eloqua campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign canvas title"
+          },
+          "start_at": {
+            "type": "integer",
+            "description": "Start epoch timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eloqua_segments",
+      "title": "List Oracle Eloqua eloqua segments",
+      "description": "Retrieve a paginated list of eloqua segments from Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/assets/contact/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eloqua segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eloqua_segment",
+      "title": "Get Oracle Eloqua eloqua segment",
+      "description": "Fetch full details for one Oracle Eloqua eloqua segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/assets/contact/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Oracle Eloqua eloqua segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eloqua_segment",
+      "title": "Create Oracle Eloqua eloqua segment",
+      "description": "Create a new eloqua segment record in Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/REST/2.0/assets/contact/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Contact segment name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Segment description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eloqua_segment",
+      "title": "Update Oracle Eloqua eloqua segment",
+      "description": "Update fields on an existing Oracle Eloqua eloqua segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/REST/2.0/assets/contact/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Oracle Eloqua eloqua segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact segment name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Segment description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_data_objects",
+      "title": "List Oracle Eloqua custom data objects",
+      "description": "Retrieve a paginated list of custom data objects from Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/assets/customObjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom data objects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_data_object",
+      "title": "Get Oracle Eloqua custom data object",
+      "description": "Fetch full details for one Oracle Eloqua custom data object by object_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/REST/2.0/assets/customObjects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "Oracle Eloqua custom data object identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_data_object",
+      "title": "Create Oracle Eloqua custom data object",
+      "description": "Create a new custom data object record in Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/REST/2.0/assets/customObjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom Data Object title"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Schema field definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "name",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_data_object",
+      "title": "Delete Oracle Eloqua custom data object",
+      "description": "Permanently delete a custom data object from Oracle Eloqua.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/REST/2.0/assets/customObjects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "Oracle Eloqua custom data object identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_eloqua_campaign",
+      "title": "Activate Eloqua campaign canvas",
+      "description": "Set an Eloqua marketing campaign active to start audience flow execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/REST/2.0/assets/campaign/active/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_eloqua_form",
+      "title": "Submit Oracle Eloqua form data",
+      "description": "Programmatically submit lead capture form field values into Eloqua.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/REST/2.0/data/form/{form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "field_values": {
+            "type": "array",
+            "description": "Form field id-value pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.p01.eloqua.com",
+        "required": [
+          "form_id",
+          "field_values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

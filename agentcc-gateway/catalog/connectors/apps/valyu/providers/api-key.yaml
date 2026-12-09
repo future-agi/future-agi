@@ -1,0 +1,45 @@
+# Valyu's hosted MCP server with a Valyu API key in the X-API-Key header (the
+# vendor also accepts a bearer Authorization header and OAuth; this record is
+# the header-key path).
+# Pages cited (saved bytes):
+#   https://docs.valyu.ai/integrations/mcp-server.md  sha256 c388669c0c245dae62e09570bb932b682925b17a9eed1349c3590661d5f80ccc  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: valyu
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.valyu.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: X-API-Key
+      secret: true
+      label: Valyu API key
+      help: "A Valyu API key from your Valyu platform account. Usage is billed to the organization that owns the key."
+      helpUrl: https://docs.valyu.ai/integrations/mcp-server.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_metered
+  source: https://docs.valyu.ai/integrations/mcp-server.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.valyu.ai/integrations/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.valyu.ai/integrations/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.valyu.ai/integrations/mcp-server.md
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

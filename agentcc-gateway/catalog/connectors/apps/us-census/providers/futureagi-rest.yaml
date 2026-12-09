@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "us-census"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/us-census/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "U.S. Census Bureau API key"
+      help: "API credential from your U.S. Census Bureau developer settings."
+      helpUrl: "https://www.census.gov/data/developers/guidance.html"
+  verify:
+    tool: "list_acs5_tables"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.census.gov/data/developers/guidance.html"
+    format: "openapi-3"
+    sha256: "b1e2f0743267711f0a592d6599381d935ca6d719334955dc5a1daedcfc002411"
+    licence: "Vendor API specification at census.gov"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.census.gov/data/developers/guidance.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

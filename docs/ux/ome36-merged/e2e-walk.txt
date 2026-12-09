@@ -1,0 +1,38 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [chromium] › flows/walks/sandboxes-unavailable.spec.ts:93:1 › WALK-E2E-020: Sandboxes on a deployment with no sandboxes set up render the no-host recovery screen, not an error @flow @walk @walk-SBX (197ms)
+
+
+  1) [chromium] › flows/walks/sandboxes-unavailable.spec.ts:93:1 › WALK-E2E-020: Sandboxes on a deployment with no sandboxes set up render the no-host recovery screen, not an error @flow @walk @walk-SBX 
+
+    Error: API 404 on /accounts/e2e/clean-signup/: {"raw":"\n<!doctype html>\n<html lang=\"en\">\n<head>\n  <title>Not Found</title>\n</head>\n<body>\n  <h1>Not Found</h1><p>The requested resource was not found on this server.</p>\n</body>\n</html>\n"}
+
+       at lib/api-client.ts:88
+
+      86 |     let body: unknown;
+      87 |     try { body = JSON.parse(raw); } catch { body = { raw }; }
+    > 88 |     if (res.status() >= 400) throw new ApiError(res.status(), path, body);
+         |                                    ^
+      89 |     return body as T;
+      90 |   }
+      91 |
+        at ApiClient.send (/srv/fleet/work/w1/e2e/lib/api-client.ts:88:36)
+        at provisionActor (/srv/fleet/work/w1/e2e/lib/provisioning.ts:47:3)
+        at ScopeActors.owner (/srv/fleet/work/w1/e2e/lib/scope-actors.ts:118:19)
+        at ScopeActors.provision (/srv/fleet/work/w1/e2e/lib/scope-actors.ts:207:19)
+        at Object.scopeActors (/srv/fleet/work/w1/e2e/lib/scope-actors.ts:366:7)
+
+    Error Context: ../../o36proof/e2e-walk-results/artifacts/flows-walks-sandboxes-unav-44156-ecovery-screen-not-an-error-chromium/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../o36proof/e2e-walk-results/artifacts/flows-walks-sandboxes-unav-44156-ecovery-screen-not-an-error-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../o36proof/e2e-walk-results/artifacts/flows-walks-sandboxes-unav-44156-ecovery-screen-not-an-error-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    [chromium] › flows/walks/sandboxes-unavailable.spec.ts:93:1 › WALK-E2E-020: Sandboxes on a deployment with no sandboxes set up render the no-host recovery screen, not an error @flow @walk @walk-SBX 
+EXIT 1

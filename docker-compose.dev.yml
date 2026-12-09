@@ -23,9 +23,10 @@ services:
     image: futureagi/standalone:local
     pull_policy: never
     # Port 3000 belongs to the Vite dev server below; the built UI inside the
-    # app container stays up for the healthcheck only.
+    # app container stays up for the healthcheck only. !override replaces the
+    # whole list, so it repeats the API's loopback default (BACKEND_BIND).
     ports: !override
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_PORT:-4317}:4317"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
       - "${AGENTCC_GATEWAY_PORT:-8090}:8080"

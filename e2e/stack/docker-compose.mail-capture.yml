@@ -1,0 +1,28 @@
+# e2e only (bin/e2e adds it when E2E_MAIL_CAPTURE_SOCKET is set): the AUTH-E2E-018 invite cells'
+# fixture-only rendered-mail transport (e2e/lib/local_mail_backend.py, selected by
+# e2e/stack/backend/settings_e2e.py). The host test runner binds mail.sock inside its own 0700
+# e2e-mail-<uuid4> directory (lib/local-mail-capture.ts); that directory is bound read-only at the
+# SAME absolute path, so Django's setting and the runner name one path. Both sides check ownership:
+# the transport requires the runner's uid (E2E_MAIL_CAPTURE_UID: bin/e2e up measures it as this container sees the runner's directory) to own both.
+services:
+  app:
+    environment:
+      E2E_MAIL_CAPTURE_SOCKET: ${E2E_MAIL_CAPTURE_SOCKET:?bin/e2e sets E2E_MAIL_CAPTURE_SOCKET}
+      E2E_MAIL_APP_ORIGIN: ${E2E_APP_URL:-http://localhost:3100}
+      E2E_MAIL_CAPTURE_UID: ${E2E_MAIL_CAPTURE_UID:?bin/e2e sets E2E_MAIL_CAPTURE_UID}
+    volumes:
+      - type: bind
+        source: ${E2E_MAIL_CAPTURE_DIR:?bin/e2e sets E2E_MAIL_CAPTURE_DIR}
+        target: ${E2E_MAIL_CAPTURE_DIR:?bin/e2e sets E2E_MAIL_CAPTURE_DIR}
+        read_only: true
+        bind:
+          create_host_path: false
+      # Standalone runs the product image, which lacks the fixture transport the
+      # Distributed e2e image COPYs in; bind it where settings_e2e.py's
+      # EMAIL_BACKEND = "local_mail_backend.EmailBackend" imports it.
+      - type: bind
+        source: ./e2e/lib/local_mail_backend.py
+        target: /app/backend/local_mail_backend.py
+        read_only: true
+        bind:
+          create_host_path: false

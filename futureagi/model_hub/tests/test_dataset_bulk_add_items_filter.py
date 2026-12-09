@@ -973,7 +973,7 @@ def test_filter_mode_assignment_materialization_observes_shared_deadline(monkeyp
         lambda _queue, queryset=None: queryset,
     )
 
-    queue = SimpleNamespace(queue_annotators=Annotators())
+    queue = SimpleNamespace(mode="standard", queue_annotators=Annotators())
     with pytest.raises(ReadDeadlineExceeded, match="shared request wall"):
         assign_items_to_all_annotators(
             queue,

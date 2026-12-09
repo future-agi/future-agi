@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "catalyst-cs"
+version: "1.0.0"
+name: "Catalyst"
+description: "Customer growth platform empowering CS teams with account health, expansion, and renewal tracking."
+vendor:
+  name: "Totango"
+  domains:
+    - "catalyst.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "retention"
+  - "b2b"
+tags:
+  - "cs"
+  - "expansion"
+  - "accounts"
+  - "playbooks"
+docsUrl: "https://developers.catalyst.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.catalyst.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

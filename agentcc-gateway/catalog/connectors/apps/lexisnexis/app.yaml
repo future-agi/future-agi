@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lexisnexis"
+version: "1.0.0"
+name: "LexisNexis"
+description: "Authoritative legal research, Shepard's citation validation, statutes, and corporate public records."
+vendor:
+  name: "RELX"
+  domains:
+    - "lexisnexis.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "legal-research"
+  - "case-law"
+  - "compliance"
+tags:
+  - "lexisnexis"
+  - "shepards"
+  - "statutes"
+  - "public-records"
+docsUrl: "https://developer.lexisnexis.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.lexisnexis.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

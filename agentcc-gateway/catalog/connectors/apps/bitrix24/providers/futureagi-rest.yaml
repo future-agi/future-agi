@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bitrix24"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bitrix24/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Bitrix24 API key"
+      help: "API credential from your Bitrix24 developer settings."
+      helpUrl: "https://apidocs.bitrix24.com/"
+  verify:
+    tool: "list_lead_funnels"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.bitrix24.com/"
+    format: "openapi-3"
+    sha256: "a15230b2798598b214a74f7f8966ea87508997a9017e8975ca11cf93c49a5c73"
+    licence: "Vendor API specification at bitrix24.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.bitrix24.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

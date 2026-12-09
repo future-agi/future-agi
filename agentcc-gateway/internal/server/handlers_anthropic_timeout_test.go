@@ -113,8 +113,13 @@ func TestMessagesTimeoutIsATimeoutError(t *testing.T) {
 			if got := capture.status.Load(); got != http.StatusGatewayTimeout {
 				t.Errorf("request recorded as %d, want 504", got)
 			}
-			if capture.usage.Load() == nil || !capture.estimated.Load() {
-				t.Errorf("usage = %v, estimated = %v; want the output already sent priced, estimated",
+			// Public 8eff1485 ("price a stream cut before its usage
+			// arrives"), now kept: a cut stream's output sent so far is
+			// priced as an estimate for every key, not only a managed or
+			// budgeted one (TestStreamCutShortIsPricedFromItsOutput pins the
+			// counts).
+			if !capture.estimated.Load() || capture.usage.Load() == nil {
+				t.Errorf("usage = %v, estimated %v; want the cut stream priced on an estimate",
 					capture.usage.Load(), capture.estimated.Load())
 			}
 		})
@@ -150,11 +155,18 @@ func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 		wantStatus int
 		wantType   string
 		wantBody   string // the whole body, when it must pass through untouched
+		provider   bool   // the line's provider error: provider_429, with the provider's message
 	}{
-		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", anthropicUpstreamRejection},
-		{nativeRoute, http.StatusBadGateway, "api_error", ""},
-		{nonStreaming(translatedRoute), http.StatusTooManyRequests, "rate_limit_error", ""},
-		{translatedRoute, http.StatusTooManyRequests, "rate_limit_error", ""},
+		// DEV CHANGE NOT KEPT: dev forwards a native upstream error raw. The
+		// line answers it in its own Anthropic error, with the same status and
+		// type, the provider_429 code and the provider's details.
+		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", "", true},
+		// DEV CHANGE NOT KEPT: dev answers a native stream that cannot start
+		// with the gateway's 502. The line answers the upstream's status, as
+		// for the non-streamed request.
+		{nativeRoute, http.StatusTooManyRequests, "rate_limit_error", "", true},
+		{nonStreaming(translatedRoute), http.StatusTooManyRequests, "rate_limit_error", "", false},
+		{translatedRoute, http.StatusTooManyRequests, "rate_limit_error", "", false},
 	}
 	for _, tc := range rejections {
 		t.Run(tc.route.name+", upstream 429", func(t *testing.T) {
@@ -171,6 +183,14 @@ func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 			}
 			if tc.wantBody != "" && body != tc.wantBody {
 				t.Errorf("body = %s, want the upstream's own %s", body, tc.wantBody)
+			}
+			if tc.provider {
+				if payload := decodeAnthropicError(t, body); payload.Error.Code == nil || *payload.Error.Code != "provider_429" {
+					t.Errorf("error.code = %v, want provider_429\n%s", payload.Error.Code, body)
+				}
+				if !strings.Contains(body, `"provider_message":"slow down"`) {
+					t.Errorf("body = %s, want the provider's message in its metadata", body)
+				}
 			}
 		})
 	}

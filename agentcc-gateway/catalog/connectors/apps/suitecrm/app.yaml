@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "suitecrm"
+version: "1.0.0"
+name: "SuiteCRM"
+description: "Open-source enterprise CRM server exposing accounts, opportunities, and quotes via stdio MCP."
+vendor:
+  name: "SalesAgility"
+  domains:
+    - "suitecrm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-crm"
+  - "crm"
+  - "sales"
+tags:
+  - "suitecrm"
+  - "open-source"
+  - "leads"
+  - "self-hosted"
+docsUrl: "https://docs.suitecrm.com/developer/api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.suitecrm.com/developer/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

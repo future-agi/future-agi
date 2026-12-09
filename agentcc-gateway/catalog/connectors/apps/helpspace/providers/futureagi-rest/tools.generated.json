@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.helpspace.com/",
+    "sha256": "6620534285cb96ddf55d3cfd8339fead8684647dbbb69ccd1a48493a7dfbe8b0"
+  },
+  "tools": [
+    {
+      "name": "list_hs_tickets",
+      "title": "List HelpSpace hs tickets",
+      "description": "Retrieve a paginated list of hs tickets from HelpSpace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_ticket",
+      "title": "Get HelpSpace hs ticket",
+      "description": "Fetch full details for one HelpSpace hs ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "HelpSpace hs ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hs_ticket",
+      "title": "Create HelpSpace hs ticket",
+      "description": "Create a new hs ticket record in HelpSpace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "channel_id": {
+            "type": "integer",
+            "description": "Channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "subject",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hs_ticket",
+      "title": "Update HelpSpace hs ticket",
+      "description": "Update fields on an existing HelpSpace hs ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "HelpSpace hs ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "channel_id": {
+            "type": "integer",
+            "description": "Channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hs_ticket",
+      "title": "Delete HelpSpace hs ticket",
+      "description": "Permanently delete a hs ticket from HelpSpace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "HelpSpace hs ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hs_docs",
+      "title": "List HelpSpace hs docs",
+      "description": "Retrieve a paginated list of hs docs from HelpSpace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_doc",
+      "title": "Get HelpSpace hs doc",
+      "description": "Fetch full details for one HelpSpace hs doc by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docs/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "HelpSpace hs doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hs_doc",
+      "title": "Create HelpSpace hs doc",
+      "description": "Create a new hs doc record in HelpSpace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/docs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Help doc title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Doc body HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hs_doc",
+      "title": "Update HelpSpace hs doc",
+      "description": "Update fields on an existing HelpSpace hs doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/docs/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "HelpSpace hs doc identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Help doc title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Doc body HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hs_channels",
+      "title": "List HelpSpace hs channels",
+      "description": "Retrieve a paginated list of hs channels from HelpSpace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_channel",
+      "title": "Get HelpSpace hs channel",
+      "description": "Fetch full details for one HelpSpace hs channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "HelpSpace hs channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hs_channel",
+      "title": "Create HelpSpace hs channel",
+      "description": "Create a new hs channel record in HelpSpace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Support channel title"
+          },
+          "email": {
+            "type": "string",
+            "description": "Channel email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hs_channel",
+      "title": "Update HelpSpace hs channel",
+      "description": "Update fields on an existing HelpSpace hs channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "HelpSpace hs channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support channel title"
+          },
+          "email": {
+            "type": "string",
+            "description": "Channel email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hs_customers",
+      "title": "List HelpSpace hs customers",
+      "description": "Retrieve a paginated list of hs customers from HelpSpace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_customer",
+      "title": "Get HelpSpace hs customer",
+      "description": "Fetch full details for one HelpSpace hs customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "HelpSpace hs customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hs_customer",
+      "title": "Create HelpSpace hs customer",
+      "description": "Create a new hs customer record in HelpSpace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hs_customer",
+      "title": "Delete HelpSpace hs customer",
+      "description": "Permanently delete a hs customer from HelpSpace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "HelpSpace hs customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_helpspace_ticket",
+      "title": "Post HelpSpace ticket message",
+      "description": "Send a public reply or internal note on a HelpSpace support ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tickets/{ticket_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Message text"
+          },
+          "internal": {
+            "type": "boolean",
+            "description": "Internal note flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "ticket_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_helpspace_docs",
+      "title": "Search HelpSpace help docs",
+      "description": "Search published self-service articles inside a HelpSpace portal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search keywords"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpspace.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

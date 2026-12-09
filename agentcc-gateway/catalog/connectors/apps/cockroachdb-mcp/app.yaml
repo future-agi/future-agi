@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cockroachdb-mcp"
+version: "1.0.0"
+name: "CockroachDB Cloud MCP"
+description: "Remote MCP server for CockroachDB Cloud distributed SQL clusters, SQL diagnostics, and backups."
+vendor:
+  name: "Cockroach Labs"
+  domains:
+    - "cockroachlabs.com"
+    - "cockroachlabs.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "distributed-sql"
+  - "postgresql"
+  - "mcp"
+tags:
+  - "cockroachdb"
+  - "sql"
+  - "clusters"
+  - "mcp"
+docsUrl: "https://www.cockroachlabs.com/docs/api/cloud/v1"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.cockroachlabs.com/docs/api/cloud/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

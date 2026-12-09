@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.holistics.io",
+    "sha256": "845cd38c5ee5b3aa09ea6262d03d7c0899b8bbdf50cd6954f956047d99dedab2"
+  },
+  "tools": [
+    {
+      "name": "list_holistics_dashboards",
+      "title": "List Holistics holistics dashboards",
+      "description": "Retrieve a paginated list of holistics dashboards from Holistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum holistics dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_holistics_dashboard",
+      "title": "Get Holistics holistics dashboard",
+      "description": "Fetch full details for one Holistics holistics dashboard by holistics_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dashboards/{holistics_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "holistics_dashboard_id": {
+            "type": "string",
+            "description": "Holistics holistics dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "holistics_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_holistics_dashboard",
+      "title": "Create Holistics holistics dashboard",
+      "description": "Create a new holistics dashboard record in Holistics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_holistics_dashboard",
+      "title": "Update Holistics holistics dashboard",
+      "description": "Update fields on an existing Holistics holistics dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/dashboards/{holistics_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "holistics_dashboard_id": {
+            "type": "string",
+            "description": "Holistics holistics dashboard identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "holistics_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_holistics_dashboard",
+      "title": "Delete Holistics holistics dashboard",
+      "description": "Permanently delete a holistics dashboard from Holistics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/dashboards/{holistics_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "holistics_dashboard_id": {
+            "type": "string",
+            "description": "Holistics holistics dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "holistics_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aml_datasets",
+      "title": "List Holistics aml datasets",
+      "description": "Retrieve a paginated list of aml datasets from Holistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aml datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aml_dataset",
+      "title": "Get Holistics aml dataset",
+      "description": "Fetch full details for one Holistics aml dataset by aml_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/datasets/{aml_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aml_dataset_id": {
+            "type": "string",
+            "description": "Holistics aml dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "aml_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aml_dataset",
+      "title": "Create Holistics aml dataset",
+      "description": "Create a new aml dataset record in Holistics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "AML dataset name"
+          },
+          "data_source_id": {
+            "type": "integer",
+            "description": "Warehouse ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "name",
+          "data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aml_dataset",
+      "title": "Update Holistics aml dataset",
+      "description": "Update fields on an existing Holistics aml dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/datasets/{aml_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aml_dataset_id": {
+            "type": "string",
+            "description": "Holistics aml dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "AML dataset name"
+          },
+          "data_source_id": {
+            "type": "integer",
+            "description": "Warehouse ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "aml_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_email_schedules",
+      "title": "List Holistics email schedules",
+      "description": "Retrieve a paginated list of email schedules from Holistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/email_schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum email schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_email_schedule",
+      "title": "Get Holistics email schedule",
+      "description": "Fetch full details for one Holistics email schedule by email_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/email_schedules/{email_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_schedule_id": {
+            "type": "string",
+            "description": "Holistics email schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "email_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_email_schedule",
+      "title": "Create Holistics email schedule",
+      "description": "Create a new email schedule record in Holistics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/email_schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Schedule title"
+          },
+          "dashboard_id": {
+            "type": "integer",
+            "description": "Dashboard ID"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Delivery cron"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "title",
+          "dashboard_id",
+          "cron_expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_email_schedule",
+      "title": "Update Holistics email schedule",
+      "description": "Update fields on an existing Holistics email schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/email_schedules/{email_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_schedule_id": {
+            "type": "string",
+            "description": "Holistics email schedule identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Schedule title"
+          },
+          "dashboard_id": {
+            "type": "integer",
+            "description": "Dashboard ID"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Delivery cron"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "email_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_imports",
+      "title": "List Holistics data imports",
+      "description": "Retrieve a paginated list of data imports from Holistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/data_imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data imports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_import",
+      "title": "Get Holistics data import",
+      "description": "Fetch full details for one Holistics data import by data_import_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/data_imports/{data_import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_import_id": {
+            "type": "string",
+            "description": "Holistics data import identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "data_import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_import",
+      "title": "Create Holistics data import",
+      "description": "Create a new data import record in Holistics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/data_imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Data import title"
+          },
+          "destination_table": {
+            "type": "string",
+            "description": "Target table"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "title",
+          "destination_table"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_holistics_query",
+      "title": "Submit Holistics report query",
+      "description": "Execute a dataset query job and return a polling job ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/queries/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "integer",
+            "description": "Dataset ID"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Selected AML fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "dataset_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_email_delivery",
+      "title": "Trigger Holistics email delivery",
+      "description": "Send an immediate dashboard report email to subscribers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/email_schedules/{schedule_id}/deliver"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "integer",
+            "description": "Schedule ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.holistics.io",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

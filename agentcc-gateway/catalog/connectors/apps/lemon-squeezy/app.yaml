@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lemon-squeezy"
+version: "1.0.0"
+name: "Lemon Squeezy"
+description: "Merchant-of-record platform for SaaS handling global sales tax, subscriptions, and licenses."
+vendor:
+  name: "Stripe"
+  domains:
+    - "lemonsqueezy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payments"
+  - "merchant-of-record"
+  - "saas"
+tags:
+  - "lemon-squeezy"
+  - "mor"
+  - "licenses"
+  - "subscriptions"
+docsUrl: "https://docs.lemonsqueezy.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.lemonsqueezy.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

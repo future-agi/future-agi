@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kuehne-nagel-mcp"
+version: "1.0.0"
+name: "Kuehne+Nagel myKN MCP"
+description: "Quote sea and air freight, inspect SeaExplorer reliability, and track shipments via myKN MCP."
+vendor:
+  name: "Kuehne+Nagel"
+  domains:
+    - "kuehne-nagel.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "freight"
+  - "ocean-shipping"
+  - "mcp"
+tags:
+  - "kuehne-nagel"
+  - "seaexplorer"
+  - "air-freight"
+  - "mcp"
+docsUrl: "https://developer.kuehne-nagel.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.kuehne-nagel.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

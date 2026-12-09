@@ -1,0 +1,61 @@
+# Ahrefs' hosted MCP server (Streamable HTTP only; a GET answers 405). Its
+# authorization server advertises a registration endpoint, so clients
+# register dynamically, and one scope, apiv3-mcp. EE reads a pre-registered
+# client from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: ahrefs
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.ahrefs.com/mcp/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.ahrefs.com/web/oauth/authorize
+    tokenUrl: https://ahrefs.com/oauth/token
+    scopes: [apiv3-mcp]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.ahrefs.com/en/mcp/docs/introduction
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://docs.ahrefs.com/en/mcp/docs/introduction
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://api.ahrefs.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.ahrefs.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.ahrefs.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://api.ahrefs.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://api.ahrefs.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://api.ahrefs.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://api.ahrefs.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

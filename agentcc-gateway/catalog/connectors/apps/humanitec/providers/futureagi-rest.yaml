@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "humanitec"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/humanitec/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Humanitec API key"
+      help: "API credential from your Humanitec developer settings."
+      helpUrl: "https://api-docs.humanitec.com/"
+  verify:
+    tool: "list_hum_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api-docs.humanitec.com/"
+    format: "openapi-3"
+    sha256: "36a7210330145f8a1088f5e99623bc1f669b2417d8e3acfa4b86f588ad8ccbad"
+    licence: "Vendor API specification at humanitec.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api-docs.humanitec.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

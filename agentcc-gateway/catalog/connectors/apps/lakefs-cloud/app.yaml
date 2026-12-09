@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "lakefs-cloud"
+version: "1.0.0"
+name: "lakeFS"
+description: "Git-like branching, zero-copy commits, and CI hooks for object data lakes."
+vendor:
+  name: "Treeverse"
+  domains:
+    - "lakefs.io"
+    - "lakefs.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-lake"
+  - "version-control"
+  - "dataops"
+tags:
+  - "lakefs"
+  - "git-for-data"
+  - "branching"
+  - "s3"
+docsUrl: "https://docs.lakefs.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.lakefs.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

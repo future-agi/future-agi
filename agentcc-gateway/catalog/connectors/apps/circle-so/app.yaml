@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "circle-so"
+version: "1.0.0"
+name: "Circle"
+description: "All-in-one creator and brand community platform managing spaces, posts, events, and members."
+vendor:
+  name: "CircleCo"
+  domains:
+    - "circle.so"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "community-platform"
+  - "creator-community"
+  - "courses"
+tags:
+  - "community"
+  - "spaces"
+  - "members"
+  - "events"
+docsUrl: "https://api-headless.circle.so/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-headless.circle.so/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

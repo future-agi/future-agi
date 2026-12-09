@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ups"
+version: "1.0.0"
+name: "UPS"
+description: "Generate UPS parcel labels, negotiate rating quotes, validate addresses, and track deliveries."
+vendor:
+  name: "United Parcel Service"
+  domains:
+    - "ups.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "parcel"
+  - "carriers"
+tags:
+  - "ups"
+  - "ground"
+  - "quantum-view"
+  - "labels"
+docsUrl: "https://developer.ups.com/api/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ups.com/api/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

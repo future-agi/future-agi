@@ -1,0 +1,14 @@
+## gitleaks 8.30.1 git, repo .gitleaks.toml, 0c06e30f..449d1c13
+WRN Invalid .gitleaksignore entry fingerprint=api_contracts/service_envelope/v1/vectors.json
+WRN Invalid .gitleaksignore entry fingerprint=api_contracts/service_envelope/v1/vectors.json
+INF Unknown SCM platform. Use --platform to include links in findings. host=10.20.0.19
+INF 1 commits scanned.
+INF scanned ~2818 bytes (2.82 KB) in 164ms
+INF no leaks found
+exit 0 (gitleaks)
+## built-in defaults (format-patch on stdin, cwd without repo config)
+INF scanned ~4325 bytes (4.32 KB) in 158ms
+INF no leaks found
+exit 0
+## positive control (synthetic access-key-shaped line, value not recorded), built-in defaults
+WRN leaks found: 1

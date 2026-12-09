@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "discourse"
+version: "1.0.0"
+name: "Discourse"
+description: "Modern open-source discussion forum API for topics, posts, categories, badges, and moderation."
+vendor:
+  name: "Civilized Discourse Construction Kit"
+  domains:
+    - "discourse.org"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "community-forum"
+  - "discussions"
+  - "publishing"
+tags:
+  - "forums"
+  - "topics"
+  - "trust-levels"
+  - "open-source"
+docsUrl: "https://docs.discourse.org/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.discourse.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

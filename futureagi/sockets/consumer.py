@@ -7,7 +7,7 @@ import structlog
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
-from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.member_sockets import MemberSocketMixin
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.targets import relay_group
@@ -23,15 +23,14 @@ SUBSCRIPTION_FRAME_TYPES = frozenset({"subscribe", "unsubscribe"})
 MAX_PENDING_SUBSCRIPTION_FRAMES = 16
 
 
-class DataConsumer(AsyncJsonWebsocketConsumer):
+class DataConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.current_subscription = None
         # A vanished template must not become an organization-scoped UUID.
         self._known_templates: set[UUID] = set()
         self.user = None
-        self.organization_id = None
-        self.user_group_name = None
+        self._organization_id = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
         self._pending_subscription_frames: list[dict] = []
@@ -69,7 +68,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             self.user_group_name = user_socket_group(self.user.id)
             await self.channel_layer.group_add(self.user_group_name, self.channel_name)
             await self.channel_layer.group_add(self.room_group_name, self.channel_name)
-            self._membership.mark_validated(resolved_at)
+            await self.join_member_group(self._organization_id)
             await self.accept()
 
         except Exception as e:
@@ -433,6 +432,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             await self.channel_layer.group_discard(
                 self.room_group_name, self.channel_name
             )
+        await self.leave_member_group()
 
         # Cleanup current subscription
         if self.current_subscription:
@@ -505,5 +505,5 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         org_id = await resolve_socket_organization(self.scope, self.user)
         if org_id is None:
             return None
-        self.organization_id = str(org_id)
-        return relay_group(org_id)
+        self._organization_id = org_id
+        return f"org_{org_id}"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "raygun"
+version: "1.0.0"
+name: "Raygun"
+description: "Inspect Raygun Crash Reporting error groups, Real User Monitoring sessions, and deployment markers."
+vendor:
+  name: "Raygun"
+  domains:
+    - "raygun.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "error-tracking"
+  - "rum"
+  - "apm"
+tags:
+  - "raygun"
+  - "crash-reporting"
+  - "rum"
+  - "deployments"
+docsUrl: "https://api.raygun.com/v3/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.raygun.com/v3/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

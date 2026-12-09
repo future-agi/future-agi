@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mutiny-hq"
+version: "1.0.0"
+name: "Mutiny"
+description: "No-code B2B website personalization and ABM microsite platform converting target accounts."
+vendor:
+  name: "Mutiny"
+  domains:
+    - "mutinyhq.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "abm-personalization"
+  - "b2b-marketing"
+  - "conversion"
+tags:
+  - "abm"
+  - "web-personalization"
+  - "microsites"
+  - "b2b"
+docsUrl: "https://docs.mutinyhq.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mutinyhq.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

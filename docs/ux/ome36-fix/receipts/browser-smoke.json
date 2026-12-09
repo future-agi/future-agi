@@ -1,0 +1,187 @@
+{
+  "checks": [
+    {
+      "id": "BS-HARNESS-SMOKE s1h-shell-light-1440-admin",
+      "pass": true,
+      "detail": {
+        "launcherCount": 1,
+        "tabs": {
+          "position": "fixed",
+          "named": 1,
+          "complete": true
+        },
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s1s-light-390-admin",
+      "pass": true,
+      "detail": {
+        "insetOwner": "SettingsLayout",
+        "outletLeftPx": 16,
+        "outletRightPx": 16,
+        "leafLeftPx": 0,
+        "leafRightPx": 0,
+        "measuredLeftPx": 16,
+        "measuredRightPx": 16,
+        "outletOverflow": "auto",
+        "settingsGETs": 1,
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s1h-shell-light-1440-member",
+      "pass": true,
+      "detail": {
+        "launcherCount": 1,
+        "tabs": {
+          "position": "fixed",
+          "named": 1,
+          "complete": true
+        },
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s1s-light-390-member",
+      "pass": true,
+      "detail": {
+        "routeDenied": true,
+        "settingsGETs": 0,
+        "saveButtons": 0,
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s1h-shell-dark-1440-admin",
+      "pass": true,
+      "detail": {
+        "launcherCount": 1,
+        "tabs": {
+          "position": "fixed",
+          "named": 1,
+          "complete": true
+        },
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s1s-dark-390-admin",
+      "pass": true,
+      "detail": {
+        "insetOwner": "SettingsLayout",
+        "outletLeftPx": 16,
+        "outletRightPx": 16,
+        "leafLeftPx": 0,
+        "leafRightPx": 0,
+        "measuredLeftPx": 16,
+        "measuredRightPx": 16,
+        "outletOverflow": "auto",
+        "settingsGETs": 1,
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s1h-shell-dark-1440-member",
+      "pass": true,
+      "detail": {
+        "launcherCount": 1,
+        "tabs": {
+          "position": "fixed",
+          "named": 1,
+          "complete": true
+        },
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s1s-dark-390-member",
+      "pass": true,
+      "detail": {
+        "routeDenied": true,
+        "settingsGETs": 0,
+        "saveButtons": 0,
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s6a-light-1440-admin own record answer with no list substitution",
+      "pass": true,
+      "detail": {
+        "breadcrumb": "/dashboard/sandboxes",
+        "recordId": "sbx_harness_admin",
+        "ownRecordGETs": 1,
+        "otherRecordGETs": 0,
+        "listGETs": 1,
+        "recordOffTitle": "Sandboxes are off on this deployment",
+        "listRecordNameShown": false,
+        "recordTabs": 0,
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s6m-light-1440-member own record answer with no list substitution",
+      "pass": true,
+      "detail": {
+        "breadcrumb": "/dashboard/sandboxes",
+        "recordId": "sbx_harness_member",
+        "ownRecordGETs": 1,
+        "otherRecordGETs": 0,
+        "listGETs": 1,
+        "recordOffTitle": "Sandboxes are off on this deployment",
+        "listRecordNameShown": false,
+        "recordTabs": 0,
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE s7c-valid-open-light-1440-admin",
+      "pass": true,
+      "detail": {
+        "rows": 32,
+        "drawerClosed": true,
+        "scrollContainer": "main#main-content",
+        "overflowY": "auto",
+        "scrollTop": 24,
+        "scrollHeight": 1998,
+        "clientHeight": 900,
+        "offsetWidth": 1225,
+        "clientWidth": 1210,
+        "borderPx": 0,
+        "gutterPx": 15,
+        "entryVisible": true,
+        "hasNameField": true,
+        "canSubmit": true,
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        },
+        "errors": []
+      }
+    },
+    {
+      "id": "BS-HARNESS-SMOKE clock-before-load",
+      "pass": true,
+      "detail": {
+        "expected": 1795789935000,
+        "utc": "2026-11-27T14:32:15.000Z",
+        "samples": {
+          "s1h-shell-light-1440-admin": 1795789935000,
+          "s1s-light-390-admin": 1795789935000,
+          "s1h-shell-light-1440-member": 1795789935000,
+          "s1s-light-390-member": 1795789935000,
+          "s1h-shell-dark-1440-admin": 1795789935000,
+          "s1s-dark-390-admin": 1795789935000,
+          "s1h-shell-dark-1440-member": 1795789935000,
+          "s1s-dark-390-member": 1795789935000,
+          "s6a-light-1440-admin own record answer with no list substitution": 1795789935000,
+          "s6m-light-1440-member own record answer with no list substitution": 1795789935000,
+          "s7c-valid-open-light-1440-admin": 1795789935000
+        }
+      }
+    }
+  ]
+}

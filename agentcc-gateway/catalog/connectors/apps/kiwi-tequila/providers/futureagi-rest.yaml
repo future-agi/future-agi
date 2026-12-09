@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "kiwi-tequila"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kiwi-tequila/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Kiwi.com Tequila API key"
+      help: "API credential from your Kiwi.com Tequila developer settings."
+      helpUrl: "https://tequila.kiwi.com/portal/docs/tequila_api"
+  verify:
+    tool: "list_kiwi_flights"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://tequila.kiwi.com/portal/docs/tequila_api"
+    format: "openapi-3"
+    sha256: "a316b72006294a828d76ac2394fb173d5e4954b9364472fbbb6052b940b8d0f7"
+    licence: "Vendor API specification at kiwi.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://tequila.kiwi.com/portal/docs/tequila_api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

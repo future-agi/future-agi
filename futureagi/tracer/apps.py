@@ -12,6 +12,9 @@ class SdkConfig(AppConfig):
 
         from accounts.models.workspace import Workspace
         from tracer.models import (
+            background_trace_analysis_state,  # noqa: F401
+            bulk_export,  # noqa: F401
+            export_schedule,  # noqa: F401
             custom_eval_config,  # noqa: F401
             dashboard,  # noqa: F401
             derived_metric,  # noqa: F401
@@ -20,7 +23,6 @@ class SdkConfig(AppConfig):
             eval_task,  # noqa: F401
             external_eval_config,  # noqa: F401
             feed_alert,  # noqa: F401
-            feed_escalation,  # noqa: F401
             imagine_analysis,  # noqa: F401
             insights,  # noqa: F401
             instant_eval,  # noqa: F401
@@ -29,6 +31,9 @@ class SdkConfig(AppConfig):
             monitor,  # noqa: F401
             observability_provider,  # noqa: F401
             observation_span,  # noqa: F401
+            observe_comment,  # noqa: F401
+            observe_media,  # noqa: F401
+            omega_deployment_link,  # noqa: F401
             project,  # noqa: F401
             project_version,  # noqa: F401
             replay_session,  # noqa: F401

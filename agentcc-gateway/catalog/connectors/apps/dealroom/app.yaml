@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dealroom"
+version: "1.0.0"
+name: "Dealroom"
+description: "Global startup, venture funding, and innovation ecosystem intelligence API with growth signals."
+vendor:
+  name: "Dealroom.co"
+  domains:
+    - "dealroom.co"
+eeCategory: "research"
+group: "other"
+categories:
+  - "private-markets"
+  - "venture"
+  - "market-data"
+tags:
+  - "dealroom"
+  - "startups"
+  - "funding-rounds"
+  - "signals"
+docsUrl: "https://developer.dealroom.co/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dealroom.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

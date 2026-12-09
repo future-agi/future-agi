@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sentinelone"
+version: "1.0.0"
+name: "SentinelOne Singularity"
+description: "Autonomous XDR platform for real-time endpoint protection, threat mitigation, and deep visibility."
+vendor:
+  name: "SentinelOne"
+  domains:
+    - "sentinelone.com"
+    - "sentinelone.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "edr"
+  - "xdr"
+  - "security"
+tags:
+  - "sentinelone"
+  - "endpoints"
+  - "autonomous-edr"
+docsUrl: "https://usea1.sentinelone.net/api-doc/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://usea1.sentinelone.net/api-doc/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

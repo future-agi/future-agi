@@ -63,17 +63,7 @@ class ClusterAnalysisResult:
     synthesis: Optional[ClusterSynthesis] = None
     findings: list[ClusterFinding] = field(default_factory=list)
     turn_count: int = 0
-    terminated_reason: str = (
-        ""
-        # What the result carries, by exit: "synthesis_submitted" (the model
-        # concluded), "stopped" (an explicit user Stop, no synthesis),
-        # "synthesis_forced" (a loop exit it was salvaged from, by far the
-        # most common being a plain "stop"), "error". The pre-rewrite loop
-        # exits "stop", "max_turns", "cost_ceiling" and "converged" all
-        # become "synthesis_forced" when a synthesis was salvaged, and stay as
-        # they are when it was not; "error" stays "error" either way, so the
-        # failed run remains visible.
-    )
+    terminated_reason: str = ""  # "synthesis_submitted" | "max_turns" | "error" | "stop"
     error: Optional[str] = None
     cost_usd: float = 0.0
     # True only when the investigation itself ended on the model's own

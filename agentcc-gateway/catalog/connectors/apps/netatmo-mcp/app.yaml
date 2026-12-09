@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "netatmo-mcp"
+version: "1.0.0"
+name: "Netatmo Smart Sensors MCP"
+description: "Read indoor CO2, noise, weather station readings, and smart valve states via Netatmo MCP."
+vendor:
+  name: "Legrand Netatmo"
+  domains:
+    - "netatmo.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "smart-home"
+  - "weather-stations"
+  - "iot"
+tags:
+  - "netatmo"
+  - "co2"
+  - "thermostats"
+  - "mcp"
+docsUrl: "https://dev.netatmo.com/apidocumentation"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.netatmo.com/apidocumentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

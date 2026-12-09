@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "goto-connect"
+version: "1.0.0"
+name: "GoTo Connect"
+description: "Cloud business phone, dial plans, messaging, and video meetings API by GoTo."
+vendor:
+  name: "GoTo"
+  domains:
+    - "goto.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ucaas"
+  - "voip"
+  - "meetings"
+tags:
+  - "jive"
+  - "voip"
+  - "dial-plans"
+  - "sms"
+docsUrl: "https://developer.goto.com/GoToConnect/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.goto.com/GoToConnect/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -337,8 +337,11 @@ def test_session_detail_same_trace_across_projects_hydrates_only_owned_eval():
             # project-owned candidate predicate makes only this ID discoverable.
             return [own_config_id]
 
-        def get_trace_eval_scores_ch(self, trace_ids, config_ids, timeout_ms=5000):
+        def get_trace_eval_scores_ch(
+            self, trace_ids, config_ids, timeout_ms=5000, *, project_id=None
+        ):
             self.score_args = (trace_ids, config_ids)
+            self.score_project_id = project_id
             return [
                 {
                     "trace_id": trace_id,
@@ -399,7 +402,7 @@ class TestEvalReadSelectors:
     @override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger_v2")
     def test_children_eval_metrics_v2_predicate_and_scope(self):
         svc, captured = _capturing_service([{"span_id": "s", "config_id": "c"}])
-        rows = svc.get_children_eval_metrics_ch(["s1", "s2"])
+        rows = svc.get_children_eval_metrics_ch(["s1", "s2"], project_id="p1")
 
         assert rows == [{"span_id": "s", "config_id": "c"}]
         query = captured["query"]
@@ -410,7 +413,7 @@ class TestEvalReadSelectors:
         assert "latest_eval.is_deleted = 0" in query
         assert "_peerdb_is_deleted" not in query
         assert "observation_span_id IN %(span_ids)s" in query
-        assert captured["params"] == {"span_ids": ["s1", "s2"]}
+        assert captured["params"]["span_ids"] == ["s1", "s2"]
 
     def test_children_eval_metrics_empty_short_circuits(self):
         svc, captured = _capturing_service([{"span_id": "s"}])
@@ -426,7 +429,7 @@ class TestEvalReadSelectors:
 
         def recorder(query, params=None, timeout_ms=None, settings=None):
             calls.append((query, params, timeout_ms, settings))
-            if "FROM spans" in query:
+            if "PREWHERE project_id" in query:
                 return _Result([{"trace_id": "00000000-0000-0000-0000-000000000001"}])
             return _Result([{"output_float": 1.0}])
 
@@ -451,11 +454,12 @@ class TestEvalReadSelectors:
         assert "eval_scan.trace_id = toUUID(%(trace_id)s)" in query
         assert "target_type IN ('span', 'trace')" in query
         assert "LIMIT 1" in query
-        assert params == {
+        assert {k: params[k] for k in ("span_id", "config_id", "trace_id")} == {
             "span_id": "span-1",
             "config_id": "cfg-1",
             "trace_id": "00000000-0000-0000-0000-000000000001",
         }
+        assert params["project_id"] == "project-1"
 
     @pytest.mark.parametrize(
         "metadata, expected",
@@ -531,7 +535,7 @@ class TestEvalReadSelectors:
     @override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger_v2")
     def test_trace_eval_scores_v2_predicate_and_scope(self):
         svc, captured = _capturing_service([{"trace_id": "t", "config_id": "c"}])
-        rows = svc.get_trace_eval_scores_ch(["t1"], ["c1"])
+        rows = svc.get_trace_eval_scores_ch(["t1"], ["c1"], project_id="p1")
 
         assert rows == [{"trace_id": "t", "config_id": "c"}]
         query = captured["query"]
@@ -543,13 +547,14 @@ class TestEvalReadSelectors:
         assert "_peerdb_is_deleted" not in query
         assert "trace_id IN %(trace_ids)s" in query
         assert "custom_eval_config_id IN %(config_ids)s" in query
-        assert captured["params"] == {"trace_ids": ["t1"], "config_ids": ["c1"]}
+        assert captured["params"]["trace_ids"] == ["t1"]
+        assert captured["params"]["config_ids"] == ["c1"]
 
     @override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger_v2")
     def test_trace_eval_scores_null_safe_output_str(self):
         """A NULL output_str (successful bool/float eval) must not be filtered out."""
         svc, captured = _capturing_service([{"trace_id": "t", "config_id": "c"}])
-        svc.get_trace_eval_scores_ch(["t1"], ["c1"])
+        svc.get_trace_eval_scores_ch(["t1"], ["c1"], project_id="p1")
         query = captured["query"]
         assert "ifNull(output_str, '') != 'ERROR'" in query
         assert "output_str != 'ERROR'" not in query.replace(
@@ -582,7 +587,11 @@ _V2_EVAL_METHOD_CALLS = (
         ),
         {},
     ),
-    ("get_children_eval_metrics_ch", (["span-1"],), {}),
+    (
+        "get_children_eval_metrics_ch",
+        (["span-1"],),
+        {"project_id": "00000000-0000-0000-0000-000000000003"},
+    ),
     (
         "get_eval_detail_ch",
         ("span-1", "00000000-0000-0000-0000-000000000001"),
@@ -594,7 +603,7 @@ _V2_EVAL_METHOD_CALLS = (
             ["00000000-0000-0000-0000-000000000002"],
             ["00000000-0000-0000-0000-000000000001"],
         ),
-        {},
+        {"project_id": "00000000-0000-0000-0000-000000000003"},
     ),
 )
 

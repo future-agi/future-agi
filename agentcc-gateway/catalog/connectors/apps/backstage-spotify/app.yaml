@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "backstage-spotify"
+version: "1.0.0"
+name: "Backstage"
+description: "Query Backstage CNCF software catalog entities, TechDocs sites, locations, and Scaffolder templates."
+vendor:
+  name: "Cloud Native Computing Foundation"
+  domains:
+    - "backstage.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-portal"
+  - "service-catalog"
+  - "cncf"
+tags:
+  - "backstage"
+  - "scaffolder"
+  - "techdocs"
+  - "catalog"
+docsUrl: "https://backstage.io/docs/features/software-catalog/software-catalog-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://backstage.io/docs/features/software-catalog/software-catalog-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

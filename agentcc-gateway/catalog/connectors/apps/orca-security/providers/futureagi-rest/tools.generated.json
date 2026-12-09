@@ -1,0 +1,650 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.orcasecurity.io/reference/getting-started-with-your-api",
+    "sha256": "2093a90dd077687419253d0428c4944f0083663d43f00a289aa87bb3a28cc1e9"
+  },
+  "tools": [
+    {
+      "name": "list_orca_alerts",
+      "title": "List Orca Security orca alerts",
+      "description": "Retrieve a paginated list of orca alerts from Orca Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orca alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orca_alert",
+      "title": "Get Orca Security orca alert",
+      "description": "Fetch full details for one Orca Security orca alert by orca_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerts/{orca_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "orca_alert_id": {
+            "type": "string",
+            "description": "Orca Security orca alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "orca_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_orca_alert",
+      "title": "Create Orca Security orca alert",
+      "description": "Create a new orca alert record in Orca Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/in_progress/dismissed"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Triage note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_orca_alert",
+      "title": "Update Orca Security orca alert",
+      "description": "Update fields on an existing Orca Security orca alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/alerts/{orca_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "orca_alert_id": {
+            "type": "string",
+            "description": "Orca Security orca alert identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/in_progress/dismissed"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Triage note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "orca_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orca_cloud_assets",
+      "title": "List Orca Security orca cloud assets",
+      "description": "Retrieve a paginated list of orca cloud assets from Orca Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloud_provider": {
+            "type": "string",
+            "description": "aws/gcp/azure"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orca cloud assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orca_cloud_asset",
+      "title": "Get Orca Security orca cloud asset",
+      "description": "Fetch full details for one Orca Security orca cloud asset by orca_cloud_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/assets/{orca_cloud_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloud_provider": {
+            "type": "string",
+            "description": "aws/gcp/azure"
+          },
+          "orca_cloud_asset_id": {
+            "type": "string",
+            "description": "Orca Security orca cloud asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "orca_cloud_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_orca_cloud_assets",
+      "title": "Search Orca Security orca cloud assets",
+      "description": "Search and filter Orca Security orca cloud assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloud_provider": {
+            "type": "string",
+            "description": "aws/gcp/azure"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for orca cloud assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orca_attack_paths",
+      "title": "List Orca Security orca attack paths",
+      "description": "Retrieve a paginated list of orca attack paths from Orca Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/attack-paths"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_internet_facing": {
+            "type": "boolean",
+            "description": "Internet exposed paths"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orca attack paths per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orca_attack_path",
+      "title": "Get Orca Security orca attack path",
+      "description": "Fetch full details for one Orca Security orca attack path by orca_attack_path_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/attack-paths/{orca_attack_path_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_internet_facing": {
+            "type": "boolean",
+            "description": "Internet exposed paths"
+          },
+          "orca_attack_path_id": {
+            "type": "string",
+            "description": "Orca Security orca attack path identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "orca_attack_path_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_orca_attack_paths",
+      "title": "Search Orca Security orca attack paths",
+      "description": "Search and filter Orca Security orca attack paths by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/attack-paths/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_internet_facing": {
+            "type": "boolean",
+            "description": "Internet exposed paths"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for orca attack paths"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orca_custom_rules",
+      "title": "List Orca Security orca custom rules",
+      "description": "Retrieve a paginated list of orca custom rules from Orca Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sonar/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orca custom rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orca_custom_rule",
+      "title": "Get Orca Security orca custom rule",
+      "description": "Fetch full details for one Orca Security orca custom rule by orca_custom_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sonar/rules/{orca_custom_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "orca_custom_rule_id": {
+            "type": "string",
+            "description": "Orca Security orca custom rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "orca_custom_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_orca_custom_rule",
+      "title": "Create Orca Security orca custom rule",
+      "description": "Create a new orca custom rule record in Orca Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sonar/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom Sonar rule name"
+          },
+          "sonar_query": {
+            "type": "string",
+            "description": "Orca Sonar query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "name",
+          "sonar_query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_orca_custom_rule",
+      "title": "Delete Orca Security orca custom rule",
+      "description": "Permanently delete a orca custom rule from Orca Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sonar/rules/{orca_custom_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "orca_custom_rule_id": {
+            "type": "string",
+            "description": "Orca Security orca custom rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "orca_custom_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_orca_sonar_query",
+      "title": "Execute Orca Sonar Query",
+      "description": "Query cloud inventory, IAM, and vulnerabilities with Orca Sonar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sonar/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Orca Sonar query string"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "snooze_orca_alert",
+      "title": "Snooze Orca Security Alert",
+      "description": "Temporarily mute an Orca alert for a specified number of days.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/alerts/{alert_id}/snooze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Orca alert ID"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Snooze duration days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "alert_id",
+          "days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_orca_account_scan",
+      "title": "Trigger Orca Cloud Account Scan",
+      "description": "Start an on-demand SideScanning run for a connected cloud account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/cloudaccount/{account_id}/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloud account UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.orcasecurity.io",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,4 +1,11 @@
-import { Box, Button, Collapse, Drawer } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  Drawer,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import EvaluationTypes from "../Common/EvaluationType/EvaluationTypes";
@@ -13,6 +20,7 @@ import logger from "src/utils/logger";
 import { useGetJsonColumnSchema } from "src/api/develop/develop-detail";
 import { isMappingPath } from "src/sections/evals/utils/evalMappingPath";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { rightDrawerLayer, rightDrawerPaperWidth } from "src/utils/drawerLayer";
 const RunEvaluationChild = ({
   onClose,
   allColumns,
@@ -111,6 +119,13 @@ const RunEvaluationChild = ({
     setSelectedEval(false);
   };
 
+  // On a phone the picker, the configure step and the previously configured
+  // list each cover the drawer alone, so switching between them is
+  // immediate: a pane sliding out would otherwise stay over the next one.
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
+  const paneTimeout = isPhone ? 0 : undefined;
+
   return (
     <Box
       sx={{
@@ -118,9 +133,17 @@ const RunEvaluationChild = ({
         height: "100%",
         justifyContent: "flex-end",
         backgroundColor: "background.paper",
+        // On a phone the evaluations list fills the drawer rather than
+        // keeping its 35vw sliver; from sm up it keeps its own width.
+        "& > .MuiBox-root": { flexGrow: { xs: 1, sm: 0 } },
       }}
     >
-      <Collapse in={evaluationTypeOpen} orientation="horizontal" unmountOnExit>
+      <Collapse
+        in={evaluationTypeOpen}
+        orientation="horizontal"
+        unmountOnExit
+        timeout={paneTimeout}
+      >
         <EvaluationTypes
           onClose={() => {
             setEvaluationTypeOpen(false);
@@ -136,6 +159,7 @@ const RunEvaluationChild = ({
         in={Boolean(selectedEval)}
         orientation="horizontal"
         unmountOnExit
+        timeout={paneTimeout}
       >
         <EvaluationConfigureForm
           onClose={() => setSelectedEval(null)}
@@ -168,7 +192,11 @@ const RunEvaluationChild = ({
           setConfirmationModalOpen={setConfirmationModalOpen}
         />
       </Collapse>
-      <Collapse in={configureEvalOpen} orientation="horizontal">
+      <Collapse
+        in={configureEvalOpen}
+        orientation="horizontal"
+        timeout={paneTimeout}
+      >
         <ConfiguredEvaluationType
           onClose={() => {
             setConfigureEvalOpen(false);
@@ -287,9 +315,14 @@ const RunCompareEvaluation = ({
       variant="persistent"
       PaperProps={{
         sx: {
-          height: "100vh",
+          // On a phone the visible screen's height, so the footer of a step
+          // (Save, Save and Run) is not hidden under the browser's toolbar.
+          height: { xs: "100dvh", sm: "100vh" },
           position: "fixed",
-          zIndex: 2,
+          // Below md above the app's top bar, so the title and Close show.
+          zIndex: (theme) => rightDrawerLayer(theme, 2),
+          // The whole screen on a phone; its content's width from sm up.
+          width: rightDrawerPaperWidth(),
           borderRadius: "8px",
           backgroundColor: "background.paper",
         },

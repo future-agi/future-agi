@@ -50,6 +50,7 @@ export const useFalconSocket = () => {
   // rejection started it, and only while no newer socket has been opened.
   const socketIdRef = useRef(0);
   const refreshingRef = useRef(null);
+  const pendingPayloadsRef = useRef([]);
 
   const {
     appendTextDelta,
@@ -147,6 +148,16 @@ export const useFalconSocket = () => {
         }
       }, 30000);
 
+      if (pendingPayloadsRef.current.length > 0) {
+        const queued = pendingPayloadsRef.current.splice(0);
+        queued.forEach((p) => {
+          try {
+            ws.send(JSON.stringify(p));
+          } catch {
+            // ignore closed socket
+          }
+        });
+      }
       // On reconnect, check if there is an active stream to resume
       const store = useFalconStore.getState();
       if (store.currentConversationId && store.isStreaming) {
@@ -406,30 +417,32 @@ export const useFalconSocket = () => {
   }, [connect]);
 
   const sendChat = useCallback((message, conversationId, context, fileIds) => {
+    const store = useFalconStore.getState();
+    const selectedCtx = store.selectedContext;
+    const activeSkill = store.activeSkill;
+
+    // Build the context payload — override page if user chose a specific context
+    const contextPayload =
+      selectedCtx && selectedCtx !== "auto"
+        ? { ...context, page: selectedCtx }
+        : context;
+
+    const payload = {
+      type: "chat",
+      message,
+      conversation_id: conversationId,
+      context: contextPayload,
+      file_ids: fileIds || [],
+    };
+
+    if (activeSkill) {
+      payload.skill_id = activeSkill.id;
+    }
+
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      const store = useFalconStore.getState();
-      const selectedCtx = store.selectedContext;
-      const activeSkill = store.activeSkill;
-
-      // Build the context payload — override page if user chose a specific context
-      const contextPayload =
-        selectedCtx && selectedCtx !== "auto"
-          ? { ...context, page: selectedCtx }
-          : context;
-
-      const payload = {
-        type: "chat",
-        message,
-        conversation_id: conversationId,
-        context: contextPayload,
-        file_ids: fileIds || [],
-      };
-
-      if (activeSkill) {
-        payload.skill_id = activeSkill.id;
-      }
-
       socketRef.current.send(JSON.stringify(payload));
+    } else {
+      pendingPayloadsRef.current.push(payload);
     }
   }, []);
 

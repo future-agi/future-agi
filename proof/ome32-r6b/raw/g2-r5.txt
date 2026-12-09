@@ -1,0 +1,30 @@
+## R5 run 1 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+    redact_echo_cost_test.go:180: chain: 4MB 505.9 ms, 16MB 2041.7 ms, 16/4 4.04
+    redact_echo_cost_test.go:180: prefixes: 4MB 161.4 ms, 16MB 653.1 ms, 16/4 4.05
+    redact_echo_cost_test.go:180: leftward: 4MB 35.3 ms, 16MB 147.3 ms, 16/4 4.17
+    redact_echo_cost_test.go:180: periodic: 4MB 227.0 ms, 16MB 958.6 ms, 16/4 4.22
+    redact_echo_cost_test.go:180: fan-left: 4MB 216.2 ms, 16MB 868.4 ms, 16/4 4.02
+    redact_echo_cost_test.go:180: fan-right: 4MB 228.4 ms, 16MB 920.7 ms, 16/4 4.03
+--- PASS: TestRedactSecretEchoesTimeIsLinearInTheInput (22.52s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/models	22.539s
+## R5 run 2 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+    redact_echo_cost_test.go:180: chain: 4MB 507.9 ms, 16MB 2037.6 ms, 16/4 4.01
+    redact_echo_cost_test.go:180: prefixes: 4MB 161.9 ms, 16MB 653.1 ms, 16/4 4.04
+    redact_echo_cost_test.go:180: leftward: 4MB 34.9 ms, 16MB 147.2 ms, 16/4 4.22
+    redact_echo_cost_test.go:180: periodic: 4MB 218.3 ms, 16MB 946.8 ms, 16/4 4.34
+    redact_echo_cost_test.go:180: fan-left: 4MB 215.6 ms, 16MB 867.2 ms, 16/4 4.02
+    redact_echo_cost_test.go:180: fan-right: 4MB 228.4 ms, 16MB 922.6 ms, 16/4 4.04
+--- PASS: TestRedactSecretEchoesTimeIsLinearInTheInput (22.55s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/models	22.560s
+## R5 run 3 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+    redact_echo_cost_test.go:180: chain: 4MB 507.4 ms, 16MB 2041.4 ms, 16/4 4.02
+    redact_echo_cost_test.go:180: prefixes: 4MB 161.2 ms, 16MB 653.2 ms, 16/4 4.05
+    redact_echo_cost_test.go:180: leftward: 4MB 35.3 ms, 16MB 147.3 ms, 16/4 4.17
+    redact_echo_cost_test.go:180: periodic: 4MB 221.2 ms, 16MB 944.5 ms, 16/4 4.27
+    redact_echo_cost_test.go:180: fan-left: 4MB 215.2 ms, 16MB 869.2 ms, 16/4 4.04
+    redact_echo_cost_test.go:180: fan-right: 4MB 227.7 ms, 16MB 921.4 ms, 16/4 4.05
+--- PASS: TestRedactSecretEchoesTimeIsLinearInTheInput (22.48s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/models	22.492s

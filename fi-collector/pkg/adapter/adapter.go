@@ -285,24 +285,40 @@ func ProviderIs(attrsString map[string]string, provider string) bool {
 	return false
 }
 
-// userCost applies the cost rule to one set of keys: the first total key
-// present wins; else input + output when either side is present. Each side is
-// finite (firstNumber), but their sum can still overflow to ±Inf (1e308 +
-// 1e308): a non-finite sum counts as absent too, so the caller falls through
-// to the next set of keys, then to token pricing.
+// userCost applies the cost rule to one set of keys: the first usable total
+// key wins; else input + output when either side is usable. Each side is
+// finite and nonnegative (firstCost), but their sum can still overflow to +Inf
+// (1e308 + 1e308): a non-finite sum counts as absent too, so the caller falls
+// through to the next set of keys, then to token pricing.
 func userCost(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
 	totalKeys, inputKeys, outputKeys []string,
 ) (float64, bool) {
-	if v, ok := firstNumber(attrsString, attrsNumber, totalKeys); ok {
+	if v, ok := firstCost(attrsString, attrsNumber, totalKeys); ok {
 		return v, true
 	}
-	in, okIn := firstNumber(attrsString, attrsNumber, inputKeys)
-	out, okOut := firstNumber(attrsString, attrsNumber, outputKeys)
+	in, okIn := firstCost(attrsString, attrsNumber, inputKeys)
+	out, okOut := firstCost(attrsString, attrsNumber, outputKeys)
 	if okIn || okOut {
 		if sum := in + out; isFinite(sum) {
 			return sum, true
+		}
+	}
+	return 0, false
+}
+
+// firstCost is firstNumber restricted to finite, nonnegative charges: a
+// negative or non-finite amount counts as absent, so the next alias wins or
+// the caller falls through to token pricing. An explicit 0 is a charge.
+func firstCost(
+	attrsString map[string]string,
+	attrsNumber map[string]float64,
+	keys []string,
+) (float64, bool) {
+	for _, k := range keys {
+		if v, ok := firstNumber(attrsString, attrsNumber, []string{k}); ok && isFinite(v) && v >= 0 {
+			return v, true
 		}
 	}
 	return 0, false

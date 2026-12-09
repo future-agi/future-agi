@@ -1,0 +1,661 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.heap.io",
+    "sha256": "b22865c08c8719bff9d2f396ead560dc06ad5c2ccd8f0173bde1644111fa3e9f"
+  },
+  "tools": [
+    {
+      "name": "list_heap_events",
+      "title": "List Heap heap events",
+      "description": "Retrieve a paginated list of heap events from Heap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum heap events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_heap_event",
+      "title": "Get Heap heap event",
+      "description": "Fetch full details for one Heap heap event by heap_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/track/{heap_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heap_event_id": {
+            "type": "string",
+            "description": "Heap heap event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "heap_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_heap_event",
+      "title": "Create Heap heap event",
+      "description": "Create a new heap event record in Heap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "description": "User identity"
+          },
+          "event": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Event property map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "identity",
+          "event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_heap_segments",
+      "title": "List Heap heap segments",
+      "description": "Retrieve a paginated list of heap segments from Heap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum heap segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_heap_segment",
+      "title": "Get Heap heap segment",
+      "description": "Fetch full details for one Heap heap segment by heap_segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/segments/{heap_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heap_segment_id": {
+            "type": "string",
+            "description": "Heap heap segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "heap_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_heap_segment",
+      "title": "Create Heap heap segment",
+      "description": "Create a new heap segment record in Heap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "User segment name"
+          },
+          "criteria": {
+            "type": "object",
+            "description": "Behavioral filter criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "name",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_heap_segment",
+      "title": "Update Heap heap segment",
+      "description": "Update fields on an existing Heap heap segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/segments/{heap_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heap_segment_id": {
+            "type": "string",
+            "description": "Heap heap segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "User segment name"
+          },
+          "criteria": {
+            "type": "object",
+            "description": "Behavioral filter criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "heap_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_heap_segment",
+      "title": "Delete Heap heap segment",
+      "description": "Permanently delete a heap segment from Heap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/segments/{heap_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heap_segment_id": {
+            "type": "string",
+            "description": "Heap heap segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "heap_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_heap_funnels",
+      "title": "List Heap heap funnels",
+      "description": "Retrieve a paginated list of heap funnels from Heap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/funnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum heap funnels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_heap_funnel",
+      "title": "Get Heap heap funnel",
+      "description": "Fetch full details for one Heap heap funnel by heap_funnel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/funnels/{heap_funnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heap_funnel_id": {
+            "type": "string",
+            "description": "Heap heap funnel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "heap_funnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_heap_funnel",
+      "title": "Create Heap heap funnel",
+      "description": "Create a new heap funnel record in Heap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/funnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Funnel chart name"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Ordered event steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "name",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_heap_funnel",
+      "title": "Update Heap heap funnel",
+      "description": "Update fields on an existing Heap heap funnel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/funnels/{heap_funnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heap_funnel_id": {
+            "type": "string",
+            "description": "Heap heap funnel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Funnel chart name"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Ordered event steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "heap_funnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_user_profiles",
+      "title": "List Heap user profiles",
+      "description": "Retrieve a paginated list of user profiles from Heap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum user profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_user_profile",
+      "title": "Get Heap user profile",
+      "description": "Fetch full details for one Heap user profile by user_profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/users/{user_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_profile_id": {
+            "type": "string",
+            "description": "Heap user profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "user_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_user_profile",
+      "title": "Create Heap user profile",
+      "description": "Create a new user profile record in Heap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "description": "User identity key"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Profile traits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "identity",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_user_profile",
+      "title": "Update Heap user profile",
+      "description": "Update fields on an existing Heap user profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/users/{user_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_profile_id": {
+            "type": "string",
+            "description": "Heap user profile identifier"
+          },
+          "identity": {
+            "type": "string",
+            "description": "User identity key"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Profile traits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "user_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_track_heap_events",
+      "title": "Bulk track Heap events",
+      "description": "Send a server-side batch of product telemetry events to Heap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/bulk_track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Heap environment App ID"
+          },
+          "events": {
+            "type": "array",
+            "description": "Event batch array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "app_id",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_segment_members",
+      "title": "Export Heap segment members",
+      "description": "Export matching user identities for a behavioral segment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/segments/{segment_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Segment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://heapanalytics.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

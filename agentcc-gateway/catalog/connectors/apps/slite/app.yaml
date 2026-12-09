@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "slite"
+version: "1.0.0"
+name: "Slite"
+description: "AI-powered team knowledge base with verified notes, channels, and Ask Q&A."
+vendor:
+  name: "Slite"
+  domains:
+    - "slite.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "knowledge-base"
+  - "wiki"
+  - "documentation"
+tags:
+  - "slite"
+  - "notes"
+  - "wiki"
+  - "ask-ai"
+docsUrl: "https://developers.slite.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.slite.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

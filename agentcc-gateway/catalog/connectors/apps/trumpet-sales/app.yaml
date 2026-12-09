@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trumpet-sales"
+version: "1.0.0"
+name: "Trumpet"
+description: "Digital sales room platform creating personalized buyer Pods with mutual action plans."
+vendor:
+  name: "Trumpet"
+  domains:
+    - "sendtrumpet.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "digital-sales-rooms"
+  - "buyer-enablement"
+  - "sales"
+tags:
+  - "pods"
+  - "mutual-action-plans"
+  - "deals"
+  - "b2b"
+docsUrl: "https://docs.sendtrumpet.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sendtrumpet.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

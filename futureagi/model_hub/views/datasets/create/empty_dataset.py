@@ -116,6 +116,9 @@ class CreateEmptyDatasetView(APIView):
                         "dataset_id": str(dataset.id),
                         "dataset_name": dataset.name,
                         "dataset_model_type": model_type,
+                        "datasetId": str(dataset.id),
+                        "datasetName": dataset.name,
+                        "datasetModelType": model_type,
                     }
                 )
             else:

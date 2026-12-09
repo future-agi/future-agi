@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zephyr-scale"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zephyr-scale/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SmartBear Zephyr Scale API key"
+      help: "API credential from your SmartBear Zephyr Scale developer settings."
+      helpUrl: "https://support.smartbear.com/zephyr-scale-cloud/api-docs/"
+  verify:
+    tool: "list_zeph_test_cases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.smartbear.com/zephyr-scale-cloud/api-docs/"
+    format: "openapi-3"
+    sha256: "2f3942c0a5e4db574c7420ff5db85348228a8ad43b297ecf387b31eac4bfb2aa"
+    licence: "Vendor API specification at smartbear.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.smartbear.com/zephyr-scale-cloud/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

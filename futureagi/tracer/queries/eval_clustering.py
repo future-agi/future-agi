@@ -33,6 +33,7 @@ from tracer.services.clickhouse.clustering_tables import (
     CENTROIDS_TABLE,
     ensure_centroid_table,
 )
+from tracer.services.eval_quality import SKIP_REASON, pg_scored_q
 from tracer.types.eval_cluster_types import ClusterableEvalResult, EvalClusterMeta
 
 logger = structlog.get_logger(__name__)
@@ -104,12 +105,16 @@ def _eval_result_score(entry: EvalLogger) -> float | None:
     if score is not None:
         return score
 
-    template = getattr(
-        getattr(entry, "custom_eval_config", None), "eval_template", None
-    )
+    custom_eval_config = getattr(entry, "custom_eval_config", None)
+    template = getattr(custom_eval_config, "eval_template", None)
     if template is None:
         return None
-    choice_scores = getattr(template, "choice_scores", None) or {}
+    from evaluations.engine.instance import resolve_choice_scores
+
+    choice_scores = (
+        resolve_choice_scores(template, getattr(custom_eval_config, "config", None))
+        or {}
+    )
 
     raw = entry.output_str
     if raw:
@@ -144,14 +149,17 @@ def _eval_result_score(entry: EvalLogger) -> float | None:
     return _mapped_choice_score(entry.output_str_list, choice_scores)
 
 
-def _eval_score_threshold(entry: EvalLogger) -> float:
-    template = getattr(
-        getattr(entry, "custom_eval_config", None), "eval_template", None
-    )
+def eval_pass_threshold(custom_eval_config) -> float:
+    """The score at or above which a result of this eval config passes."""
+    template = getattr(custom_eval_config, "eval_template", None)
     threshold = getattr(template, "pass_threshold", None)
     if isinstance(threshold, (int, float)) and not isinstance(threshold, bool):
         return threshold
     return 0.5
+
+
+def _eval_score_threshold(entry: EvalLogger) -> float:
+    return eval_pass_threshold(getattr(entry, "custom_eval_config", None))
 
 
 def is_clusterable_eval_failure(entry: EvalLogger) -> bool:
@@ -306,6 +314,7 @@ def get_unclustered_eval_results(
             "custom_eval_config_id",
             "custom_eval_config__name",
             "custom_eval_config__eval_template_id",
+            "custom_eval_config__config",
             "custom_eval_config__eval_template__choice_scores",
             "custom_eval_config__eval_template__pass_threshold",
         )
@@ -496,11 +505,19 @@ def _compute_cluster_impact(cluster: "TraceErrorGroup") -> str:
     """Compute impact from average output_float across all eval_loggers in cluster."""
     from django.db.models import Avg
 
-    avg = ErrorClusterTraces.objects.filter(
-        cluster=cluster,
-        eval_logger__isnull=False,
-        eval_logger__output_float__isnull=False,
-    ).aggregate(avg_score=Avg("eval_logger__output_float"))["avg_score"]
+    avg = (
+        ErrorClusterTraces.objects.filter(
+            cluster=cluster,
+            eval_logger__isnull=False,
+            eval_logger__output_float__isnull=False,
+        )
+        .filter(
+            # A late span's eval is not assessed (ADD110): it never scores.
+            pg_scored_q("eval_logger__observation_span__")
+        )
+        .exclude(eval_logger__status="skipped", eval_logger__skipped_reason=SKIP_REASON)
+        .aggregate(avg_score=Avg("eval_logger__output_float"))["avg_score"]
+    )
     return _score_to_impact(avg)
 
 

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nintex"
+version: "1.0.0"
+name: "Nintex"
+description: "Process automation cloud for business workflows, forms, RPA bots, and DocGen."
+vendor:
+  name: "Nintex"
+  domains:
+    - "nintex.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "process-automation"
+  - "rpa"
+  - "document-generation"
+tags:
+  - "nintex"
+  - "workflows"
+  - "forms"
+  - "rpa"
+docsUrl: "https://help.nintex.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.nintex.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

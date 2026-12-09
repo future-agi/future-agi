@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "crowdstrike-falcon"
+version: "1.0.0"
+name: "CrowdStrike Falcon"
+description: "Cloud-native EDR/XDR platform for endpoint threat detection, IOC management, and host containment."
+vendor:
+  name: "CrowdStrike"
+  domains:
+    - "crowdstrike.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "edr"
+  - "xdr"
+  - "security"
+tags:
+  - "crowdstrike"
+  - "falcon"
+  - "threat-hunting"
+  - "rtr"
+docsUrl: "https://falcon.crowdstrike.com/documentation/category/c3d64b8e/falcon-apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://falcon.crowdstrike.com/documentation/category/c3d64b8e/falcon-apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

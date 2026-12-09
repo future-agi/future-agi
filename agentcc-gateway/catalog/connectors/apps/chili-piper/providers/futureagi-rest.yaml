@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "chili-piper"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/chili-piper/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Chili Piper API key"
+      help: "API credential from your Chili Piper developer settings."
+      helpUrl: "https://developers.chilipiper.com/"
+  verify:
+    tool: "list_routing_queues"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.chilipiper.com/"
+    format: "openapi-3"
+    sha256: "174a62eb74ad4fdf3f1b0b56967b087d72de3493cb5e2f27a0e5d69533e823f4"
+    licence: "Vendor API specification at chilipiper.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.chilipiper.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

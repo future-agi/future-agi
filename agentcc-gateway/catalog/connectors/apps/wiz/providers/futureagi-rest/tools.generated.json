@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.wiz.io/wiz-docs/docs/using-the-wiz-api",
+    "sha256": "9fcbe99419489cf98ec9642204dd9fe18a2382e28f27a41714b40d957c3da067"
+  },
+  "tools": [
+    {
+      "name": "list_wiz_issues",
+      "title": "List Wiz wiz issues",
+      "description": "Retrieve a paginated list of wiz issues from Wiz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM/LOW"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wiz issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wiz_issue",
+      "title": "Get Wiz wiz issue",
+      "description": "Fetch full details for one Wiz wiz issue by wiz_issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/issues/{wiz_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM/LOW"
+          },
+          "wiz_issue_id": {
+            "type": "string",
+            "description": "Wiz wiz issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "wiz_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wiz_issue",
+      "title": "Create Wiz wiz issue",
+      "description": "Create a new wiz issue record in Wiz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM/LOW"
+          },
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_PROGRESS/RESOLVED"
+          },
+          "note": {
+            "type": "string",
+            "description": "Remediation comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wiz_issue",
+      "title": "Update Wiz wiz issue",
+      "description": "Update fields on an existing Wiz wiz issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/issues/{wiz_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM/LOW"
+          },
+          "wiz_issue_id": {
+            "type": "string",
+            "description": "Wiz wiz issue identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_PROGRESS/RESOLVED"
+          },
+          "note": {
+            "type": "string",
+            "description": "Remediation comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "wiz_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wiz_cloud_configs",
+      "title": "List Wiz wiz cloud configs",
+      "description": "Retrieve a paginated list of wiz cloud configs from Wiz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configuration-findings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "FAIL or PASS"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wiz cloud configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wiz_cloud_config",
+      "title": "Get Wiz wiz cloud config",
+      "description": "Fetch full details for one Wiz wiz cloud config by wiz_cloud_config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configuration-findings/{wiz_cloud_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "FAIL or PASS"
+          },
+          "wiz_cloud_config_id": {
+            "type": "string",
+            "description": "Wiz wiz cloud config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "wiz_cloud_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wiz_cloud_configs",
+      "title": "Search Wiz wiz cloud configs",
+      "description": "Search and filter Wiz wiz cloud configs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configuration-findings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "FAIL or PASS"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for wiz cloud configs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wiz_vuln_findings",
+      "title": "List Wiz wiz vuln findings",
+      "description": "Retrieve a paginated list of wiz vuln findings from Wiz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vulnerability-findings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_exploit": {
+            "type": "boolean",
+            "description": "Filter known exploits"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wiz vuln findings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wiz_vuln_finding",
+      "title": "Get Wiz wiz vuln finding",
+      "description": "Fetch full details for one Wiz wiz vuln finding by wiz_vuln_finding_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vulnerability-findings/{wiz_vuln_finding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_exploit": {
+            "type": "boolean",
+            "description": "Filter known exploits"
+          },
+          "wiz_vuln_finding_id": {
+            "type": "string",
+            "description": "Wiz wiz vuln finding identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "wiz_vuln_finding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wiz_vuln_findings",
+      "title": "Search Wiz wiz vuln findings",
+      "description": "Search and filter Wiz wiz vuln findings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vulnerability-findings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_exploit": {
+            "type": "boolean",
+            "description": "Filter known exploits"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for wiz vuln findings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wiz_automation_rules",
+      "title": "List Wiz wiz automation rules",
+      "description": "Retrieve a paginated list of wiz automation rules from Wiz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automation-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wiz automation rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wiz_automation_rule",
+      "title": "Get Wiz wiz automation rule",
+      "description": "Fetch full details for one Wiz wiz automation rule by wiz_automation_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automation-rules/{wiz_automation_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "wiz_automation_rule_id": {
+            "type": "string",
+            "description": "Wiz wiz automation rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "wiz_automation_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wiz_automation_rule",
+      "title": "Create Wiz wiz automation rule",
+      "description": "Create a new wiz automation rule record in Wiz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/automation-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "name": {
+            "type": "string",
+            "description": "Routing rule name"
+          },
+          "trigger_type": {
+            "type": "string",
+            "description": "CREATED or RESOLVED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "name",
+          "trigger_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wiz_automation_rule",
+      "title": "Delete Wiz wiz automation rule",
+      "description": "Permanently delete a wiz automation rule from Wiz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/automation-rules/{wiz_automation_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "wiz_automation_rule_id": {
+            "type": "string",
+            "description": "Wiz wiz automation rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "wiz_automation_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_wiz_graph_query",
+      "title": "Run Wiz Security Graph Query",
+      "description": "Execute a Wiz Security Graph query across cloud assets and blast paths.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/graph/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "description": "Structured graph filter payload"
+          },
+          "first": {
+            "type": "integer",
+            "description": "Max returned nodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_wiz_issue",
+      "title": "Resolve Wiz Security Issue",
+      "description": "Close or ignore a Wiz issue with audit resolution reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/issues/{issue_id}/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "description": "Wiz issue UUID"
+          },
+          "resolution_reason": {
+            "type": "string",
+            "description": "FALSE_POSITIVE or CONTROL_COMPENSATING"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "issue_id",
+          "resolution_reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_wiz_report",
+      "title": "Generate Wiz Compliance Report",
+      "description": "Trigger an asynchronous compliance posture export from Wiz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reports/generate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "framework_id": {
+            "type": "string",
+            "description": "CIS/SOC2/ISO27001 framework ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.app.wiz.io",
+        "required": [
+          "framework_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

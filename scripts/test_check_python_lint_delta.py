@@ -267,6 +267,82 @@ class PureFunctionTests(unittest.TestCase):
             self.assertEqual(found, set())
             run.assert_not_called()
 
+    def test_extend_resolves_only_to_a_collected_config_without_extend(self):
+        path = "futureagi/app/ruff.toml"
+        settings = {
+            "ruff.toml": {},
+            "futureagi/pyproject.toml": {"line-length": 88},
+            "futureagi/agentcc/contracts/ruff.toml": {"extend": "../../pyproject.toml"},
+            "futureagi/gitlink/ruff.toml": None,
+        }
+
+        def resolve(extend):
+            return gate.resolve_extend(path, {**settings, path: {"extend": extend}})
+
+        self.assertIsNone(gate.resolve_extend("futureagi/pyproject.toml", settings))
+        self.assertEqual(
+            gate.resolve_extend("futureagi/agentcc/contracts/ruff.toml", settings),
+            "futureagi/pyproject.toml",
+        )
+        root = {**settings, "ruff.toml": {"extend": "futureagi/pyproject.toml"}}
+        self.assertEqual(
+            gate.resolve_extend("ruff.toml", root), "futureagi/pyproject.toml"
+        )
+        for extend, target in (
+            ("../pyproject.toml", "futureagi/pyproject.toml"),
+            ("./../pyproject.toml", "futureagi/pyproject.toml"),
+            ("../../ruff.toml", "ruff.toml"),
+        ):
+            with self.subTest(extend=extend):
+                self.assertEqual(resolve(extend), target)
+        for extend, reason in (
+            (["../pyproject.toml"], "must be a string"),
+            (1, "must be a string"),
+            ("/repo/futureagi/pyproject.toml", "must be a relative path"),
+            ("~/pyproject.toml", "must be a relative path"),
+            ("$HOME/../../pyproject.toml", "must be a relative path"),
+            ("${HOME}/../../pyproject.toml", "must be a relative path"),
+            ("../../../outside.toml", "outside the repository"),
+            ("lintcfg/../../pyproject.toml", "only at its start"),
+            ("../app/../pyproject.toml", "only at its start"),
+            ("../..", "outside the repository"),
+            ("../../..", "outside the repository"),
+            ("../shared.toml", "not a collected"),
+            ("lintcfg/shared.toml", "not a collected"),
+            ("../../sdk/pyproject.toml", "not a collected"),
+            ("../gitlink/ruff.toml", "not a collected"),
+            ("", "not a collected"),
+            ("../agentcc/contracts/ruff.toml", "also uses extend"),
+            ("ruff.toml", "also uses extend"),  # itself
+        ):
+            with self.subTest(extend=extend):
+                with self.assertRaisesRegex(
+                    gate.GateError, "^" + re.escape(path) + ": .*" + reason
+                ):
+                    resolve(extend)
+
+    def test_extend_to_a_collected_config_is_accepted_on_both_sides(self):
+        contracts = b'extend = "../../pyproject.toml"\nforce-exclude = true\n'
+        serving = b'[project]\nname = "s"\n[tool.ruff]\nextend = "../pyproject.toml"\n'
+        configs = {
+            "futureagi/pyproject.toml": b"[tool.ruff]\nline-length = 88\n",
+            "futureagi/agentcc/contracts/ruff.toml": contracts,
+            "futureagi/model_serving/pyproject.toml": serving,
+        }
+        chained = {
+            **configs,
+            "futureagi/app/ruff.toml": b'extend = "../model_serving/pyproject.toml"\n',
+        }
+        for trusted in (True, False):
+            with self.subTest(trusted=trusted):
+                self.assertIsNone(
+                    gate.reject_extended_configs(configs, trusted=trusted)
+                )
+                with self.assertRaisesRegex(
+                    gate.GateError, "^futureagi/app/ruff\\.toml: .*also uses extend"
+                ):
+                    gate.reject_extended_configs(chained, trusted=trusted)
+
 
 DIFF = "--- app/a.py\n+++ app/a.py\n@@ -1,2 +1,2 @@\n-x=1\n+x = 1\n ::error::fake\n"
 
@@ -1339,13 +1415,96 @@ class EndToEndTests(RepositoryFixture, unittest.TestCase):
         self.commit()
         self.assert_gate_stopped(base, "futureagi/pyproject.toml")
 
-    def test_extend_in_head_config_stops_before_lint(self):
+    def test_extend_to_a_collected_config_is_followed_on_both_sides(self):
+        # The shape of futureagi/agentcc/contracts/ruff.toml: a nested config
+        # that extends the backend config and excludes one generated file.
+        self.write("futureagi/pyproject.toml", self.banned_config())
+        contracts = "futureagi/agentcc/contracts/"
+        self.write(
+            contracts + "ruff.toml",
+            'extend = "../../pyproject.toml"\nforce-exclude = true\n\n'
+            '[lint]\nexclude = ["gateway_admin.py"]\n\n'
+            '[format]\nexclude = ["gateway_admin.py"]\n',
+        )
+        self.write(contracts + "gateway_admin.py", "VALUE = 1\n")
+        self.write(contracts + "schema.py", "VALUE = 1\n")
+        base = self.commit()
+        # Linted, the generated file would add T201 and FORMAT.
+        self.write(contracts + "gateway_admin.py", 'VALUE=1\nprint("generated")\n')
+        # Only the extended backend config selects TID251 and bans this API.
+        self.write(
+            contracts + "schema.py", "from library import old_api\n\nold_api()\n"
+        )
+        self.write("futureagi/app/new.py", 'print("new")\n')
+        self.commit()
+
+        code, found, proc = self.gate(base)
+        self.assertEqual(code, 1, proc.stdout + proc.stderr)
+        self.assertEqual(
+            sorted(found),
+            [
+                (contracts + "schema.py", 1, "TID251"),
+                ("futureagi/app/new.py", 1, "T201"),
+            ],
+            proc.stdout,
+        )
+        self.assertNotIn("gateway_admin.py", proc.stdout)
+
+    def test_head_extend_that_weakens_a_banned_rule_is_still_caught(self):
+        # Head configs are only probed; both trees lint with trusted settings.
         self.write("futureagi/pyproject.toml", self.banned_config())
         base = self.commit()
-        self.write("futureagi/app/ruff.toml", 'extend = "../pyproject.toml"\n')
+        self.write(
+            "futureagi/app/ruff.toml",
+            'extend = "../pyproject.toml"\n\n[lint]\nignore = ["TID251"]\n\n'
+            '[lint.per-file-ignores]\n"*.py" = ["T201", "TID251"]\n',
+        )
+        self.write(
+            "futureagi/app/new.py",
+            'from library import old_api\n\nold_api()\nprint("new")\n',
+        )
+        self.commit()
+
+        code, found, proc = self.gate(base)
+        self.assertEqual(
+            (code, sorted(found)),
+            (
+                1,
+                [
+                    ("futureagi/app/new.py", 1, "TID251"),
+                    ("futureagi/app/new.py", 4, "T201"),
+                ],
+            ),
+            proc.stdout + proc.stderr,
+        )
+
+    def test_extend_outside_the_repository_stops(self):
+        self.write("futureagi/pyproject.toml", self.banned_config())
+        base = self.commit()
+        self.write("futureagi/app/ruff.toml", 'extend = "../../../outside.toml"\n')
         self.write("futureagi/app/new.py", 'print("new")\n')
         self.commit()
         self.assert_gate_stopped(base, "futureagi/app/ruff.toml")
+
+    def test_absolute_extend_stops_even_to_a_collected_config(self):
+        self.write("futureagi/pyproject.toml", self.banned_config())
+        base = self.commit()
+        target = (self.repo / "futureagi/pyproject.toml").as_posix()
+        self.write("futureagi/app/ruff.toml", 'extend = "' + target + '"\n')
+        self.write("futureagi/app/new.py", 'print("new")\n')
+        self.commit()
+        self.assert_gate_stopped(base, "futureagi/app/ruff.toml")
+
+    def test_chained_extend_stops(self):
+        # api/ruff.toml -> app/ruff.toml -> pyproject.toml, all collected. The
+        # middle config alone is accepted; the outer one is not.
+        self.write("futureagi/pyproject.toml", self.banned_config())
+        base = self.commit()
+        self.write("futureagi/app/ruff.toml", 'extend = "../pyproject.toml"\n')
+        self.write("futureagi/app/api/ruff.toml", 'extend = "../ruff.toml"\n')
+        self.write("futureagi/app/api/new.py", 'print("new")\n')
+        self.commit()
+        self.assert_gate_stopped(base, "futureagi/app/api/ruff.toml")
 
     def test_unparsed_trusted_configs_stop_before_lint(self):
         cases = (
@@ -1552,6 +1711,8 @@ class EndToEndTests(RepositoryFixture, unittest.TestCase):
         code, _, proc = self.gate(base)
         self.assertEqual(code, 2, proc.stdout + proc.stderr)
         self.assertIn("futureagi/legacy/ruff.toml", proc.stdout)
+        # The overlay's symlink check stops it, not an extend refusal.
+        self.assertIn("symlink in the head tree", proc.stdout)
         self.assertNotIn("Traceback", proc.stderr)
 
     def test_config_parent_replaced_by_a_file_keeps_ordinary_verdicts(self):

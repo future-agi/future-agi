@@ -1,22 +1,11 @@
 import time
 
-import structlog
-from django.utils import timezone
-from django.utils.dateparse import parse_datetime
-
-from simulate.models import AgentOptimiserRun, AgentPromptOptimiserRun, TestExecution
-from simulate.models.test_execution import EvalExplanationSummaryStatus
-from simulate.services.scoring_status import summary_job_alive
-from simulate.utils.agent_optimiser import (
-    OPTIMISER_RUN_LATEST_START,
-    OPTIMISER_RUN_QUEUE_WAIT_SECONDS,
-    OPTIMISER_RUN_TIME_LIMIT_SECONDS,
-    execute_simulation_analysis,
-)
-from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser
-from tfc.temporal.drop_in import temporal_activity
-from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
-from tfc.utils.error_codes import get_error_message
+logger = structlog.get_logger(__name__)
+from simulate.models import AgentOptimiserRun  # noqa: E402
+from simulate.utils.agent_optimiser import execute_simulation_analysis  # noqa: E402
+from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser  # noqa: E402
+from tfc.temporal.drop_in import temporal_activity  # noqa: E402
+from tfc.utils.error_codes import get_error_message  # noqa: E402
 
 logger = structlog.get_logger(__name__)
 
@@ -284,9 +273,9 @@ def run_agent_prompt_optimiser_task(prompt_optimiser_run_id: str):
     Temporal activity to run the agent prompt optimiser.
     """
 
-    prompt_optimiser_run = AgentPromptOptimiserRun.objects.get(
-        id=prompt_optimiser_run_id
-    )
+    from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+
+    prompt_optimiser_run = load_scoped_prompt_run(prompt_optimiser_run_id)
     prompt_optimiser_run.mark_as_running()
 
     try:

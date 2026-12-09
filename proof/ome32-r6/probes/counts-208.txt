@@ -1,0 +1,7 @@
+Merged table (probes-208.tsv): 208 cases, the same ids as r5's proof/ome32-r5/probes/probes.tsv.
+Sources: the probes lane's probes.tsv (depth and privacy subtests; per-subtest PASS/FAIL), plus verify/verify-cut/verify-cutscan/server ids from each probe's own 'LENS <LEAK|OK> <id>' line (verify-<tree>.tsv, first three fields only), plus TestLens_depth_Multi/cut-text(nonsubtest) from counting the probe's own 'LEAK cut-text' error lines (0 at every tree). Wrapper rows TestLensVerify, TestLensStreamErrorEvents, TestLens_depth_Perf dropped (r5 did not count them).
+LEAK: BASE 136, F9 66, R5 66, TIP 66
+NEW (OK at F9 or R5, LEAK at TIP): 0 []
+R5 -> TIP status changes: 0 []
+BASE/F9/R5 cells differing from r5's archived columns: 0 []
+empty cells: 0

@@ -1,0 +1,167 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.google.com/workspace/chat/api/reference/rest",
+    "sha256": "b9af78d45e983f9eed530fd926acb8aff097b847af7c310ad59650abeb805256"
+  },
+  "tools": [
+    {
+      "name": "list_spaces",
+      "title": "List Google Chat spaces",
+      "description": "List Google Chat spaces accessible to the caller.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/chat.spaces.readonly",
+        "https://www.googleapis.com/auth/chat.messages"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_messages",
+      "title": "List Google Chat messages",
+      "description": "List messages inside a Google Chat space.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/chat.spaces.readonly",
+        "https://www.googleapis.com/auth/chat.messages"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{parent}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "description": "Space resource name (e.g. spaces/AAA)"
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "parent"
+        ],
+        "x-origin": "https://chat.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_message",
+      "title": "Send Google Chat message",
+      "description": "Post a text or card message to a Google Chat space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/chat.spaces.readonly",
+        "https://www.googleapis.com/auth/chat.messages"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{parent}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "description": "Space resource name"
+          },
+          "text": {
+            "type": "string",
+            "description": "Message text"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "parent",
+          "text"
+        ],
+        "x-origin": "https://chat.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_members",
+      "title": "List Google Chat space members",
+      "description": "List human and app members of a Google Chat space.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/chat.spaces.readonly",
+        "https://www.googleapis.com/auth/chat.messages"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{parent}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "description": "Space resource name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "parent"
+        ],
+        "x-origin": "https://chat.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

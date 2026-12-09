@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jenkins"
+version: "1.0.0"
+name: "Jenkins"
+description: "Automate Jenkins CI jobs, pipeline builds, build queues, agent nodes, and views via REST."
+vendor:
+  name: "Jenkins Project"
+  domains:
+    - "jenkins.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "build-automation"
+  - "devtools"
+tags:
+  - "jenkins"
+  - "pipelines"
+  - "builds"
+  - "nodes"
+docsUrl: "https://www.jenkins.io/doc/book/using/remote-access-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.jenkins.io/doc/book/using/remote-access-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

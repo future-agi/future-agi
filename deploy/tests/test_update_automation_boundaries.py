@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from deploy.tests.test_update_apply import UpdaterCase, BACKUP  # noqa: E402
+from deploy.update import remedy_0108  # noqa: E402
 from deploy.update.apply import Updater, FailedBeforeRollout  # noqa: E402
 from deploy.update.contracts import ReasonCode  # noqa: E402
 from deploy.update.settings import load_settings  # noqa: E402
@@ -115,6 +116,10 @@ class RuntimeComponentWorld:
         def compose(*args, **kwargs):
             if args == ('config', '--quiet'):
                 return CommandResult(['docker', 'compose', *args], 0, '', '')
+            if args[-len(remedy_0108.COMMAND):] == remedy_0108.COMMAND:
+                owner.assertEqual(kwargs['input'], c.remedy_sql.read_bytes())
+                return CommandResult(['docker', 'compose', *args], 0,
+                                     remedy_0108.OUTCOME_PREFIX + 'already-cascades\n', '')
             owner.assertEqual(args, ('create', '--no-build', '--pull', 'never', '--force-recreate'))
             self.event('compose_before_create')
             create_rows()

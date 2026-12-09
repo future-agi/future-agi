@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dyte.io/api/",
+    "sha256": "6b376833534400688d11ce08d611cff1d5372be05abebd95a4d930fa5c3f1ac7"
+  },
+  "tools": [
+    {
+      "name": "list_dyte_meetings",
+      "title": "List Dyte dyte meetings",
+      "description": "Retrieve a paginated list of dyte meetings from Dyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dyte meetings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dyte_meeting",
+      "title": "Get Dyte dyte meeting",
+      "description": "Fetch full details for one Dyte dyte meeting by meeting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Dyte dyte meeting identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dyte_meeting",
+      "title": "Create Dyte dyte meeting",
+      "description": "Create a new dyte meeting record in Dyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Meeting room title"
+          },
+          "record_on_start": {
+            "type": "boolean",
+            "description": "Auto-record flag"
+          },
+          "preferred_region": {
+            "type": "string",
+            "description": "us-east-1 or eu-central-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dyte_meeting",
+      "title": "Update Dyte dyte meeting",
+      "description": "Update fields on an existing Dyte dyte meeting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Dyte dyte meeting identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Meeting room title"
+          },
+          "record_on_start": {
+            "type": "boolean",
+            "description": "Auto-record flag"
+          },
+          "preferred_region": {
+            "type": "string",
+            "description": "us-east-1 or eu-central-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dyte_presets",
+      "title": "List Dyte dyte presets",
+      "description": "Retrieve a paginated list of dyte presets from Dyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dyte presets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dyte_preset",
+      "title": "Get Dyte dyte preset",
+      "description": "Fetch full details for one Dyte dyte preset by preset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Dyte dyte preset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dyte_preset",
+      "title": "Create Dyte dyte preset",
+      "description": "Create a new dyte preset record in Dyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Participant role preset e.g. host"
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Audio/video/chat permissions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "name",
+          "permissions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dyte_preset",
+      "title": "Update Dyte dyte preset",
+      "description": "Update fields on an existing Dyte dyte preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Dyte dyte preset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Participant role preset e.g. host"
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Audio/video/chat permissions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dyte_preset",
+      "title": "Delete Dyte dyte preset",
+      "description": "Permanently delete a dyte preset from Dyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Dyte dyte preset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dyte_recordings",
+      "title": "List Dyte dyte recordings",
+      "description": "Retrieve a paginated list of dyte recordings from Dyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dyte recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dyte_recording",
+      "title": "Get Dyte dyte recording",
+      "description": "Fetch full details for one Dyte dyte recording by recording_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Dyte dyte recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dyte_recording",
+      "title": "Create Dyte dyte recording",
+      "description": "Create a new dyte recording record in Dyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Meeting UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dyte_recording",
+      "title": "Delete Dyte dyte recording",
+      "description": "Permanently delete a dyte recording from Dyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Dyte dyte recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dyte_livestreams",
+      "title": "List Dyte dyte livestreams",
+      "description": "Retrieve a paginated list of dyte livestreams from Dyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/livestreams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dyte livestreams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dyte_livestream",
+      "title": "Get Dyte dyte livestream",
+      "description": "Fetch full details for one Dyte dyte livestream by livestream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/livestreams/{livestream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "livestream_id": {
+            "type": "string",
+            "description": "Dyte dyte livestream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "livestream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dyte_livestream",
+      "title": "Create Dyte dyte livestream",
+      "description": "Create a new dyte livestream record in Dyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/livestreams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Interactive HLS livestream name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dyte_livestream",
+      "title": "Delete Dyte dyte livestream",
+      "description": "Permanently delete a dyte livestream from Dyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/livestreams/{livestream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "livestream_id": {
+            "type": "string",
+            "description": "Dyte dyte livestream identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "livestream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_dyte_participant",
+      "title": "Add participant to Dyte meeting",
+      "description": "Generate a scoped auth token for a user to join a Dyte audio/video meeting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/meetings/{meeting_id}/participants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Meeting UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Participant display name"
+          },
+          "preset_name": {
+            "type": "string",
+            "description": "Role preset name"
+          },
+          "custom_participant_id": {
+            "type": "string",
+            "description": "App user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "meeting_id",
+          "name",
+          "preset_name",
+          "custom_participant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dyte_session_transcript",
+      "title": "Get Dyte meeting transcript",
+      "description": "Download full diarized speech transcript and summary for a Dyte session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sessions/{session_id}/transcript"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dyte.io",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,617 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.secureframe.com/api",
+    "sha256": "fb9a16eedf8eb9c12a3de69f8a05c6cdef7b750cc1161192b6fc5992c3ab0653"
+  },
+  "tools": [
+    {
+      "name": "list_sf_comp_controls",
+      "title": "List Secureframe sf comp controls",
+      "description": "Retrieve a paginated list of sf comp controls from Secureframe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "passing/failing/disabled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sf comp controls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sf_comp_control",
+      "title": "Get Secureframe sf comp control",
+      "description": "Fetch full details for one Secureframe sf comp control by sf_comp_control_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/controls/{sf_comp_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "passing/failing/disabled"
+          },
+          "sf_comp_control_id": {
+            "type": "string",
+            "description": "Secureframe sf comp control identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "sf_comp_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sf_comp_control",
+      "title": "Create Secureframe sf comp control",
+      "description": "Create a new sf comp control record in Secureframe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "passing/failing/disabled"
+          },
+          "title": {
+            "type": "string",
+            "description": "Control title"
+          },
+          "framework": {
+            "type": "string",
+            "description": "SOC2/ISO27001/PCI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "title",
+          "framework"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sf_comp_control",
+      "title": "Update Secureframe sf comp control",
+      "description": "Update fields on an existing Secureframe sf comp control.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/controls/{sf_comp_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "passing/failing/disabled"
+          },
+          "sf_comp_control_id": {
+            "type": "string",
+            "description": "Secureframe sf comp control identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Control title"
+          },
+          "framework": {
+            "type": "string",
+            "description": "SOC2/ISO27001/PCI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "sf_comp_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sf_comp_tests",
+      "title": "List Secureframe sf comp tests",
+      "description": "Retrieve a paginated list of sf comp tests from Secureframe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "passing": {
+            "type": "boolean",
+            "description": "Filter passing tests"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sf comp tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sf_comp_test",
+      "title": "Get Secureframe sf comp test",
+      "description": "Fetch full details for one Secureframe sf comp test by sf_comp_test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests/{sf_comp_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "passing": {
+            "type": "boolean",
+            "description": "Filter passing tests"
+          },
+          "sf_comp_test_id": {
+            "type": "string",
+            "description": "Secureframe sf comp test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "sf_comp_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sf_comp_tests",
+      "title": "Search Secureframe sf comp tests",
+      "description": "Search and filter Secureframe sf comp tests by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "passing": {
+            "type": "boolean",
+            "description": "Filter passing tests"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sf comp tests"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sf_vendor_reviews",
+      "title": "List Secureframe sf vendor reviews",
+      "description": "Retrieve a paginated list of sf vendor reviews from Secureframe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sf vendor reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sf_vendor_review",
+      "title": "Get Secureframe sf vendor review",
+      "description": "Fetch full details for one Secureframe sf vendor review by sf_vendor_review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors/{sf_vendor_review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_vendor_review_id": {
+            "type": "string",
+            "description": "Secureframe sf vendor review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "sf_vendor_review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sf_vendor_review",
+      "title": "Create Secureframe sf vendor review",
+      "description": "Create a new sf vendor review record in Secureframe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Third-party vendor name"
+          },
+          "risk_tier": {
+            "type": "string",
+            "description": "high/medium/low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "name",
+          "risk_tier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sf_vendor_review",
+      "title": "Delete Secureframe sf vendor review",
+      "description": "Permanently delete a sf vendor review from Secureframe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/vendors/{sf_vendor_review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_vendor_review_id": {
+            "type": "string",
+            "description": "Secureframe sf vendor review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "sf_vendor_review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sf_evidence_items",
+      "title": "List Secureframe sf evidence items",
+      "description": "Retrieve a paginated list of sf evidence items from Secureframe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evidence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sf evidence items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sf_evidence_item",
+      "title": "Get Secureframe sf evidence item",
+      "description": "Fetch full details for one Secureframe sf evidence item by sf_evidence_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evidence/{sf_evidence_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_evidence_item_id": {
+            "type": "string",
+            "description": "Secureframe sf evidence item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "sf_evidence_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sf_evidence_item",
+      "title": "Create Secureframe sf evidence item",
+      "description": "Create a new sf evidence item record in Secureframe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/evidence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Evidence artifact name"
+          },
+          "control_id": {
+            "type": "string",
+            "description": "Linked control UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "title",
+          "control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sf_evidence_item",
+      "title": "Delete Secureframe sf evidence item",
+      "description": "Permanently delete a sf evidence item from Secureframe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/evidence/{sf_evidence_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_evidence_item_id": {
+            "type": "string",
+            "description": "Secureframe sf evidence item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "sf_evidence_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_sf_automated_test",
+      "title": "Run Secureframe Control Test",
+      "description": "Re-evaluate an automated cloud security compliance test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tests/{test_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Compliance test UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_sf_trust_request",
+      "title": "Approve Trust Center NDA Request",
+      "description": "Grant an external prospect access to Secureframe Trust Center docs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/trust-center/requests/{request_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Access request UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secureframe.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

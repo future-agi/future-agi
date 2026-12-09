@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fitch-connect"
+version: "1.0.0"
+name: "Fitch Connect"
+description: "Fitch credit ratings, sovereign macro forecasts, bank fundamentals, and surveillance data."
+vendor:
+  name: "Fitch Solutions"
+  domains:
+    - "fitchsolutions.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "credit-ratings"
+  - "sovereign-risk"
+  - "research"
+tags:
+  - "fitch"
+  - "ratings"
+  - "bank-fundamentals"
+  - "macro"
+docsUrl: "https://developer.fitchsolutions.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.fitchsolutions.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

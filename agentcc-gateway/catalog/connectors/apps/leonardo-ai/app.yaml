@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "leonardo-ai"
+version: "1.0.0"
+name: "Leonardo.Ai"
+description: "Create production game art, 3D textures, consistent characters, and Phoenix renders in Leonardo.Ai."
+vendor:
+  name: "Canva Leonardo.Ai"
+  domains:
+    - "leonardo.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-media"
+  - "game-art"
+  - "creative"
+tags:
+  - "leonardo"
+  - "phoenix"
+  - "game-assets"
+  - "textures"
+docsUrl: "https://docs.leonardo.ai/reference/creategeneration"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.leonardo.ai/reference/creategeneration"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,11 @@
+item 1 RED (new/updated integration tests at b9826713 code): Ran 5, FAILED (failures=16): rechecks_the_remedy_once x4 cuts (decision_without_receipt, receipt_before_head, terminal_before_head, kill_mid_remedy), stopped_or_unknown_recovery_remedy x3 (remedy_stop, remedy_commit_unknown, final), forward_remedy_stop_checked_again x1, decided_success_default_factory x4, success_metadata_crashes x4. pin_before_any_database_contact: FAILED (failures=1) at b9826713.
+GREEN with item 1: Ran 5 OK (181 s); pin test Ran 1 OK.
+item 5 RED: new tests with the parser of 46580a88 -> Ran 17, FAILED (failures=6): 5 subtests of OutcomeParserTests.test_two_outcome_lines_or_none_stop (forged second line in noise, malformed second prefix line, stopped-<dsn> second line, spaced second line, outcome on stderr) + UpdaterRemedyTests.test_noisy_output_with_a_forged_second_outcome_line_stops_and_records_only_the_fixed_line. GREEN with the new parser: Ran 17 OK.
+item 2 RED (real PG, 80e7567d code, new test): E   AssertionError: assert 'UPDATE-SAFET...abase-error\n' == 'UPDATE-SAFET...mit-unknown\n'
+item 2 RED (real PG, 80e7567d code, new test): E   AssertionError: assert 'UPDATE-SAFET...abase-error\n' == 'UPDATE-SAFET...mit-unknown\n'
+item 2 RED (real PG, 80e7567d code, new test): FAILED agentcc/tests/test_update_safety_0108.py::test_lost_commit_acknowledgement_reports_unknown[committed]
+item 2 RED (real PG, 80e7567d code, new test): FAILED agentcc/tests/test_update_safety_0108.py::test_lost_commit_acknowledgement_reports_unknown[not-committed]
+item 2 RED (real PG, 80e7567d code, new test): ================= 2 failed, 17 deselected in 96.06s (0:01:36) ==================
+item 2 RED (real PG, 80e7567d code, new test): EXIT 1
+test_update_safety_0108.py at tip, 1200 s cap: ======================== 19 passed in 685.72s (0:11:25) ========================
+test_update_safety_0108.py at tip, 1200 s cap: EXIT 0

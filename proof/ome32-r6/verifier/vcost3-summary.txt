@@ -1,0 +1,75 @@
+V-cost, round 3 — PASS
+TIP 1ec23c842d61af4a7d389928ff2f08fa7d74d7cd
+F9  f9cbb8b6f19277441169b43362b1689409162f07
+R5  0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+
+36 cases: VC01–VC26 inherited; VC27–VC36 added.
+Go 1.26.10, GOMAXPROCS=1, runs sequential. Input sizes: 1, 4, and 16 MiB.
+The fastest of three calls supplies wall time, TotalAlloc delta, and output size.
+Fixture construction and explicit GC are outside the timed region.
+TIME: t16/t4 > 6. ALLOC: TotalAlloc/input bytes > 16 at any size.
+GROWTH: output/input bytes > 8/6 at any size. Tests use raw integers.
+
+Initially flagged cases got three additional trials at TIP and three trials at each baseline.
+A metric is KEPT if initially flagged and flagged in at least two TIP repeats.
+A KEPT metric is EXISTING if flagged in a majority at R5. For e2e GROWTH,
+a majority flag at F9 also makes it EXISTING. Remaining KEPT metrics are NEW.
+
+Initially flagged: VC12,VC13,VC24,VC35
+EXISTING: VC12,VC13,VC35
+NEW: -
+VC13 e2e GROWTH: F9 KEPT, R5 KEPT
+VC35 e2e GROWTH: F9 KEPT, R5 OK
+VC35 GROWTH is EXISTING under the e2e F9 check; it would be NEW against R5 alone.
+
+VC27–VC28: 16 distinct short parts enabled in both directions.
+VC29–VC30: repeated drains with upward and downward recrossings; verified in
+an untimed TIP-only check with temporary counters, absent during measurement.
+VC31–VC32: wide fan-out plus a long table, with a long hit or miss respectively.
+VC33–VC35: public API, including a long hit and a dense query-growth fixture.
+VC36: 16 active short parts; seven distinct lengths can match at one anchor.
+All ten added fixtures also check the expected output byte count at TIP.
+
+VC01 OK
+VC02 OK
+VC03 OK
+VC04 OK
+VC05 OK
+VC06 OK
+VC07 OK
+VC08 OK
+VC09 OK
+VC10 OK
+VC11 OK
+VC12 KEPT
+VC13 KEPT
+VC14 OK
+VC15 OK
+VC16 OK
+VC17 OK
+VC18 OK
+VC19 OK
+VC20 OK
+VC21 OK
+VC22 OK
+VC23 OK
+VC24 OK
+VC25 OK
+VC26 OK
+VC27 OK
+VC28 OK
+VC29 OK
+VC30 OK
+VC31 OK
+VC32 OK
+VC33 OK
+VC34 OK
+VC35 KEPT
+VC36 OK
+
+To reproduce, copy both Go files into internal/models/ at the revision under
+test and source /srv/fleet/work/tc/env.sh. From the gateway module run:
+  set -o pipefail
+  REDACT_VCOST=1 REDACT_VCOST3_CHECK=1 GOMAXPROCS=1 go test ./internal/models -run '^TestRedactVCost$' -count=1 -v 2>&1 |
+    awk '/^VCOST VC[0-9][0-9] [0-9]+ [0-9]+ [0-9]+ [0-9]+$/ {print}'
+Disable REDACT_VCOST3_CHECK at baselines; use the subtest ID in -run to repeat a case.

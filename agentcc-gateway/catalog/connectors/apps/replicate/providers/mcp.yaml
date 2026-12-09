@@ -1,0 +1,35 @@
+# Replicate's official hosted MCP server (SSE) with MCP OAuth: the server
+# publishes OAuth metadata with dynamic client registration, and the
+# sign-in page asks for a Replicate API token.
+schema: "connector-manifest/v1#provider"
+app: replicate
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.replicate.com/sse
+  variant: sse
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_metered }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://mcp.replicate.com/
+    fetchedAt: 2026-11-20
+  - fact: transport.variant
+    url: https://mcp.replicate.com/
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.replicate.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

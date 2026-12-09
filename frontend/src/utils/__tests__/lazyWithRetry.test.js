@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { retryImport, isChunkError } from "../lazyWithRetry.js";
+import {
+  retryImport,
+  isChunkError,
+  LATE_IMPORT_GRACE_MS,
+} from "../lazyWithRetry.js";
 import { CHUNK_IMPORT_TIMEOUT_MS } from "src/config/runtime_limits";
 
 const RELOAD_KEY = "chunk_reload_attempted";
@@ -71,17 +75,98 @@ describe("retryImport — resolved-to-undefined / missing-default recovery", () 
     );
   });
 
-  it("surfaces a second pending import instead of reloading again", async () => {
+  it("surfaces a second pending import that never settles, without reloading again", async () => {
     store[RELOAD_KEY] = "1";
     vi.useFakeTimers();
     const rejection = expect(
       retryImport(() => new Promise(() => {}), 3),
     ).rejects.toThrow(`timed out after ${CHUNK_IMPORT_TIMEOUT_MS}ms`);
 
-    await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(
+      CHUNK_IMPORT_TIMEOUT_MS + LATE_IMPORT_GRACE_MS,
+    );
     await rejection;
 
     expect(reloadMock).not.toHaveBeenCalled();
+  });
+
+  // A slow network, not a stale deploy: the chunk arrives after the import
+  // timeout on a route whose one silent reload is already spent. The page
+  // must render with the late module instead of the application error page.
+  describe("a slow import after the route's one reload is spent", () => {
+    const deferred = () => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    it("resolves with the module that arrives after the timeout", async () => {
+      store[RELOAD_KEY] = "1";
+      vi.useFakeTimers();
+      const late = deferred();
+      const mod = { default: () => null };
+      let settled = "pending";
+      const result = retryImport(() => late.promise, 3).then(
+        (value) => {
+          settled = "resolved";
+          return value;
+        },
+        (error) => {
+          settled = "rejected";
+          throw error;
+        },
+      );
+
+      await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_TIMEOUT_MS + 2_500);
+      expect(settled).toBe("pending");
+      late.resolve(mod);
+      await expect(result).resolves.toBe(mod);
+      expect(reloadMock).not.toHaveBeenCalled();
+    });
+
+    it("surfaces the real rejection when the late import fails", async () => {
+      store[RELOAD_KEY] = "1";
+      vi.useFakeTimers();
+      const late = deferred();
+      const failure = new TypeError(
+        "Failed to fetch dynamically imported module: /assets/Late.js",
+      );
+      const rejection = expect(retryImport(() => late.promise, 3)).rejects.toBe(
+        failure,
+      );
+
+      await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_TIMEOUT_MS + 1_000);
+      late.reject(failure);
+      await rejection;
+      expect(reloadMock).not.toHaveBeenCalled();
+    });
+
+    it("surfaces a late module without a default export", async () => {
+      store[RELOAD_KEY] = "1";
+      vi.useFakeTimers();
+      const late = deferred();
+      const rejection = expect(
+        retryImport(() => late.promise, 3),
+      ).rejects.toThrow(/resolved without a default export/);
+
+      await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_TIMEOUT_MS + 1_000);
+      late.resolve({ notDefault: 1 });
+      await rejection;
+      expect(reloadMock).not.toHaveBeenCalled();
+    });
+
+    it("still reloads once, at the timeout, when the route has not reloaded yet", async () => {
+      vi.useFakeTimers();
+      const late = deferred();
+      retryImport(() => late.promise, 3);
+
+      await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_TIMEOUT_MS);
+      expect(reloadMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("throws a recognized chunk error (no second reload) if reload already attempted", async () => {

@@ -1,0 +1,640 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.sift.com/docs/curl/apis-overview",
+    "sha256": "da69edfc6d2f4929b2e85c861813087c5c7d31772e3d36625735dce03ff8878b"
+  },
+  "tools": [
+    {
+      "name": "list_sift_decisions",
+      "title": "List Sift sift decisions",
+      "description": "Retrieve a paginated list of sift decisions from Sift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/decisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "abuse_types": {
+            "type": "string",
+            "description": "payment_abuse/account_takeover"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sift decisions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sift_decision",
+      "title": "Get Sift sift decision",
+      "description": "Fetch full details for one Sift sift decision by sift_decision_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/decisions/{sift_decision_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "abuse_types": {
+            "type": "string",
+            "description": "payment_abuse/account_takeover"
+          },
+          "sift_decision_id": {
+            "type": "string",
+            "description": "Sift sift decision identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "sift_decision_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sift_decisions",
+      "title": "Search Sift sift decisions",
+      "description": "Search and filter Sift sift decisions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/decisions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "abuse_types": {
+            "type": "string",
+            "description": "payment_abuse/account_takeover"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sift decisions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sift_lists",
+      "title": "List Sift sift lists",
+      "description": "Retrieve a paginated list of sift lists from Sift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sift lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sift_list",
+      "title": "Get Sift sift list",
+      "description": "Fetch full details for one Sift sift list by sift_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/lists/{sift_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sift_list_id": {
+            "type": "string",
+            "description": "Sift sift list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "sift_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sift_list",
+      "title": "Create Sift sift list",
+      "description": "Create a new sift list record in Sift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v205/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Fraud block or allow list"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "email/ip/device"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "name",
+          "entity_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sift_list",
+      "title": "Delete Sift sift list",
+      "description": "Permanently delete a sift list from Sift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v205/lists/{sift_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sift_list_id": {
+            "type": "string",
+            "description": "Sift sift list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "sift_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sift_queues",
+      "title": "List Sift sift queues",
+      "description": "Retrieve a paginated list of sift queues from Sift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/reviewed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sift queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sift_queue",
+      "title": "Get Sift sift queue",
+      "description": "Fetch full details for one Sift sift queue by sift_queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/queues/{sift_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/reviewed"
+          },
+          "sift_queue_id": {
+            "type": "string",
+            "description": "Sift sift queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "sift_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sift_queues",
+      "title": "Search Sift sift queues",
+      "description": "Search and filter Sift sift queues by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/queues/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/reviewed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sift queues"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sift_chargebacks",
+      "title": "List Sift sift chargebacks",
+      "description": "Retrieve a paginated list of sift chargebacks from Sift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sift chargebacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sift_chargeback",
+      "title": "Get Sift sift chargeback",
+      "description": "Fetch full details for one Sift sift chargeback by sift_chargeback_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v205/events/{sift_chargeback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sift_chargeback_id": {
+            "type": "string",
+            "description": "Sift sift chargeback identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "sift_chargeback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sift_chargeback",
+      "title": "Create Sift sift chargeback",
+      "description": "Create a new sift chargeback record in Sift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v205/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Customer user ID"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Disputed order ID"
+          },
+          "chargeback_reason": {
+            "type": "string",
+            "description": "fraud/duplicate/product_not_received"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "user_id",
+          "order_id",
+          "chargeback_reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sift_chargeback",
+      "title": "Update Sift sift chargeback",
+      "description": "Update fields on an existing Sift sift chargeback.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v205/events/{sift_chargeback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sift_chargeback_id": {
+            "type": "string",
+            "description": "Sift sift chargeback identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Customer user ID"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Disputed order ID"
+          },
+          "chargeback_reason": {
+            "type": "string",
+            "description": "fraud/duplicate/product_not_received"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "sift_chargeback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "score_sift_order",
+      "title": "Score Sift Payment Order",
+      "description": "Evaluate real-time payment abuse risk score for a checkout order.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v205/score/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Customer user ID"
+          },
+          "abuse_types": {
+            "type": "array",
+            "description": "payment_abuse/account_abuse",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "user_id",
+          "abuse_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_sift_decision",
+      "title": "Apply Sift Fraud Decision",
+      "description": "Apply a block, hold, or approve fraud decision to a user or order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v205/users/{user_id}/decisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Target user ID"
+          },
+          "decision_id": {
+            "type": "string",
+            "description": "Decision rule ID"
+          },
+          "analyst": {
+            "type": "string",
+            "description": "Reviewer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "user_id",
+          "decision_id",
+          "analyst"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "label_sift_user",
+      "title": "Label Sift Fraud User",
+      "description": "Submit ground-truth fraud or benign feedback label to train Sift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v205/users/{user_id}/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Customer user ID"
+          },
+          "is_bad": {
+            "type": "boolean",
+            "description": "True for confirmed fraud"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sift.com",
+        "required": [
+          "user_id",
+          "is_bad"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

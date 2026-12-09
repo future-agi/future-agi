@@ -1,0 +1,564 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm",
+    "sha256": "e76c2dc6e8b9c489c019f0942e1ca373bfca2d9c037b62745c877d3f8c590204"
+  },
+  "tools": [
+    {
+      "name": "list_perf_devices",
+      "title": "List Perforce Perfecto perf devices",
+      "description": "Retrieve a paginated list of perf devices from Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/handsets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Connected or Available"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum perf devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_perf_device",
+      "title": "Get Perforce Perfecto perf device",
+      "description": "Fetch full details for one Perforce Perfecto perf device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/handsets/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Connected or Available"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Perforce Perfecto perf device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_perf_reservations",
+      "title": "List Perforce Perfecto perf reservations",
+      "description": "Retrieve a paginated list of perf reservations from Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum perf reservations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_perf_reservation",
+      "title": "Get Perforce Perfecto perf reservation",
+      "description": "Fetch full details for one Perforce Perfecto perf reservation by reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Perforce Perfecto perf reservation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_perf_reservation",
+      "title": "Create Perforce Perfecto perf reservation",
+      "description": "Create a new perf reservation record in Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resourceIds": {
+            "type": "array",
+            "description": "Device IDs to reserve",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startTime": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          },
+          "endTime": {
+            "type": "integer",
+            "description": "End epoch ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "resourceIds",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_perf_reservation",
+      "title": "Delete Perforce Perfecto perf reservation",
+      "description": "Permanently delete a perf reservation from Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/services/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Perforce Perfecto perf reservation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_perf_executions",
+      "title": "List Perforce Perfecto perf executions",
+      "description": "Retrieve a paginated list of perf executions from Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum perf executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_perf_execution",
+      "title": "Get Perforce Perfecto perf execution",
+      "description": "Fetch full details for one Perforce Perfecto perf execution by execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/executions/{execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Perforce Perfecto perf execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_perf_execution",
+      "title": "Delete Perforce Perfecto perf execution",
+      "description": "Permanently delete a perf execution from Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/services/executions/{execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Perforce Perfecto perf execution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_perf_repo_items",
+      "title": "List Perforce Perfecto perf repo items",
+      "description": "Retrieve a paginated list of perf repo items from Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/repositories/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum perf repo items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_perf_repo_item",
+      "title": "Get Perforce Perfecto perf repo item",
+      "description": "Fetch full details for one Perforce Perfecto perf repo item by item_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/repositories/media/{item_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_key": {
+            "type": "string",
+            "description": "Perforce Perfecto perf repo item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "item_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_perf_repo_item",
+      "title": "Delete Perforce Perfecto perf repo item",
+      "description": "Permanently delete a perf repo item from Perforce Perfecto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/services/repositories/media/{item_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_key": {
+            "type": "string",
+            "description": "Perforce Perfecto perf repo item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "item_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_perf_device",
+      "title": "Reboot Perfecto lab handset",
+      "description": "Remotely reboot a connected iOS or Android device in the Perfecto lab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/executions/{execution_id}/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "execution_id",
+          "deviceId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_perf_smart_report",
+      "title": "Fetch Perfecto Smart Reporting summary",
+      "description": "Retrieve CI dashboard pass rates, root causes, and execution artifacts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/reporting/v1/test-executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "externalId": {
+            "type": "string",
+            "description": "CI job build identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "PASSED or FAILED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_perf_har_capture",
+      "title": "Start Perfecto network HAR trace",
+      "description": "Enable packet virtualization and HAR capture during mobile QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/executions/{execution_id}/network/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          },
+          "profile": {
+            "type": "string",
+            "description": "4g_lte_good or 3g_umts_average"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_perf_execution",
+      "title": "Terminate Perfecto test execution",
+      "description": "Force-close an active Perfecto automation execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/services/executions/{execution_id}/end"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.perfectomobile.com",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

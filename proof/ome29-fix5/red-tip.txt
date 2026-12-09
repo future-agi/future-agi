@@ -1,0 +1,123 @@
+2026/11/27 16:37:33 INFO parsed litellm pricing data loaded=4466 skipped=536
+=== RUN   TestOME29Fix5_RuntimeAddPinsListAndCall
+2026/11/27 16:38:21 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 16:38:21 INFO pipeline initialized plugins=[]
+2026/11/27 16:38:21 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 16:38:21 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 16:38:21 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 16:38:21 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 16:38:21 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 16:38:21 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 16:38:22 INFO mcp probe org_id=org-a host=127.0.0.1:41045 transport=http ok=true era=2026-07-28 error="" latency_ms=511
+2026/11/27 16:38:22 INFO mcp session created session_hash=3c1612267fc06dfb54c826fddce5e4e3 protocol_version=2025-11-25 client=fix5 version=1
+2026/11/27 16:38:27 INFO mcp client connected server=clockify era=2026-07-28 tools=19
+2026/11/27 16:38:27 INFO mcp tool call tool=clockify__get_current_user server=clockify duration=15.847842ms is_error=false
+--- PASS: TestOME29Fix5_RuntimeAddPinsListAndCall (53.87s)
+=== RUN   TestOME29Fix5_RuntimeProbeRevisionEqualsServeJudge
+2026/11/27 16:38:27 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 16:38:27 INFO pipeline initialized plugins=[]
+2026/11/27 16:38:27 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 16:38:27 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 16:38:27 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 16:38:27 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 16:38:27 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 16:38:27 INFO mcp probe org_id=org-a host=127.0.0.1:36021 transport=http ok=true era=2026-07-28 error="" latency_ms=316
+2026/11/27 16:38:27 INFO mcp session created session_hash=6c94e3fcd2a2cb41c934f5fed4fd7aad protocol_version=2025-11-25 client=fix5 version=1
+--- PASS: TestOME29Fix5_RuntimeProbeRevisionEqualsServeJudge (1.34s)
+=== RUN   TestOME29Fix5_RuntimeDefinitionChangeStaysHeld
+2026/11/27 16:38:28 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 16:38:28 INFO pipeline initialized plugins=[]
+2026/11/27 16:38:28 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 16:38:28 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 16:38:28 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 16:38:28 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 16:38:28 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 16:38:28 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 16:38:29 INFO mcp probe org_id=org-a host=127.0.0.1:41255 transport=http ok=true era=2026-07-28 error="" latency_ms=256
+2026/11/27 16:38:29 INFO mcp session created session_hash=2e4baf7c53acb75afb22bad517aa5d91 protocol_version=2025-11-25 client=fix5 version=1
+2026/11/27 16:38:30 INFO mcp client connected server=clockify era=2026-07-28 tools=19
+--- PASS: TestOME29Fix5_RuntimeDefinitionChangeStaysHeld (7.06s)
+=== RUN   TestOME29Fix5_RemoteRevisionVectorsUnchanged
+--- PASS: TestOME29Fix5_RemoteRevisionVectorsUnchanged (0.01s)
+=== RUN   TestOME29Fix5_RemoteListingCannotOptIntoRuntimeInventory
+2026/11/27 16:38:35 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 16:38:35 WARN tool discovery failed server=clockify error="context canceled"
+2026/11/27 16:38:35 INFO pipeline initialized plugins=[]
+2026/11/27 16:38:35 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 16:38:35 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 16:38:35 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 16:38:35 INFO connector catalog loaded source="embedded bundle 2026.11.25.3 (sha256 4a1e6a7041dbd77b7d2eff8394a934969bd428f3535b6a88c2526acce7f9302c)" apps=336
+2026/11/27 16:38:35 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 16:38:35 INFO mcp probe org_id=org-a host=127.0.0.1:44163 transport=http ok=true era=2025-11-25 error="" latency_ms=11
+2026/11/27 16:38:35 INFO mcp session created session_hash=51860e3b7ca460b6e0020d7fb68b9543 protocol_version=2025-11-25 client=fix5 version=1
+2026/11/27 16:38:35 INFO mcp client connected server=remote era=2025-11-25 tools=1
+2026/11/27 16:38:35 INFO mcp client connected server=unaccepted era=2025-11-25 tools=1
+--- PASS: TestOME29Fix5_RemoteListingCannotOptIntoRuntimeInventory (0.25s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/cmd/agentcc	65.824s
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp	1.548s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds	1.123s [no tests to run]
+?   	github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy	[no test files]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/credentials	1.479s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate	1.391s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate/catalogparts	1.420s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/egress	1.114s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/meter	1.168s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/oauthrs	1.421s [no tests to run]
+?   	github.com/futureagi/agentcc-gateway/internal/mcp/oauthrs/oauthrstest	[no test files]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/pin	1.261s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/protocol	1.242s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/telemetry	1.200s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/tenancy	1.745s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/upstream	1.383s [no tests to run]
+?   	github.com/futureagi/agentcc-gateway/internal/mcp/upstream/procgroup	[no test files]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit	1.123s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire	1.065s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/vendors	1.654s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/vendors/composio	1.293s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/vendors/enduser	1.189s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/vendors/grantclient	1.364s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/vendors/pipedream	1.298s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/mcp/vserver	1.238s [no tests to run]

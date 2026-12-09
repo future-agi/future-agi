@@ -1,0 +1,69 @@
+# Basecamp's official hosted MCP server. OAuth is Basecamp's authorization
+# server (app.basecamp.com), which advertises both client ID metadata
+# documents and dynamic registration; no pre-registered client is needed or
+# offered here. The user chooses read-only or full access when approving.
+# A connection acts as the signing-in user. OSS and EE cannot register a
+# client themselves, so both are excluded.
+schema: "connector-manifest/v1#provider"
+app: basecamp
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.basecamp.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.basecamp.com/oauth/authorizations/new
+    tokenUrl: https://app.basecamp.com/oauth/tokens
+    scopes: [mcp, offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://app.basecamp.com/oauth/revocations
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd, dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://basecamp.com/mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.basecamp.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://basecamp.com/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.basecamp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.basecamp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.basecamp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.basecamp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://mcp.basecamp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.basecamp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

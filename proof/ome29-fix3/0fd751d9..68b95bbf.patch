@@ -1,0 +1,551 @@
+From 94dda86e406f36a8229a535140cc6d0c8699789b Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Fri, 27 Nov 2026 07:47:58 +0000
+Subject: [PATCH 1/2] Refuse an approve on the gateway's admin decision route
+ for a held call whose argument key or value holds a character the console's
+ store rewrites, a NUL or a lone surrogate, at any depth and on a REST
+ connector or an MCP upstream alike, as the console offers only deny for it; a
+ clean key stays approvable
+
+---
+ .../internal/mcp/approval_review.go           |  73 ++++++-
+ .../mcp/approval_review_rewritten_test.go     | 198 ++++++++++++++++++
+ .../approvals_admin_review_rewritten_test.go  | 177 ++++++++++++++++
+ 3 files changed, 445 insertions(+), 3 deletions(-)
+ create mode 100644 agentcc-gateway/internal/mcp/approval_review_rewritten_test.go
+ create mode 100644 agentcc-gateway/internal/server/approvals_admin_review_rewritten_test.go
+
+diff --git a/agentcc-gateway/internal/mcp/approval_review.go b/agentcc-gateway/internal/mcp/approval_review.go
+index e56b3cfb4..b01f13680 100644
+--- a/agentcc-gateway/internal/mcp/approval_review.go
++++ b/agentcc-gateway/internal/mcp/approval_review.go
+@@ -69,8 +69,12 @@ func approvalReview(cc *CallContext, canonical json.RawMessage) string {
+ // per leaf (every string, number, boolean, null, empty object and empty
+ // array), its JSON path and its displayed JSON literal; too large when any
+ // line is over reviewLeafLimit or all of them over reviewTotalLimit. A value
+-// the console would not show exactly as sent is not approvable.
++// the console would not show exactly as sent is not approvable, and neither
++// is a key the console's store rewrites (reviewRewritten).
+ func reviewFields(canonical json.RawMessage) string {
++	if reviewDecoderRewrites(canonical) {
++		return reviewNotShown
++	}
+ 	dec := json.NewDecoder(bytes.NewReader(canonical))
+ 	dec.UseNumber()
+ 	var root map[string]any
+@@ -96,6 +100,9 @@ func reviewFields(canonical json.RawMessage) string {
+ 			if len(v) > 0 {
+ 				keys := make([]string, 0, len(v))
+ 				for k := range v {
++					if reviewRewritten(k) {
++						return reviewNotShown
++					}
+ 					keys = append(keys, k)
+ 				}
+ 				sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+@@ -129,6 +136,65 @@ func reviewFields(canonical json.RawMessage) string {
+ 	return verdict
+ }
+ 
++// reviewRewritten reports whether s holds a character the console's store
++// rewrites to U+FFFD before it keeps a call's arguments: the set of
++// _sanitize_text (futureagi agentcc/services/mcp_tool_call_ingestion.py),
++// NUL and every UTF-16 surrogate code point, U+D800 to U+DFFF, in a key or a
++// value alike. The stored call then does not hash to the approval's
++// args_hash, so the console offers deny only.
++func reviewRewritten(s string) bool {
++	for _, r := range s {
++		if r == 0 || (r >= 0xD800 && r <= 0xDFFF) {
++			return true
++		}
++	}
++	return false
++}
++
++// reviewDecoderRewrites reports whether Go's JSON decoder would read a
++// character of canonical as another one: a byte that is not UTF-8, or a
++// \uXXXX escape of a surrogate that is not a high one followed at once by
++// a low one, each of which it reads as U+FFFD. The decoded arguments then
++// are not the ones written, and the surrogate is one the console's store
++// rewrites (reviewRewritten), so they are not shown. An escaped backslash
++// (\\) is skipped whole, so the text after it is not read as an escape.
++func reviewDecoderRewrites(canonical []byte) bool {
++	if !utf8.Valid(canonical) {
++		return true
++	}
++	// escape is the code point of the \uXXXX escape at i, or -1.
++	escape := func(i int) int {
++		if i+6 > len(canonical) || canonical[i] != '\\' || canonical[i+1] != 'u' {
++			return -1
++		}
++		n, err := strconv.ParseUint(string(canonical[i+2:i+6]), 16, 32)
++		if err != nil {
++			return -1
++		}
++		return int(n)
++	}
++	for i := 0; i < len(canonical); i++ {
++		if canonical[i] != '\\' {
++			continue
++		}
++		r := escape(i)
++		switch {
++		case r < 0:
++			i++ // a two-character escape such as \\ or \"
++		case r >= 0xD800 && r <= 0xDBFF:
++			if low := escape(i + 6); low < 0xDC00 || low > 0xDFFF {
++				return true
++			}
++			i += 11
++		case r >= 0xDC00 && r <= 0xDFFF:
++			return true
++		default:
++			i += 5
++		}
++	}
++	return false
++}
++
+ var reviewIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+ 
+ // reviewKey is the console's _key: a dotted name for an identifier, else the
+@@ -175,8 +241,9 @@ func reviewNumber(s string) (int, bool) {
+ func reviewLiteral(v any) (int, bool) {
+ 	switch t := v.(type) {
+ 	case string:
+-		if strings.ContainsRune(t, 0) {
+-			// The console's store refuses NUL in a JSON string.
++		if reviewRewritten(t) {
++			// The console's store rewrites such a character to U+FFFD,
++			// so the stored call does not hash to the approval's args_hash.
+ 			return 0, false
+ 		}
+ 		return len(reviewString(t)), true
+diff --git a/agentcc-gateway/internal/mcp/approval_review_rewritten_test.go b/agentcc-gateway/internal/mcp/approval_review_rewritten_test.go
+new file mode 100644
+index 000000000..812bce571
+--- /dev/null
++++ b/agentcc-gateway/internal/mcp/approval_review_rewritten_test.go
+@@ -0,0 +1,198 @@
++package mcp
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"path/filepath"
++	"runtime"
++	"testing"
++
++	"github.com/futureagi/agentcc-gateway/catalog/connectors"
++)
++
++// The console's store (futureagi agentcc/services/mcp_tool_call_ingestion.py,
++// _sanitize_text) rewrites every NUL and every UTF-16 surrogate code point
++// (U+D800 to U+DFFF) to U+FFFD, in an argument's keys and values alike. The
++// stored call then no longer hashes to the approval's args_hash, so the
++// console offers deny only; the gateway's review finds such arguments not
++// shown. Go's JSON decoder already reads a lone surrogate escape, and a byte
++// that is not UTF-8, as U+FFFD, so arguments it would have to read that way
++// are not shown either.
++
++// The arguments are given to reviewFields as written, not as
++// CanonicalApprovalBytes would bind them, so a lone surrogate escape reaches
++// the review.
++func TestReviewOfAKeyOrValueTheConsoleStoreRewritesIsNotShown(t *testing.T) {
++	for _, tc := range []struct{ name, args string }{
++		{"nul in a top-level key", `{"a":"x","na\u0000me":"y"}`},
++		{"nul as a whole key", `{"\u0000":"x"}`},
++		{"nul in a nested key", `{"o":{"na\u0000me":"x"}}`},
++		{"nul in a key of a list's object", `{"l":[{"\u0000":"x"}]}`},
++		{"nul in a key under an empty value", `{"o":{"na\u0000me":{}}}`},
++		{"lone high surrogate in a key", `{"a\ud800":"x"}`},
++		{"lone low surrogate in a key", `{"a\udc00":"x"}`},
++		{"reversed pair in a key", `{"\udc00\ud800":"x"}`},
++		{"lone high surrogate in a nested key", `{"o":{"\udbff":"x"}}`},
++		{"lone high surrogate in a value", `{"a":"\ud800"}`},
++		{"lone low surrogate in a value", `{"a":"\udfff"}`},
++		{"reversed pair in a value", `{"a":"\udc00\ud800"}`},
++		{"high surrogate before a letter", `{"a":"\ud800x"}`},
++		{"high surrogate before another escape", `{"a":"\ud800\u0041"}`},
++		{"high surrogate before a valid pair", `{"a":"\ud800\ud83d\ude00"}`},
++		{"lone surrogate in a list", `{"a":["ok","\ud800"]}`},
++		{"byte that is not UTF-8 in a key", "{\"a\xff\":\"x\"}"},
++		{"byte that is not UTF-8 in a value", "{\"a\":\"x\xc3\"}"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := reviewFields(json.RawMessage(tc.args)); got != reviewNotShown {
++				t.Fatalf("verdict for %q = %s, want %s", tc.args, got, reviewNotShown)
++			}
++		})
++	}
++}
++
++// Keys and values the console's store keeps as they are stay approvable:
++// ASCII, accented, an emoji (raw or as a valid surrogate pair escape), U+FFFD
++// itself, a tab, and text that only spells a surrogate escape after an
++// escaped backslash.
++func TestReviewOfAKeyOrValueTheConsoleStoreKeepsIsApprovable(t *testing.T) {
++	for _, tc := range []struct{ name, args string }{
++		{"ascii key", `{"name":"x"}`},
++		{"accented key", `{"café":"x"}`},
++		{"accented key escaped", `{"caf\u00e9":"x"}`},
++		{"emoji key", `{"` + "\U0001F600" + `":"x"}`},
++		{"emoji key as a pair escape", `{"\ud83d\ude00":"x"}`},
++		{"emoji value as a pair escape", `{"a":"\ud83d\ude00"}`},
++		{"replacement character key", `{"` + "\ufffd" + `":"x"}`},
++		{"replacement character key escaped", `{"\ufffd":"x"}`},
++		{"replacement character value", `{"a":"\ufffd"}`},
++		{"tab key", `{"a\tb":"x"}`},
++		{"tab key escaped", `{"a\u0009b":"x"}`},
++		{"escaped backslash before u", `{"a\\ud800":"\\udc00"}`},
++		{"nested and listed keys", `{"l":[{"café":"x"}],"o":{"` + "\U0001F600" + `":1}}`},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := reviewFields(json.RawMessage(tc.args)); got != reviewApprovable {
++				t.Fatalf("verdict for %q = %s, want %s", tc.args, got, reviewApprovable)
++			}
++			canonical, err := CanonicalApprovalBytes([]byte(tc.args))
++			if err != nil {
++				t.Fatal(err)
++			}
++			if got := reviewFields(canonical); got != reviewApprovable {
++				t.Fatalf("verdict for %s (bound as %s) = %s, want %s", tc.args, canonical, got, reviewApprovable)
++			}
++		})
++	}
++}
++
++const vsRESTRewritten = "vs_01M4ZEB9E0J3AADR85Z4T4431R"
++
++// newRESTSendFixture is newSendFixture with Mailgun added from the catalog
++// as its FutureAGI REST connector (catalog_ref mailgun/futureagi-rest@<version>,
++// served by the connectors runtime), its send_message held for a once
++// approval on the in-memory approval store.
++func newRESTSendFixture(t *testing.T) *sendFixture {
++	t.Helper()
++	_, file, _, _ := runtime.Caller(0)
++	cat, err := connectors.LoadDir(filepath.Join(filepath.Dir(file), "..", "..", "catalog", "connectors"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	app := cat.Records.App("mailgun")
++	if app == nil {
++		t.Fatal("no mailgun app in the catalog")
++	}
++	p := app.Provider("futureagi-rest")
++	if p == nil {
++		t.Fatal("mailgun has no futureagi-rest provider in the catalog")
++	}
++	var names []string
++	for _, tl := range p.AllTools() {
++		names = append(names, tl.Name)
++	}
++	f := newVSFixture(t, "")
++	registerTools(f.Server, "mailgun", names...)
++	store := &memApprovals{}
++	codec, err := NewStateCodec([]string{"synthetic-rest-review-state-material-not-a-secret"}, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	manager := NewApprovalManager(store, codec, nil)
++	deps := *f.Deps()
++	deps.Approvals = manager
++	f.SetDeps(deps)
++	vs := map[string]any{"id": vsRESTRewritten, "title": "Mailgun", "members": []string{"mailgun"},
++		"access":   map[string]any{"keys": []string{f.principal.KeyID}},
++		"approval": map[string]any{"require": "listed", "tools": []string{"mailgun/send_message"}, "validity": "once", "ttl_seconds": 300}}
++	servers := map[string]any{"mailgun": map[string]any{"url": "https://connectors.example/mailgun/mcp",
++		"catalog_ref": "mailgun/futureagi-rest@" + p.Version}}
++	raw, err := json.Marshal(map[string]any{"mcp": map[string]any{"servers": servers,
++		"virtual_servers": map[string]any{"mailgun": vs}, "access": map[string]any{"default": "allow"}}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	f.cfg = orgConfig(t, string(raw))
++	return &sendFixture{vsFixture: f, store: store, approval: manager}
++}
++
++// reviewUpstreams are the held tools the decision tests call: a REST
++// connector's tool and a tool of a plain MCP upstream.
++var reviewUpstreams = []struct {
++	name, tool string
++	fixture    func(*testing.T) *sendFixture
++}{
++	{"rest connector", "mailgun__send_message", newRESTSendFixture},
++	{"mcp upstream", "mail__send", newSendFixture},
++}
++
++// An approve of a held call with a NUL in an argument's key, at the top,
++// nested, or in a list's object, is refused as not shown with the
++// approval's own args_hash, as the console finds no stored call that hashes
++// to it; a deny still works. This is the decision the admin route records.
++func TestApproveOfAKeyTheConsoleStoreRewritesIsRefused(t *testing.T) {
++	for _, up := range reviewUpstreams {
++		for _, tc := range []struct{ name, args string }{
++			{"top-level key", `{"to":"ann@example.test","na\u0000me":"x"}`},
++			{"nested key", `{"to":"ann@example.test","headers":{"X-Na\u0000me":"x"}}`},
++			{"key in a list's object", `{"to":"ann@example.test","attachments":[{"\u0000":"x"}]}`},
++		} {
++			t.Run(up.name+"/"+tc.name, func(t *testing.T) {
++				f := up.fixture(t)
++				id, argsHash := f.pendingApproval(t, f.callRaw(t, up.tool, tc.args, ""))
++				org := f.principal.OrgID
++				_, err := f.approval.Decide(context.Background(), id, ApprovalDecision{OrgID: org, Decision: "approve", Actor: "synthetic-admin", ArgsHash: argsHash})
++				if !errors.Is(err, ErrApprovalNotShown) {
++					t.Fatalf("approve = %v, want %v", err, ErrApprovalNotShown)
++				}
++				rec, err := f.approval.Decide(context.Background(), id, ApprovalDecision{OrgID: org, Decision: "deny", Actor: "synthetic-admin"})
++				if err != nil || rec.Status != "denied" {
++					t.Fatalf("deny after a refused approve = %+v, %v", rec, err)
++				}
++			})
++		}
++	}
++}
++
++// Keys the console's store keeps are approvable on either upstream.
++func TestApproveOfAKeyTheConsoleStoreKeepsIsRecorded(t *testing.T) {
++	for _, up := range reviewUpstreams {
++		for _, tc := range []struct{ name, args string }{
++			{"ascii key", `{"to":"ann@example.test","headers":{"X-Name":"x"}}`},
++			{"accented key", `{"to":"ann@example.test","café":"x"}`},
++			{"emoji key as a pair escape", `{"to":"ann@example.test","\ud83d\ude00":"x"}`},
++			{"replacement character key", `{"to":"ann@example.test","\ufffd":"x"}`},
++			{"tab key", `{"to":"ann@example.test","a\tb":"x"}`},
++		} {
++			t.Run(up.name+"/"+tc.name, func(t *testing.T) {
++				f := up.fixture(t)
++				id, argsHash := f.pendingApproval(t, f.callRaw(t, up.tool, tc.args, ""))
++				rec, err := f.approval.Decide(context.Background(), id, ApprovalDecision{OrgID: f.principal.OrgID, Decision: "approve", Actor: "synthetic-admin", ArgsHash: argsHash})
++				if err != nil || rec.Status != "approved" {
++					t.Fatalf("approve = %+v, %v", rec, err)
++				}
++			})
++		}
++	}
++}
+diff --git a/agentcc-gateway/internal/server/approvals_admin_review_rewritten_test.go b/agentcc-gateway/internal/server/approvals_admin_review_rewritten_test.go
+new file mode 100644
+index 000000000..9cc23bd8d
+--- /dev/null
++++ b/agentcc-gateway/internal/server/approvals_admin_review_rewritten_test.go
+@@ -0,0 +1,177 @@
++package server
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/futureagi/agentcc-gateway/internal/mcp"
++	"github.com/oklog/ulid/v2"
++)
++
++// The console's store (futureagi agentcc/services/mcp_tool_call_ingestion.py,
++// _sanitize_text) rewrites a NUL to U+FFFD in every key and value of a held
++// call's arguments. The stored call then no longer hashes to the approval's
++// args_hash and the console offers deny only, so the admin route refuses an
++// approve of such a call as not shown, whether the NUL is in a key or a value,
++// at the top or deeper; a deny still works.
++
++// reviewApprovalRows is an in-memory approval store for one test.
++type reviewApprovalRows struct {
++	mu   sync.Mutex
++	rows map[string][]byte
++}
++
++func (s *reviewApprovalRows) Create(_ context.Context, key, _ string, raw []byte, _ time.Duration) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.rows == nil {
++		s.rows = map[string][]byte{}
++	}
++	s.rows[key] = append([]byte(nil), raw...)
++	return nil
++}
++
++func (s *reviewApprovalRows) Load(_ context.Context, key string) ([]byte, bool, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	raw, ok := s.rows[key]
++	return raw, ok, nil
++}
++
++func (s *reviewApprovalRows) CompareSwap(_ context.Context, key string, old, next []byte, _ time.Time) (bool, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !bytes.Equal(s.rows[key], old) {
++		return false, nil
++	}
++	s.rows[key] = append([]byte(nil), next...)
++	return true, nil
++}
++
++func (s *reviewApprovalRows) List(context.Context, string) ([][]byte, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var out [][]byte
++	for _, raw := range s.rows {
++		out = append(out, raw)
++	}
++	return out, nil
++}
++
++func (s *reviewApprovalRows) ListPage(ctx context.Context, idx, _ string, _ int) ([][]byte, string, error) {
++	rows, err := s.List(ctx, idx)
++	return rows, "", err
++}
++
++// reviewMemGateway is w5Gateway with its approvals kept in memory: the same
++// gateway, the same loopback MCP upstream serving mock__delete_repo behind
++// an approval, and the same admin decision route.
++func reviewMemGateway(t *testing.T) *w5HTTPFixture {
++	t.Helper()
++	org := "w5-http-" + ulid.Make().String()
++	up, upURL := w5MockUpstream(t)
++	s := newTenancyServer(t, nil)
++	s.MCP().Registry().SetOrgSource(func(orgID string) mcp.MemberSource {
++		_, pool, err := s.MCP().Tenancy().Resolve(orgID)
++		if err != nil {
++			return nil
++		}
++		return mcp.PoolMembers(pool, s.MCP().Registry().Separator())
++	})
++	codec, err := mcp.NewStateCodec([]string{"synthetic-review-state-material-not-a-real-secret"}, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	manager := mcp.NewApprovalManager(&reviewApprovalRows{}, codec, nil)
++	deps := *s.MCP().Deps()
++	deps.ClientFactory = func(cfg mcp.ClientConfig) (mcp.UpstreamClient, error) {
++		if cfg.URL != upURL {
++			return nil, errors.New("only the synthetic loopback MCP upstream is allowed")
++		}
++		return mcp.DefaultClientFactory(cfg)
++	}
++	deps.Approvals = manager
++	deps.BearerVerifier = w5Bearer{org}
++	deps.Pins = mcp.OrgPins{}
++	s.MCP().SetDeps(deps)
++	s.MCP().SetKeyAuth(w5Keys{org})
++	f := &w5HTTPFixture{s: s, up: up, upURL: upURL, org: org, manager: manager}
++	f.configure(t, "")
++	deadline := time.Now().Add(3 * time.Second)
++	for {
++		w := serve(s, "GET", "/-/mcp/tools?org_id="+org, "", "Bearer mcp-admin")
++		if strings.Contains(w.Body.String(), "delete_repo") {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatalf("pool not ready: %s", w.Body.String())
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	return f
++}
++
++// A NUL in an argument's key, at the top or nested in an object or in a
++// list's object, is rewritten by the console's store: the admin route
++// refuses the approve as not shown, and a deny still works.
++func TestAdminRouteRefusesAnApproveOfAKeyTheConsoleStoreRewrites(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		args map[string]any
++	}{
++		{"top-level key", map[string]any{"repo": "synthetic", "na\x00me": "x"}},
++		{"nested key", map[string]any{"repo": "synthetic", "options": map[string]any{"na\x00me": "x"}}},
++		{"key in a list's object", map[string]any{"repo": "synthetic", "items": []any{map[string]any{"\x00": "x"}}}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			f := reviewMemGateway(t)
++			session := f.session(t, reviewPath, "w5-owner")
++			id := f.reviewCall(t, session, tc.args, nil)
++			hash, _ := f.reviewRecord(t, id)["args_hash"].(string)
++			reviewRefused(t, f, id, f.reviewDecide(id, "approve", hash), "approval_args_not_shown")
++			reviewDenies(t, f, id)
++		})
++	}
++}
++
++// A NUL in a nested value is rewritten by the console's store as well: the
++// approve is refused as not shown, and a deny still works.
++func TestAdminRouteRefusesAnApproveOfANestedValueTheConsoleStoreRewrites(t *testing.T) {
++	f := reviewMemGateway(t)
++	session := f.session(t, reviewPath, "w5-owner")
++	id := f.reviewCall(t, session, map[string]any{"repo": "synthetic", "options": map[string]any{"name": "a\x00b"}}, nil)
++	hash, _ := f.reviewRecord(t, id)["args_hash"].(string)
++	reviewRefused(t, f, id, f.reviewDecide(id, "approve", hash), "approval_args_not_shown")
++	reviewDenies(t, f, id)
++}
++
++// Keys the console's store keeps as they are stay approvable on the admin
++// route: ASCII, accented, an emoji, U+FFFD itself and a tab, which the
++// console shows as its escape.
++func TestAdminRouteApprovesKeysTheConsoleStoreKeeps(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		args map[string]any
++	}{
++		{"ascii key", map[string]any{"repo": "synthetic", "options": map[string]any{"name": "x"}}},
++		{"accented key", map[string]any{"repo": "synthetic", "café": "x"}},
++		{"emoji key", map[string]any{"repo": "synthetic", "options": map[string]any{"\U0001F600": "x"}}},
++		{"replacement character key", map[string]any{"repo": "synthetic", "\ufffd": "x"}},
++		{"tab key", map[string]any{"repo": "synthetic", "a\tb": "x"}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			f := reviewMemGateway(t)
++			session := f.session(t, reviewPath, "w5-owner")
++			id := f.reviewCall(t, session, tc.args, nil)
++			hash, _ := f.reviewRecord(t, id)["args_hash"].(string)
++			if w := f.reviewDecide(id, "approve", hash); w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"approved"`) {
++				t.Fatalf("approve = %d %s", w.Code, w.Body.String())
++			}
++		})
++	}
++}
+-- 
+2.43.0
+
+
+From 68b95bbf6fc53397d050d99dbdecd3ce831988e2 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Fri, 27 Nov 2026 07:47:58 +0000
+Subject: [PATCH 2/2] Say plainly that a call recorded through the org's
+ redactor hashes to a different value than its approval's args_hash, so the
+ console offers Deny, not Approve, for values it cannot show
+
+---
+ docs/gateway/mcp.md | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/docs/gateway/mcp.md b/docs/gateway/mcp.md
+index 017a1db00..78c71c0d1 100644
+--- a/docs/gateway/mcp.md
++++ b/docs/gateway/mcp.md
+@@ -202,12 +202,12 @@ request can only be denied:
+   range, such as `1e400`). The gateway keeps such a number as written, so
+   the recorded arguments don't match the fingerprint.
+ - The organization's redactor is on and changed a string in the recorded
+-  arguments. The record keeps the redacted arguments, which no longer hash
+-  to `args_hash`, so the card says the recorded arguments don't match the
+-  fingerprint and offers only Deny. The approval binds, and the gateway
+-  sends, the unredacted arguments, so the console never asks anyone to
+-  approve values it cannot show. To approve such calls from the console,
+-  record them without a redactor that matches their arguments.
++  arguments. The record keeps the redacted arguments, which hash to a
++  different value than `args_hash`, so the card says the recorded arguments
++  don't match the fingerprint and offers only Deny. The approval binds, and
++  the gateway sends, the unredacted arguments, so the console offers Deny,
++  not Approve, for values it cannot show. To approve such calls from the
++  console, record them without a redactor that matches their arguments.
+ 
+ ## Run it on your own gateway
+ 
+-- 
+2.43.0
+

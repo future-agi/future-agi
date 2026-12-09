@@ -22,6 +22,9 @@ INSTALL_SH = ROOT / "bin" / "install"
 INSTALL_PS1 = ROOT / "bin" / "install.ps1"
 # Sourced by bin/install, bin/uninstall and bin/dev.
 INSTALL_LIB = ROOT / "bin" / "lib"
+# The code-executor base the sandbox checkout's Dockerfile pins.
+SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v0.0.0-sandbox"
+EXECUTOR_BUILD = "build -t futureagi/code-executor:local futureagi/code-executor"
 BACKFILL_SH = ROOT / "bin" / "property-catalog-backfill"
 BACKFILL_PS1 = ROOT / "bin" / "property-catalog-backfill.ps1"
 
@@ -345,6 +348,9 @@ compose_file=${COMPOSE_FILE-$(env_value COMPOSE_FILE)}
 
 if [ "$1" = "compose" ]; then
   shift
+  # As in Compose: global options come before the command. The installers
+  # start the Distributed stack with `--ansi never up ...`.
+  while [ "$1" = "--ansi" ]; do shift 2; done
   case "$1" in
     version) printf '2.31.0\n'; exit 0 ;;
     config)
@@ -442,6 +448,45 @@ if [ "$1" = "compose" ]; then
       fi
       exit 0 ;;
     exec)
+      case " $* " in
+        *" harness_versions_backfill "*)
+          # The harness versions backfill one-shot: what it ran with, and the
+          # outcome FAGI_STUB_BACKFILL selects. Only the last result line may
+          # reach the installer's output: never the earlier heartbeat, the
+          # detail on stdout or the warning on stderr.
+          printf '%s\n' "$@" > "$state/backfill.argv"
+          printf 'backfill\n' >> "$state/exec_calls.log"
+          printf 'backfill detail: STUB-BACKFILL-DETAIL\n'
+          printf 'backfill warning: STUB-BACKFILL-STDERR\n' >&2
+          case "$FAGI_STUB_BACKFILL" in
+            complete)
+              printf 'Harness versions backfill: state=running total=7 processed=2 succeeded=2 failed=0 skipped=0 busy_organizations=0\n'
+              printf 'Harness versions backfill: state=complete total=7 processed=7 succeeded=7 failed=0 skipped=0 busy_organizations=0\n' ;;
+            off)
+              printf 'Harness versions backfill: state=off total=0 processed=0 succeeded=0 failed=0 skipped=0 busy_organizations=0\n' ;;
+            already_running)
+              printf 'Harness versions backfill: state=already_running total=7 processed=0 succeeded=0 failed=0 skipped=0 busy_organizations=1\n' ;;
+            no_line) ;;
+            fail)
+              printf 'Harness versions backfill: state=failed total=7 processed=7 succeeded=5 failed=2 skipped=0 busy_organizations=0\n'
+              exit 1 ;;
+          esac
+          exit 0 ;;
+        *" seed_demo_workspace "*)
+          # The demo workspace seed after create_user: what it ran with, and
+          # the outcome FAGI_STUB_SEED selects. None of its output, which
+          # names the account, may reach the installer's output.
+          printf '%s\n' "$@" > "$state/seed_demo_workspace.argv"
+          printf 'seed_demo_workspace\n' >> "$state/exec_calls.log"
+          [ -t 0 ] || cat > "$state/seed_demo_workspace.stdin"
+          printf 'seed detail: STUB-SEED-DETAIL %s\n' "$*"
+          printf 'seed warning: STUB-SEED-STDERR\n' >&2
+          case "${FAGI_STUB_SEED:-ok}" in
+            fail) exit 1 ;;
+            *) exit 0 ;;
+          esac ;;
+      esac
+      printf 'create_user\n' >> "$state/exec_calls.log"
       printf '%s\n' "$@" > "$state/create_user.argv"
       [ -t 0 ] || cat > "$state/create_user.stdin"
       case "$FAGI_STUB_CREATE_USER" in
@@ -510,8 +555,17 @@ case "$1" in
   volume)
     if [ "$2" = "inspect" ]; then
       case " $FAGI_STUB_VOLUMES " in *" $3 "*) exit 0 ;; esac
+      # As Docker answers for a volume that does not exist, unless a test
+      # words the failure as another engine, or a daemon that is down, would.
+      if [ -n "${FAGI_STUB_INSPECT_ERROR:-}" ]; then
+        printf '%s\n' "$FAGI_STUB_INSPECT_ERROR" >&2
+      else
+        printf 'Error response from daemon: get %s: no such volume\n' "$3" >&2
+      fi
       exit 1
     fi
+    # A daemon that cannot answer fails the volume list as well.
+    if [ "$2" = "ls" ] && [ "${FAGI_STUB_VOLUME_LS:-}" = "fail" ]; then exit 1; fi
     if [ "$2" = "rm" ]; then
       shift 2
       printf '%s\n' "$*" >> "$state/volume_rm.log"
@@ -573,12 +627,114 @@ esac
 exit 1
 """
 
+# Records each call's arguments on one line, drops -n (recorded with the rest)
+# and runs the command from the stub directory only, never this host's.
+STUB_SUDO = r"""#!/bin/bash
+printf '%s\n' "$*" >> "$FAGI_STUB_STATE/sudo.argv"
+[ "$1" = "-n" ] && shift
+stub="$(dirname -- "$0")/$1"
+shift
+if [ ! -x "$stub" ]; then
+  printf 'sudo stub: %s is not a stub\n' "$stub" >&2
+  exit 127
+fi
+exec "$stub" "$@"
+"""
+
+# Records each call's arguments on one line and loads per
+# FAGI_STUB_APPARMOR_PARSER (ok or fail). A load lists the profile under
+# $SANDBOX_APPARMOR_POLICY in enforce mode, as the kernel does, so the
+# installer's preflight sees it loaded.
+STUB_APPARMOR_PARSER = r"""#!/bin/bash
+printf '%s\n' "$*" >> "$FAGI_STUB_STATE/apparmor_parser.argv"
+if [ "${FAGI_STUB_APPARMOR_PARSER:-ok}" = "fail" ]; then
+  printf 'apparmor_parser: Access denied. You need policy admin privileges to manage profiles.\n' >&2
+  exit 4
+fi
+profile="${!#}"
+[ -r "$profile" ] || { printf 'File %s not found, skipping...\n' "$profile" >&2; exit 1; }
+name="$(basename -- "$profile")"
+mkdir -p "$SANDBOX_APPARMOR_POLICY/$name.1"
+printf '%s\n' "$name" > "$SANDBOX_APPARMOR_POLICY/$name.1/name"
+printf 'enforce\n' > "$SANDBOX_APPARMOR_POLICY/$name.1/mode"
+exit 0
+"""
+
+# Records each call's arguments on one line and copies SRC to DST honouring -m
+# and ignoring -o/-g (the test user is not root), as install(1) would for the
+# options the installer passes. FAGI_STUB_INSTALL=fail exits 1 and copies nothing.
+STUB_INSTALL = r"""#!/bin/bash
+printf '%s\n' "$*" >> "$FAGI_STUB_STATE/install.argv"
+if [ "${FAGI_STUB_INSTALL:-ok}" = "fail" ]; then
+  printf 'install: cannot create regular file: Permission denied\n' >&2
+  exit 1
+fi
+mode=""
+paths=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -m) mode="$2"; shift 2 ;;
+    -m*) mode="${1#-m}"; shift ;;
+    -o | -g) shift 2 ;;
+    -o* | -g*) shift ;;
+    *) paths+=("$1"); shift ;;
+  esac
+done
+cp -- "${paths[0]}" "${paths[1]}" || exit 1
+[ -n "$mode" ] && chmod "$mode" "${paths[1]}"
+exit 0
+"""
+
+# Records each call that moves or removes the staged profile on one line (the
+# installer's own .env handling goes through the same names and is not
+# recorded), then runs the host's command.
+STUB_MV = r"""#!/bin/bash
+case "$*" in *fa-code-executor*) printf '%s\n' "$*" >> "$FAGI_STUB_STATE/mv.argv" ;; esac
+exec /bin/mv "$@"
+"""
+
+STUB_RM = r"""#!/bin/bash
+case "$*" in *fa-code-executor*) printf '%s\n' "$*" >> "$FAGI_STUB_STATE/rm.argv" ;; esac
+exec /bin/rm "$@"
+"""
+
+# This host's id and uname, unless FAGI_STUB_UID answers `id -u` or
+# FAGI_STUB_UNAME answers `uname -s`.
+STUB_ID = r"""#!/bin/bash
+if [ "$#" = "1" ] && [ "$1" = "-u" ] && [ -n "${FAGI_STUB_UID:-}" ]; then
+  printf '%s\n' "$FAGI_STUB_UID"
+  exit 0
+fi
+for real in /usr/bin/id /bin/id; do
+  [ -x "$real" ] && exec "$real" "$@"
+done
+exit 127
+"""
+
+STUB_UNAME = r"""#!/bin/bash
+if [ "$#" = "1" ] && [ "$1" = "-s" ] && [ -n "${FAGI_STUB_UNAME:-}" ]; then
+  printf '%s\n' "$FAGI_STUB_UNAME"
+  exit 0
+fi
+for real in /usr/bin/uname /bin/uname; do
+  [ -x "$real" ] && exec "$real" "$@"
+done
+exit 127
+"""
+
 STUB_SCRIPTS = {
     "docker": STUB_DOCKER,
     "curl": STUB_CURL,
     "date": STUB_DATE,
     "sleep": STUB_SLEEP,
     "lsof": STUB_LSOF,
+    "sudo": STUB_SUDO,
+    "apparmor_parser": STUB_APPARMOR_PARSER,
+    "install": STUB_INSTALL,
+    "mv": STUB_MV,
+    "rm": STUB_RM,
+    "id": STUB_ID,
+    "uname": STUB_UNAME,
 }
 
 
@@ -595,6 +751,22 @@ def _installer_sandbox(
     # Only their presence is checked; the stub docker answers `compose config`.
     for compose in ("docker-compose.yml", "docker-compose.distributed.yml"):
         (repo / compose).write_text("services: {}\n", encoding="utf-8")
+    # --from-source reads the executor's base pin from its Dockerfile.
+    executor = repo / "futureagi" / "code-executor"
+    executor.mkdir(parents=True)
+    (executor / "Dockerfile").write_text(
+        f"ARG CODE_EXECUTOR_BASE={SANDBOX_EXECUTOR_BASE}\nFROM ${{CODE_EXECUTOR_BASE}}\n",
+        encoding="utf-8",
+    )
+    # The code sandbox security profiles the installer may load.
+    (repo / "deploy" / "apparmor").mkdir(parents=True)
+    # The repo is not a git checkout, so the release's SHA256SUMS vouches for
+    # the profile.
+    for profile in ("fa-code-executor", "fa-code-executor-relaxed", "SHA256SUMS"):
+        shutil.copyfile(
+            ROOT / "deploy" / "apparmor" / profile,
+            repo / "deploy" / "apparmor" / profile,
+        )
 
     stubs = tmp_path / "stubs"
     stubs.mkdir()
@@ -605,13 +777,29 @@ def _installer_sandbox(
 
     state = tmp_path / "state"
     state.mkdir()
+    sbin = tmp_path / "sbin"
+    sbin.mkdir()
     environment = {
         "PATH": f"{stubs}:/usr/bin:/bin:/usr/sbin:/sbin",
         "HOME": str(state),
         "FAGI_STUB_STATE": str(state),
+        # Not this host's AppArmor policy list: the executor's default profile
+        # (fa-code-executor, OME-594) is not loaded on a test host.
+        "SANDBOX_APPARMOR_POLICY": str(tmp_path / "apparmor-policy"),
+        # Not this host's AppArmor either: a file that does not exist reads as
+        # AppArmor not enabled, so the installer loads no profile, and finds no
+        # apparmor_parser outside PATH.
+        "SANDBOX_APPARMOR_ENABLED": str(tmp_path / "apparmor-enabled"),
+        "SANDBOX_APPARMOR_SBIN": str(sbin),
+        # Where the profile is installed, and the kernel's userns switch the
+        # step reads: never this host's /etc/apparmor.d or /proc/sys.
+        "SANDBOX_APPARMOR_D": str(tmp_path / "apparmor.d"),
+        "SANDBOX_USERNS_RESTRICT": str(tmp_path / "userns-restrict"),
         "FAGI_STUB_HEALTH": "ok",
         "FAGI_STUB_MIGRATIONS": "none",
         "FAGI_STUB_CREATE_USER": "ok",
+        # complete, off, already_running, no_line or fail.
+        "FAGI_STUB_BACKFILL": "complete",
         "FAGI_STUB_KAFKA_HEALTH": "healthy",
         "FAGI_STUB_UI": "ok",
         # MB of memory, CPUs and `uname -m` of the Docker VM.
@@ -851,6 +1039,7 @@ def test_power_shell_installer_pipes_the_admin_password_to_create_user(
             "function Ok { param($m) Write-Output $m }",
             "function Warn { param($m) Write-Output $m }",
             "function Say { param($m) }",
+            "function Invoke-DemoWorkspaceSeed { param($Email) }",
             _power_shell_section(_read(INSTALL_PS1), "create user"),
         ]
     )
@@ -874,6 +1063,242 @@ def test_power_shell_installer_pipes_the_admin_password_to_create_user(
     assert "--password" not in argv
     assert not [arg for arg in argv if ADMIN_PASSWORD in arg]
     assert _read(tmp_path / "stdin").rstrip("\r\n") == ADMIN_PASSWORD
+
+
+# The harness versions backfill runs once, as the operator one-shot (the two
+# variables the startup guard in model_hub/apps.py authorizes, nothing else).
+BACKFILL_ARGV = [
+    "exec",
+    "-T",
+    "-e",
+    "SERVICE_TYPE=bootstrap",
+    "-e",
+    "STARTUP_DB_MUTATION_MODE=operator",
+    "app",
+    "python",
+    "manage.py",
+    "harness_versions_backfill",
+    "--auto",
+]
+BACKFILL_RERUN = (
+    "docker compose exec -T -e SERVICE_TYPE=bootstrap"
+    " -e STARTUP_DB_MUTATION_MODE=operator app"
+    " python manage.py harness_versions_backfill --auto"
+)
+# Per stub outcome: the helper that reports it (ok and say print to stdout,
+# warn to stderr) and the words it must print. Only the complete state may
+# say "backfilled"; a failure warns but never fails the install.
+BACKFILL_REPORTS = {
+    "complete": ("ok", ["Harness versions backfilled (7 environments)"]),
+    "off": (
+        "say",
+        ["Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill"],
+    ),
+    "already_running": (
+        "say",
+        ["A backfill is already running; check versioning status for progress."],
+    ),
+    "no_line": ("warn", ["printed no result", BACKFILL_RERUN]),
+    "fail": (
+        "warn",
+        [
+            "failed (exit 1",
+            "state=failed total=7 processed=7 succeeded=5 failed=2 skipped=0 busy_organizations=0",
+            "one-shot",
+            "docker compose logs app",
+            BACKFILL_RERUN,
+        ],
+    ),
+}
+# The command's other output: an earlier heartbeat, stdout detail, stderr.
+BACKFILL_UNPRINTED = (
+    "STUB-BACKFILL-DETAIL",
+    "STUB-BACKFILL-STDERR",
+    "state=running",
+    "processed=2",
+)
+
+
+@pytest.mark.parametrize("outcome", list(BACKFILL_REPORTS))
+def test_installer_runs_the_harness_versions_backfill_after_readiness_and_before_create_user(
+    tmp_path: Path, outcome: str
+) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        FAGI_STUB_BACKFILL=outcome,
+        CI="1",
+        FAGI_ADMIN_EMAIL="abhijai@futureagi.com",
+        FAGI_ADMIN_NAME="Abhijai",
+        FAGI_ADMIN_PASSWORD=ADMIN_PASSWORD,
+    )
+
+    code, stdout, stderr = _run_installer(script, environment)
+
+    assert code == 0, stderr
+    assert _lines(state / "backfill.argv") == BACKFILL_ARGV
+    assert _lines(state / "exec_calls.log") == [
+        "backfill",
+        "create_user",
+        "seed_demo_workspace",
+    ]
+    assert (
+        stdout.index("Backend healthy at http://localhost:8000")
+        < stdout.index("Backfilling harness versions")
+        < stdout.index("Account created for abhijai@futureagi.com")
+    )
+    helper, words = BACKFILL_REPORTS[outcome]
+    stream = stderr if helper == "warn" else stdout
+    for word in words:
+        assert word in stream
+    output = stdout + stderr
+    if outcome != "complete":
+        assert "Harness versions backfilled" not in output
+    for unprinted in BACKFILL_UNPRINTED:
+        assert unprinted not in output
+
+
+SEED_RERUN = (
+    "docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false app python manage.py "
+    "seed_demo_workspace --first-admin --wait 120"
+)
+
+
+@pytest.mark.parametrize(
+    ("seed", "mode", "passed", "line"),
+    [
+        ("ok", None, "false", "Demo workspace ready"),
+        ("fail", None, "false", f"Check or seed it again with: {SEED_RERUN}"),
+        (
+            "fail",
+            "1",
+            "1",
+            "Demo workspace seed skipped: NO_STARTUP_DB_MUTATIONS is set. "
+            f"Seed it later with: {SEED_RERUN}",
+        ),
+    ],
+)
+def test_installer_seeds_the_demo_workspace_after_create_user_and_goes_on(
+    tmp_path: Path, seed: str, mode: str | None, passed: str, line: str
+) -> None:
+    # A synthetic address no account has: the stub fails the seed for it.
+    email = "nobody@example.invalid"
+    extra = {} if mode is None else {"NO_STARTUP_DB_MUTATIONS": mode}
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        FAGI_STUB_SEED=seed,
+        CI="1",
+        FAGI_ADMIN_EMAIL=email,
+        FAGI_ADMIN_NAME="Nobody",
+        FAGI_ADMIN_PASSWORD=ADMIN_PASSWORD,
+        **extra,
+    )
+
+    code, stdout, stderr = _run_installer(script, environment)
+
+    assert code == 0, stderr
+    assert _lines(state / "exec_calls.log") == [
+        "backfill",
+        "create_user",
+        "seed_demo_workspace",
+    ]
+    argv = _lines(state / "seed_demo_workspace.argv")
+    assert argv == [
+        "exec",
+        "-T",
+        "-e",
+        f"NO_STARTUP_DB_MUTATIONS={passed}",
+        "app",
+        "python",
+        "manage.py",
+        "seed_demo_workspace",
+        "--admin-email",
+        email,
+        "--wait",
+        "120",
+    ]
+    assert _lines(state / "seed_demo_workspace.stdin") == []
+    output = stdout + stderr
+    assert output.index(f"Account created for {email}") < output.index(line)
+    assert output.count(line) == 1
+    seed_lines = [
+        entry
+        for entry in output.splitlines()
+        if "demo workspace" in entry.lower() or "seed_demo_workspace" in entry
+    ]
+    assert len(seed_lines) == 2  # its step and one outcome line
+    for entry in seed_lines:
+        assert email not in entry
+    assert "STUB-SEED" not in output
+    if seed == "fail" and mode is None:
+        assert any("seed it again" in entry for entry in stderr.splitlines())
+    else:
+        assert "seed_demo_workspace" not in stderr
+
+
+@pytest.mark.parametrize("outcome", list(BACKFILL_REPORTS))
+def test_power_shell_installer_runs_the_harness_versions_backfill_after_readiness_and_before_create_user(
+    tmp_path: Path, outcome: str
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    installer = _read(INSTALL_PS1)
+    assert (
+        installer.index("# ---- readiness wait ----")
+        < installer.index("# ---- harness versions backfill ----")
+        < installer.index("# ---- create user ----")
+    )
+    stub = tmp_path / "docker"
+    stub.write_text(STUB_DOCKER, encoding="utf-8")
+    stub.chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
+            "$AppService = 'app'",
+            'function Step { param($m) Write-Output "step: $m" }',
+            'function Ok { param($m) Write-Output "ok: $m" }',
+            'function Warn { param($m) Write-Output "warn: $m" }',
+            'function Say { param($m) Write-Output "say: $m" }',
+            'function Die { param($m) Write-Output "die: $m"; exit 1 }',
+            _power_shell_section(installer, "harness versions backfill"),
+            "Write-Output 'after the backfill section'",
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        # The stub reads ./.env for COMPOSE_FILE: none here.
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "FAGI_STUB_STATE": str(state),
+            "FAGI_STUB_BACKFILL": outcome,
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "after the backfill section" in result.stdout
+    assert "die: " not in result.stdout
+    assert _lines(state / "backfill.argv") == BACKFILL_ARGV
+    lines = result.stdout.splitlines()
+    helper, words = BACKFILL_REPORTS[outcome]
+    for word in words:
+        assert [
+            line for line in lines if line.startswith(f"{helper}: ") and word in line
+        ]
+    output = result.stdout + result.stderr
+    if outcome != "complete":
+        assert "Harness versions backfilled" not in output
+    for unprinted in BACKFILL_UNPRINTED:
+        assert unprinted not in output
 
 
 def test_installer_extends_the_readiness_window_while_migrations_are_applying(
@@ -1580,6 +2005,48 @@ def test_a_fresh_install_generates_every_secret_and_a_rerun_keeps_them(
     assert "Generated" not in stdout
 
 
+def test_a_fresh_install_gets_its_key_when_docker_words_a_missing_volume_otherwise(
+    tmp_path: Path,
+) -> None:
+    # Another engine's answer for a volume that does not exist: the volume
+    # list, which answers without it, settles that there is none.
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_INSPECT_ERROR="Error: volume futureagi_app-data not found",
+    )
+    repo = script.parents[1]
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    values = _env_values(repo)
+    assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
+    assert "Could not tell whether the volume" not in stdout + stderr
+
+
+def test_a_fresh_install_withholds_its_key_when_docker_cannot_list_volumes(
+    tmp_path: Path,
+) -> None:
+    # A daemon that answers neither the inspect nor the list may hide a key
+    # the app keeps: no key is written, and the installer says why.
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_INSPECT_ERROR="Cannot connect to the Docker daemon. Is it running?",
+        FAGI_STUB_VOLUME_LS="fail",
+    )
+    repo = script.parents[1]
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    assert "INTEGRATION_ENCRYPTION_KEY" not in _env_values(repo)
+    assert (
+        "Could not tell whether the volume futureagi_app-data exists" in stdout + stderr
+    )
+
+
 def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
     tmp_path: Path,
 ) -> None:
@@ -1608,16 +2075,61 @@ def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
         "CH_PASSWORD",
     ):
         assert key not in values
-    assert values["AGENTCC_ADMIN_TOKEN"] == ""
     assert (
-        "PG_PASSWORD MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN "
+        "PG_PASSWORD MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY "
         "CH_PASSWORD still use the defaults published in this repository"
     ) in stderr
-    # No state depends on these three, so an existing install gets them too.
+    # No state depends on these, so an existing install gets them too.
     assert re.fullmatch(r"[0-9a-f]{64}", values["REDIS_PASSWORD"])
     assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
     # Without it the app refuses the gateway's request logs.
     assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_WEBHOOK_SECRET"])
+    # Without it the gateway refuses to start on the compose default, and
+    # the API's admin endpoints refuse that default.
+    assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_ADMIN_TOKEN"])
+    # Without it the code executor refuses every request (OME-934).
+    assert re.fullmatch(r"[0-9a-f]{64}", values["CODE_EXECUTOR_API_TOKEN"])
+    # The app and the collector read it on every start, so it is filled on any
+    # install (commit 187b12c80b) and is not one of the secrets this install
+    # keeps: the warning about published defaults does not name it.
+    assert re.fullmatch(r"[0-9a-f]{64}", values["FI_COLLECTOR_MEDIA_SECRET"])
+    assert "FI_COLLECTOR_MEDIA_SECRET" not in stderr
+
+
+@pytest.mark.parametrize(
+    "configured, replaced",
+    [
+        pytest.param(
+            "local-dev-only-admin-token-replace-me", True, id="compose-default"
+        ),
+        pytest.param("CHANGEME-set-by-bin-install", True, id="placeholder"),
+        pytest.param("e" * 64, False, id="operator-chosen"),
+    ],
+)
+def test_an_existing_install_replaces_only_an_empty_or_published_admin_token(
+    tmp_path: Path, configured: str, replaced: bool
+) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    repo = script.parents[1]
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + f"AGENTCC_ADMIN_TOKEN={configured}\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    token = _env_values(repo)["AGENTCC_ADMIN_TOKEN"]
+    if replaced:
+        assert re.fullmatch(r"[0-9a-f]{64}", token)
+        assert "Generated AGENTCC_ADMIN_TOKEN" in stdout
+    else:
+        assert token == configured
+        assert "Generated AGENTCC_ADMIN_TOKEN" not in stdout
 
 
 CLICKHOUSE_BEFORE_CH_PASSWORD = (
@@ -1789,6 +2301,54 @@ def test_power_shell_installer_writes_the_same_secrets(
 
 
 @pytest.mark.parametrize(
+    ("list_exit", "generated"),
+    [(0, True), (1, False)],
+    ids=["volume-list-answers", "volume-list-fails"],
+)
+def test_power_shell_installer_reads_a_missing_volume_the_same_way(
+    tmp_path: Path, list_exit: int, generated: bool
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+    # A docker that words a missing volume as another engine would, and
+    # whose volume list answers (without the volume) or fails.
+    script = "\n".join(
+        [
+            f". '{INSTALL_LIB / 'env.ps1'}'; . '{INSTALL_LIB / 'secrets.ps1'}'",
+            # Write-Host, as bin/install.ps1 defines them: Write-Output inside
+            # Sync-KeptIntegrationKey would become part of its return value.
+            "function Ok { param($m) Write-Host $m }",
+            "function Warn { param($m) Write-Host $m }",
+            'function Fail-Preflight { param($m) Write-Output "PREFLIGHT $m" }',
+            "function Invoke-Probe { param($Command) & $Command }",
+            "function docker {",
+            "  $global:LASTEXITCODE = 0",
+            "  if ($args[0] -eq 'volume' -and $args[1] -eq 'inspect') {",
+            "    $global:LASTEXITCODE = 1; 'Error: volume futureagi_app-data not found'",
+            "  } elseif ($args[0] -eq 'volume' -and $args[1] -eq 'ls') {",
+            f"    $global:LASTEXITCODE = {list_exit}",
+            "  }",
+            "}",
+            "Write-Secrets $true $false 'futureagi'",
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert ("INTEGRATION_ENCRYPTION_KEY" in _env_values(tmp_path)) == generated
+    assert ("Could not tell whether the volume" in result.stdout) == (not generated)
+
+
+@pytest.mark.parametrize(
     ("container_env", "dot_env_password", "shell_password", "refused"),
     CLICKHOUSE_PASSWORD_CASES,
 )
@@ -1860,14 +2420,21 @@ def test_installer_checks_the_host_ports_of_the_chosen_stack(
 
 def _published_ports(compose: Path, profile: str) -> set[str]:
     """VAR:DEFAULT of each host port the compose file publishes with only
-    `profile` in COMPOSE_PROFILES ("": none)."""
+    `profile` in COMPOSE_PROFILES ("": none).
+
+    A host address may come first: 127.0.0.1, or a *_BIND variable whose
+    default is 127.0.0.1. The installers check the port on every address,
+    so the address does not change what they check."""
     published = set()
     for service in yaml.safe_load(_read(compose))["services"].values():
         if service.get("profiles") and profile not in service["profiles"]:
             continue
         for mapping in service.get("ports", []):
+            # The API, PeerDB and Temporal ports bind ${..._BIND:-127.0.0.1}.
             found = re.fullmatch(
-                r"(?:127\.0\.0\.1:)?\$\{([A-Z_]+):-(\d+)\}:\d+", mapping
+                r"(?:127\.0\.0\.1:|\$\{[A-Z_]+_BIND:-127\.0\.0\.1\}:)?"
+                r"\$\{([A-Z_]+):-(\d+)\}:\d+",
+                mapping,
             )
             assert found, (
                 f"{compose.name}: a port the installers cannot check: {mapping}"
@@ -1965,8 +2532,50 @@ def test_from_source_builds_every_image_in_order_and_never_pulls_them(
         "AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:local",
     ):
         assert f"--build-arg {arg}" in builds[4]
-    assert _env_values(script.parents[1])["FUTURE_AGI_VERSION"] == "local"
+    # The code-evaluation sandbox: a published executor of another release
+    # cannot start under this checkout's non-root, read-only settings.
+    assert builds[5:] == [EXECUTOR_BUILD]
+    values = _env_values(script.parents[1])
+    assert values["FUTURE_AGI_VERSION"] == "local"
+    assert values["CODE_EXECUTOR_VERSION"] == "local"
     assert _lines(state / "pull.argv") == ["pull", "clickhouse", "postgres"]
+
+
+def test_from_source_builds_an_unpublished_executor_base_first(tmp_path: Path) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_MISSING_IMAGES=SANDBOX_EXECUTOR_BASE,
+        FAGI_STUB_MANIFEST="missing",
+    )
+
+    code, _, stderr = _run_installer(
+        script, environment, "--from-source", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    builds = _lines(state / "build.log")
+    assert builds[-2:] == [
+        f"build -t {SANDBOX_EXECUTOR_BASE} -f futureagi/code-executor/Dockerfile.base futureagi/code-executor",
+        EXECUTOR_BUILD,
+    ]
+
+
+def test_from_source_reuses_an_executor_base_already_on_the_host(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path, CI="1", FAGI_STUB_MANIFEST="missing"
+    )
+
+    code, _, stderr = _run_installer(
+        script, environment, "--from-source", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    builds = _lines(state / "build.log")
+    assert not any("code-executor-base" in build for build in builds)
+    assert builds[-1] == EXECUTOR_BUILD
 
 
 def test_distributed_from_source_tags_its_own_images_local(tmp_path: Path) -> None:
@@ -1978,7 +2587,8 @@ def test_distributed_from_source_tags_its_own_images_local(tmp_path: Path) -> No
 
     assert code == 0, stderr
     builds = _lines(state / "build.log")
-    assert len(builds) == 4
+    assert len(builds) == 5
+    assert builds[4] == EXECUTOR_BUILD
     assert not any("standalone" in build for build in builds)
     # The standard backend variant, as the published futureagi/future-agi.
     assert builds[0] == (
@@ -1990,6 +2600,7 @@ def test_distributed_from_source_tags_its_own_images_local(tmp_path: Path) -> No
         "FRONTEND_VERSION",
         "AGENTCC_GATEWAY_VERSION",
         "FI_COLLECTOR_VERSION",
+        "CODE_EXECUTOR_VERSION",
     ):
         assert values[key] == "local"
     assert _lines(state / "pull.argv") == ["pull", "--ignore-buildable", "postgres"]
@@ -2008,6 +2619,72 @@ def test_a_local_tag_without_its_image_points_at_from_source(tmp_path: Path) -> 
     assert code == 1
     assert "futureagi/standalone:local is not built yet" in stderr
     assert "--from-source" in stderr
+
+
+def test_both_installers_build_the_code_executor_from_source() -> None:
+    """Static pin, as pwsh is not on every host; the test below runs it."""
+    powershell = _read(INSTALL_PS1)
+    from_source = _power_shell_section(powershell, "build from source (-FromSource)")
+    assert "Build-LocalCodeExecutor" in from_source
+    assert "Set-EnvValue 'CODE_EXECUTOR_VERSION' 'local'" in from_source
+    assert "function Build-LocalCodeExecutor {" in _read(
+        INSTALL_LIB / "build-local.ps1"
+    )
+    # A local tag without its image names the executor's setting too.
+    for installer in (_read(INSTALL_SH), powershell):
+        assert "CODE_EXECUTOR_VERSION for the code executor" in installer
+
+
+@pytest.mark.parametrize(
+    ("stub_env", "builds"),
+    [
+        pytest.param({}, [EXECUTOR_BUILD], id="base-on-the-host"),
+        pytest.param(
+            {
+                "FAGI_STUB_MISSING_IMAGES": SANDBOX_EXECUTOR_BASE,
+                "FAGI_STUB_MANIFEST": "missing",
+            },
+            [
+                f"build -t {SANDBOX_EXECUTOR_BASE} -f futureagi/code-executor/Dockerfile.base futureagi/code-executor",
+                EXECUTOR_BUILD,
+            ],
+            id="unpublished-base",
+        ),
+        pytest.param(
+            {"FAGI_STUB_MANIFEST": "missing"},
+            [EXECUTOR_BUILD],
+            id="unpublished-base-on-the-host",
+        ),
+        pytest.param(
+            {"FAGI_STUB_MISSING_IMAGES": SANDBOX_EXECUTOR_BASE},
+            [EXECUTOR_BUILD],
+            id="published-base",
+        ),
+    ],
+)
+def test_power_shell_from_source_builds_the_code_executor(
+    tmp_path: Path, stub_env: dict[str, str], builds: list[str]
+) -> None:
+    """As ./bin/install --from-source: a published executor of another release
+    cannot start under this checkout's non-root, read-only settings, and every
+    code evaluation would fail."""
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+
+    result, repo, state = TestInstallersKeepAPinnedCollector._power_shell_pull_and_up(
+        tmp_path, "", True, **stub_env
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Containers started" in result.stdout
+    assert _lines(state / "build.log") == builds
+    values = _env_values(repo)
+    assert values["FUTURE_AGI_VERSION"] == "local"
+    assert values["CODE_EXECUTOR_VERSION"] == "local"
+    assert (
+        "FUTURE_AGI_VERSION=local and CODE_EXECUTOR_VERSION=local written to .env"
+        in result.stdout
+    )
 
 
 def test_placeholders_next_to_existing_volumes_are_never_replaced(
@@ -2231,7 +2908,9 @@ def test_a_failed_pull_names_the_likely_cause(
     assert ("./bin/install --from-source" in stderr) == (manifest == "missing")
 
 
-def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -> None:
+def test_a_sandbox_profile_in_the_shell_asks_for_nothing(tmp_path: Path) -> None:
+    """The code executor starts with the stack whatever COMPOSE_PROFILES says, so
+    a `sandbox` entry in the shell and not in .env changes nothing to warn about."""
     script, environment, _ = _installer_sandbox(
         tmp_path, CI="1", COMPOSE_PROFILES="ml,sandbox"
     )
@@ -2239,7 +2918,687 @@ def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -
     code, _, stderr = _run_installer(script, environment, "--no-up")
 
     assert code == 0, stderr
-    assert "COMPOSE_PROFILES=sandbox is set in your shell but not in .env" in stderr
+    assert "COMPOSE_PROFILES=sandbox" not in stderr
+
+
+def test_neither_installer_tells_people_to_set_the_sandbox_profile() -> None:
+    for installer in (INSTALL_SH, INSTALL_PS1):
+        text = installer.read_text(encoding="utf-8")
+        assert "COMPOSE_PROFILES=sandbox is set in your shell" not in text, installer
+        assert "sandbox profile" not in text, installer
+
+
+SANDBOX_PROFILE_SOURCE = "deploy/apparmor/fa-code-executor"
+SANDBOX_PROFILE_COMMAND = "sudo bash bin/lib/sandbox-profile.sh"
+SANDBOX_PROFILE_EXPLANATION = (
+    "  Install the code sandbox security profile fa-code-executor as"
+)
+
+
+def _profile_target(environment: dict[str, str]) -> str:
+    return f"{environment['SANDBOX_APPARMOR_D']}/fa-code-executor"
+
+
+def _profile_install_args(environment: dict[str, str]) -> str:
+    """The arguments of the install step, as sudo or the stub install gets them:
+    install reads the source the installer's shell opened (/dev/stdin), never
+    the source path."""
+    return f"-m0644 -o root -g root /dev/stdin {_profile_target(environment)}.new"
+
+
+def _profile_install_shown(environment: dict[str, str]) -> str:
+    """The install step as the installer prints it: its stdin is the source."""
+    return f"{_profile_install_args(environment)} < {SANDBOX_PROFILE_SOURCE}"
+
+
+def _profile_mv_args(environment: dict[str, str]) -> str:
+    """The arguments of the rename that puts the checked copy in place."""
+    target = _profile_target(environment)
+    return f"-f -- {target}.new {target}"
+
+
+def _profile_load_args(environment: dict[str, str]) -> str:
+    return f"-r -W {_profile_target(environment)}"
+
+
+def _profile_loaded(environment: dict[str, str]) -> str:
+    return (
+        f"Code sandbox security profile fa-code-executor loaded from"
+        f" {_profile_target(environment)}; the kernel lists it in enforce mode"
+    )
+
+
+def _sandbox_profile_sandbox(
+    tmp_path: Path, **stub_env: str
+) -> tuple[Path, dict[str, str], Path]:
+    """An installer sandbox on a Linux host with AppArmor enabled, run by a user
+    that is not root, with the stub sudo, install and apparmor_parser on PATH."""
+    stub_env = {"FAGI_STUB_UNAME": "Linux", "FAGI_STUB_UID": "1000", **stub_env}
+    script, environment, state = _installer_sandbox(tmp_path, **stub_env)
+    Path(environment["SANDBOX_APPARMOR_ENABLED"]).write_text("Y\n", encoding="utf-8")
+    Path(environment["SANDBOX_APPARMOR_D"]).mkdir()
+    return script, environment, state
+
+
+def _assert_nothing_privileged_ran(state: Path, environment: dict[str, str]) -> None:
+    for record in ("sudo.argv", "install.argv", "mv.argv", "apparmor_parser.argv"):
+        assert not (state / record).exists(), record
+    assert not Path(_profile_target(environment)).exists()
+    assert not Path(f"{_profile_target(environment)}.new").exists()
+
+
+def _sandbox_profile_lines(output: str) -> list[str]:
+    return [line for line in output.splitlines() if "sandbox security profile" in line]
+
+
+def _host_path_without(tmp_path: Path, *tools: str) -> str:
+    """This host's /usr/bin and /bin as one directory without TOOLS in it: a host
+    that merges sbin into bin keeps its real apparmor_parser there."""
+    host = tmp_path / "host-bin"
+    host.mkdir()
+    for directory in (Path("/usr/bin"), Path("/bin")):
+        for tool in directory.iterdir():
+            link = host / tool.name
+            if tool.name not in tools and not os.path.lexists(link):
+                link.symlink_to(tool)
+    return str(host)
+
+
+# With AppArmor enabled, the install verifies the profile, installs it under
+# SANDBOX_APPARMOR_D, checks the copy and loads that copy through sudo before
+# the preflight checks it (sudo -n: a CI run cannot answer a password prompt).
+def test_with_apparmor_enabled_the_install_loads_the_sandbox_profile_through_sudo(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    # A policy list without the profile: the preflight would stop the install
+    # had the step not loaded it first.
+    Path(environment["SANDBOX_APPARMOR_POLICY"]).mkdir()
+    target = _profile_target(environment)
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "==> Code sandbox security profile" in stdout
+    assert SANDBOX_PROFILE_EXPLANATION in stdout
+    assert (
+        f"  Running: sudo install {_profile_install_shown(environment)}" in stdout
+    )
+    assert f"  Running: sudo mv -f {target}.new {target}" in stdout
+    assert f"  Running: sudo apparmor_parser {_profile_load_args(environment)}" in stdout
+    assert _profile_loaded(environment) in stdout
+    assert _lines(state / "sudo.argv") == [
+        f"-n install {_profile_install_args(environment)}",
+        f"-n mv {_profile_mv_args(environment)}",
+        f"-n apparmor_parser {_profile_load_args(environment)}",
+    ]
+    assert _lines(state / "install.argv") == [_profile_install_args(environment)]
+    assert _lines(state / "mv.argv") == [_profile_mv_args(environment)]
+    assert _lines(state / "apparmor_parser.argv") == [
+        _profile_load_args(environment)
+    ]
+    assert Path(target).is_file()
+    assert not Path(f"{target}.new").exists()
+    assert "which this host has not loaded" not in stderr
+    assert "Could not load the code sandbox security profile" not in stderr
+
+
+# The installed copy is the shipped file byte for byte, mode 0644, at
+# $SANDBOX_APPARMOR_D/fa-code-executor, and the parser loads THAT path (so the
+# apparmor service loads the same file at boot), not the checkout's.
+def test_the_sandbox_profile_is_installed_as_an_identical_0644_copy_and_that_copy_is_loaded(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    target = Path(_profile_target(environment))
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert target.parent == Path(environment["SANDBOX_APPARMOR_D"])
+    assert target.read_bytes() == (ROOT / SANDBOX_PROFILE_SOURCE).read_bytes()
+    assert (target.stat().st_mode & 0o777) == 0o644
+    loaded = _lines(state / "apparmor_parser.argv")
+    assert loaded == [f"-r -W {target}"]
+    assert SANDBOX_PROFILE_SOURCE not in loaded[0]
+    # Only the profile itself was written under the AppArmor directory.
+    assert sorted(path.name for path in target.parent.iterdir()) == [
+        "fa-code-executor"
+    ]
+
+
+# A run at a terminal lets sudo ask for the password: no -n on either step.
+def test_an_interactive_install_lets_sudo_ask_for_its_password_to_load_the_sandbox_profile(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path)
+
+    # A blank email skips the account; "n" declines the automatic-update opt-in.
+    code, stdout, stderr = _run_installer(
+        script, environment, typed=b"\nn\n", timeout=120
+    )
+
+    assert code == 0, stderr
+    assert _profile_loaded(environment) in stdout
+    assert _lines(state / "sudo.argv") == [
+        f"install {_profile_install_args(environment)}",
+        f"mv {_profile_mv_args(environment)}",
+        f"apparmor_parser {_profile_load_args(environment)}",
+    ]
+    assert _lines(state / "install.argv") == [_profile_install_args(environment)]
+    assert _lines(state / "apparmor_parser.argv") == [
+        _profile_load_args(environment)
+    ]
+
+
+# A second install reinstalls the same copy and reloads it (-r replaces the
+# loaded profile) with no error.
+def test_a_second_install_reloads_the_sandbox_profile_without_an_error(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+
+    runs = [
+        _run_installer(script, environment, "--skip-user-creation") for _ in range(2)
+    ]
+
+    for code, stdout, stderr in runs:
+        assert code == 0, stderr
+        assert _profile_loaded(environment) in stdout
+        assert "Could not load the code sandbox security profile" not in stderr
+    assert _lines(state / "sudo.argv") == [
+        f"-n install {_profile_install_args(environment)}",
+        f"-n mv {_profile_mv_args(environment)}",
+        f"-n apparmor_parser {_profile_load_args(environment)}",
+    ] * 2
+    assert _lines(state / "install.argv") == [_profile_install_args(environment)] * 2
+    assert _lines(state / "apparmor_parser.argv") == [
+        _profile_load_args(environment)
+    ] * 2
+
+
+# As root the install runs install and apparmor_parser itself (the parser found
+# in the sbin directories when PATH does not hold it), and never sudo.
+def test_as_root_the_install_runs_install_and_apparmor_parser_itself(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(
+        tmp_path, CI="1", FAGI_STUB_UID="0"
+    )
+    stubs = Path(environment["PATH"].split(":")[0])
+    (stubs / "apparmor_parser").rename(
+        Path(environment["SANDBOX_APPARMOR_SBIN"]) / "apparmor_parser"
+    )
+    environment["PATH"] = f"{stubs}:{_host_path_without(tmp_path, 'apparmor_parser')}"
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert f"  Running: install {_profile_install_shown(environment)}" in stdout
+    assert f"  Running: apparmor_parser {_profile_load_args(environment)}" in stdout
+    assert _profile_loaded(environment) in stdout
+    assert _lines(state / "install.argv") == [_profile_install_args(environment)]
+    assert _lines(state / "apparmor_parser.argv") == [
+        _profile_load_args(environment)
+    ]
+    assert not (state / "sudo.argv").exists()
+
+
+# --skip-sandbox-profile and SKIP_SANDBOX_PROFILE=1 load nothing and name the
+# command that loads it later.
+@pytest.mark.parametrize(
+    ("args", "stub_env"),
+    [
+        (("--skip-sandbox-profile",), {}),
+        ((), {"SKIP_SANDBOX_PROFILE": "1"}),
+    ],
+    ids=["flag", "environment"],
+)
+def test_skipping_the_sandbox_profile_loads_nothing_and_names_the_command(
+    tmp_path: Path, args: tuple[str, ...], stub_env: dict[str, str]
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1", **stub_env)
+
+    code, stdout, stderr = _run_installer(
+        script, environment, *args, "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    assert (
+        "Skipped loading the code sandbox security profile fa-code-executor"
+        " (--skip-sandbox-profile)." in stderr
+    )
+    assert "Docker cannot start the code executor" in stderr
+    assert (
+        f"Load it later with: {SANDBOX_PROFILE_COMMAND} (or re-run ./bin/install)"
+        in stderr
+    )
+    assert SANDBOX_PROFILE_EXPLANATION not in stdout
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# A skipped profile this host visibly has not loaded still stops the install
+# at the preflight, which names the fix, unless --force.
+def test_a_skipped_sandbox_profile_the_host_has_not_loaded_still_stops_the_install(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    Path(environment["SANDBOX_APPARMOR_POLICY"]).mkdir()
+
+    code, _, stderr = _run_installer(
+        script, environment, "--skip-sandbox-profile", "--skip-user-creation"
+    )
+
+    assert code == 1
+    assert (
+        "the AppArmor profile fa-code-executor (CODE_EXECUTOR_APPARMOR_PROFILE,"
+        " default fa-code-executor), which this host has not loaded" in stderr
+    )
+    _assert_nothing_privileged_ran(state, environment)
+
+    code, _, stderr = _run_installer(
+        script,
+        environment,
+        "--skip-sandbox-profile",
+        "--force",
+        "--skip-user-creation",
+    )
+    assert code == 0, stderr
+    assert "(continuing: --force)" in stderr
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# The only profile the install loads is the enforcing fa-code-executor: set to
+# run under the relaxed profile, or unconfined, it loads nothing.
+@pytest.mark.parametrize("profile", ["fa-code-executor-relaxed", "unconfined"])
+def test_the_install_never_loads_another_sandbox_profile(
+    tmp_path: Path, profile: str
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(
+        tmp_path, CI="1", CODE_EXECUTOR_APPARMOR_PROFILE=profile
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        f"  The code executor is set to run under {profile}"
+        " (CODE_EXECUTOR_APPARMOR_PROFILE), so this step loads nothing; see"
+        " INSTALLATION.md › Code evals and the sandbox" in stdout.splitlines()
+    )
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# Without AppArmor (no enabled flag, or it reads N) the install says in one
+# line that the profile is not needed, loads nothing and completes.
+@pytest.mark.parametrize("enabled", [None, "N\n"], ids=["missing", "disabled"])
+def test_without_apparmor_the_install_loads_no_sandbox_profile(
+    tmp_path: Path, enabled: str | None
+) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path, CI="1", FAGI_STUB_UNAME="Linux", FAGI_STUB_UID="1000"
+    )
+    if enabled is not None:
+        Path(environment["SANDBOX_APPARMOR_ENABLED"]).write_text(
+            enabled, encoding="utf-8"
+        )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert _sandbox_profile_lines(stdout) == [
+        "==> Code sandbox security profile",
+        "  ✓ Code sandbox security profile: not needed, AppArmor is not enabled on this host",
+    ]
+    assert _sandbox_profile_lines(stderr) == []
+    _assert_nothing_privileged_ran(state, environment)
+    assert not Path(environment["SANDBOX_APPARMOR_D"]).exists()
+
+
+# Off Linux there is no AppArmor to load into: one line, nothing loaded. (Not
+# Darwin here: the installer's macOS paths expect macOS's own tools.)
+def test_off_linux_the_install_loads_no_sandbox_profile(tmp_path: Path) -> None:
+    script, environment, state = _sandbox_profile_sandbox(
+        tmp_path, CI="1", FAGI_STUB_UNAME="FreeBSD"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert _sandbox_profile_lines(stdout) == [
+        "==> Code sandbox security profile",
+        "  ✓ Code sandbox security profile: not needed on FreeBSD (AppArmor is"
+        " Linux-only; Docker runs the code sandbox in its own VM)",
+    ]
+    assert _sandbox_profile_lines(stderr) == []
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# A parser that fails to load the profile is warned about with its exit code,
+# the command and the steps to run by hand, and the install still completes.
+def test_a_failed_sandbox_profile_load_warns_with_the_command_and_the_install_continues(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(
+        tmp_path, CI="1", FAGI_STUB_APPARMOR_PARSER="fail"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        "Could not load the code sandbox security profile fa-code-executor (exit 4)."
+        " Code evaluations will not run until it is loaded:"
+        f" {SANDBOX_PROFILE_COMMAND} (or re-run ./bin/install)" in stderr
+    )
+    assert (
+        f"Run by hand, from {os.path.realpath(script.parents[1])}:" in stderr
+    )
+    assert (
+        f"  !     sudo install {_profile_install_shown(environment)}"
+        in stderr.splitlines()
+    )
+    assert (
+        f"  !     sudo mv {_profile_mv_args(environment)}".replace(" -- ", " ")
+        in stderr.splitlines()
+    )
+    assert (
+        f"  !     sudo apparmor_parser {_profile_load_args(environment)}"
+        in stderr.splitlines()
+    )
+    assert _profile_loaded(environment) not in stdout
+    assert _lines(state / "sudo.argv") == [
+        f"-n install {_profile_install_args(environment)}",
+        f"-n mv {_profile_mv_args(environment)}",
+        f"-n apparmor_parser {_profile_load_args(environment)}",
+    ]
+
+
+# sudo -n refused the install step (no passwordless sudo): the parser is never
+# run, the exit code is named, and the by-hand steps are printed.
+def test_a_sudo_that_cannot_install_the_sandbox_profile_prints_the_steps_to_run_by_hand(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(
+        tmp_path, CI="1", FAGI_STUB_INSTALL="fail"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "Could not load the code sandbox security profile fa-code-executor (exit 1)." in stderr
+    assert (
+        f"Run by hand, from {os.path.realpath(script.parents[1])}:" in stderr
+    )
+    assert (
+        f"  !     sudo install {_profile_install_shown(environment)}"
+        in stderr.splitlines()
+    )
+    assert (
+        f"  !     sudo apparmor_parser {_profile_load_args(environment)}"
+        in stderr.splitlines()
+    )
+    assert _profile_loaded(environment) not in stdout
+    assert _lines(state / "sudo.argv") == [
+        f"-n install {_profile_install_args(environment)}"
+    ]
+    assert not (state / "apparmor_parser.argv").exists()
+
+
+# A profile whose bytes are not the ones the release vouches for (here: its
+# SHA256SUMS line) is refused before anything privileged runs.
+def test_a_tampered_sandbox_profile_is_refused_with_nothing_privileged_run(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    profile = script.parents[1] / SANDBOX_PROFILE_SOURCE
+    profile.write_text(
+        profile.read_text(encoding="utf-8") + "\n  /** rwix,\n", encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "Not loading the code sandbox security profile: " in stderr
+    assert (
+        f"{SANDBOX_PROFILE_SOURCE} does not match the release's sha256 in"
+        " deploy/apparmor/SHA256SUMS" in stderr
+    )
+    assert SANDBOX_PROFILE_EXPLANATION not in stdout
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# Not a git checkout and no SHA256SUMS: the profile cannot be checked, so it is
+# not loaded either.
+def test_a_sandbox_profile_that_cannot_be_checked_is_not_loaded(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    (script.parents[1] / "deploy" / "apparmor" / "SHA256SUMS").unlink()
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "Not loading the code sandbox security profile: " in stderr
+    assert "cannot be checked: this is not a git checkout" in stderr
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# In a git checkout the profile must equal its blob at HEAD AND the release's
+# SHA256SUMS line: a committed copy with its SHA256SUMS loads, a checkout
+# without SHA256SUMS or with an edited profile is refused.
+def test_in_a_git_checkout_the_sandbox_profile_must_match_its_blob_at_head(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    sums = repo / "deploy" / "apparmor" / "SHA256SUMS"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for command in (
+        ["init", "-q"],
+        ["add", SANDBOX_PROFILE_SOURCE],
+        ["commit", "-q", "-m", "profile"],
+    ):
+        subprocess.run(
+            [*git, *command], cwd=repo, check=True, env=environment, capture_output=True
+        )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "matches its git blob at HEAD" in stdout
+    assert "and the release's sha256 in deploy/apparmor/SHA256SUMS" in stdout
+    assert _lines(state / "apparmor_parser.argv") == [_profile_load_args(environment)]
+
+    # The blob alone does not vouch for the file: without SHA256SUMS nothing runs.
+    sums_text = sums.read_bytes()
+    sums.unlink()
+    for record in ("sudo.argv", "install.argv", "mv.argv", "apparmor_parser.argv"):
+        (state / record).unlink()
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "Not loading the code sandbox security profile: " in stderr
+    assert "cannot be checked: deploy/apparmor/SHA256SUMS is missing" in stderr
+    for record in ("sudo.argv", "install.argv", "mv.argv", "apparmor_parser.argv"):
+        assert not (state / record).exists(), record
+
+    sums.write_bytes(sums_text)
+    profile = repo / SANDBOX_PROFILE_SOURCE
+    profile.write_text(profile.read_text(encoding="utf-8") + "\n# edited\n")
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "Not loading the code sandbox security profile: " in stderr
+    assert f"{SANDBOX_PROFILE_SOURCE} differs from its git blob at HEAD" in stderr
+    for record in ("sudo.argv", "install.argv", "mv.argv", "apparmor_parser.argv"):
+        assert not (state / record).exists(), record
+
+
+# The step reports kernel.apparmor_restrict_unprivileged_userns as it reads it
+# and leaves the file exactly as it was.
+@pytest.mark.parametrize("value", ["1\n", "0\n"])
+def test_the_userns_setting_is_reported_and_left_unchanged(
+    tmp_path: Path, value: str
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    userns = Path(environment["SANDBOX_USERNS_RESTRICT"])
+    userns.write_text(value, encoding="utf-8")
+    before = userns.stat().st_mtime_ns
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        f"  kernel.apparmor_restrict_unprivileged_userns={value.strip()}"
+        " (read only; this step never changes it)" in stdout
+    )
+    assert userns.read_text(encoding="utf-8") == value
+    assert userns.stat().st_mtime_ns == before
+    # sudo only ever ran the install, the rename and the parser.
+    assert [line.split()[1] for line in _lines(state / "sudo.argv")] == [
+        "install",
+        "mv",
+        "apparmor_parser",
+    ]
+
+
+# A kernel without the setting is reported as such.
+def test_a_kernel_without_the_userns_setting_is_reported_as_not_present(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _sandbox_profile_sandbox(tmp_path, CI="1")
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        "  kernel.apparmor_restrict_unprivileged_userns: not present on this kernel"
+        " (read only; this step never changes it)" in stdout
+    )
+    assert not Path(environment["SANDBOX_USERNS_RESTRICT"]).exists()
+
+
+# Without apparmor_parser on the host the install names the package and the
+# command, and loads nothing.
+def test_a_host_without_apparmor_parser_is_told_to_install_it(tmp_path: Path) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    stubs = Path(environment["PATH"].split(":")[0])
+    (stubs / "apparmor_parser").unlink()
+    environment["PATH"] = f"{stubs}:{_host_path_without(tmp_path, 'apparmor_parser')}"
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        "AppArmor is enabled but apparmor_parser is not installed, so the code"
+        " sandbox security profile cannot be loaded. Install the apparmor package,"
+        f" then run: {SANDBOX_PROFILE_COMMAND} (or re-run ./bin/install)" in stderr
+    )
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# A user that is not root on a host without sudo is told to run the step as
+# root, and nothing is installed or loaded.
+def test_a_host_without_sudo_is_told_to_load_the_sandbox_profile_as_root(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    stubs = Path(environment["PATH"].split(":")[0])
+    (stubs / "sudo").unlink()
+    environment["PATH"] = (
+        f"{stubs}:{_host_path_without(tmp_path, 'sudo', 'apparmor_parser')}"
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        "sudo is not available here. As root, run: bash bin/lib/sandbox-profile.sh"
+        " (or re-run ./bin/install as root)" in stderr
+    )
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# A checkout without the profile file has nothing to load: it says so.
+def test_a_checkout_without_the_sandbox_profile_file_loads_nothing(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path, CI="1")
+    (script.parents[1] / "deploy" / "apparmor" / "fa-code-executor").unlink()
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        "deploy/apparmor/fa-code-executor is missing from this checkout, so the code"
+        " sandbox security profile cannot be loaded; code evaluations will not run"
+        " until it is." in stderr
+    )
+    _assert_nothing_privileged_ran(state, environment)
+
+
+# The command the warnings name runs on its own, from any directory: -y makes
+# it sudo -n, and --skip-sandbox-profile loads nothing.
+def test_the_hand_command_runs_standalone_from_any_directory(tmp_path: Path) -> None:
+    script, environment, state = _sandbox_profile_sandbox(tmp_path)
+    lib = script.parent / "lib" / "sandbox-profile.sh"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(lib), *args],
+            cwd=elsewhere,
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+        )
+
+    skipped = run("--skip-sandbox-profile")
+    assert skipped.returncode == 0, skipped.stderr
+    assert f"Load it later with: {SANDBOX_PROFILE_COMMAND}" in skipped.stderr
+    assert not (state / "sudo.argv").exists()
+
+    loaded = run("-y")
+    assert loaded.returncode == 0, loaded.stderr
+    assert _profile_loaded(environment) in loaded.stdout
+    assert _lines(state / "sudo.argv") == [
+        f"-n install {_profile_install_args(environment)}",
+        f"-n mv {_profile_mv_args(environment)}",
+        f"-n apparmor_parser {_profile_load_args(environment)}",
+    ]
+    assert _lines(state / "install.argv") == [_profile_install_args(environment)]
+
+
+# --help lists the flag and its environment equivalent.
+def test_install_help_lists_skip_sandbox_profile(tmp_path: Path) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path)
+
+    code, stdout, stderr = _run_installer(script, environment, "--help")
+
+    assert code == 0, stderr
+    assert "./bin/install --skip-sandbox-profile" in stdout
+    assert "Same as SKIP_SANDBOX_PROFILE=1" in stdout
+
+
+# Windows has no AppArmor: install.ps1 says so in one line and loads nothing.
+def test_power_shell_installer_says_the_sandbox_profile_is_not_available_on_windows() -> (
+    None
+):
+    installer = _read(INSTALL_PS1)
+
+    assert (
+        "Code sandbox security profile: not available on Windows (AppArmor is"
+        " Linux-only); nothing to load here." in installer
+    )
+    assert "apparmor_parser" not in installer
+    assert "skip-sandbox-profile" not in installer
 
 
 def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
@@ -2258,13 +3617,505 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     assert notice < stdout.index("Email    : ")
     # Worded as the telemetry page (https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
     for fact in (
-        "instance id, version, deployment type, and the emails and domains of owners,",
-        "admins and staff/superuser accounts",
+        "instance id, version and deployment type. It sends no email addresses unless",
+        "FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true is set in .env.",
         "usage counts every 6 h",
         "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
-        "registration remains: instance id, version, deployment type, timestamp.",
+        "Opting out sends no deployment telemetry to Future AGI, including registration.",
     ):
         assert fact in stdout
+    # Admin emails are opt-in: the default notice does not promise to send them.
+    assert "emails and domains of owners" not in stdout
+
+
+def test_the_telemetry_notice_names_the_admin_emails_when_opted_in(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path)
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true\n",
+        encoding="utf-8",
+    )
+
+    # A blank email skips the account; "n" declines the automatic-update opt-in.
+    code, stdout, stderr = _run_installer(
+        script, environment, typed=b"\nn\n", timeout=120
+    )
+
+    assert code == 0, stderr
+    notice = stdout.index("this install registers with api.futureagi.com")
+    assert notice < stdout.index("Email    : ")
+    for fact in (
+        "instance id, version and deployment type, plus the emails and domains of owners,",
+        "admins and staff/superuser accounts (FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true).",
+        "usage counts every 6 h",
+        "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
+    ):
+        assert fact in stdout
+    assert "It sends no email addresses" not in stdout
+
+
+@pytest.mark.parametrize("shares", [False, True])
+def test_the_telemetry_notice_says_why_when_and_which_fields(
+    tmp_path: Path, shares: bool
+) -> None:
+    """Worded as site gate DH-007-A (DH-009-A for bin/install.ps1)."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    if shares:
+        (script.parents[1] / ".env").write_text(
+            SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true\n",
+            encoding="utf-8",
+        )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    why = stdout.index(
+        "Deployment telemetry is on so Future AGI can count installs and plan "
+        "release testing."
+    )
+    when = stdout.index(
+        "When the first owner/admin account exists, this install registers with "
+        "api.futureagi.com:"
+    )
+    assert why < when
+    assert (
+        "Fields: schema_version, instance_id, version, deployment_type, timestamp,"
+        in stdout
+    )
+    users = "telemetry_disabled=false, users[] (email, domain)."
+    assert (users in stdout) is shares
+    assert ("telemetry_disabled=false.\n" in stdout) is not shares
+    then = "Then it sends usage counts every 6 h and content-free journey events;"
+    assert then in stdout
+
+
+# Padded FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS values, as (where it is set,
+# value, whether admin emails are sent). The app trims the value before it
+# matches 1/true/yes/on (config.telemetry_shares_admin_emails()), so the
+# installers' notices do too.
+PADDED_ADMIN_EMAIL_OPT_INS = [
+    (".env", " true ", True),
+    (".env", "\tOn", True),
+    (".env", " 1 ", True),
+    ("shell", "\tOn\n", True),
+    ("shell", " true ", True),
+    (".env", " false ", False),
+    (".env", "t rue", False),
+]
+
+
+@pytest.mark.parametrize(("source", "value", "shares"), PADDED_ADMIN_EMAIL_OPT_INS)
+def test_the_telemetry_notice_reads_a_padded_admin_email_opt_in_as_the_app_does(
+    tmp_path: Path, source: str, value: str, shares: bool
+) -> None:
+    shell = {}
+    if source == "shell":
+        shell["FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS"] = value
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1", **shell)
+    if source == ".env":
+        (script.parents[1] / ".env").write_text(
+            SANDBOX_ENV_EXAMPLE + f"FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS={value}\n",
+            encoding="utf-8",
+        )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    assert "this install registers with api.futureagi.com" in stdout
+    assert ("plus the emails and domains of owners," in stdout) is shares
+    assert ("It sends no email addresses unless" in stdout) is not shares
+
+
+def test_power_shell_trims_the_admin_email_opt_in_before_matching() -> None:
+    """Static pin, as pwsh is not on every host; the test below runs it."""
+    installer = _read(INSTALL_PS1)
+    start = installer.index("function Test-TelemetrySharesAdminEmails {")
+    helper = installer[start : installer.index("\n}\n", start)]
+    assert '"$value".Trim() -match ' in helper
+
+
+@pytest.mark.parametrize(("source", "value", "shares"), PADDED_ADMIN_EMAIL_OPT_INS)
+def test_power_shell_telemetry_notice_reads_a_padded_admin_email_opt_in_as_the_app_does(
+    tmp_path: Path, source: str, value: str, shares: bool
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    environment = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    if source == "shell":
+        environment["FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS"] = value
+    else:
+        (tmp_path / ".env").write_text(
+            f"FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS={value}\n", encoding="utf-8"
+        )
+    script = "\n".join(
+        [
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "$NoTelemetry = $false",
+            "function Step { param($m) }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Warn { param($m) Write-Output $m }",
+            "function Say { param($m) Write-Output $m }",
+            _power_shell_section(_read(INSTALL_PS1), "telemetry and unsafe settings"),
+            "Show-TelemetryNotice",
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "this install registers with api.futureagi.com" in result.stdout
+    assert ("plus the emails and domains of owners," in result.stdout) is shares
+    assert ("It sends no email addresses unless" in result.stdout) is not shares
+
+
+# .env values as Compose reads them (its dotenv parser), as (the text after
+# "X=", the value Compose gives X). Leading whitespace goes. A value in matching
+# double or single quotes is what lies between them; whitespace or a # comment
+# may follow the closing quote. An unquoted value ends before " #" (a space,
+# then #; a tab does not start a comment) and loses trailing whitespace. The
+# installers read .env the same way, so what they print and check is what the
+# stack they start runs with.
+COMPOSE_DOTENV_VALUES = [
+    ('"true"', "true"),
+    ("'true'", "true"),
+    ("true # opt in", "true"),
+    ("true", "true"),
+    ("false", "false"),
+    ('"false"', "false"),
+    # A # with no space before it is part of the value.
+    ("abc#def", "abc#def"),
+    ("true#x", "true#x"),
+    # So is " #" inside quotes.
+    ('"a #b"', "a #b"),
+    ("'a #b'", "a #b"),
+    ('"true" # opt in', "true"),
+    ("'true'# opt in", "true"),
+    (' "true"', "true"),
+    ("  true  ", "true"),
+    ("true\r", "true"),
+    ('"true"\r', "true"),
+    ('" true "', " true "),
+    ("true\t# opt in", "true\t# opt in"),
+    ("8000 # api", "8000"),
+    ('""', ""),
+    ('"docker-compose.distributed.yml"', "docker-compose.distributed.yml"),
+    ('"CHANGEME-x"', "CHANGEME-x"),
+    ("0123abcdef", "0123abcdef"),
+    ('pa"ss', 'pa"ss'),
+    ("it's", "it's"),
+    # Compose refuses an unclosed quote; the installers keep the text as written.
+    ('"abc', '"abc'),
+]
+
+
+def _shell_env_value(
+    directory: Path, call: str, shell: dict[str, str] | None = None
+) -> str:
+    """CALL (an env.sh function) under bin/install's shell options."""
+    command = f'set -eEuo pipefail; trap "exit 70" ERR; . "$1"; v=$({call})'
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'{command}; printf "[%s]" "$v"',
+            "bash",
+            INSTALL_LIB / "env.sh",
+        ],
+        cwd=directory,
+        env={"PATH": "/usr/bin:/bin", **(shell or {})},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("[") and result.stdout.endswith("]")
+    return result.stdout[1:-1]
+
+
+@pytest.mark.parametrize(("text", "value"), COMPOSE_DOTENV_VALUES)
+def test_the_shell_installer_reads_an_env_value_as_compose_does(
+    tmp_path: Path, text: str, value: str
+) -> None:
+    (tmp_path / ".env").write_text(f"OTHER=1\nX={text}\n", encoding="utf-8")
+
+    assert _shell_env_value(tmp_path, "env_value X") == value
+    assert _shell_env_value(tmp_path, "compose_env_value X") == value
+
+
+def test_the_shell_installer_takes_a_value_exported_in_the_shell_as_it_is(
+    tmp_path: Path,
+) -> None:
+    """Compose reads quotes and comments in .env, not in the environment."""
+    (tmp_path / ".env").write_text("X=from-env-file\n", encoding="utf-8")
+
+    exported = {"X": '"true" # c'}
+    assert _shell_env_value(tmp_path, "compose_env_value X", exported) == '"true" # c'
+
+
+def _power_shell_function(text: str, name: str) -> str:
+    start = text.index(f"function {name} {{")
+    return text[start : text.index("\n}\n", start)]
+
+
+def test_power_shell_reads_env_values_through_the_compose_parse() -> None:
+    """Static pin, as pwsh is not on every host; the tests below run it."""
+    env_ps1 = _read(INSTALL_LIB / "env.ps1")
+    assert "ConvertFrom-EnvText" in _power_shell_function(env_ps1, "Get-EnvValue")
+    parse = _power_shell_function(env_ps1, "ConvertFrom-EnvText")
+    for step in (
+        ".TrimStart()",  # leading whitespace goes
+        "-match '^[\"'']'",  # a quoted value
+        ".IndexOf($quote, 1)",  # ends at its closing quote
+        "-like '#*'",  # which a comment may follow
+        ".IndexOf(' #', [System.StringComparison]::Ordinal)",  # unquoted: " #"
+        ".TrimEnd()",  # and trailing whitespace go
+    ):
+        assert step in parse, step
+
+
+def _power_shell_env(
+    directory: Path,
+    command: str,
+    shell: dict[str, str] | None = None,
+    *,
+    strict: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """COMMAND after env.ps1; STRICT: under install.ps1's strict mode."""
+    preamble = ["$ErrorActionPreference = 'Stop'", "Set-StrictMode -Version 3.0"]
+    script = "\n".join(
+        [*(preamble if strict else []), f". '{INSTALL_LIB / 'env.ps1'}'", command]
+    )
+    return subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=directory,
+        env={"PATH": os.environ["PATH"], "HOME": str(directory), **(shell or {})},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.parametrize(("text", "value"), COMPOSE_DOTENV_VALUES)
+def test_power_shell_reads_an_env_value_as_compose_does(
+    tmp_path: Path, text: str, value: str
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text(f"OTHER=1\nX={text}\n", encoding="utf-8")
+
+    result = _power_shell_env(
+        tmp_path,
+        "Write-Output ('[' + (Get-EnvValue 'X') + ']|[' + (Get-ComposeEnvValue 'X') + ']')",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.rstrip("\r\n") == f"[{value}]|[{value}]"
+
+
+def test_power_shell_takes_a_value_exported_in_the_shell_as_it_is(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text("X=from-env-file\n", encoding="utf-8")
+
+    result = _power_shell_env(
+        tmp_path,
+        "Write-Output ('[' + (Get-ComposeEnvValue 'X') + ']')",
+        {"X": '"true" # c'},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.rstrip("\r\n") == '["true" # c]'
+
+
+# Texts after "X=" that the installers copy as written. A CR is left out: it
+# ends the line for PowerShell, and Python's text mode reads it as a newline.
+ENV_LINE_TEXTS = [text for text, _ in COMPOSE_DOTENV_VALUES if "\r" not in text]
+
+
+@pytest.mark.parametrize("text", ENV_LINE_TEXTS)
+def test_the_shell_installer_reads_an_env_line_as_written(
+    tmp_path: Path, text: str
+) -> None:
+    (tmp_path / ".env").write_text(f"X=old\nOTHER=1\nX={text}\n", encoding="utf-8")
+
+    assert _shell_env_value(tmp_path, "env_text X") == text
+    assert _shell_env_value(tmp_path, "env_text UNSET") == ""
+
+
+@pytest.mark.parametrize("text", ENV_LINE_TEXTS)
+def test_power_shell_reads_an_env_line_as_written(tmp_path: Path, text: str) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text(f"X=old\nOTHER=1\nX={text}\n", encoding="utf-8")
+
+    result = _power_shell_env(
+        tmp_path,
+        "Write-Output ('[' + (Get-EnvText 'X') + ']|[' + (Get-EnvText 'UNSET') + ']')",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.rstrip("\r\n") == f"[{text}]|[]"
+
+
+# MINIO_ROOT_PASSWORD lines an operator may write, as (the text after the "=",
+# the password Compose gives MinIO). On a fresh install the installers give a
+# placeholder S3_SECRET_KEY the same password, so the S3 client can sign in to
+# MinIO. They copy the line's text as written: the password itself, written
+# without its quotes, would lose a " #" tail, surrounding spaces or the quote
+# characters it holds when Compose reads S3_SECRET_KEY.
+MINIO_PASSWORD_LINES = [
+    ('"a #b"', "a #b"),
+    ('" padded "', " padded "),
+    ("\"'inner'\"", "'inner'"),
+    ("'\"inner\"'", '"inner"'),
+    ('"plain"', "plain"),
+    ("plain#hash", "plain#hash"),
+    ("plain # mine", "plain"),
+]
+
+
+@pytest.mark.parametrize(("text", "password"), MINIO_PASSWORD_LINES)
+def test_a_fresh_install_gives_s3_the_password_compose_gives_minio(
+    tmp_path: Path, text: str, password: str
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE
+        + f"MINIO_ROOT_PASSWORD={text}\n"
+        + "S3_SECRET_KEY=CHANGEME-set-by-bin-install\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    assert "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in stdout
+    assert _env_values(repo)["MINIO_ROOT_PASSWORD"] == text
+    # Each line as Compose reads it (COMPOSE_DOTENV_VALUES).
+    assert _shell_env_value(repo, "env_value MINIO_ROOT_PASSWORD") == password
+    assert _shell_env_value(repo, "env_value S3_SECRET_KEY") == password
+
+
+def test_power_shell_copies_the_minio_password_line_to_s3_as_written() -> None:
+    """Static pin, as pwsh is not on every host; the test below runs it."""
+    env_ps1 = _read(INSTALL_LIB / "env.ps1")
+    assert "Get-EnvText" in _power_shell_function(env_ps1, "Get-EnvValue")
+    write_secrets = _power_shell_function(
+        _read(INSTALL_LIB / "secrets.ps1"), "Write-Secrets"
+    )
+    assert (
+        "Set-EnvValue 'S3_SECRET_KEY' (Get-EnvText 'MINIO_ROOT_PASSWORD')"
+        in write_secrets
+    )
+
+
+@pytest.mark.parametrize(("text", "password"), MINIO_PASSWORD_LINES)
+def test_power_shell_gives_s3_the_password_compose_gives_minio(
+    tmp_path: Path, text: str, password: str
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text(
+        f"MINIO_ROOT_PASSWORD={text}\nS3_SECRET_KEY=CHANGEME-set-by-bin-install\n",
+        encoding="utf-8",
+    )
+
+    result = _power_shell_write_secrets(tmp_path, True, "")
+
+    assert result.returncode == 0, result.stderr
+    assert "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in result.stdout
+    assert _env_values(tmp_path)["MINIO_ROOT_PASSWORD"] == text
+    read = _power_shell_env(
+        tmp_path,
+        "Write-Output ('[' + (Get-EnvValue 'MINIO_ROOT_PASSWORD') + ']|['"
+        " + (Get-EnvValue 'S3_SECRET_KEY') + ']')",
+    )
+    assert read.returncode == 0, read.stderr
+    assert read.stdout.rstrip("\r\n") == f"[{password}]|[{password}]"
+
+
+# FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS lines in .env, as (the text after the
+# =, whether admin emails are sent). The app gets the value Compose reads
+# (COMPOSE_DOTENV_VALUES) and trims it before it matches 1/true/yes/on.
+QUOTED_OR_COMMENTED_ADMIN_EMAIL_OPT_INS = [
+    ('"true"', True),
+    ("'true'", True),
+    ("true # opt in", True),
+    ('"true" # opt in', True),
+    ('" yes "', True),
+    ("true", True),
+    ("false", False),
+    ('"false"', False),
+    ("true#x", False),
+    ('"true #x"', False),
+    ("true\t# opt in", False),
+]
+
+
+@pytest.mark.parametrize(("text", "shares"), QUOTED_OR_COMMENTED_ADMIN_EMAIL_OPT_INS)
+def test_the_telemetry_notice_reads_a_quoted_or_commented_opt_in_as_compose_does(
+    tmp_path: Path, text: str, shares: bool
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + f"FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS={text}\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    assert "this install registers with api.futureagi.com" in stdout
+    assert ("plus the emails and domains of owners," in stdout) is shares
+    assert ("It sends no email addresses unless" in stdout) is not shares
+
+
+@pytest.mark.parametrize(("text", "shares"), QUOTED_OR_COMMENTED_ADMIN_EMAIL_OPT_INS)
+def test_power_shell_telemetry_notice_reads_a_quoted_or_commented_opt_in_as_compose_does(
+    tmp_path: Path, text: str, shares: bool
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text(
+        f"FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS={text}\n", encoding="utf-8"
+    )
+
+    result = _power_shell_env(
+        tmp_path,
+        "\n".join(
+            [
+                "$NoTelemetry = $false",
+                "function Step { param($m) }",
+                "function Ok { param($m) Write-Output $m }",
+                "function Warn { param($m) Write-Output $m }",
+                "function Say { param($m) Write-Output $m }",
+                _power_shell_section(
+                    _read(INSTALL_PS1), "telemetry and unsafe settings"
+                ),
+                "Show-TelemetryNotice",
+            ]
+        ),
+        strict=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "this install registers with api.futureagi.com" in result.stdout
+    assert ("plus the emails and domains of owners," in result.stdout) is shares
+    assert ("It sends no email addresses unless" in result.stdout) is not shares
 
 
 def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
@@ -2278,7 +4129,7 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     env_at_up = _read(state / "env_at_up").splitlines()
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in env_at_up
     assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
-    assert "instance id, version, deployment type, timestamp" in stdout
+    assert "Deployment telemetry sends nothing to Future AGI." in stdout
 
     # .env keeps it: a later run without the flag stays opted out.
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
@@ -2356,21 +4207,27 @@ def test_an_unsafe_password_reset_setting_is_called_out(
 
 
 @pytest.mark.parametrize(
-    "host_api, looked_up",
+    "host_api, bind, looked_up",
     [
-        (None, False),
-        ("http://localhost:8000", False),
-        ("http://203.0.113.5:8000", True),
+        (None, "", False),
+        ("http://localhost:8000", "", False),
+        ("http://203.0.113.5:8000", "0.0.0.0", True),
+        ("https://api.example.com", "", True),
+        # The API listens on loopback, so the summary warns instead (OME-609).
+        ("http://203.0.113.5:8000", "", False),
     ],
 )
 def test_the_public_ip_is_looked_up_only_when_it_is_printed(
-    tmp_path: Path, host_api: str | None, looked_up: bool
+    tmp_path: Path, host_api: str | None, bind: str, looked_up: bool
 ) -> None:
     """The lookup tells a third party this host's address."""
     script, environment, state = _installer_sandbox(tmp_path, CI="1")
     if host_api:
         (script.parents[1] / ".env").write_text(
-            SANDBOX_ENV_EXAMPLE + f"VITE_HOST_API={host_api}\n", encoding="utf-8"
+            SANDBOX_ENV_EXAMPLE
+            + f"VITE_HOST_API={host_api}\n"
+            + (f"BACKEND_BIND={bind}\n" if bind else ""),
+            encoding="utf-8",
         )
 
     code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
@@ -2544,7 +4401,10 @@ def test_the_first_trace_goes_to_the_collector_url_the_app_shows(
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
 
     assert code == 0, stderr
-    assert f'FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="{url}"' in stdout
+    # SDKs send spans to FI_TRACES_URL and call the API at FI_BASE_URL.
+    assert f'FI_TRACES_URL="{url}"' in stdout
+    assert f'FI_BASE_URL="{url}"' not in stdout
+    assert re.search(r'FI_BASE_URL="http://localhost:[0-9]+"', stdout)
     assert f"     Traces       {url}  (OTLP/HTTP" in stdout
 
 
@@ -2790,6 +4650,41 @@ def test_startup_guard_admits_create_user_and_still_blocks_unlisted_commands() -
     assert guarded_management_command(["manage.py", "shell"]) == "shell"
     assert guarded_management_command(["manage.py", "migrate"]) == "migrate"
     assert guarded_management_command(["gunicorn", "tfc.wsgi"]) is None
+    # The Hub's and the rollout's operator commands run on a production
+    # install (deploy/README.md, "Omega Hub"); a lookalike name does not.
+    for command in (
+        [
+            "manage.py",
+            "omega_hub_maintainer",
+            "grant",
+            "--email",
+            "a@example.com",
+            "--by",
+            "b@example.com",
+        ],
+        ["manage.py", "omega_rollout", "status"],
+        [
+            "python",
+            "-m",
+            "django",
+            "omega_rollout",
+            "allow",
+            "hub",
+            "--org",
+            "o",
+            "--actor",
+            "a@example.com",
+        ],
+    ):
+        assert guarded_management_command(command) is None, command
+    assert (
+        guarded_management_command(["manage.py", "omega_hub_seed_dev"])
+        == "omega_hub_seed_dev"
+    )
+    assert (
+        guarded_management_command(["manage.py", "omega_hub_dev_approve"])
+        == "omega_hub_dev_approve"
+    )
 
     from model_hub.apps import explicit_management_mutation_authorized
 
@@ -2819,8 +4714,19 @@ class TestInstallersKeepAPinnedCollector:
         "frontend",
         "postgres",
     ]
-    UP_BUILD = ["up", "-d", "--build", "--wait", "--wait-timeout", "1200"]
-    UP_NO_BUILD = ["up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"]
+    # Compose's own wait outlasts the installers' two bounds: the schema
+    # migrations' limit (INSTALL_MIGRATION_TIMEOUT_SECONDS, 14400 s unless .env
+    # sets it) plus the 1200 s the rest of the stack has after them.
+    UP_WAIT_TIMEOUT = str(14400 + 1200)
+    UP_BUILD = ["up", "-d", "--build", "--wait", "--wait-timeout", UP_WAIT_TIMEOUT]
+    UP_NO_BUILD = [
+        "up",
+        "-d",
+        "--no-build",
+        "--wait",
+        "--wait-timeout",
+        UP_WAIT_TIMEOUT,
+    ]
 
     def test_a_rerun_after_bin_update_pulls_the_pinned_collector_and_builds_nothing(
         self, tmp_path: Path
@@ -2948,10 +4854,18 @@ class TestInstallersKeepAPinnedCollector:
             "collector_image=$(awk -F'\\t' '$1 == \"fi-collector\" {print $2; exit}'"
             ' <<<"$SERVICE_IMAGES")' in shell
         )
-        assert '$DC up -d "$build_flag" --wait --wait-timeout 1200' in shell
-        assert "$collectorImage = @($serviceImages | Where-Object" in powershell
+        # The Distributed `up` runs in bin/lib/startup.sh / startup.ps1, which
+        # both installers load first; each passes its build flag through.
+        assert 'start_distributed_stack "$build_flag"' in shell
         assert (
-            "Invoke-Compose up -d $buildFlag --wait --wait-timeout 1200" in powershell
+            'up_args=(--ansi never up -d "$build_flag" --wait --wait-timeout'
+            in _read(INSTALL_LIB / "startup.sh")
+        )
+        assert "$collectorImage = @($serviceImages | Where-Object" in powershell
+        assert "Start-DistributedStack -BuildFlag $buildFlag" in powershell
+        assert (
+            "@('--ansi', 'never', 'up', '-d', $BuildFlag, '--wait', '--wait-timeout'"
+            in _read(INSTALL_LIB / "startup.ps1")
         )
         for installer in (shell, powershell):
             assert "--no-build" in installer
@@ -2967,7 +4881,9 @@ class TestInstallersKeepAPinnedCollector:
     ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
         """install.ps1's build-from-source, pull and bring-up sections under
         pwsh, against the installer tests' stub docker. OVERRIDE, when given,
-        is written to docker-compose.override.yml."""
+        is written to docker-compose.override.yml. Build-LocalImages is
+        stubbed; the rest of bin/lib/build-local.ps1 runs, so the code
+        executor's builds reach the stub docker's build.log."""
         stubs = tmp_path / "stubs"
         stubs.mkdir()
         stub = stubs / "docker"
@@ -2975,6 +4891,13 @@ class TestInstallersKeepAPinnedCollector:
         stub.chmod(0o755)
         repo = tmp_path / "repo"
         repo.mkdir()
+        # -FromSource reads the executor's base pin from its Dockerfile.
+        executor = repo / "futureagi" / "code-executor"
+        executor.mkdir(parents=True)
+        (executor / "Dockerfile").write_text(
+            f"ARG CODE_EXECUTOR_BASE={SANDBOX_EXECUTOR_BASE}\nFROM ${{CODE_EXECUTOR_BASE}}\n",
+            encoding="utf-8",
+        )
         if override:
             (repo / "docker-compose.override.yml").write_text(
                 override, encoding="utf-8"
@@ -2996,6 +4919,10 @@ class TestInstallersKeepAPinnedCollector:
                 "function Invoke-Compose { & $DcCmd @DcArgs @args }",
                 "function Invoke-Probe { param($Command) & $Command }",
                 "function Append-Log { param($Lines) }",
+                f". '{INSTALL_LIB / 'build-local.ps1'}'",
+                # install.ps1 loads it at the top: the bring-up section calls
+                # its Start-DistributedStack.
+                f". '{INSTALL_LIB / 'startup.ps1'}'",
                 "function Build-LocalImages { param($Distributed) }",
                 "function Step { param($m) }",
                 "function Say { param($m) Write-Output $m }",

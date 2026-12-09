@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "e2b-dev"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/e2b-dev/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "E2B API key"
+      help: "API credential from your E2B developer settings."
+      helpUrl: "https://e2b.dev/docs"
+  verify:
+    tool: "list_e2b_sandboxes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://e2b.dev/docs"
+    format: "openapi-3"
+    sha256: "9a33d042946bcc6630b2d6704b198a11b257b0d364362864622e2d4db27e884d"
+    licence: "Vendor API specification at e2b.dev"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://e2b.dev/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

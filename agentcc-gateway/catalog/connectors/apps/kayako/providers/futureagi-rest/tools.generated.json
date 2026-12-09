@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.kayako.com/api/v1/reference/introduction/",
+    "sha256": "12f21a2ca0bed0cf8779d9c560d3715f3263be0d0b510e8ddac32a778e0c0fc0"
+  },
+  "tools": [
+    {
+      "name": "list_kayako_cases",
+      "title": "List Kayako kayako cases",
+      "description": "Retrieve a paginated list of kayako cases from Kayako.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kayako cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kayako_case",
+      "title": "Get Kayako kayako case",
+      "description": "Fetch full details for one Kayako kayako case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Kayako kayako case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kayako_case",
+      "title": "Create Kayako kayako case",
+      "description": "Create a new kayako case record in Kayako.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Case subject"
+          },
+          "requester_id": {
+            "type": "integer",
+            "description": "Requester ID"
+          },
+          "priority_id": {
+            "type": "integer",
+            "description": "Priority level ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "subject",
+          "requester_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kayako_case",
+      "title": "Update Kayako kayako case",
+      "description": "Update fields on an existing Kayako kayako case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Kayako kayako case identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Case subject"
+          },
+          "requester_id": {
+            "type": "integer",
+            "description": "Requester ID"
+          },
+          "priority_id": {
+            "type": "integer",
+            "description": "Priority level ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kayako_case",
+      "title": "Delete Kayako kayako case",
+      "description": "Permanently delete a kayako case from Kayako.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Kayako kayako case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kayako_macros",
+      "title": "List Kayako kayako macros",
+      "description": "Retrieve a paginated list of kayako macros from Kayako.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases/macros"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kayako macros per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kayako_macro",
+      "title": "Get Kayako kayako macro",
+      "description": "Fetch full details for one Kayako kayako macro by macro_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases/macros/{macro_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "macro_id": {
+            "type": "string",
+            "description": "Kayako kayako macro identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "macro_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kayako_macro",
+      "title": "Create Kayako kayako macro",
+      "description": "Create a new kayako macro record in Kayako.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cases/macros"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Macro response title"
+          },
+          "reply_contents": {
+            "type": "string",
+            "description": "Reply body text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "title",
+          "reply_contents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kayako_macro",
+      "title": "Update Kayako kayako macro",
+      "description": "Update fields on an existing Kayako kayako macro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/cases/macros/{macro_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "macro_id": {
+            "type": "string",
+            "description": "Kayako kayako macro identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Macro response title"
+          },
+          "reply_contents": {
+            "type": "string",
+            "description": "Reply body text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "macro_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sla_policies",
+      "title": "List Kayako sla policies",
+      "description": "Retrieve a paginated list of sla policies from Kayako.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/slas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sla policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sla_policy",
+      "title": "Get Kayako sla policy",
+      "description": "Fetch full details for one Kayako sla policy by sla_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/slas/{sla_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sla_id": {
+            "type": "string",
+            "description": "Kayako sla policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "sla_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sla_policy",
+      "title": "Create Kayako sla policy",
+      "description": "Create a new sla policy record in Kayako.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/slas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "SLA policy name"
+          },
+          "first_reply_minutes": {
+            "type": "integer",
+            "description": "Target first response minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sla_policy",
+      "title": "Update Kayako sla policy",
+      "description": "Update fields on an existing Kayako sla policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/slas/{sla_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sla_id": {
+            "type": "string",
+            "description": "Kayako sla policy identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "SLA policy name"
+          },
+          "first_reply_minutes": {
+            "type": "integer",
+            "description": "Target first response minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "sla_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_helpcenter_articles",
+      "title": "List Kayako helpcenter articles",
+      "description": "Retrieve a paginated list of helpcenter articles from Kayako.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum helpcenter articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_helpcenter_article",
+      "title": "Get Kayako helpcenter article",
+      "description": "Fetch full details for one Kayako helpcenter article by article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Kayako helpcenter article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_helpcenter_article",
+      "title": "Create Kayako helpcenter article",
+      "description": "Create a new helpcenter article record in Kayako.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Knowledge article title"
+          },
+          "section_id": {
+            "type": "integer",
+            "description": "Help center section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "title",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_helpcenter_article",
+      "title": "Delete Kayako helpcenter article",
+      "description": "Permanently delete a helpcenter article from Kayako.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Kayako helpcenter article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_kayako_case",
+      "title": "Post reply to Kayako case",
+      "description": "Send a public customer reply or internal agent note on a Kayako case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cases/{case_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "integer",
+            "description": "Case ID"
+          },
+          "contents": {
+            "type": "string",
+            "description": "Message text"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Internal agent note flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "case_id",
+          "contents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_kayako_cases",
+      "title": "Merge duplicate Kayako cases",
+      "description": "Combine one or more duplicate customer cases into a primary Kayako case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cases/{case_id}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "integer",
+            "description": "Primary case ID"
+          },
+          "source_case_ids": {
+            "type": "array",
+            "description": "Case IDs to merge",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kayako.com",
+        "required": [
+          "case_id",
+          "source_case_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

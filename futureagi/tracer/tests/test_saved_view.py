@@ -1478,3 +1478,192 @@ class TestSavedViewEdgeCases:
         views = response.json()["result"]["custom_views"]
         names = [v["name"] for v in views]
         assert names == ["First", "Second", "Third"]
+
+
+class TestSavedViewTraceDrawer:
+    """The trace drawer's own saved-view type."""
+
+    DRAWER_CONFIG = {
+        "display": {
+            "viewMode": "tree",
+            "spanTypeFilter": None,
+            "visibleMetrics": {"latency": True},
+            "showAgentGraph": True,
+        },
+        "filters": [],
+    }
+
+    def _create(self, client, project, name="View 1", visibility="personal"):
+        return client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": name,
+                "tab_type": "trace_drawer",
+                "visibility": visibility,
+                "config": self.DRAWER_CONFIG,
+            },
+            format="json",
+        )
+
+    @pytest.mark.django_db
+    def test_trace_drawer_view_can_be_created_and_listed(
+        self, auth_client, project
+    ):
+        response = self._create(auth_client, project)
+        assert response.status_code in (200, 201)
+        assert response.json()["result"]["tab_type"] == "trace_drawer"
+
+        listed = auth_client.get(
+            f"{BASE_URL}/?project_id={project.id}", format="json"
+        ).json()["result"]["custom_views"]
+        assert [(v["name"], v["tab_type"]) for v in listed] == [
+            ("View 1", "trace_drawer")
+        ]
+
+    @pytest.mark.django_db
+    def test_trace_drawer_view_can_be_shared_with_the_project(
+        self, auth_client, other_auth_client, project
+    ):
+        view_id = self._create(auth_client, project).json()["result"]["id"]
+
+        # Personal: a teammate does not see it.
+        before = other_auth_client.get(
+            f"{BASE_URL}/?project_id={project.id}", format="json"
+        ).json()["result"]["custom_views"]
+        assert before == []
+
+        shared = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"visibility": "project", "config": self.DRAWER_CONFIG},
+            format="json",
+        )
+        assert shared.status_code == 200
+        assert shared.json()["result"]["visibility"] == "project"
+
+        after = other_auth_client.get(
+            f"{BASE_URL}/?project_id={project.id}", format="json"
+        ).json()["result"]["custom_views"]
+        assert [(v["id"], v["tab_type"]) for v in after] == [
+            (view_id, "trace_drawer")
+        ]
+
+    @pytest.mark.django_db
+    def test_trace_drawer_view_is_hidden_from_another_workspace(
+        self, auth_client, other_workspace_project, other_workspace, user
+    ):
+        SavedView.no_workspace_objects.create(
+            project=other_workspace_project,
+            workspace=other_workspace,
+            created_by=user,
+            name="Drawer elsewhere",
+            tab_type="trace_drawer",
+            visibility="project",
+            position=0,
+            config=self.DRAWER_CONFIG,
+        )
+
+        response = auth_client.get(
+            f"{BASE_URL}/?project_id={other_workspace_project.id}", format="json"
+        )
+        assert response.status_code == 404
+
+    @pytest.mark.django_db
+    def test_teammate_cannot_update_or_delete_a_shared_trace_drawer_view(
+        self, auth_client, other_auth_client, project
+    ):
+        view_id = self._create(
+            auth_client, project, name="Team view", visibility="project"
+        ).json()["result"]["id"]
+        url = f"{BASE_URL}/{view_id}/?project_id={project.id}"
+
+        patched = other_auth_client.patch(
+            url, {"config": {"filters": []}, "name": "Hijacked"}, format="json"
+        )
+        assert patched.status_code == 403
+
+        deleted = other_auth_client.delete(url, format="json")
+        assert deleted.status_code == 403
+
+        view = SavedView.objects.get(id=view_id)
+        assert view.name == "Team view"
+        assert view.deleted is False
+
+    @pytest.mark.django_db
+    def test_owner_can_still_update_and_delete_a_shared_trace_drawer_view(
+        self, auth_client, project
+    ):
+        view_id = self._create(
+            auth_client, project, name="Mine", visibility="project"
+        ).json()["result"]["id"]
+        url = f"{BASE_URL}/{view_id}/?project_id={project.id}"
+
+        assert (
+            auth_client.patch(url, {"name": "Mine 2"}, format="json").status_code
+            == 200
+        )
+        assert auth_client.delete(url, format="json").status_code == 200
+
+    @pytest.mark.django_db
+    def test_duplicate_trace_drawer_view_name_is_rejected(
+        self, auth_client, project
+    ):
+        assert self._create(auth_client, project).status_code in (200, 201)
+        again = self._create(auth_client, project)
+        assert again.status_code == 400
+
+    @pytest.mark.django_db
+    def test_trace_drawer_create_without_a_project_is_forced_personal(
+        self, auth_client
+    ):
+        response = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "name": "No project",
+                "tab_type": "trace_drawer",
+                "visibility": "project",
+                "config": self.DRAWER_CONFIG,
+            },
+            format="json",
+        )
+        assert response.status_code in (200, 201)
+        assert response.json()["result"]["visibility"] == "personal"
+
+    @pytest.mark.django_db
+    def test_workspace_list_filters_by_tab_type(self, auth_client, workspace, user):
+        for name, tab_type in (("Drawer", "trace_drawer"), ("Users", "users")):
+            SavedView.objects.create(
+                project=None,
+                workspace=workspace,
+                created_by=user,
+                name=name,
+                tab_type=tab_type,
+                visibility="personal",
+                position=0,
+                config={},
+            )
+
+        listed = auth_client.get(
+            f"{BASE_URL}/?tab_type=trace_drawer", format="json"
+        ).json()["result"]["custom_views"]
+        assert [v["name"] for v in listed] == ["Drawer"]
+
+    @pytest.mark.django_db
+    def test_teammate_can_still_update_a_shared_traces_view(
+        self, other_auth_client, project, shared_view
+    ):
+        url = f"{BASE_URL}/{shared_view.id}/?project_id={project.id}"
+
+        patched = other_auth_client.patch(url, {"name": "Renamed"}, format="json")
+        assert patched.status_code == 200
+        assert patched.json()["result"]["name"] == "Renamed"
+
+    @pytest.mark.django_db
+    def test_teammate_can_still_delete_a_shared_traces_view(
+        self, other_auth_client, project, shared_view
+    ):
+        url = f"{BASE_URL}/{shared_view.id}/?project_id={project.id}"
+
+        deleted = other_auth_client.delete(url, format="json")
+        assert deleted.status_code == 200
+        assert SavedView.all_objects.get(id=shared_view.id).deleted is True

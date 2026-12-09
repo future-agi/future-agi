@@ -35,12 +35,12 @@ def _make_consumer(query_string="workspace_id=ws-123", user=None):
     consumer.accept = AsyncMock()
     consumer.close = AsyncMock()
     consumer.send_json = AsyncMock()
-    consumer.channel_layer = AsyncMock()
-    consumer.channel_name = "synthetic-channel"
-    # Membership revalidation has its own tests (test_consumer_membership.py).
-    consumer._membership = MagicMock(
-        spec=consumer._membership, ensure_member=AsyncMock(return_value=True)
-    )
+    # These protocol unit tests use synthetic user/org objects. Live turn
+    # authorization and its ordering use real rows in test_chat_turn_access_gate.
+    consumer._chat_access_allowed = AsyncMock(return_value=True)
+    # Synthetic protocol targets are authorized here; real conversation scoping
+    # and denial-before-effects are covered in test_chat_conversation_boundary.
+    consumer._owns_conversation = AsyncMock(return_value=True)
     return consumer
 
 

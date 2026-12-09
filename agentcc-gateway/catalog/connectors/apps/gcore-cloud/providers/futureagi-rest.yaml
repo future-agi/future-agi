@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "gcore-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gcore-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "APIKey "
+      secret: true
+      label: "Gcore Cloud API key"
+      help: "API credential from your Gcore Cloud developer settings."
+      helpUrl: "https://api.gcore.com/docs/cloud"
+  verify:
+    tool: "list_gcore_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.gcore.com/docs/cloud"
+    format: "openapi-3"
+    sha256: "71598c48f9f7bad9fab2a54554df56265d2cffaf443101ce19105159ebad4bfb"
+    licence: "Vendor API specification at gcore.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.gcore.com/docs/cloud"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

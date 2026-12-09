@@ -77,6 +77,8 @@ _SYSTEM_VALUE_SOURCE_COLUMNS = {
     "observation_type": "observation_type",
     "span_kind": "observation_type",
     "service_name": "service_name",
+    "environment": "environment",
+    "release": "release",
     "name": "name",
     "trace_name": "name",
     "span_name": "name",

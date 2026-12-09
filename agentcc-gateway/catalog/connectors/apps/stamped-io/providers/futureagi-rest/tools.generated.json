@@ -1,0 +1,823 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.stamped.io/",
+    "sha256": "ba51f17e162db7fb769d405464cfcadf7a5de6c735d48ac713a6b6fc3d20ff5b"
+  },
+  "tools": [
+    {
+      "name": "list_stamped_reviews",
+      "title": "List Stamped stamped reviews",
+      "description": "Retrieve a paginated list of stamped reviews from Stamped.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/dashboard/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stamped reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stamped_review",
+      "title": "Get Stamped stamped review",
+      "description": "Fetch full details for one Stamped stamped review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/dashboard/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Stamped stamped review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stamped_review",
+      "title": "Create Stamped stamped review",
+      "description": "Create a new stamped review record in Stamped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/{store_hash}/dashboard/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "author": {
+            "type": "string",
+            "description": "Reviewer name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Reviewer email"
+          },
+          "review_rating": {
+            "type": "integer",
+            "description": "1-5 stars"
+          },
+          "review_message": {
+            "type": "string",
+            "description": "Review text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "product_id",
+          "author",
+          "email",
+          "review_rating",
+          "review_message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stamped_review",
+      "title": "Update Stamped stamped review",
+      "description": "Update fields on an existing Stamped stamped review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/{store_hash}/dashboard/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Stamped stamped review identifier"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "author": {
+            "type": "string",
+            "description": "Reviewer name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Reviewer email"
+          },
+          "review_rating": {
+            "type": "integer",
+            "description": "1-5 stars"
+          },
+          "review_message": {
+            "type": "string",
+            "description": "Review text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stamped_review",
+      "title": "Delete Stamped stamped review",
+      "description": "Permanently delete a stamped review from Stamped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/{store_hash}/dashboard/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Stamped stamped review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_product_qas",
+      "title": "List Stamped product qas",
+      "description": "Retrieve a paginated list of product qas from Stamped.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/dashboard/questions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum product qas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_product_qa",
+      "title": "Get Stamped product qa",
+      "description": "Fetch full details for one Stamped product qa by question_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/dashboard/questions/{question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "question_id": {
+            "type": "string",
+            "description": "Stamped product qa identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_product_qa",
+      "title": "Create Stamped product qa",
+      "description": "Create a new product qa record in Stamped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/{store_hash}/dashboard/questions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "question": {
+            "type": "string",
+            "description": "Shopper product question"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "product_id",
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_product_qa",
+      "title": "Delete Stamped product qa",
+      "description": "Permanently delete a product qa from Stamped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/{store_hash}/dashboard/questions/{question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "question_id": {
+            "type": "string",
+            "description": "Stamped product qa identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stamped_rewards",
+      "title": "List Stamped stamped rewards",
+      "description": "Retrieve a paginated list of stamped rewards from Stamped.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/rewards/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stamped rewards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stamped_reward",
+      "title": "Get Stamped stamped reward",
+      "description": "Fetch full details for one Stamped stamped reward by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/rewards/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Stamped stamped reward identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stamped_reward",
+      "title": "Create Stamped stamped reward",
+      "description": "Create a new stamped reward record in Stamped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/{store_hash}/rewards/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Loyalty member email"
+          },
+          "points": {
+            "type": "integer",
+            "description": "Points total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stamped_reward",
+      "title": "Update Stamped stamped reward",
+      "description": "Update fields on an existing Stamped stamped reward.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/{store_hash}/rewards/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Stamped stamped reward identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Loyalty member email"
+          },
+          "points": {
+            "type": "integer",
+            "description": "Points total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vip_tiers",
+      "title": "List Stamped vip tiers",
+      "description": "Retrieve a paginated list of vip tiers from Stamped.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/rewards/tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vip tiers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vip_tier",
+      "title": "Get Stamped vip tier",
+      "description": "Fetch full details for one Stamped vip tier by tier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{store_hash}/rewards/tiers/{tier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "tier_id": {
+            "type": "string",
+            "description": "Stamped vip tier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "tier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vip_tier",
+      "title": "Create Stamped vip tier",
+      "description": "Create a new vip tier record in Stamped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/{store_hash}/rewards/tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "VIP tier title e.g. Gold"
+          },
+          "min_spend": {
+            "type": "number",
+            "description": "Qualifying spend threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "name",
+          "min_spend"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vip_tier",
+      "title": "Update Stamped vip tier",
+      "description": "Update fields on an existing Stamped vip tier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/{store_hash}/rewards/tiers/{tier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "tier_id": {
+            "type": "string",
+            "description": "Stamped vip tier identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "VIP tier title e.g. Gold"
+          },
+          "min_spend": {
+            "type": "number",
+            "description": "Qualifying spend threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "tier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "queue_stamped_review_request",
+      "title": "Queue Stamped post-purchase review invite",
+      "description": "Schedule an automated product review email request after order delivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/{store_hash}/survey/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Order number"
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email"
+          },
+          "items_list": {
+            "type": "array",
+            "description": "Purchased product items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "order_number",
+          "email",
+          "items_list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "answer_stamped_question",
+      "title": "Answer Stamped shopper Q&A",
+      "description": "Publish a storefront answer to a prospective shopper's product question.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/{store_hash}/dashboard/questions/{question_id}/answer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_hash": {
+            "type": "string",
+            "description": "Stamped store hash parameter"
+          },
+          "question_id": {
+            "type": "integer",
+            "description": "Question ID"
+          },
+          "answer": {
+            "type": "string",
+            "description": "Official product answer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stamped.io",
+        "required": [
+          "store_hash",
+          "question_id",
+          "answer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -18,10 +18,8 @@ class RemoveUserInput(PydanticBaseModel):
 class RemoveUserTool(BaseTool):
     name = "remove_user"
     description = (
-        "Removes a user from the organization: their organization and workspace "
-        "memberships here go inactive. The account itself is deactivated only "
-        "when the user has no other active organization. Requires Owner or "
-        "Admin permissions."
+        "Removes a user from the acting organization. This revokes tenant access "
+        "and removes all their workspace memberships. Requires Owner or Admin permissions."
     )
     category = "users"
     input_model = RemoveUserInput
@@ -31,19 +29,24 @@ class RemoveUserTool(BaseTool):
 
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
-        from accounts.models.workspace import WorkspaceMembership
-        from accounts.services.organization_access import (
-            is_organization_admin,
-            membership_level,
+        from accounts.models.workspace import OrganizationRoles, WorkspaceMembership
+        from accounts.services.offboarding import (
+            actor_outranks,
+            offboard_organization_member,
         )
-        from accounts.views.workspace_management import clear_user_redis_cache
-        from sockets.membership import close_sockets_for_membership
-        from tfc.constants.levels import Level
+        from accounts.utils import resolve_org_role
+        from tfc.permissions.rbac import CanManageTargetUser
+        from tfc.utils.tenant_scope import counts_as_member
 
         org = context.organization
         actor = context.user
 
-        if not is_organization_admin(actor, org):
+        # Permission check
+        actor_role = resolve_org_role(actor, org)
+        if actor_role not in [
+            OrganizationRoles.OWNER,
+            OrganizationRoles.ADMIN,
+        ]:
             return ToolResult.error(
                 "You do not have permission to remove users. "
                 "Only Owner or Admin roles can remove users.",
@@ -51,7 +54,9 @@ class RemoveUserTool(BaseTool):
             )
 
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            target_user = User.objects.get(id=params.user_id)
+            if not counts_as_member(target_user, org):
+                return ToolResult.not_found("User", str(params.user_id))
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
@@ -63,39 +68,31 @@ class RemoveUserTool(BaseTool):
             )
 
         if (
-            membership_level(target_user, org) >= Level.OWNER
-            and membership_level(actor, org) < Level.OWNER
+            resolve_org_role(target_user, org) == OrganizationRoles.OWNER
+            and actor_role != OrganizationRoles.OWNER
         ):
             return ToolResult.error(
                 "Only Owners can remove another Owner.",
                 error_code="PERMISSION_DENIED",
             )
 
-        # As DeactivateUserAPIView does: the memberships in this organization
-        # go inactive (kept, so Reactivate can restore them), and the account
-        # goes off only when no other organization membership is active. Lock
-        # order: the account row, then its membership rows.
-        clear_user_redis_cache(target_user.id)
-        with transaction.atomic():
-            target_user.lock_row()
-            OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, organization=org
-            ).update(is_active=False)
-            ws_count = WorkspaceMembership.no_workspace_objects.filter(
-                user=target_user,
-                workspace__organization=org,
-                is_active=True,
-            ).update(is_active=False)
-            has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, is_active=True
-            ).exists()
-            if not has_other_orgs:
-                # Recorded as this organization's, so only it can turn the
-                # account back on. One that is already off keeps its source.
-                target_user.deactivate_account(org.id)
+        # The same rank rule as member removal: an Admin acts only below Admin.
+        if not actor_outranks(actor_role, target_user, org):
+            return ToolResult.error(
+                CanManageTargetUser.message, error_code="PERMISSION_DENIED"
+            )
 
-        # The membership bulk updates above send no model signal.
-        close_sockets_for_membership(target_user.id, org.id)
+        # Remove all workspace memberships in this org
+        ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
+            user=target_user,
+            workspace__organization=org,
+            is_active=True,
+        )
+        ws_count = ws_memberships.count()
+        try:
+            offboard_organization_member(target_user, org, actor=actor)
+        except ValueError as exc:
+            return ToolResult.error(str(exc), error_code="VALIDATION_ERROR")
 
         if target_user.is_active:
             action = (
@@ -110,7 +107,10 @@ class RemoveUserTool(BaseTool):
                 ("User ID", f"`{target_user.id}`"),
                 ("Status", "Removed"),
                 ("Workspace Memberships Removed", str(ws_count)),
-                ("Action", action),
+                (
+                    "Action",
+                    "Access to this organization and its workspaces has been removed.",
+                ),
             ]
         )
         content = section("User Removed", info)

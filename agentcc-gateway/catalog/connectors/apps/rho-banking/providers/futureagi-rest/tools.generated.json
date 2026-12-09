@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rho.co/",
+    "sha256": "40f53a87c5eba99db194db669fec5711ddea548136e780462e3999ff2cb183c1"
+  },
+  "tools": [
+    {
+      "name": "list_rho_accounts",
+      "title": "List Rho Banking rho accounts",
+      "description": "Retrieve a paginated list of rho accounts from Rho Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rho accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rho_account",
+      "title": "Get Rho Banking rho account",
+      "description": "Fetch full details for one Rho Banking rho account by rho_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{rho_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/CLOSED"
+          },
+          "rho_account_id": {
+            "type": "string",
+            "description": "Rho Banking rho account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "rho_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rho_accounts",
+      "title": "Search Rho Banking rho accounts",
+      "description": "Search and filter Rho Banking rho accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/CLOSED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rho accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rho_cards",
+      "title": "List Rho Banking rho cards",
+      "description": "Retrieve a paginated list of rho cards from Rho Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN/TERMINATED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rho cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rho_card",
+      "title": "Get Rho Banking rho card",
+      "description": "Fetch full details for one Rho Banking rho card by rho_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards/{rho_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN/TERMINATED"
+          },
+          "rho_card_id": {
+            "type": "string",
+            "description": "Rho Banking rho card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "rho_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rho_card",
+      "title": "Create Rho Banking rho card",
+      "description": "Create a new rho card record in Rho Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN/TERMINATED"
+          },
+          "cardholder_id": {
+            "type": "string",
+            "description": "Team member UUID"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "Card budget UUID"
+          },
+          "card_type": {
+            "type": "string",
+            "description": "VIRTUAL or PHYSICAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "cardholder_id",
+          "budget_id",
+          "card_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rho_card",
+      "title": "Update Rho Banking rho card",
+      "description": "Update fields on an existing Rho Banking rho card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cards/{rho_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN/TERMINATED"
+          },
+          "rho_card_id": {
+            "type": "string",
+            "description": "Rho Banking rho card identifier"
+          },
+          "cardholder_id": {
+            "type": "string",
+            "description": "Team member UUID"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "Card budget UUID"
+          },
+          "card_type": {
+            "type": "string",
+            "description": "VIRTUAL or PHYSICAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "rho_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rho_transfers",
+      "title": "List Rho Banking rho transfers",
+      "description": "Retrieve a paginated list of rho transfers from Rho Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rho transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rho_transfer",
+      "title": "Get Rho Banking rho transfer",
+      "description": "Fetch full details for one Rho Banking rho transfer by rho_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/{rho_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/FAILED"
+          },
+          "rho_transfer_id": {
+            "type": "string",
+            "description": "Rho Banking rho transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "rho_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rho_transfer",
+      "title": "Create Rho Banking rho transfer",
+      "description": "Create a new rho transfer record in Rho Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/FAILED"
+          },
+          "source_account_id": {
+            "type": "string",
+            "description": "Rho account UUID"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Vendor or bank UUID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Transfer cents"
+          },
+          "rail": {
+            "type": "string",
+            "description": "ACH/WIRE/CHECK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "source_account_id",
+          "counterparty_id",
+          "amount_cents",
+          "rail"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rho_transfer",
+      "title": "Update Rho Banking rho transfer",
+      "description": "Update fields on an existing Rho Banking rho transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transfers/{rho_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/FAILED"
+          },
+          "rho_transfer_id": {
+            "type": "string",
+            "description": "Rho Banking rho transfer identifier"
+          },
+          "source_account_id": {
+            "type": "string",
+            "description": "Rho account UUID"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Vendor or bank UUID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Transfer cents"
+          },
+          "rail": {
+            "type": "string",
+            "description": "ACH/WIRE/CHECK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "rho_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rho_budgets",
+      "title": "List Rho Banking rho budgets",
+      "description": "Retrieve a paginated list of rho budgets from Rho Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active budgets"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rho budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rho_budget",
+      "title": "Get Rho Banking rho budget",
+      "description": "Fetch full details for one Rho Banking rho budget by rho_budget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/budgets/{rho_budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active budgets"
+          },
+          "rho_budget_id": {
+            "type": "string",
+            "description": "Rho Banking rho budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "rho_budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rho_budget",
+      "title": "Create Rho Banking rho budget",
+      "description": "Create a new rho budget record in Rho Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active budgets"
+          },
+          "name": {
+            "type": "string",
+            "description": "Team card budget name"
+          },
+          "monthly_limit_cents": {
+            "type": "integer",
+            "description": "Monthly cap cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "name",
+          "monthly_limit_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rho_budget",
+      "title": "Delete Rho Banking rho budget",
+      "description": "Permanently delete a rho budget from Rho Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/budgets/{rho_budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active budgets"
+          },
+          "rho_budget_id": {
+            "type": "string",
+            "description": "Rho Banking rho budget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "rho_budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "freeze_rho_card",
+      "title": "Freeze Rho Corporate Card",
+      "description": "Immediately freeze an active Rho virtual or physical card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards/{card_id}/freeze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Rho card UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rho_treasury_yield",
+      "title": "Fetch Rho Treasury Holdings",
+      "description": "Retrieve T-bill holdings, weighted yield, and maturity schedule.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/treasury/positions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Treasury account UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rho.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

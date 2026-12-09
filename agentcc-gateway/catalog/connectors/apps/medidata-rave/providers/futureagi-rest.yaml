@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "medidata-rave"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/medidata-rave/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Medidata Rave API key"
+      help: "API credential from your Medidata Rave developer settings."
+      helpUrl: "https://developer.mdsol.com/"
+  verify:
+    tool: "list_rave_studies"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.mdsol.com/"
+    format: "openapi-3"
+    sha256: "76f4d9365ad552dac7e20ecb0fe937322129346155910d360e3e4864b55622fc"
+    licence: "Vendor API specification at medidata.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.mdsol.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

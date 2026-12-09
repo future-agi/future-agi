@@ -1,0 +1,634 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.lattice.com",
+    "sha256": "71e84aada5f1d1ffb393d924ac295a2f9432f76f1406d3164a3d130f6b2a6a78"
+  },
+  "tools": [
+    {
+      "name": "list_lattice_users",
+      "title": "List Lattice lattice users",
+      "description": "Retrieve a paginated list of lattice users from Lattice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lattice users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lattice_user",
+      "title": "Get Lattice lattice user",
+      "description": "Fetch full details for one Lattice lattice user by lattice_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{lattice_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lattice_user_id": {
+            "type": "string",
+            "description": "Lattice lattice user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "lattice_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lattice_user",
+      "title": "Create Lattice lattice user",
+      "description": "Create a new lattice user record in Lattice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Employee name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lattice_user",
+      "title": "Update Lattice lattice user",
+      "description": "Update fields on an existing Lattice lattice user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{lattice_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lattice_user_id": {
+            "type": "string",
+            "description": "Lattice lattice user identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Employee name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "lattice_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lattice_goals",
+      "title": "List Lattice lattice goals",
+      "description": "Retrieve a paginated list of lattice goals from Lattice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lattice goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lattice_goal",
+      "title": "Get Lattice lattice goal",
+      "description": "Fetch full details for one Lattice lattice goal by lattice_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/goals/{lattice_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lattice_goal_id": {
+            "type": "string",
+            "description": "Lattice lattice goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "lattice_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lattice_goal",
+      "title": "Create Lattice lattice goal",
+      "description": "Create a new lattice goal record in Lattice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "OKR goal title"
+          },
+          "owner_ids": {
+            "type": "array",
+            "description": "Owner user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Target date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "name",
+          "owner_ids",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lattice_goal",
+      "title": "Update Lattice lattice goal",
+      "description": "Update fields on an existing Lattice lattice goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/goals/{lattice_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lattice_goal_id": {
+            "type": "string",
+            "description": "Lattice lattice goal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "OKR goal title"
+          },
+          "owner_ids": {
+            "type": "array",
+            "description": "Owner user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Target date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "lattice_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lattice_goal",
+      "title": "Delete Lattice lattice goal",
+      "description": "Permanently delete a lattice goal from Lattice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/goals/{lattice_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lattice_goal_id": {
+            "type": "string",
+            "description": "Lattice lattice goal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "lattice_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_review_cycles",
+      "title": "List Lattice review cycles",
+      "description": "Retrieve a paginated list of review cycles from Lattice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reviewCycles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum review cycles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_review_cycle",
+      "title": "Get Lattice review cycle",
+      "description": "Fetch full details for one Lattice review cycle by review_cycle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reviewCycles/{review_cycle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_cycle_id": {
+            "type": "string",
+            "description": "Lattice review cycle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "review_cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_review_cycles",
+      "title": "Search Lattice review cycles",
+      "description": "Search and filter Lattice review cycles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reviewCycles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for review cycles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lattice_feedbacks",
+      "title": "List Lattice lattice feedbacks",
+      "description": "Retrieve a paginated list of lattice feedbacks from Lattice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedbacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lattice feedbacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lattice_feedback",
+      "title": "Get Lattice lattice feedback",
+      "description": "Fetch full details for one Lattice lattice feedback by lattice_feedback_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedbacks/{lattice_feedback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lattice_feedback_id": {
+            "type": "string",
+            "description": "Lattice lattice feedback identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "lattice_feedback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lattice_feedback",
+      "title": "Create Lattice lattice feedback",
+      "description": "Create a new lattice feedback record in Lattice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feedbacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_id": {
+            "type": "string",
+            "description": "Recipient user ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Praise or coaching message"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public praise flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "recipient_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_lattice_goal_checkin",
+      "title": "Check in on Lattice OKR",
+      "description": "Post a progress metric update and status color on a Lattice goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/goals/{goal_id}/progress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "goal_id": {
+            "type": "string",
+            "description": "Goal UUID"
+          },
+          "current_amount": {
+            "type": "number",
+            "description": "Updated progress value"
+          },
+          "status": {
+            "type": "string",
+            "description": "ON_TRACK, BEHIND, or AT_RISK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "goal_id",
+          "current_amount",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_review_cycle_answers",
+      "title": "Fetch Lattice review packets",
+      "description": "Retrieve completed manager and peer performance ratings for a cycle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reviewCycles/{cycle_id}/reviewees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "description": "Review cycle UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latticehq.com",
+        "required": [
+          "cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

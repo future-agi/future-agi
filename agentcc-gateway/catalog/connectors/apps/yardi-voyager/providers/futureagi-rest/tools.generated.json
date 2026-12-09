@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.yardi.com/",
+    "sha256": "118625a7541817be1d529e7ed9e533487d18f925b82ecbec63ce2c0f58869fc8"
+  },
+  "tools": [
+    {
+      "name": "list_voyager_properties",
+      "title": "List Yardi Voyager voyager properties",
+      "description": "Retrieve a paginated list of voyager properties from Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum voyager properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_voyager_property",
+      "title": "Get Yardi Voyager voyager property",
+      "description": "Fetch full details for one Yardi Voyager voyager property by property_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "description": "Yardi Voyager voyager property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "property_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_voyager_properties",
+      "title": "Search Yardi Voyager voyager properties",
+      "description": "Search and filter Yardi Voyager voyager properties by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for voyager properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_voyager_property",
+      "title": "Update Yardi Voyager voyager property",
+      "description": "Update fields on an existing Yardi Voyager voyager property.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/properties/{property_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "description": "Yardi Voyager voyager property identifier"
+          },
+          "property_name": {
+            "type": "string",
+            "description": "Commercial or multifamily asset name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "property_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_commercial_leases",
+      "title": "List Yardi Voyager commercial leases",
+      "description": "Retrieve a paginated list of commercial leases from Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum commercial leases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_commercial_lease",
+      "title": "Get Yardi Voyager commercial lease",
+      "description": "Fetch full details for one Yardi Voyager commercial lease by lease_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leases/{lease_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_code": {
+            "type": "string",
+            "description": "Yardi Voyager commercial lease identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "lease_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_commercial_leases",
+      "title": "Search Yardi Voyager commercial leases",
+      "description": "Search and filter Yardi Voyager commercial leases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leases/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for commercial leases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_commercial_lease",
+      "title": "Create Yardi Voyager commercial lease",
+      "description": "Create a new commercial lease record in Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "description": "Yardi property code"
+          },
+          "suite_code": {
+            "type": "string",
+            "description": "Commercial suite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "property_code",
+          "suite_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_commercial_lease",
+      "title": "Update Yardi Voyager commercial lease",
+      "description": "Update fields on an existing Yardi Voyager commercial lease.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leases/{lease_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_code": {
+            "type": "string",
+            "description": "Yardi Voyager commercial lease identifier"
+          },
+          "property_code": {
+            "type": "string",
+            "description": "Yardi property code"
+          },
+          "suite_code": {
+            "type": "string",
+            "description": "Commercial suite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "lease_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guest_cards",
+      "title": "List Yardi Voyager guest cards",
+      "description": "Retrieve a paginated list of guest cards from Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leasing/guestcards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guest cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guest_card",
+      "title": "Get Yardi Voyager guest card",
+      "description": "Fetch full details for one Yardi Voyager guest card by guest_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leasing/guestcards/{guest_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guest_card_id": {
+            "type": "string",
+            "description": "Yardi Voyager guest card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "guest_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guest_card",
+      "title": "Create Yardi Voyager guest card",
+      "description": "Create a new guest card record in Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leasing/guestcards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "description": "Property code"
+          },
+          "prospect_email": {
+            "type": "string",
+            "description": "Prospective renter email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "property_code",
+          "prospect_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guest_card",
+      "title": "Update Yardi Voyager guest card",
+      "description": "Update fields on an existing Yardi Voyager guest card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leasing/guestcards/{guest_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guest_card_id": {
+            "type": "string",
+            "description": "Yardi Voyager guest card identifier"
+          },
+          "property_code": {
+            "type": "string",
+            "description": "Property code"
+          },
+          "prospect_email": {
+            "type": "string",
+            "description": "Prospective renter email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "guest_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_guest_card",
+      "title": "Delete Yardi Voyager guest card",
+      "description": "Permanently delete a guest card from Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/leasing/guestcards/{guest_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guest_card_id": {
+            "type": "string",
+            "description": "Yardi Voyager guest card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "guest_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_service_requests",
+      "title": "List Yardi Voyager service requests",
+      "description": "Retrieve a paginated list of service requests from Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/maintenance/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum service requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_request",
+      "title": "Get Yardi Voyager service request",
+      "description": "Fetch full details for one Yardi Voyager service request by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/maintenance/requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Yardi Voyager service request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_service_request",
+      "title": "Create Yardi Voyager service request",
+      "description": "Create a new service request record in Yardi Voyager.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/maintenance/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "description": "Property code"
+          },
+          "problem_desc": {
+            "type": "string",
+            "description": "Facility maintenance issue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "property_code",
+          "problem_desc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_service_request",
+      "title": "Update Yardi Voyager service request",
+      "description": "Update fields on an existing Yardi Voyager service request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/maintenance/requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Yardi Voyager service request identifier"
+          },
+          "property_code": {
+            "type": "string",
+            "description": "Property code"
+          },
+          "problem_desc": {
+            "type": "string",
+            "description": "Facility maintenance issue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_unit_pricing",
+      "title": "Fetch Yardi RentCafe unit pricing",
+      "description": "Retrieve daily yield-managed apartment availability and lease term pricing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_code}/unit-availability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "description": "Yardi property code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "property_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_yardi_invoice",
+      "title": "Post Yardi PayScan vendor invoice",
+      "description": "Submit a coded vendor maintenance invoice into Yardi AP approval queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payables/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "description": "Property code"
+          },
+          "vendor_code": {
+            "type": "string",
+            "description": "Approved vendor ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Invoice total USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yardi.com",
+        "required": [
+          "property_code",
+          "vendor_code",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

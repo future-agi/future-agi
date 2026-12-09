@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "convera"
+version: "1.0.0"
+name: "Convera FX"
+description: "Commercial cross-border FX payments and hedging platform supporting 140+ currencies globally."
+vendor:
+  name: "Convera"
+  domains:
+    - "convera.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "fx"
+  - "cross-border"
+  - "treasury"
+tags:
+  - "convera"
+  - "western-union-business"
+  - "global-wires"
+  - "hedging"
+docsUrl: "https://developer.convera.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.convera.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

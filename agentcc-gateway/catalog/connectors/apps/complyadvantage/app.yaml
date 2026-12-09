@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "complyadvantage"
+version: "1.0.0"
+name: "ComplyAdvantage"
+description: "AI-driven financial crime intelligence for real-time sanctions, PEP, and adverse media screening."
+vendor:
+  name: "ComplyAdvantage"
+  domains:
+    - "complyadvantage.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "aml"
+  - "sanctions"
+  - "regtech"
+tags:
+  - "complyadvantage"
+  - "ofac"
+  - "pep"
+  - "adverse-media"
+docsUrl: "https://docs.complyadvantage.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.complyadvantage.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

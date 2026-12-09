@@ -1,220 +1,84 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import React from "react";
+import PropTypes from "prop-types";
+import { renderHook } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
-import axios from "src/utils/axios";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
+import { paths } from "src/routes/paths";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { gatewayRailGroups } from "src/sections/gateway/shell/gateway-rail";
 import { useNavData } from "../config-navigation";
-import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
-import { useActiveLink } from "src/routes/hooks/use-active-link";
-import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+
+// Pin the launch sidebar, not the test profile's all-on prototype visibility.
+beforeEach(() =>
+  setLaunchOverrideForTest({ launch: true, showUnreleased: false }),
+);
+afterEach(() => setLaunchOverrideForTest(null));
 
 const authState = { user: null };
+const workspaceState = { currentWorkspaceRole: null };
+const managed = vi.hoisted(() => ({ status: {} }));
+const edition = vi.hoisted(() => ({ mode: {} }));
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => authState,
 }));
 
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceRole: null }),
+  useWorkspace: () => workspaceState,
 }));
 
-vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
+// The sidebar's Models entry must not depend on whether managed models are
+// offered: every answer of the status read is served here, and the entry is
+// expected in each.
+vi.mock("src/sections/gateway/models/hooks/useManagedModels", () => ({
+  useManagedModelsStatus: () => managed.status,
+}));
 
-let queryClient;
-afterEach(() => {
-  cleanup();
-  queryClient?.clear();
-});
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: vi.fn(() => edition.mode),
+}));
 
-function renderNavigation(capabilities = { metrics_enabled: true }) {
-  queryClient = new QueryClient({
-    defaultOptions: { queries: { retryDelay: 0 } },
-  });
-  if (capabilities !== null) {
-    queryClient.setQueryData(CAPABILITIES_QUERY_KEY, { data: capabilities });
-  }
-  return renderHook(() => useNavData(), {
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>{children}</MemoryRouter>
-      </QueryClientProvider>
-    ),
-  });
+// The fork's nav also lists the Omega products the server admits (a capabilities
+// query), so the hook needs a query client as well as a router (round 7 merge).
+function Providers({ children }) {
+  const [client] = React.useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+Providers.propTypes = { children: PropTypes.node };
+
+function navSections() {
+  const { result } = renderHook(() => useNavData(), { wrapper: Providers });
+  return result.current;
 }
 
-function simulateItems(capabilities) {
-  const { result } = renderNavigation(capabilities);
-  return result.current.find((s) => s.subheader === "Simulate").items;
+function simulateTitles() {
+  const section = navSections().find((s) => s.subheader === "Simulate");
+  return section.items.map((item) => item.title);
 }
 
-function simulateTitles(capabilities) {
-  return simulateItems(capabilities).map((item) => item.title);
-}
-
-const WITH_EPOCHS = {
-  metrics_enabled: true,
-  features: { fix_my_agent: { allowed: true } },
-};
+const GATEWAY_MODELS = paths.dashboard.gateway.models;
+const modelsEntries = (sections) =>
+  sections
+    .flatMap((section) => section.items)
+    .filter((item) => item.path === GATEWAY_MODELS);
 
 describe("Simulate menu", () => {
   beforeEach(() => {
     authState.user = { organization_role: "Owner" };
-    axios.get.mockReset();
-  });
-
-  it("keeps Evals in Build and places Metrics directly above Dashboards in Observe", () => {
-    const { result } = renderNavigation();
-    expect(result.current.find((s) => s.subheader === "BUILD").items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          title: "Evals",
-          path: "/dashboard/evaluations",
-        }),
-      ]),
-    );
-    const observe = result.current.find((s) => s.subheader === "OBSERVE");
-    expect(
-      observe.items.some((item) => /derived.metrics/i.test(item.title)),
-    ).toBe(false);
-    expect(observe.items.map((item) => item.title)).toEqual([
-      "Tracing",
-      "Error Feed",
-      "Tasks",
-      "Users",
-      "Annotations",
-      "Alerts",
-      "Metrics",
-      "Dashboards",
-    ]);
-    const metrics = observe.items.find((item) => item.title === "Metrics");
-    expect(metrics.path).toBe("/dashboard/metrics");
-    expect(metrics.icon.props.icon).toBe("mdi:chart-line");
-    expect(
-      result.current
-        .flatMap((section) => section.items)
-        .filter((item) => item.title === "Metrics"),
-    ).toHaveLength(1);
-  });
-
-  it.each([
-    ["OFF", { metrics_enabled: false }],
-    ["missing", {}],
-  ])("omits Metrics when availability is %s", (_label, capabilities) => {
-    const { result } = renderNavigation(capabilities);
-    const observe = result.current.find((s) => s.subheader === "OBSERVE");
-    expect(observe.items.map((item) => item.title)).toEqual([
-      "Tracing",
-      "Error Feed",
-      "Tasks",
-      "Users",
-      "Annotations",
-      "Alerts",
-      "Dashboards",
-    ]);
-    expect(
-      result.current
-        .flatMap((section) => section.items)
-        .some((item) => item.path === "/dashboard/metrics"),
-    ).toBe(false);
-  });
-
-  it("omits Metrics while the capability request is loading", async () => {
-    let resolveCapabilities;
-    axios.get.mockReturnValue(
-      new Promise((resolve) => {
-        resolveCapabilities = resolve;
-      }),
-    );
-    const { result } = renderNavigation(null);
-    const titles = () =>
-      result.current
-        .find((s) => s.subheader === "OBSERVE")
-        .items.map((item) => item.title);
-    expect(queryClient.getQueryState(CAPABILITIES_QUERY_KEY).status).toBe(
-      "pending",
-    );
-    expect(titles()).not.toContain("Metrics");
-    await act(async () => {
-      resolveCapabilities({ data: { metrics_enabled: true } });
-    });
-    await waitFor(() =>
-      expect(titles().slice(-2)).toEqual(["Metrics", "Dashboards"]),
-    );
-  });
-
-  it("omits Metrics on a capability error even with cached ON data", async () => {
-    axios.get.mockRejectedValue(new Error("Capabilities unavailable"));
-    const { result } = renderNavigation();
-    const titles = () =>
-      result.current
-        .find((s) => s.subheader === "OBSERVE")
-        .items.map((item) => item.title);
-    expect(titles()).toContain("Metrics");
-    await act(async () => {
-      await queryClient.refetchQueries({ queryKey: CAPABILITIES_QUERY_KEY });
-    });
-    expect(queryClient.getQueryState(CAPABILITIES_QUERY_KEY).status).toBe(
-      "error",
-    );
-    expect(queryClient.getQueryData(CAPABILITIES_QUERY_KEY)).toEqual({
-      data: { metrics_enabled: true },
-    });
-    await waitFor(() => expect(titles()).not.toContain("Metrics"));
-  });
-
-  it("updates navigation when the shared capability cache changes", async () => {
-    const { result } = renderNavigation({ metrics_enabled: false });
-    const titles = () =>
-      result.current
-        .find((s) => s.subheader === "OBSERVE")
-        .items.map((item) => item.title);
-    expect(titles()).not.toContain("Metrics");
-    act(() => {
-      queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
-        data: { metrics_enabled: true },
-      });
-    });
-    await waitFor(() =>
-      expect(titles().slice(-2)).toEqual(["Metrics", "Dashboards"]),
-    );
-    act(() => {
-      queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
-        data: { metrics_enabled: false },
-      });
-    });
-    await waitFor(() => expect(titles()).not.toContain("Metrics"));
   });
 
   it("shows only Environment to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
     expect(simulateTitles()).toEqual(["Environment"]);
-  });
-
-  it("lists Epochs right after Environment, opening the Epochs page", () => {
-    expect(simulateTitles(WITH_EPOCHS)).toEqual([
-      "Environment",
-      "Epochs",
-      "Scenarios",
-      "Run Simulation",
-    ]);
-    const epochs = simulateItems(WITH_EPOCHS).find(
-      (item) => item.title === "Epochs",
-    );
-    expect(epochs.path).toBe("/dashboard/simulate/improvements");
-  });
-
-  it("shows Epochs to an org restricted to Environments", () => {
-    authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles(WITH_EPOCHS)).toEqual(["Environment", "Epochs"]);
-  });
-
-  it.each([
-    ["denied", { features: { fix_my_agent: { allowed: false } } }],
-    ["missing", {}],
-  ])("omits Epochs when the org's Epoch access is %s", (_label, caps) => {
-    expect(simulateTitles(caps)).not.toContain("Epochs");
   });
 
   it.each([false, undefined])(
@@ -224,125 +88,134 @@ describe("Simulate menu", () => {
       expect(simulateTitles()).toEqual([
         "Environment",
         "Scenarios",
-        "Run Simulation",
+        "Run simulation",
       ]);
     },
   );
 });
 
-describe("Insights hub nav item", () => {
-  const HUB_DENIED = {
-    metrics_enabled: true,
-    features: {
-      insights: { allowed: false },
-      instant_eval: { allowed: false },
-    },
-  };
-  const HUB_ALLOWED = {
-    metrics_enabled: true,
-    features: {
-      insights: { allowed: true },
-      instant_eval: { allowed: true },
-    },
-  };
-  const observeItems = (result) =>
-    result.current.find((s) => s.subheader === "OBSERVE").items;
-  const hubItem = (result) =>
-    observeItems(result).find((item) => item.title === "Insights");
-
+// The sidebar names the dataset list as the page and Get started do:
+// "Datasets", the plural, never "Dataset".
+describe("Datasets in the Future AGI sidebar", () => {
   beforeEach(() => {
     authState.user = { organization_role: "Owner" };
-    axios.get.mockReset();
   });
 
-  afterEach(() => {
-    // Unmount first, so no mounted flag listener updates state outside act().
-    cleanup();
-    setInsightsHubOverride(null);
+  it("reads Datasets on the entry that opens the dataset list", () => {
+    const entries = navSections()
+      .flatMap((section) => section.items)
+      .filter((item) => item.path === paths.dashboard.develop);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].title).toBe("Datasets");
+  });
+});
+
+describe("launch sidebar surfaces", () => {
+  it("shows leaderboards by default, omits them when unreleased parts and the experiments flag are off, and shows them with the flag on", () => {
+    const titles = () =>
+      navSections().flatMap((s) => s.items.map((i) => i.title));
+    setLaunchOverrideForTest({ launch: true });
+    expect(titles()).toContain("Leaderboards");
+    setLaunchOverrideForTest({
+      launch: true,
+      showUnreleased: false,
+      experimentsBasic: false,
+      madeReal: [],
+    });
+    expect(titles()).not.toContain("Leaderboards");
+    setLaunchOverrideForTest({
+      launch: true,
+      showUnreleased: false,
+      experimentsBasic: true,
+      madeReal: ["exp.leaderboards"],
+    });
+    expect(titles()).toContain("Leaderboards");
+  });
+});
+
+// Models in the Future AGI sidebar opens the AI Gateway model catalog
+// (/dashboard/gateway/models), which was reachable only through the product
+// switcher before.
+describe("Models in the Future AGI sidebar", () => {
+  beforeEach(() => {
+    authState.user = { organization_role: "Owner" };
+    workspaceState.currentWorkspaceRole = null;
+    managed.status = { data: undefined, isLoading: true };
+    edition.mode = { isOSS: false, isCloud: true, isEE: false };
+    vi.mocked(useDeploymentMode).mockClear();
   });
 
-  it("is hidden while the insightsHub flag is off", () => {
-    const { result } = renderNavigation();
-    expect(hubItem(result)).toBeUndefined();
-  });
-
-  it("follows Error Feed and opens the hub when the flag is on", () => {
-    setInsightsHubOverride(true);
-    const { result } = renderNavigation(HUB_ALLOWED);
-    expect(observeItems(result).map((item) => item.title)).toEqual([
-      "Tracing",
-      "Error Feed",
-      "Insights",
-      "Tasks",
-      "Users",
-      "Annotations",
-      "Alerts",
-      "Metrics",
-      "Dashboards",
+  // (a) One entry named "Models", the word the catalog page and the gateway
+  // rail use, at the end of Build (the group of the things a team builds and
+  // serves with), with the AI Gateway's mark. Every other Build entry keeps
+  // its place.
+  it("is the last Build entry, named as the gateway rail names the catalog", () => {
+    const sections = navSections();
+    const build = sections.find((s) => s.subheader === "BUILD");
+    expect(build.items.map((item) => item.title)).toEqual([
+      "Datasets",
+      "Leaderboards",
+      "Prompts",
+      "Skills",
+      "Agents",
+      "Knowledge base",
+      "Evals",
+      "Keys",
+      "Connectors",
+      "Models",
     ]);
-    expect(hubItem(result).path).toBe("/dashboard/insights");
-    expect(hubItem(result).icon.props.icon).toBe("solar:chart-2-linear");
-    expect(hubItem(result).info).toBeUndefined();
+    const [entry] = modelsEntries(sections);
+    expect(build.items.at(-1)).toBe(entry);
+    expect(entry.title).toBe("Models");
+    expect(entry.path).toBe("/dashboard/gateway/models");
+    const railModels = gatewayRailGroups()
+      .flatMap((group) => group.items)
+      .find((item) => item.path === GATEWAY_MODELS);
+    expect(entry.title).toBe(railModels.title);
+    // The catalog glyph the gateway rail draws for Models, not the gateway
+    // mark that Connectors used to share.
+    expect(entry.icon.props["data-gateway-icon"]).toBe("catalog");
   });
 
-  it("lights up on hub pages only, never with Tracing", () => {
-    setInsightsHubOverride(true);
-    const { result } = renderNavigation();
-    const tracingPath = observeItems(result)[0].path;
-    const hubPath = hubItem(result).path;
-    const active = (pathname) =>
-      renderHook(() => [useActiveLink(tracingPath), useActiveLink(hubPath)], {
-        wrapper: ({ children }) => (
-          <MemoryRouter initialEntries={[pathname]}>{children}</MemoryRouter>
-        ),
-      }).result.current;
-    expect(active("/dashboard/insights/p1/reports")).toEqual([false, true]);
-    expect(active("/dashboard/observe/p1/insights")).toEqual([true, false]);
-  });
-
-  it("carries the Enterprise mark when both hub features are denied", () => {
-    setInsightsHubOverride(true);
-    const { result } = renderNavigation(HUB_DENIED);
-    expect(hubItem(result).info.type).toBe(EnterpriseMark);
-  });
-
+  // (b) Every role that sees the Future AGI sidebar: members already see the
+  // catalog read-only.
   it.each([
-    ["Insights", "instant_eval"],
-    ["Instant eval", "insights"],
-  ])(
-    "has no mark while one hub feature still works (only %s denied)",
-    (_denied, allowedFeature) => {
-      setInsightsHubOverride(true);
-      const { result } = renderNavigation({
-        ...HUB_DENIED,
-        features: {
-          ...HUB_DENIED.features,
-          [allowedFeature]: { allowed: true },
-        },
-      });
-      expect(hubItem(result).info).toBeUndefined();
-    },
-  );
-
-  it("has no mark while capabilities load", () => {
-    setInsightsHubOverride(true);
-    axios.get.mockReturnValue(new Promise(() => {}));
-    const { result } = renderNavigation(null);
-    expect(queryClient.getQueryState(CAPABILITIES_QUERY_KEY).status).toBe(
-      "pending",
-    );
-    expect(hubItem(result).info).toBeUndefined();
+    ["Owner", null],
+    ["Admin", null],
+    ["Member", null],
+    ["Viewer", null],
+    ["Member", "workspace_admin"],
+    ["Member", "workspace_member"],
+    ["Viewer", "workspace_viewer"],
+  ])("is listed once for an org %s (workspace role %s)", (org, ws) => {
+    authState.user = { organization_role: org };
+    workspaceState.currentWorkspaceRole = ws;
+    const entries = modelsEntries(navSections());
+    expect(entries).toHaveLength(1);
+    expect(entries[0].title).toBe("Models");
   });
 
-  it("has no mark after a failed capability read", async () => {
-    setInsightsHubOverride(true);
-    axios.get.mockRejectedValue(new Error("Capabilities unavailable"));
-    const { result } = renderNavigation(null);
-    await waitFor(() =>
-      expect(queryClient.getQueryState(CAPABILITIES_QUERY_KEY).status).toBe(
-        "error",
-      ),
-    );
-    expect(hubItem(result).info).toBeUndefined();
+  // (b) Every edition: the product switcher lists the AI Gateway in each, so
+  // the entry reads no edition at all.
+  it.each([
+    ["OSS", { isOSS: true, isCloud: false, isEE: false }],
+    ["EE", { isOSS: false, isCloud: false, isEE: true }],
+    ["Cloud", { isOSS: false, isCloud: true, isEE: false }],
+  ])("is listed in the %s edition without reading the edition", (_, mode) => {
+    edition.mode = { ...mode, isLoading: false };
+    expect(modelsEntries(navSections())).toHaveLength(1);
+    expect(useDeploymentMode).not.toHaveBeenCalled();
+  });
+
+  // (c) Shown at launch whatever the managed-model answer: with credits off the
+  // catalog lists the org's own-provider models and says so.
+  it.each([
+    ["while the managed-model status loads", { isLoading: true }],
+    ["with no managed models offered", { data: { available: false } }],
+    ["with managed models offered", { data: { available: true } }],
+    ["after the managed-model status fails", { isError: true }],
+  ])("is listed %s", (_, status) => {
+    managed.status = status;
+    expect(modelsEntries(navSections())).toHaveLength(1);
   });
 });

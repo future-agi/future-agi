@@ -1,0 +1,420 @@
+github.com/futureagi/agentcc-gateway/internal/a2a	63	63	0	0
+github.com/futureagi/agentcc-gateway/internal/alerting	19	19	0	0
+github.com/futureagi/agentcc-gateway/internal/anthropicfmt	19	19	0	0
+github.com/futureagi/agentcc-gateway/internal/async	35	35	0	0
+github.com/futureagi/agentcc-gateway/internal/audit	15	15	0	0
+github.com/futureagi/agentcc-gateway/internal/auth	132	131	0	1
+github.com/futureagi/agentcc-gateway/internal/batch	31	31	0	0
+github.com/futureagi/agentcc-gateway/internal/billing	30	30	0	0
+github.com/futureagi/agentcc-gateway/internal/billing/admission	4	4	0	0
+github.com/futureagi/agentcc-gateway/internal/billing/dimensional	12	12	0	0
+github.com/futureagi/agentcc-gateway/internal/billing/inclusive	17	17	0	0
+github.com/futureagi/agentcc-gateway/internal/budget	37	37	0	0
+github.com/futureagi/agentcc-gateway/internal/cache	49	49	0	0
+github.com/futureagi/agentcc-gateway/internal/capabilities	20	20	0	0
+github.com/futureagi/agentcc-gateway/internal/capability	144	144	0	0
+github.com/futureagi/agentcc-gateway/internal/catalog	63	63	0	0
+github.com/futureagi/agentcc-gateway/internal/catalog/pricecards	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/catalog/sources	15	15	0	0
+github.com/futureagi/agentcc-gateway/internal/cluster	8	8	0	0
+github.com/futureagi/agentcc-gateway/internal/config	164	164	0	0
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/bundle	6	5	0	1
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/bundle/canonjson	7	6	0	1
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/conformance	31	31	0	0
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/emit	33	32	0	1
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest	56	56	0	0 PKG-FAIL-NO-TEST
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/overlay	4	4	0	0
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/restmcp	49	49	0	0
+github.com/futureagi/agentcc-gateway/internal/connectorcatalog/runtimesupport	15	15	0	0
+github.com/futureagi/agentcc-gateway/internal/connectorproxy	11	11	0	0
+github.com/futureagi/agentcc-gateway/internal/connectortriggers	51	51	0	0
+github.com/futureagi/agentcc-gateway/internal/contracts/generated	2	2	0	0
+github.com/futureagi/agentcc-gateway/internal/contracts/schematest	7	7	0	0
+github.com/futureagi/agentcc-gateway/internal/credentials	5	5	0	0
+github.com/futureagi/agentcc-gateway/internal/edge	18	15	0	3
+github.com/futureagi/agentcc-gateway/internal/evaltarget	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/files	9	9	0	0
+github.com/futureagi/agentcc-gateway/internal/genaifmt	11	11	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails	140	139	1	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist	19	19	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/contentmod	25	25	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/expression	35	35	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/external	53	53	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/futureagi	62	62	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/hallucination	9	9	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/injection	24	24	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/language	15	15	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/leakage	10	10	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec	29	29	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/orgfactory	11	11	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/pii	56	56	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/policy	7	7	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/secrets	21	21	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/sysprompt	6	6	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/toolperm	17	17	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/topic	8	8	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/validation	26	26	0	0
+github.com/futureagi/agentcc-gateway/internal/guardrails/webhook	20	20	0	0
+github.com/futureagi/agentcc-gateway/internal/httppath	2	2	0	0
+github.com/futureagi/agentcc-gateway/internal/keyscope	16	16	0	0
+github.com/futureagi/agentcc-gateway/internal/logredact	8	8	0	0
+github.com/futureagi/agentcc-gateway/internal/logspool	17	17	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp	613	610	2	1
+github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds	25	25	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/credentials	94	94	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate	40	40	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate/catalogparts	6	6	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/egress	24	24	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/meter	12	12	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/oauthrs	15	15	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/pin	2	2	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/protocol	18	18	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/telemetry	18	18	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/tenancy	63	63	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/upstream	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire	14	14	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/vendors	44	44	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/vendors/composio	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/vendors/enduser	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/vendors/grantclient	5	5	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/vendors/pipedream	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/mcp/vserver	11	11	0	0
+github.com/futureagi/agentcc-gateway/internal/metrics	24	24	0	0
+github.com/futureagi/agentcc-gateway/internal/middleware	126	126	0	0
+github.com/futureagi/agentcc-gateway/internal/modeldb	86	86	0	0
+github.com/futureagi/agentcc-gateway/internal/models	212	210	0	2
+github.com/futureagi/agentcc-gateway/internal/netguard	11	11	0	0
+github.com/futureagi/agentcc-gateway/internal/otel	42	42	0	0
+github.com/futureagi/agentcc-gateway/internal/payloads	10	10	0	0
+github.com/futureagi/agentcc-gateway/internal/pipeline	14	14	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget	30	30	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/alerting	18	18	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/audit	13	13	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/auth	32	32	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/budget	97	89	8	0
+github.com/futureagi/agentcc-gateway/internal/plugins/cache	60	60	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/cost	154	153	0	1
+github.com/futureagi/agentcc-gateway/internal/plugins/credits	61	58	3	0
+github.com/futureagi/agentcc-gateway/internal/plugins/ipacl	25	25	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/keyscope	11	11	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/logging	123	123	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/otel	120	120	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/outcomes	13	13	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/prometheus	18	18	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit	74	74	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/rbac	14	14	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/spendguard	27	27	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/toolpolicy	35	35	0	0
+github.com/futureagi/agentcc-gateway/internal/plugins/validation	24	24	0	0
+github.com/futureagi/agentcc-gateway/internal/pricesfeed	4	4	0	0
+github.com/futureagi/agentcc-gateway/internal/privacy	35	35	0	0
+github.com/futureagi/agentcc-gateway/internal/providers	84	84	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/admission	7	7	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/anthropic	111	111	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/azure	50	50	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/bedrock	150	150	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/cohere	76	76	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/common	5	5	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/gauth	6	3	0	3
+github.com/futureagi/agentcc-gateway/internal/providers/gemini	196	196	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/openai	93	93	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/speech	8	8	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/systemone	17	17	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/video	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/video/byteplus	21	21	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/video/openrouter	13	13	0	0
+github.com/futureagi/agentcc-gateway/internal/providers/video/videotest	3	3	0	0
+github.com/futureagi/agentcc-gateway/internal/rbac	29	29	0	0
+github.com/futureagi/agentcc-gateway/internal/realtime	10	10	0	0
+github.com/futureagi/agentcc-gateway/internal/redisstate	219	211	7	1
+github.com/futureagi/agentcc-gateway/internal/requestview	58	58	0	0
+github.com/futureagi/agentcc-gateway/internal/responses	22	22	0	0
+github.com/futureagi/agentcc-gateway/internal/rotation	19	19	0	0
+github.com/futureagi/agentcc-gateway/internal/routebinding	15	15	0	0
+github.com/futureagi/agentcc-gateway/internal/routerbilling	10	10	0	0
+github.com/futureagi/agentcc-gateway/internal/routing	248	248	0	0
+github.com/futureagi/agentcc-gateway/internal/routing/affinity	8	8	0	0
+github.com/futureagi/agentcc-gateway/internal/routing/eligibility	34	34	0	0
+github.com/futureagi/agentcc-gateway/internal/routing/outcomes	9	9	0	0
+github.com/futureagi/agentcc-gateway/internal/routing/reqopts	21	21	0	0
+github.com/futureagi/agentcc-gateway/internal/scheduled	1	1	0	0
+github.com/futureagi/agentcc-gateway/internal/secrets	16	16	0	0
+github.com/futureagi/agentcc-gateway/internal/server	379	350	26	3
+github.com/futureagi/agentcc-gateway/internal/servertools	9	9	0	0
+github.com/futureagi/agentcc-gateway/internal/sessionlease	18	18	0	0
+github.com/futureagi/agentcc-gateway/internal/streaming	16	16	0	0
+github.com/futureagi/agentcc-gateway/internal/tenant	107	107	0	0
+github.com/futureagi/agentcc-gateway/internal/tokenizer	8	8	0	0
+github.com/futureagi/agentcc-gateway/internal/toolcatalog	14	14	0	0
+github.com/futureagi/agentcc-gateway/internal/toolview	31	31	0	0
+github.com/futureagi/agentcc-gateway/internal/translation	6	6	0	0
+github.com/futureagi/agentcc-gateway/internal/translation/anthropic	45	45	0	0
+github.com/futureagi/agentcc-gateway/internal/translation/gemini	34	34	0	0
+github.com/futureagi/agentcc-gateway/internal/video	23	23	0	0
+github.com/futureagi/agentcc-gateway/internal/video/artifacts	10	10	0	0
+github.com/futureagi/agentcc-gateway/internal/video/capability	33	33	0	0
+github.com/futureagi/agentcc-gateway/internal/video/lifecycle	54	54	0	0
+github.com/futureagi/agentcc-gateway/internal/video/media	17	17	0	0
+github.com/futureagi/agentcc-gateway/internal/video/tariff	11	11	0	0
+FAIL	github.com/futureagi/agentcc-gateway/internal/guardrails TestWQ2ParallelPIIRemediation
+FAIL	github.com/futureagi/agentcc-gateway/internal/mcp TestStdioShutdownLadder
+FAIL	github.com/futureagi/agentcc-gateway/internal/mcp TestStdioShutdownLadder/SIGKILL_after_SIGTERM
+FAIL	github.com/futureagi/agentcc-gateway/internal/mcp TestStdioStdinWriteDeadline
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapAgentRefusalLogContract
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable/agent/run=false
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable/agent/run=true
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable/both/run=false
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable/both/run=true
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable/key/run=false
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable/key/run=true
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapForwardedRewriteRefusesAndReleasesHolds
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapForwardedRewriteRefusesAndReleasesHolds/false
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapForwardedRewriteRefusesAndReleasesHolds/true
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapLateActualResolvesUnknownRequest
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapManagedAndBYOKUseSameAgentLedger
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapManagedAndBYOKUseSameAgentLedger/false
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapManagedAndBYOKUseSameAgentLedger/true
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/agent/activation_missing
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/agent/exhausted
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/agent/stale
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/agent/store_missing
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/agent/uncertain
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/key/activation_missing
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/key/exhausted
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/key/stale
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/key/store_missing
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapRefusalIdentity/key/uncertain
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestCapTrustedIdentityMatrix
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/budget TestStrictCapsDoNotRefuseOrCountAPlatformFundedCall
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/credits TestWorstCaseCatalogueExport
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/credits TestWorstCaseDuplicateEndpointParity
+FAIL	github.com/futureagi/agentcc-gateway/internal/plugins/credits TestWorstCaseReportedRequestsAdmitted
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestHistoricalLegacyReadFailureNeverAllows
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestHistoricalMigratedHashDelivery
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestHistoricalRevocationsBeforeDuringAfterMigration
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestHistoricalUnresolvedConfigurationSlotStaysDenied
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestR2StrictRunProcessCrashAndLateActual
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestR2StrictRunProcessCrashAndLateActual/0
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestR2StrictRunProcessCrashAndLateActual/1000
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestR2StrictRunProcessCrashAndLateActual/4000
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestRevocationConfigSlotReuse
+FAIL	github.com/futureagi/agentcc-gateway/internal/redisstate TestRevocationDisconnectDuringRevoke
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapActualOvershootPreservesWalletDebit
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapBYOKUnknownUsageCannotReopenCapacity
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapBYOKUnknownUsageCannotReopenCapacity/deadline
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapBYOKUnknownUsageCannotReopenCapacity/lost-response
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapBYOKUnknownUsageCannotReopenCapacity/missing-usage
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapBYOKWalletIsolation
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapDailyLostUncertaintyCounterEndToEnd
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapLateRewriteVoidsWalletAndBudget
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapMirrorCapGateStopsSelfHostedCopy
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapMirrorNeverDispatches
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalAttemptBudgetIdentity
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalComposedChat
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalComposedChat/agent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalComposedChat/key
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/caller-run/daily-only
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/caller-run/run-policy
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/managed-per-call/daily-only
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/managed-per-call/run-policy
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/per-call/daily-only
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/per-call/run-policy
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/stopped/daily-only
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/stopped/run-policy
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/stored-caller-run/daily-only
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalLegacyRunSemantics/stored-caller-run/run-policy
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalMissingRunPlugin
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapRefusalRunIdentity
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCapWalletOutboxAndForwardedRequest
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestCatalogRefreshRateLimited
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=false/run=false/usage={"cost":0.007}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=false/run=false/usage={"cost":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=false/run=false/usage={"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=false/run=true/usage={"cost":0.007}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=false/run=true/usage={"cost":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=false/run=true/usage={"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=true/run=false/usage={"cost":0.007}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=true/run=false/usage={"cost":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=true/run=false/usage={"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=true/run=true/usage={"cost":0.007}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=true/run=true/usage={"cost":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2ExplicitZeroAndReportedChargeRemainUsable/managed=true/run=true/usage={"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={"completion_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={"cost":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={"prompt_tokens":-1,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={"prompt_tokens":0,"completion_tokens":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={"prompt_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={"prompt_tokens":null,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={"total_tokens":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={"completion_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={"cost":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={"prompt_tokens":-1,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={"prompt_tokens":0,"completion_tokens":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={"prompt_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={"prompt_tokens":null,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={"total_tokens":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=false/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={"completion_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={"cost":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={"prompt_tokens":-1,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={"prompt_tokens":0,"completion_tokens":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={"prompt_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={"prompt_tokens":null,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={"total_tokens":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={"completion_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={"cost":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={"prompt_tokens":-1,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={"prompt_tokens":0,"completion_tokens":null}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={"prompt_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={"prompt_tokens":null,"completion_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={"total_tokens":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2IncompleteUsageRetainsReservation/managed=true/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=false/fallback-error
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=false/lost-response
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=false/missing
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=false/stream
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=true/fallback-error
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=true/lost-response
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=true/missing
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR2UnknownMatrixAndUnsupportedStreaming/managed=true/stream
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage={"cache_read_input_tokens":100}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage={"input_tokens":0,"output_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage={"input_tokens":10,"output_tokens":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage={"input_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage={"input_tokens":null,"output_tokens":7}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage={"output_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage={"cache_read_input_tokens":100}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage={"input_tokens":0,"output_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage={"input_tokens":10,"output_tokens":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage={"input_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage={"input_tokens":null,"output_tokens":7}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage={"output_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/anthropic/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage={"billed_units":{"input_tokens":0,"output_tokens":0}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage={"billed_units":{"input_tokens":1000}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage={"tokens":{"input_tokens":10,"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage={"tokens":{"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage={"tokens":{}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage={"billed_units":{"input_tokens":0,"output_tokens":0}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage={"billed_units":{"input_tokens":1000}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage={"tokens":{"input_tokens":10,"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage={"tokens":{"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage={"tokens":{}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/cohere/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"candidatesTokenCount":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"promptTokenCount":0,"candidatesTokenCount":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"promptTokenCount":10,"thoughtsTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"promptTokenCount":10,"thoughtsTokenCount":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"promptTokenCount":10,"totalTokenCount":10}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"promptTokenCount":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={"totalTokenCount":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"candidatesTokenCount":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"promptTokenCount":0,"candidatesTokenCount":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"promptTokenCount":10,"thoughtsTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"promptTokenCount":10,"thoughtsTokenCount":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"promptTokenCount":10,"totalTokenCount":10}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"promptTokenCount":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={"totalTokenCount":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ManagedNativeAdapterUsageProvenance/managed=true/gemini/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage={"cache_read_input_tokens":100}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage={"input_tokens":0,"output_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage={"input_tokens":10,"output_tokens":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage={"input_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage={"input_tokens":null,"output_tokens":7}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage={"output_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage={"cache_read_input_tokens":100}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage={"input_tokens":0,"output_tokens":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage={"input_tokens":10,"output_tokens":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage={"input_tokens":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage={"input_tokens":null,"output_tokens":7}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage={"output_tokens":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/anthropic/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage={"billed_units":{"input_tokens":0,"output_tokens":0}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage={"billed_units":{"input_tokens":1000}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage={"tokens":{"input_tokens":10,"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage={"tokens":{"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage={"tokens":{}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage={"billed_units":{"input_tokens":0,"output_tokens":0}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage={"billed_units":{"input_tokens":1000}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage={"tokens":{"input_tokens":10,"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage={"tokens":{"output_tokens":5}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage={"tokens":{}}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/cohere/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"candidatesTokenCount":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"promptTokenCount":0,"candidatesTokenCount":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"promptTokenCount":10,"thoughtsTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"promptTokenCount":10,"thoughtsTokenCount":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"promptTokenCount":10,"totalTokenCount":10}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"promptTokenCount":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={"totalTokenCount":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=false/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage=absent
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage=null
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"candidatesTokenCount":500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"promptTokenCount":0,"candidatesTokenCount":0}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"promptTokenCount":10,"thoughtsTokenCount":5,"totalTokenCount":15}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"promptTokenCount":10,"thoughtsTokenCount":5}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"promptTokenCount":10,"totalTokenCount":10}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"promptTokenCount":1000}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={"totalTokenCount":1500}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3NativeAdapterUsageProvenance/managed=false/gemini/run=true/usage={}
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ReportedChargeBeyondLedgerRange
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ReportedChargeBeyondLedgerRange/byok/run=false/cost=1.5
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ReportedChargeBeyondLedgerRange/byok/run=false/cost=2000000000
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ReportedChargeBeyondLedgerRange/byok/run=true/cost=1.5
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3ReportedChargeBeyondLedgerRange/byok/run=true/cost=2000000000
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3StrictRunNonIntegerSpentEndToEnd
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3StrictRunNonIntegerSpentEndToEnd/corrupt=false
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR3StrictRunNonIntegerSpentEndToEnd/corrupt=true
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR4DailyCompletionFailureActuallyFences
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR6StrictLostUncertaintySetEndToEnd
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR6StrictLostUncertaintySetEndToEnd/refence=false
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestR6StrictLostUncertaintySetEndToEnd/refence=true
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestStrictRunMalformedSpentCompletionFencesEndToEnd
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestStrictRunUnknownUsageCannotReopenCapacity
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestStrictRunUnknownUsageCannotReopenCapacity/deadline
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestStrictRunUnknownUsageCannotReopenCapacity/lost-response
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestStrictRunUnknownUsageCannotReopenCapacity/missing-usage
+FAIL	github.com/futureagi/agentcc-gateway/internal/server TestStrictRunWrongTypeAuxiliaryStateEndToEnd

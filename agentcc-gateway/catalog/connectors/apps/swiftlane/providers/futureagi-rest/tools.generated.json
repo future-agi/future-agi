@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.swiftlane.com/",
+    "sha256": "4cf6a78a2fd2a51de2cb397ccf32547b8eb0b01c7562eaf0e1c26ced00eb54d3"
+  },
+  "tools": [
+    {
+      "name": "list_sl_users",
+      "title": "List Swiftlane sl users",
+      "description": "Retrieve a paginated list of sl users from Swiftlane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_user",
+      "title": "Get Swiftlane sl user",
+      "description": "Fetch full details for one Swiftlane sl user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Swiftlane sl user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sl_users",
+      "title": "Search Swiftlane sl users",
+      "description": "Search and filter Swiftlane sl users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sl users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_user",
+      "title": "Create Swiftlane sl user",
+      "description": "Create a new sl user record in Swiftlane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Authorized user email"
+          },
+          "name": {
+            "type": "string",
+            "description": "User display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "email",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_user",
+      "title": "Update Swiftlane sl user",
+      "description": "Update fields on an existing Swiftlane sl user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Swiftlane sl user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Authorized user email"
+          },
+          "name": {
+            "type": "string",
+            "description": "User display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_user",
+      "title": "Delete Swiftlane sl user",
+      "description": "Permanently delete a sl user from Swiftlane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Swiftlane sl user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_access_points",
+      "title": "List Swiftlane sl access points",
+      "description": "Retrieve a paginated list of sl access points from Swiftlane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-points"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl access points per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_access_point",
+      "title": "Get Swiftlane sl access point",
+      "description": "Fetch full details for one Swiftlane sl access point by ap_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-points/{ap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_id": {
+            "type": "string",
+            "description": "Swiftlane sl access point identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "ap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_access_point",
+      "title": "Update Swiftlane sl access point",
+      "description": "Update fields on an existing Swiftlane sl access point.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/access-points/{ap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_id": {
+            "type": "string",
+            "description": "Swiftlane sl access point identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lobby or garage reader label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "ap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_visitor_pins",
+      "title": "List Swiftlane sl visitor pins",
+      "description": "Retrieve a paginated list of sl visitor pins from Swiftlane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visitor-pins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl visitor pins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_visitor_pin",
+      "title": "Get Swiftlane sl visitor pin",
+      "description": "Fetch full details for one Swiftlane sl visitor pin by pin_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visitor-pins/{pin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "Swiftlane sl visitor pin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "pin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_visitor_pin",
+      "title": "Create Swiftlane sl visitor pin",
+      "description": "Create a new sl visitor pin record in Swiftlane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/visitor-pins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_point_ids": {
+            "type": "array",
+            "description": "Permitted door reader IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "ISO PIN expiration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "access_point_ids",
+          "expires_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_visitor_pin",
+      "title": "Delete Swiftlane sl visitor pin",
+      "description": "Permanently delete a sl visitor pin from Swiftlane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/visitor-pins/{pin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "Swiftlane sl visitor pin identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "pin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_access_groups",
+      "title": "List Swiftlane sl access groups",
+      "description": "Retrieve a paginated list of sl access groups from Swiftlane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl access groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_access_group",
+      "title": "Get Swiftlane sl access group",
+      "description": "Fetch full details for one Swiftlane sl access group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Swiftlane sl access group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_access_group",
+      "title": "Create Swiftlane sl access group",
+      "description": "Create a new sl access group record in Swiftlane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/access-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Role-based door access group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_access_group",
+      "title": "Update Swiftlane sl access group",
+      "description": "Update fields on an existing Swiftlane sl access group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/access-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Swiftlane sl access group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Role-based door access group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_access_group",
+      "title": "Delete Swiftlane sl access group",
+      "description": "Permanently delete a sl access group from Swiftlane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/access-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Swiftlane sl access group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unlock_swiftlane_door",
+      "title": "Remote unlock Swiftlane reader",
+      "description": "Send an authenticated cloud unlock signal to a Swiftlane reader.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/access-points/{ap_id}/unlock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_id": {
+            "type": "string",
+            "description": "Access point UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com",
+        "required": [
+          "ap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sl_access_logs",
+      "title": "Query Swiftlane entry audit logs",
+      "description": "Fetch mobile, face-ID, and PIN unlock events for security audits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/audit-logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swiftlane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.zoho.com/people/api",
+    "sha256": "9fdbc2495d3fd618b77f2f7b2c4d1987016bf7a8e4f646b37ffeb543b5e83027"
+  },
+  "tools": [
+    {
+      "name": "list_zp_employees",
+      "title": "List Zoho People zp employees",
+      "description": "Retrieve a paginated list of zp employees from Zoho People.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/forms/employee/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zp employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zp_employee",
+      "title": "Get Zoho People zp employee",
+      "description": "Fetch full details for one Zoho People zp employee by zp_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/forms/employee/records/{zp_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_employee_id": {
+            "type": "string",
+            "description": "Zoho People zp employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zp_employee",
+      "title": "Create Zoho People zp employee",
+      "description": "Create a new zp employee record in Zoho People.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/people/api/forms/employee/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email_id": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zp_employee",
+      "title": "Update Zoho People zp employee",
+      "description": "Update fields on an existing Zoho People zp employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/people/api/forms/employee/records/{zp_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_employee_id": {
+            "type": "string",
+            "description": "Zoho People zp employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email_id": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zp_employee",
+      "title": "Delete Zoho People zp employee",
+      "description": "Permanently delete a zp employee from Zoho People.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/people/api/forms/employee/records/{zp_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_employee_id": {
+            "type": "string",
+            "description": "Zoho People zp employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zp_leaves",
+      "title": "List Zoho People zp leaves",
+      "description": "Retrieve a paginated list of zp leaves from Zoho People.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/forms/leave/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zp leaves per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zp_leave",
+      "title": "Get Zoho People zp leave",
+      "description": "Fetch full details for one Zoho People zp leave by zp_leave_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/forms/leave/records/{zp_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_leave_id": {
+            "type": "string",
+            "description": "Zoho People zp leave identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zp_leave",
+      "title": "Create Zoho People zp leave",
+      "description": "Create a new zp leave record in Zoho People.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/people/api/forms/leave/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "leave_type": {
+            "type": "string",
+            "description": "Leave type name"
+          },
+          "from_date": {
+            "type": "string",
+            "description": "From date"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "To date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "employee_id",
+          "leave_type",
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zp_leave",
+      "title": "Update Zoho People zp leave",
+      "description": "Update fields on an existing Zoho People zp leave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/people/api/forms/leave/records/{zp_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_leave_id": {
+            "type": "string",
+            "description": "Zoho People zp leave identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "leave_type": {
+            "type": "string",
+            "description": "Leave type name"
+          },
+          "from_date": {
+            "type": "string",
+            "description": "From date"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "To date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zp_timesheets",
+      "title": "List Zoho People zp timesheets",
+      "description": "Retrieve a paginated list of zp timesheets from Zoho People.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/timetracker/timelogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zp timesheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zp_timesheet",
+      "title": "Get Zoho People zp timesheet",
+      "description": "Fetch full details for one Zoho People zp timesheet by zp_timesheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/timetracker/timelogs/{zp_timesheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_timesheet_id": {
+            "type": "string",
+            "description": "Zoho People zp timesheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_timesheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zp_timesheet",
+      "title": "Create Zoho People zp timesheet",
+      "description": "Create a new zp timesheet record in Zoho People.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/people/api/timetracker/timelogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Employee email"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "work_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "string",
+            "description": "HH:MM duration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "user",
+          "job_id",
+          "work_date",
+          "hours"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zp_timesheet",
+      "title": "Update Zoho People zp timesheet",
+      "description": "Update fields on an existing Zoho People zp timesheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/people/api/timetracker/timelogs/{zp_timesheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_timesheet_id": {
+            "type": "string",
+            "description": "Zoho People zp timesheet identifier"
+          },
+          "user": {
+            "type": "string",
+            "description": "Employee email"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "work_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "string",
+            "description": "HH:MM duration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_timesheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zp_departments",
+      "title": "List Zoho People zp departments",
+      "description": "Retrieve a paginated list of zp departments from Zoho People.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/forms/department/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zp departments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zp_department",
+      "title": "Get Zoho People zp department",
+      "description": "Fetch full details for one Zoho People zp department by zp_department_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/forms/department/records/{zp_department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zp_department_id": {
+            "type": "string",
+            "description": "Zoho People zp department identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "zp_department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zp_department",
+      "title": "Create Zoho People zp department",
+      "description": "Create a new zp department record in Zoho People.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/people/api/forms/department/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Department name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "department"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_in_zoho_attendance",
+      "title": "Log Zoho People attendance punch",
+      "description": "Record daily check-in or check-out attendance for an employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/people/api/attendance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "emp_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "check_in": {
+            "type": "string",
+            "description": "Check-in timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "emp_id",
+          "check_in"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_zp_leave_balance",
+      "title": "Fetch Zoho People leave balance",
+      "description": "Retrieve remaining PTO and sick leave balances for an employee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/api/leave/getLeaveTypeDetails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Employee ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://people.zoho.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

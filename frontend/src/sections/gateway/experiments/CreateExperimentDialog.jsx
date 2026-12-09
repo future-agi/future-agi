@@ -1,7 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState } from "react";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -14,6 +13,7 @@ import {
   Checkbox,
   Autocomplete,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 
 const INITIAL = {
@@ -52,7 +52,7 @@ const CreateExperimentDialog = ({ open, onClose, onSubmit, isLoading }) => {
     form.shadow_provider.trim();
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={handleClose}
       maxWidth={false}
@@ -168,13 +168,14 @@ const CreateExperimentDialog = ({ open, onClose, onSubmit, isLoading }) => {
         <Button onClick={handleClose}>Cancel</Button>
         <Button
           variant="contained"
+          color="primary"
           onClick={handleSubmit}
           disabled={!valid || isLoading}
         >
           {startPaused ? "Create (Paused)" : "Create & Start"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

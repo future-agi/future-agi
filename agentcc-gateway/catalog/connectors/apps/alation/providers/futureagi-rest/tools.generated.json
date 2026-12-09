@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.alation.com",
+    "sha256": "f006f369b5a2226c7e1ddf794aa41a3b29b57a77e2bfa4160237db1a87daa1c4"
+  },
+  "tools": [
+    {
+      "name": "list_alation_datasources",
+      "title": "List Alation alation datasources",
+      "description": "Retrieve a paginated list of alation datasources from Alation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/datasource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alation datasources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alation_datasource",
+      "title": "Get Alation alation datasource",
+      "description": "Fetch full details for one Alation alation datasource by alation_datasource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/datasource/{alation_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alation_datasource_id": {
+            "type": "string",
+            "description": "Alation alation datasource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "alation_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alation_datasource",
+      "title": "Create Alation alation datasource",
+      "description": "Create a new alation datasource record in Alation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/datasource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Datasource title"
+          },
+          "dbtype": {
+            "type": "string",
+            "description": "Database engine type"
+          },
+          "uri": {
+            "type": "string",
+            "description": "JDBC connection URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "title",
+          "dbtype",
+          "uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alation_datasource",
+      "title": "Update Alation alation datasource",
+      "description": "Update fields on an existing Alation alation datasource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/integration/v2/datasource/{alation_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alation_datasource_id": {
+            "type": "string",
+            "description": "Alation alation datasource identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Datasource title"
+          },
+          "dbtype": {
+            "type": "string",
+            "description": "Database engine type"
+          },
+          "uri": {
+            "type": "string",
+            "description": "JDBC connection URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "alation_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alation_datasource",
+      "title": "Delete Alation alation datasource",
+      "description": "Permanently delete a alation datasource from Alation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/integration/v2/datasource/{alation_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alation_datasource_id": {
+            "type": "string",
+            "description": "Alation alation datasource identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "alation_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_catalog_articles",
+      "title": "List Alation catalog articles",
+      "description": "Retrieve a paginated list of catalog articles from Alation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/article"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum catalog articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_catalog_article",
+      "title": "Get Alation catalog article",
+      "description": "Fetch full details for one Alation catalog article by catalog_article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/article/{catalog_article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_article_id": {
+            "type": "string",
+            "description": "Alation catalog article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "catalog_article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_catalog_article",
+      "title": "Create Alation catalog article",
+      "description": "Create a new catalog article record in Alation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/article"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Wiki article title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML article body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_catalog_article",
+      "title": "Update Alation catalog article",
+      "description": "Update fields on an existing Alation catalog article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/integration/v2/article/{catalog_article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_article_id": {
+            "type": "string",
+            "description": "Alation catalog article identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Wiki article title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML article body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "catalog_article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stewardship_policies",
+      "title": "List Alation stewardship policies",
+      "description": "Retrieve a paginated list of stewardship policies from Alation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stewardship policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stewardship_policy",
+      "title": "Get Alation stewardship policy",
+      "description": "Fetch full details for one Alation stewardship policy by stewardship_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/policy/{stewardship_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stewardship_policy_id": {
+            "type": "string",
+            "description": "Alation stewardship policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "stewardship_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stewardship_policy",
+      "title": "Create Alation stewardship policy",
+      "description": "Create a new stewardship policy record in Alation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Governance policy title"
+          },
+          "stewards": {
+            "type": "array",
+            "description": "Steward IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stewardship_policy",
+      "title": "Update Alation stewardship policy",
+      "description": "Update fields on an existing Alation stewardship policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/integration/v2/policy/{stewardship_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stewardship_policy_id": {
+            "type": "string",
+            "description": "Alation stewardship policy identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Governance policy title"
+          },
+          "stewards": {
+            "type": "array",
+            "description": "Steward IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "stewardship_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_catalog_schemas",
+      "title": "List Alation catalog schemas",
+      "description": "Retrieve a paginated list of catalog schemas from Alation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/schema"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ds_id": {
+            "type": "integer",
+            "description": "Datasource ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum catalog schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_catalog_schema",
+      "title": "Get Alation catalog schema",
+      "description": "Fetch full details for one Alation catalog schema by catalog_schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/schema/{catalog_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ds_id": {
+            "type": "integer",
+            "description": "Datasource ID"
+          },
+          "catalog_schema_id": {
+            "type": "string",
+            "description": "Alation catalog schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "catalog_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_catalog_schemas",
+      "title": "Search Alation catalog schemas",
+      "description": "Search and filter Alation catalog schemas by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/schema/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ds_id": {
+            "type": "integer",
+            "description": "Datasource ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for catalog schemas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extract_alation_metadata",
+      "title": "Extract Alation metadata",
+      "description": "Launch an automated metadata extraction job for a datasource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/datasource/{ds_id}/mde"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ds_id": {
+            "type": "integer",
+            "description": "Datasource ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "ds_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_lineage_edges",
+      "title": "Publish Alation lineage edges",
+      "description": "Ingest external dataflow lineage edges into Alation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/lineage/edges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataflow_objects": {
+            "type": "array",
+            "description": "Lineage dataflow definitions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "paths": {
+            "type": "array",
+            "description": "Source-to-target edge pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alation.com",
+        "required": [
+          "dataflow_objects",
+          "paths"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

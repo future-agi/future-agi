@@ -1,0 +1,16 @@
+== repo config, git log range e88737ae..2ff7821f
+11:58PM WRN Invalid .gitleaksignore entry fingerprint=api_contracts/service_envelope/v1/vectors.json
+11:58PM WRN Invalid .gitleaksignore entry fingerprint=api_contracts/service_envelope/v1/vectors.json
+11:58PM INF Unknown SCM platform. Use --platform to include links in findings. host=10.20.0.19
+11:58PM INF 2 commits scanned.
+11:58PM INF scanned ~42173 bytes (42.17 KB) in 165ms
+11:58PM INF no leaks found
+exit 0
+== built-in defaults, format-patch on stdin, from outside the repo
+11:58PM INF scanned ~58285 bytes (58.28 KB) in 176ms
+11:58PM INF no leaks found
+exit 0
+== positive control, built-in defaults (random synthetic AWS-style key id, generated in the pipe, redacted, never written)
+11:58PM INF scanned ~41 bytes (41 bytes) in 159ms
+11:58PM WRN leaks found: 1
+exit 1

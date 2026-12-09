@@ -12,8 +12,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
-import zlib
-from collections.abc import Callable
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, NamedTuple
 
@@ -61,7 +60,12 @@ from simulate.services.hosted_harness import (
     fail_unscheduled,
     run_idempotency_key,
 )
-from simulate.services.hosted_harness_gateway import load_source_archive
+from simulate.services.hosted_harness_gateway import (
+    PRIVATE_GITHUB_ENVIRONMENT_MESSAGE,
+    PRIVATE_GITHUB_UNAVAILABLE_CODE,
+    SourceSymlink,
+    source_file_mode,
+)
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -79,6 +83,12 @@ MAX_PATCH_BYTES = 2 * 1024 * 1024
 # The engine asks once more for a check run that failed on the platform's side, under its
 # label with this suffix and the same repeat: either one is the same check.
 AGAIN_SUFFIX = "-again"
+
+
+@dataclass(frozen=True)
+class _SourceFile:
+    data: bytes
+    mode: int
 
 
 def _locked_running(fix_run_id: Any) -> AgentFixRun:
@@ -321,8 +331,29 @@ def add_candidate(
     patch_key = _patch_key(fix_run, attempt, patch)
     candidate = fix_run.candidates.filter(attempt=attempt).first()
     if candidate is None:
-        # Prepare outside the lock. A losing upload cannot overwrite different bytes.
-        prepared = kind.prepare_candidate(fix_run, files, attempt)
+        files = archive_files(tree, candidate=True)
+        base = archive_files(source_archive(fix_run))
+        _refuse_locked_changes(fix_run, base, files)
+        # Made from the tree, not taken from the engine: the patch a user downloads or a
+        # pull request ships is the version that was checked.
+        patch = _patch(base, files)
+        if len(patch) > MAX_PATCH_BYTES:
+            raise HostedHarnessError(
+                "fix_patch_too_large",
+                "the candidate's patch is too large",
+                status_code=413,
+            )
+        # Storage first, outside the fix's lock: an object no candidate points at is
+        # harmless, a candidate without its files is not.
+        prepared = kind.prepare_candidate(
+            fix_run,
+            {
+                path: file if isinstance(file, SourceSymlink) else file.data
+                for path, file in files.items()
+            },
+            attempt,
+        )
+        patch_key = _object_key(fix_run, f"candidate-{attempt}.patch")
         _put(patch_key, patch, "text/x-diff")
         counted = counted_files(fix_run, patch)
         with transaction.atomic():
@@ -410,7 +441,9 @@ def _refuse_other_than_submitted(
 
 
 def _refuse_locked_changes(
-    locked: list[str], base: dict[str, bytes], files: dict[str, bytes]
+    fix_run: AgentFixRun,
+    base: dict[str, _SourceFile | SourceSymlink],
+    files: dict[str, _SourceFile | SourceSymlink],
 ) -> None:
     """Refuse a candidate whose files differ from the base on any locked path."""
     hits = sorted(
@@ -427,8 +460,11 @@ def _refuse_locked_changes(
         )
 
 
-def _patch(base: dict[str, bytes], files: dict[str, bytes]) -> bytes:
-    """The files' change on the base as a git patch. The changed files go in as blobs of a
+def _patch(
+    base: dict[str, _SourceFile | SourceSymlink],
+    files: dict[str, _SourceFile | SourceSymlink],
+) -> bytes:
+    """The files' content and mode changes as a git patch. Changed files go in as blobs of a
     scratch repository: no path of the tree is written to disk, and none of the agent's
     attribute or ignore files changes what is compared."""
     changed = sorted(
@@ -454,14 +490,19 @@ def _patch(base: dict[str, bytes], files: dict[str, bytes]) -> bytes:
 
 
 def _git_tree(
-    repo: str, name: str, files: dict[str, bytes], new_executables: set[str]
+    repo: str, name: str, files: dict[str, _SourceFile | SourceSymlink]
 ) -> str:
     index = {"GIT_INDEX_FILE": f"{repo}/{name}.index"}
     entries = b""
-    for path, data in files.items():
+    for path, file in files.items():
+        if isinstance(file, SourceSymlink):
+            data = file.target.encode("utf-8", "surrogateescape")
+            mode = 0o120000
+        else:
+            data = file.data
+            mode = 0o100000 | file.mode
         blob = _git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=data)
-        mode = b"100755" if path in new_executables else b"100644"
-        entries += b"%s %s\t%s\0" % (mode, blob.strip(), path.encode())
+        entries += b"%o %s\t%s\0" % (mode, blob.strip(), path.encode())
     _git(repo, "update-index", "-z", "--add", "--index-info", stdin=entries, env=index)
     return _git(repo, "write-tree", env=index).decode().strip()
 
@@ -479,14 +520,15 @@ def _git(
     ).stdout
 
 
-def archive_files(body: bytes) -> dict[str, bytes]:
-    """An agent tree's files by their path from the agent's root, refusing a tree whose
-    unpacked size, file count or entry count is over the limit before reading a file,
-    and one with a path a patch cannot name as it is: absolute, or with an empty, "."
-    or ".." part.
+def archive_files(
+    body: bytes, *, candidate: bool = False
+) -> dict[str, _SourceFile | SourceSymlink]:
+    """Read files and symlink metadata, enforcing limits before reading file data.
 
-    The headers are read one at a time, and reading stops at the first over the limit: a
-    small gzip of a huge number of entries, files, folders or links, is never expanded."""
+    Base file modes come from the source as checked out. Candidates use the same canonical
+    file modes as store_source_archive, not the engine's incoming tar metadata. Symlinks
+    keep their targets without being followed, and count towards both tree limits.
+    """
     max_bytes = settings.AGENT_FIX_MAX_TREE_BYTES
     max_files = settings.AGENT_FIX_MAX_TREE_FILES
     too_large = HostedHarnessError(
@@ -496,29 +538,42 @@ def archive_files(body: bytes) -> dict[str, bytes]:
     )
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            members: list[tarfile.TarInfo] = []
-            entries = size = 0
-            for member in archive:
-                entries += 1
-                if member.isfile():
-                    size += member.size
-                    members.append(member)
-                # A folder or link is an entry too. A tree has fewer of them than files,
-                # so twice the file limit bounds the entries of every kind.
-                if (
-                    len(members) > max_files
-                    or entries > 2 * max_files
-                    or size > max_bytes
-                ):
-                    raise too_large
-            files = {}
+            members = [
+                member
+                for member in archive.getmembers()
+                if member.isfile() or member.issym()
+            ]
+            if (
+                len(members) > max_files
+                or sum(
+                    len(member.linkname.encode("utf-8", "surrogateescape"))
+                    if member.issym()
+                    else member.size
+                    for member in members
+                )
+                > max_bytes
+            ):
+                raise HostedHarnessError(
+                    "fix_tree_too_large",
+                    "the candidate's tree is over the size limit",
+                    status_code=413,
+                )
+            files: dict[str, _SourceFile | SourceSymlink] = {}
             for member in members:
+                path = member.name.removeprefix("./").removeprefix("source/")
+                if member.issym():
+                    files[path] = SourceSymlink(member.linkname)
+                    continue
                 extracted = archive.extractfile(member)
                 if extracted is not None:
-                    path = member.name.removeprefix("./").removeprefix("source/")
-                    files[path] = extracted.read()
-    # A truncated or corrupt gzip raises past TarError.
-    except (tarfile.TarError, EOFError, zlib.error, OSError) as exc:
+                    data = extracted.read()
+                    mode = (
+                        source_file_mode(data)
+                        if candidate
+                        else (0o755 if member.mode & 0o111 else 0o644)
+                    )
+                    files[path] = _SourceFile(data, mode)
+    except tarfile.TarError as exc:
         raise HostedHarnessError(
             "fix_tree_invalid", "the candidate's tree is not a tar.gz", status_code=400
         ) from exc
@@ -920,6 +975,17 @@ def _ending_failure(
     the engine's own error text."""
     if report.ending != Ending.FAILED:
         return None
+    if (
+        report.failure is not None
+        and report.failure.code == PRIVATE_GITHUB_UNAVAILABLE_CODE
+    ):
+        # The agent's private repository can no longer be read here, which the user
+        # fixes by uploading the code: said in the environment's own words, whichever
+        # side the engine reports it on, with no alert, since nothing of ours failed.
+        return {
+            "code": PRIVATE_GITHUB_UNAVAILABLE_CODE,
+            "message": PRIVATE_GITHUB_ENVIRONMENT_MESSAGE,
+        }
     if report.failure is not None and report.failure.owner == FailureOwner.USER:
         return {"code": report.failure.code, "message": report.failure.message}
     logger.error(

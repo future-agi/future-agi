@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "finnhub"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/finnhub/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Finnhub-Token"
+      secret: true
+      label: "Finnhub API key"
+      help: "API credential from your Finnhub developer settings."
+      helpUrl: "https://finnhub.io/docs/api"
+  verify:
+    tool: "list_fh_news_items"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://finnhub.io/docs/api"
+    format: "openapi-3"
+    sha256: "5bf266a2f58f7dcc6d44b2f5023b512084dfbc3e8a6c9706667752edf4fe6735"
+    licence: "Vendor API specification at finnhub.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://finnhub.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

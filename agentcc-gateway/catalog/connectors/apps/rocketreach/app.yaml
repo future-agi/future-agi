@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rocketreach"
+version: "1.0.0"
+name: "RocketReach"
+description: "Contact intelligence API for finding verified B2B emails, direct dials, and company profiles."
+vendor:
+  name: "RocketReach"
+  domains:
+    - "rocketreach.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-intelligence"
+  - "contact-data"
+  - "enrichment"
+tags:
+  - "contact-lookup"
+  - "b2b-data"
+  - "prospecting"
+  - "enrichment"
+docsUrl: "https://rocketreach.co/api/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://rocketreach.co/api/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

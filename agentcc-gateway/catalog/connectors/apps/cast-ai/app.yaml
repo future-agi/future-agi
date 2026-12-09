@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cast-ai"
+version: "1.0.0"
+name: "CAST AI"
+description: "Optimize Kubernetes costs with CAST AI autoscaling policies, node templates, and rebalancing."
+vendor:
+  name: "CAST AI"
+  domains:
+    - "cast.ai"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "finops"
+  - "autoscaling"
+tags:
+  - "cast-ai"
+  - "k8s-autoscaling"
+  - "spot-instances"
+  - "rebalancing"
+docsUrl: "https://api.cast.ai/v1/spec/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.cast.ai/v1/spec/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

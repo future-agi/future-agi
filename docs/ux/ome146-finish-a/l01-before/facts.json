@@ -1,0 +1,5074 @@
+[
+  {
+    "kind": "incomplete",
+    "tab": "data",
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "theme": "light"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": [
+      "/tmp/o146fa-e2e/before/incomplete-data-1440-light.png",
+      "/tmp/o146fa-e2e/before/incomplete-drawer-data-1440-light.png"
+    ],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 13662,
+        "status": 200,
+        "settledAt": 21654
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 13663,
+        "status": 200,
+        "settledAt": 21667
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 13664,
+        "status": 409,
+        "settledAt": 19274
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "example_id": "13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b",
+          "full": "true"
+        },
+        "at": 24334,
+        "status": 200,
+        "settledAt": 25540
+      },
+      {
+        "endpoint": "taskCompare",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/task-compare/",
+        "query": {
+          "row": "13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b",
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9"
+        },
+        "at": 25642,
+        "status": 200,
+        "settledAt": 26910
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 29232,
+        "status": 409,
+        "settledAt": 31305
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 29232,
+        "status": 200,
+        "settledAt": 32826
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 29232,
+        "status": 200,
+        "settledAt": 32928
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": false,
+      "counts": {
+        "results": {
+          "total": 2,
+          "byStatus": {
+            "200": 2
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\n\nShow\n\nAll\nWorse (0)\nBetter (0)\nChanged (0)\nFilter\nSort: worse first\n2 runs · baseline #1\nDiff\n\nReview\n\nView\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nRow\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n100%\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n100%\n\n0 improved · 0 regressed · 1 unchanged\n\nOutput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\n0\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nPass\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\nPass\n\nRows 1\n\nJ/K or ↑/↓ move · Enter open · X select · ? keys",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Show",
+        "Review",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "0 improved · 0 regressed · 1 unchanged",
+        "Output",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Pass",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Rows 1",
+        "J/K or ↑/↓ move · Enter open · X select · ? keys"
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "All",
+          "enabled": true
+        },
+        {
+          "text": "Worse (0)",
+          "enabled": true
+        },
+        {
+          "text": "Better (0)",
+          "enabled": true
+        },
+        {
+          "text": "Changed (0)",
+          "enabled": true
+        },
+        {
+          "text": "Filter",
+          "enabled": true
+        },
+        {
+          "text": "Sort: worse first",
+          "enabled": true
+        },
+        {
+          "text": "2 runs · baseline #1",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "View",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterRow": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&dtab=trajectory",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 3,
+          "byStatus": {
+            "200": 3
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 1,
+          "byStatus": {
+            "200": 1
+          }
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": {
+          "x": 1396,
+          "y": 176,
+          "w": 28,
+          "h": 28,
+          "bottom": 204,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 880,
+          "y": 163,
+          "w": 560,
+          "h": 737,
+          "bottom": 900,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\n\nReview\n\nView\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nRow\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n100%\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n100%\n\n0 improved · 0 regressed · 1 unchanged\n\nOutput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\n0\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nPass\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nRow 0\n\n1 of 1\n\nSide by side\n\nWhy it passed: #1 passed. #2 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\nPrompt\nCompare with\n\nNo trace for this try\n\nThis run has no traces, so there are no steps.\n\nTest a fix on #1 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Review",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "0 improved · 0 regressed · 1 unchanged",
+        "Output",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Pass",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "1 of 1",
+        "Why it passed: #1 passed. #2 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "No trace for this try",
+        "This run has no traces, so there are no steps."
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "View",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Compare with",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #1 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&dtab=trajectory",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 5,
+          "byStatus": {
+            "200": 5
+          }
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 1,
+          "byStatus": {
+            "200": 1
+          }
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": {
+          "x": 1396,
+          "y": 176,
+          "w": 28,
+          "h": 28,
+          "bottom": 204,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 880,
+          "y": 163,
+          "w": 560,
+          "h": 737,
+          "bottom": 900,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\n\nReview\n\nView\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nRow\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n100%\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n100%\n\n0 improved · 0 regressed · 1 unchanged\n\nOutput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\n0\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nPass\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nRow 0\n\n1 of 1\n\nSide by side\n\nWhy it passed: #1 passed. #2 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\nPrompt\nCompare with\n\nNo trace for this try\n\nThis run has no traces, so there are no steps.\n\nTest a fix on #1 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Review",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "0 improved · 0 regressed · 1 unchanged",
+        "Output",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Pass",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "1 of 1",
+        "Why it passed: #1 passed. #2 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "No trace for this try",
+        "This run has no traces, so there are no steps."
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "View",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Compare with",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #1 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    }
+  },
+  {
+    "kind": "incomplete",
+    "tab": "data",
+    "viewport": {
+      "width": 390,
+      "height": 844,
+      "theme": "light"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": [
+      "/tmp/o146fa-e2e/before/incomplete-data-390-light.png",
+      "/tmp/o146fa-e2e/before/incomplete-drawer-data-390-light.png"
+    ],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 5928,
+        "status": 200,
+        "settledAt": 11054
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 5928,
+        "status": 200,
+        "settledAt": 10605
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 5928,
+        "status": 409,
+        "settledAt": 9505
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "example_id": "13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b",
+          "full": "true"
+        },
+        "at": 13218,
+        "status": 200,
+        "settledAt": 14292
+      },
+      {
+        "endpoint": "taskCompare",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/task-compare/",
+        "query": {
+          "row": "13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b",
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9"
+        },
+        "at": 14386,
+        "status": 200,
+        "settledAt": 15199
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 17197,
+        "status": 409,
+        "settledAt": 19870
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 17197,
+        "status": 200,
+        "settledAt": 22079
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 17197,
+        "status": 200,
+        "settledAt": 22056
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 2,
+          "byStatus": {
+            "200": 2
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 12,
+          "y": 319,
+          "w": 366,
+          "h": 50,
+          "bottom": 369,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": {
+          "x": 12,
+          "y": 319,
+          "w": 366,
+          "h": 50,
+          "bottom": 369,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nAll rows\nworse first\n2 runs\nDiff\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row\nRow\n\nOutput\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n0\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\nPass\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\n2 more runs →\n\nRows 1\n\nJ/K or ↑/↓ move · Enter open · X select · ? keys",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Output",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Rows 1",
+        "J/K or ↑/↓ move · Enter open · X select · ? keys"
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "All rows",
+          "enabled": true
+        },
+        {
+          "text": "worse first",
+          "enabled": true
+        },
+        {
+          "text": "2 runs",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "2 more runs →",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterRow": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&dtab=trajectory",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 3,
+          "byStatus": {
+            "200": 3
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 1,
+          "byStatus": {
+            "200": 1
+          }
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": false,
+          "hitBy": ""
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": false,
+          "hitBy": "MuiStack-root css-15r34f1"
+        },
+        "primary": null,
+        "inline": {
+          "x": 12,
+          "y": 319,
+          "w": 366,
+          "h": 50,
+          "bottom": 369,
+          "hitsSelf": false,
+          "hitBy": "MuiTypography-root MuiTypography-body2 css-1f0beky"
+        },
+        "drawerClose": {
+          "x": 346,
+          "y": 60,
+          "w": 28,
+          "h": 28,
+          "bottom": 88,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 475,
+          "bottom": 844,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 12,
+          "y": 319,
+          "w": 366,
+          "h": 50,
+          "bottom": 369,
+          "hitsSelf": false,
+          "hitBy": "MuiTypography-root MuiTypography-body2 css-1f0beky"
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\nRow\n\nOutput\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\nInput\n\n0\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\n1 more run →\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nBack\n\nRow 0\n\nSide by side\n\nWhy it passed: #1 passed. #2 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\nPrompt\nCompare with\n\nNo trace for this try\n\nThis run has no traces, so there are no steps.\n\nTest a fix on #1 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Output",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "Why it passed: #1 passed. #2 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "No trace for this try",
+        "This run has no traces, so there are no steps."
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "1 more run →",
+          "enabled": true
+        },
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Compare with",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #1 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&dtab=trajectory",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 5,
+          "byStatus": {
+            "200": 5
+          }
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 1,
+          "byStatus": {
+            "200": 1
+          }
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": false,
+          "hitBy": ""
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": false,
+          "hitBy": "MuiStack-root css-15r34f1"
+        },
+        "primary": null,
+        "inline": {
+          "x": 12,
+          "y": 319,
+          "w": 366,
+          "h": 50,
+          "bottom": 369,
+          "hitsSelf": false,
+          "hitBy": "MuiTypography-root MuiTypography-body2 css-1f0beky"
+        },
+        "drawerClose": {
+          "x": 346,
+          "y": 60,
+          "w": 28,
+          "h": 28,
+          "bottom": 88,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 475,
+          "bottom": 844,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 12,
+          "y": 319,
+          "w": 366,
+          "h": 50,
+          "bottom": 369,
+          "hitsSelf": false,
+          "hitBy": "MuiTypography-root MuiTypography-body2 css-1f0beky"
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\nRow\n\nOutput\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\nInput\n\n0\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\n1 more run →\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nBack\n\nRow 0\n\nSide by side\n\nWhy it passed: #1 passed. #2 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\nPrompt\nCompare with\n\nNo trace for this try\n\nThis run has no traces, so there are no steps.\n\nTest a fix on #1 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Output",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "Why it passed: #1 passed. #2 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "No trace for this try",
+        "This run has no traces, so there are no steps."
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "1 more run →",
+          "enabled": true
+        },
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Compare with",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #1 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    }
+  },
+  {
+    "kind": "incomplete",
+    "tab": "data",
+    "viewport": {
+      "width": 360,
+      "height": 780,
+      "theme": "light"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": [
+      "/tmp/o146fa-e2e/before/incomplete-data-360-light.png",
+      "/tmp/o146fa-e2e/before/incomplete-drawer-data-360-light.png"
+    ],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 6739,
+        "status": 200,
+        "settledAt": 11445
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 6739,
+        "status": 200,
+        "settledAt": 11447
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 6739,
+        "status": 409,
+        "settledAt": 10438
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "example_id": "13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b",
+          "full": "true"
+        },
+        "at": 13607,
+        "status": 200,
+        "settledAt": 14772
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 16805,
+        "status": 409,
+        "settledAt": 18477
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 16805,
+        "failure": "net::ERR_INTERNET_DISCONNECTED",
+        "settledAt": 16937
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 16805,
+        "failure": "net::ERR_INTERNET_DISCONNECTED",
+        "settledAt": 16938
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 17945,
+        "status": 200,
+        "settledAt": 20974
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 17948,
+        "status": 200,
+        "settledAt": 21068
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 2,
+          "byStatus": {
+            "200": 2
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 12,
+          "y": 315,
+          "w": 336,
+          "h": 50,
+          "bottom": 365,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": {
+          "x": 12,
+          "y": 315,
+          "w": 336,
+          "h": 50,
+          "bottom": 365,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nAll rows\nworse first\n2 runs\nDiff\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row\nRow\n\nOutput\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n0\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\nPass\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\n2 more runs →\n\nRows 1\n\nJ/K or ↑/↓ move · Enter open · X select · ? keys",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Output",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Rows 1",
+        "J/K or ↑/↓ move · Enter open · X select · ? keys"
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "All rows",
+          "enabled": true
+        },
+        {
+          "text": "worse first",
+          "enabled": true
+        },
+        {
+          "text": "2 runs",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "2 more runs →",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterRow": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 3,
+          "byStatus": {
+            "200": 3
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": false,
+          "hitBy": ""
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": false,
+          "hitBy": "MuiStack-root css-15r34f1"
+        },
+        "primary": null,
+        "inline": {
+          "x": 12,
+          "y": 315,
+          "w": 336,
+          "h": 50,
+          "bottom": 365,
+          "hitsSelf": false,
+          "hitBy": "css-bcbtq"
+        },
+        "drawerClose": {
+          "x": 316,
+          "y": 60,
+          "w": 28,
+          "h": 28,
+          "bottom": 88,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 0,
+          "y": 365,
+          "w": 360,
+          "h": 415,
+          "bottom": 780,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 12,
+          "y": 315,
+          "w": 336,
+          "h": 50,
+          "bottom": 365,
+          "hitsSelf": false,
+          "hitBy": "css-bcbtq"
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\nRow\n\nOutput\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\nInput\n\n0\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\n1 more run →\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nBack\n\nRow 0\n\nSide by side\n\nWhy it passed: #2 passed. Baseline #1 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\n\nOUTPUTS\n\nDiff vs:\n\nOff\nBaseline\nExpected\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\nLatency\n\n2.3 s\n\nTokens\n\n—\n\nCost\n\n$0.00\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\nLatency\n\n2.3 s\n\n(+7 ms)\n\nTokens\n\n—\n\nCost\n\n$0.00\n\nWhich answer is better?\n\n#1 is better\nTie\n#2 is better\n\nJ / K: next / previous row\n\nSaving reviews isn't available in this release.\n\nEXPECTED\n\nEdit in dataset\n\nThis dataset has no reference column\n\nINPUT\n\nFormatted\nRaw\n\nColumn 1\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nSCORES\n\nEval\n\n#1\n\nPrompt\nBaseline\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nPass\n\nPass\n\nAdd to dataset\nAdd to annotation queue\nRe-run\nTest a fix on #2 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Output",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "Why it passed: #2 passed. Baseline #1 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "OUTPUTS",
+        "Diff vs:",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Latency",
+        "2.3 s",
+        "Tokens",
+        "—",
+        "Cost",
+        "$0.00",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Latency",
+        "2.3 s",
+        "(+7 ms)",
+        "Tokens",
+        "—",
+        "Cost",
+        "$0.00",
+        "Which answer is better?",
+        "J / K: next / previous row",
+        "Saving reviews isn't available in this release.",
+        "EXPECTED",
+        "This dataset has no reference column",
+        "INPUT",
+        "Column 1",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "SCORES",
+        "Eval",
+        "#1",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "Pass",
+        "Pass"
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "1 more run →",
+          "enabled": true
+        },
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Off",
+          "enabled": true
+        },
+        {
+          "text": "Baseline",
+          "enabled": true
+        },
+        {
+          "text": "Expected",
+          "enabled": false
+        },
+        {
+          "text": "#1 is better",
+          "enabled": false
+        },
+        {
+          "text": "Tie",
+          "enabled": false
+        },
+        {
+          "text": "#2 is better",
+          "enabled": false
+        },
+        {
+          "text": "Edit in dataset",
+          "enabled": true
+        },
+        {
+          "text": "Formatted",
+          "enabled": true
+        },
+        {
+          "text": "Raw",
+          "enabled": true
+        },
+        {
+          "text": "Pass",
+          "enabled": true
+        },
+        {
+          "text": "Pass",
+          "enabled": true
+        },
+        {
+          "text": "Add to dataset",
+          "enabled": true
+        },
+        {
+          "text": "Add to annotation queue",
+          "enabled": true
+        },
+        {
+          "text": "Re-run",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #2 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 7,
+          "byStatus": {
+            "200": 5,
+            "failed": 2
+          }
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": false,
+          "hitBy": ""
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": false,
+          "hitBy": "MuiStack-root css-15r34f1"
+        },
+        "primary": null,
+        "inline": {
+          "x": 12,
+          "y": 315,
+          "w": 336,
+          "h": 50,
+          "bottom": 365,
+          "hitsSelf": false,
+          "hitBy": "css-bcbtq"
+        },
+        "drawerClose": {
+          "x": 316,
+          "y": 60,
+          "w": 28,
+          "h": 28,
+          "bottom": 88,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 0,
+          "y": 365,
+          "w": 360,
+          "h": 415,
+          "bottom": 780,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 12,
+          "y": 315,
+          "w": 336,
+          "h": 50,
+          "bottom": 365,
+          "hitsSelf": false,
+          "hitBy": "css-bcbtq"
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\nRow\n\nOutput\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\nInput\n\n0\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\n1 more run →\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nBack\n\nRow 0\n\nSide by side\n\nWhy it passed: #2 passed. Baseline #1 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\n\nOUTPUTS\n\nDiff vs:\n\nOff\nBaseline\nExpected\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\nLatency\n\n2.3 s\n\nTokens\n\n—\n\nCost\n\n$0.00\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\nLatency\n\n2.3 s\n\n(+7 ms)\n\nTokens\n\n—\n\nCost\n\n$0.00\n\nWhich answer is better?\n\n#1 is better\nTie\n#2 is better\n\nJ / K: next / previous row\n\nSaving reviews isn't available in this release.\n\nEXPECTED\n\nEdit in dataset\n\nThis dataset has no reference column\n\nINPUT\n\nFormatted\nRaw\n\nColumn 1\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nSCORES\n\nEval\n\n#1\n\nPrompt\nBaseline\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nPass\n\nPass\n\nAdd to dataset\nAdd to annotation queue\nRe-run\nTest a fix on #2 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Output",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "Why it passed: #2 passed. Baseline #1 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "OUTPUTS",
+        "Diff vs:",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Latency",
+        "2.3 s",
+        "Tokens",
+        "—",
+        "Cost",
+        "$0.00",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Latency",
+        "2.3 s",
+        "(+7 ms)",
+        "Tokens",
+        "—",
+        "Cost",
+        "$0.00",
+        "Which answer is better?",
+        "J / K: next / previous row",
+        "Saving reviews isn't available in this release.",
+        "EXPECTED",
+        "This dataset has no reference column",
+        "INPUT",
+        "Column 1",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "SCORES",
+        "Eval",
+        "#1",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "Pass",
+        "Pass"
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "1 more run →",
+          "enabled": true
+        },
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Off",
+          "enabled": true
+        },
+        {
+          "text": "Baseline",
+          "enabled": true
+        },
+        {
+          "text": "Expected",
+          "enabled": false
+        },
+        {
+          "text": "#1 is better",
+          "enabled": false
+        },
+        {
+          "text": "Tie",
+          "enabled": false
+        },
+        {
+          "text": "#2 is better",
+          "enabled": false
+        },
+        {
+          "text": "Edit in dataset",
+          "enabled": true
+        },
+        {
+          "text": "Formatted",
+          "enabled": true
+        },
+        {
+          "text": "Raw",
+          "enabled": true
+        },
+        {
+          "text": "Pass",
+          "enabled": true
+        },
+        {
+          "text": "Pass",
+          "enabled": true
+        },
+        {
+          "text": "Add to dataset",
+          "enabled": true
+        },
+        {
+          "text": "Add to annotation queue",
+          "enabled": true
+        },
+        {
+          "text": "Re-run",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #2 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    }
+  },
+  {
+    "kind": "incomplete",
+    "tab": "data",
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "theme": "dark"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": [
+      "/tmp/o146fa-e2e/before/incomplete-data-1440-dark.png",
+      "/tmp/o146fa-e2e/before/incomplete-drawer-data-1440-dark.png"
+    ],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 7518,
+        "status": 200,
+        "settledAt": 12403
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 7518,
+        "status": 200,
+        "settledAt": 12451
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 7518,
+        "status": 409,
+        "settledAt": 11595
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "example_id": "13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b",
+          "full": "true"
+        },
+        "at": 14740,
+        "status": 200,
+        "settledAt": 15781
+      },
+      {
+        "endpoint": "taskCompare",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/task-compare/",
+        "query": {
+          "row": "13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b",
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9"
+        },
+        "at": 15852,
+        "status": 200,
+        "settledAt": 16481
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "include": "root_causes"
+        },
+        "at": 18557,
+        "status": 409,
+        "settledAt": 21935
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "sort": "regressed",
+          "page": "0",
+          "page_size": "1000"
+        },
+        "at": 18557,
+        "status": 200,
+        "settledAt": 23611
+      },
+      {
+        "endpoint": "results",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "shape": "matrix",
+          "page": "0",
+          "page_size": "500",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "measure": "pass_at_1"
+        },
+        "at": 18557,
+        "status": 200,
+        "settledAt": 23676
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 2,
+          "byStatus": {
+            "200": 2
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\n\nShow\n\nAll\nWorse (0)\nBetter (0)\nChanged (0)\nFilter\nSort: worse first\n2 runs · baseline #1\nDiff\n\nReview\n\nView\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nRow\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n100%\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n100%\n\n0 improved · 0 regressed · 1 unchanged\n\nOutput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\n0\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nPass\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\nPass\n\nRows 1\n\nJ/K or ↑/↓ move · Enter open · X select · ? keys",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Show",
+        "Review",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "0 improved · 0 regressed · 1 unchanged",
+        "Output",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Pass",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Rows 1",
+        "J/K or ↑/↓ move · Enter open · X select · ? keys"
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "All",
+          "enabled": true
+        },
+        {
+          "text": "Worse (0)",
+          "enabled": true
+        },
+        {
+          "text": "Better (0)",
+          "enabled": true
+        },
+        {
+          "text": "Changed (0)",
+          "enabled": true
+        },
+        {
+          "text": "Filter",
+          "enabled": true
+        },
+        {
+          "text": "Sort: worse first",
+          "enabled": true
+        },
+        {
+          "text": "2 runs · baseline #1",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "View",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "dark",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(10, 10, 11)",
+      "darkBackground": true,
+      "toasts": []
+    },
+    "afterRow": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&dtab=trajectory",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 3,
+          "byStatus": {
+            "200": 3
+          }
+        },
+        "analysis": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "rootCauses": {
+          "total": 1,
+          "byStatus": {
+            "409": 1
+          }
+        },
+        "taskCompare": {
+          "total": 1,
+          "byStatus": {
+            "200": 1
+          }
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": {
+          "x": 1396,
+          "y": 176,
+          "w": 28,
+          "h": 28,
+          "bottom": 204,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 880,
+          "y": 163,
+          "w": 560,
+          "h": 737,
+          "bottom": 900,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\n\nReview\n\nView\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nRow\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n100%\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n100%\n\n0 improved · 0 regressed · 1 unchanged\n\nOutput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\n0\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nPass\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nRow 0\n\n1 of 1\n\nSide by side\n\nWhy it passed: #1 passed. #2 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\nPrompt\nCompare with\n\nNo trace for this try\n\nThis run has no traces, so there are no steps.\n\nTest a fix on #1 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Review",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "0 improved · 0 regressed · 1 unchanged",
+        "Output",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Pass",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "1 of 1",
+        "Why it passed: #1 passed. #2 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "No trace for this try",
+        "This run has no traces, so there are no steps."
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "View",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Compare with",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #1 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "dark",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(10, 10, 11)",
+      "darkBackground": true,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/data?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d&row=13ad0c85-23c1-5e0a-b80a-4b9af4c72b9b&run=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&dtab=trajectory",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 5,
+          "byStatus": {
+            "200": 5
+          }
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 1,
+          "byStatus": {
+            "200": 1
+          }
+        }
+      },
+      "inlineVisibleCount": 1,
+      "inlineVisible": true,
+      "drawerVisible": true,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": null,
+        "inline": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerClose": {
+          "x": 1396,
+          "y": 176,
+          "w": 28,
+          "h": 28,
+          "bottom": 204,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "drawerPanel": {
+          "x": 880,
+          "y": 163,
+          "w": 560,
+          "h": 737,
+          "bottom": 900,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "band": {
+          "x": 212,
+          "y": 129,
+          "w": 1216,
+          "h": 34,
+          "bottom": 163,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": [],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\nRecorded results are shown below.\n\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\n\n​\nDiff\n\nReview\n\nView\nMore\n​\nFilter rows by status, run or evaluator score. Press Enter to apply.\nPress SPACE to select this row​\n\ne2e-exp014-0-mx0mx9gi-shared-eval\n\nv1\n\nRow\nInput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n100%\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n100%\n\n0 improved · 0 regressed · 1 unchanged\n\nOutput\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\n1 row\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\n1 row\n\n0\n\nInput for e2e-exp014-0-mx0mx9gi-incomplete\n\nPass\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\necho: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]\n\n0 steps · 0 tool calls\n\nPass\n\nRows 1\n\nJ/K or ↑/↓ next row · Esc close · ? keys\n\nRow 0\n\n1 of 1\n\nSide by side\n\nWhy it passed: #1 passed. #2 passed too.\n\n#1\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model\n\nBaseline\n\nPass\n\n#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model\n\nPass\n\nCompare\nTrajectory\nReview\nPrompt\nCompare with\n\nNo trace for this try\n\nThis run has no traces, so there are no steps.\n\nTest a fix on #1 from here…",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "Analysis isn't available for these runs: their recorded evidence is incomplete.",
+        "Review",
+        "e2e-exp014-0-mx0mx9gi-shared-eval",
+        "v1",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "100%",
+        "0 improved · 0 regressed · 1 unchanged",
+        "Output",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "1 row",
+        "0",
+        "Input for e2e-exp014-0-mx0mx9gi-incomplete",
+        "Pass",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-a.\"}]",
+        "Pass",
+        "echo: [{\"type\":\"text\",\"text\":\"Return the marker e2e-exp014-0-mx0mx9gi-incomplete-b.\"}]",
+        "Pass",
+        "Rows 1",
+        "J/K or ↑/↓ next row · Esc close · ? keys",
+        "Row 0",
+        "1 of 1",
+        "Why it passed: #1 passed. #2 passed too.",
+        "#1",
+        "e2e-exp014-0-mx0mx9gi-incomplete-a-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "#2",
+        "e2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+        "Pass",
+        "No trace for this try",
+        "This run has no traces, so there are no steps."
+      ],
+      "statusTexts": [
+        "Analysis isn't available for these runs: their recorded evidence is incomplete."
+      ],
+      "alertPanels": [],
+      "stateHeading": null,
+      "statePanelText": null,
+      "primaryAction": null,
+      "retryVisible": false,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Diff",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "View",
+          "enabled": true
+        },
+        {
+          "text": "More",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "0 steps · 0 tool calls",
+          "enabled": true
+        },
+        {
+          "text": "Side by side",
+          "enabled": true
+        },
+        {
+          "text": "#2\n\nPrompt\n\ne2e-exp014-0-mx0mx9gi-incomplete-b-e2e-exp014-0-mx0mx9gi-model",
+          "enabled": true
+        },
+        {
+          "text": "Compare",
+          "enabled": true
+        },
+        {
+          "text": "Trajectory",
+          "enabled": true
+        },
+        {
+          "text": "Review",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Compare with",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix on #1 from here…",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "dark",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(10, 10, 11)",
+      "darkBackground": true,
+      "toasts": []
+    }
+  },
+  {
+    "kind": "incomplete",
+    "tab": "summary",
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "theme": "light"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": ["/tmp/o146fa-e2e/before/incomplete-summary-1440-light.png"],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 9048,
+        "status": 409,
+        "settledAt": 10944
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 11960,
+        "status": 409,
+        "settledAt": 12593
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 14401,
+        "status": 409,
+        "settledAt": 15076
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 16084,
+        "status": 409,
+        "settledAt": 16755
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 783,
+          "y": 340,
+          "w": 75,
+          "h": 28,
+          "bottom": 368,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "rootCauses": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 783,
+          "y": 340,
+          "w": 75,
+          "h": 28,
+          "bottom": 368,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    }
+  },
+  {
+    "kind": "incomplete",
+    "tab": "summary",
+    "viewport": {
+      "width": 390,
+      "height": 844,
+      "theme": "light"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": ["/tmp/o146fa-e2e/before/incomplete-summary-390-light.png"],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 9345,
+        "status": 409,
+        "settledAt": 11805
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 12859,
+        "status": 409,
+        "settledAt": 13422
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 15188,
+        "status": 409,
+        "settledAt": 15736
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 16750,
+        "status": 409,
+        "settledAt": 17304
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 158,
+          "y": 556,
+          "w": 75,
+          "h": 44,
+          "bottom": 600,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "rootCauses": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 158,
+          "y": 556,
+          "w": 75,
+          "h": 44,
+          "bottom": 600,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    }
+  },
+  {
+    "kind": "incomplete",
+    "tab": "summary",
+    "viewport": {
+      "width": 360,
+      "height": 780,
+      "theme": "light"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": ["/tmp/o146fa-e2e/before/incomplete-summary-360-light.png"],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 6108,
+        "status": 409,
+        "settledAt": 7618
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 8628,
+        "status": 409,
+        "settledAt": 9141
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 10896,
+        "status": 409,
+        "settledAt": 11385
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 12392,
+        "status": 409,
+        "settledAt": 12913
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 143,
+          "y": 556,
+          "w": 75,
+          "h": 44,
+          "bottom": 600,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "rootCauses": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 8,
+          "y": 60,
+          "w": 71,
+          "h": 44,
+          "bottom": 104,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 95,
+          "y": 73,
+          "w": 82,
+          "h": 18,
+          "bottom": 91,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 143,
+          "y": 556,
+          "w": 75,
+          "h": 44,
+          "bottom": 600,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "light",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(255, 255, 255)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(250, 250, 250)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(255, 255, 255)",
+      "darkBackground": false,
+      "toasts": []
+    }
+  },
+  {
+    "kind": "incomplete",
+    "tab": "summary",
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "theme": "dark"
+    },
+    "inputUrl": "/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+    "ready": true,
+    "screenshots": ["/tmp/o146fa-e2e/before/incomplete-summary-1440-dark.png"],
+    "observations": [],
+    "requests": [
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 6916,
+        "status": 409,
+        "settledAt": 8439
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 9452,
+        "status": 409,
+        "settledAt": 9957
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 11779,
+        "status": 409,
+        "settledAt": 12284
+      },
+      {
+        "endpoint": "analysis",
+        "method": "GET",
+        "path": "/model-hub/datasets/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/results/analysis/",
+        "query": {
+          "runs": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9,d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "baseline": "31a40f83-0517-5ba0-ac7f-e6794e9c12b9",
+          "cand": "d5b0f941-c8ea-5632-8d08-ee744aba491d",
+          "include": "root_causes"
+        },
+        "at": 13289,
+        "status": 409,
+        "settledAt": 13864
+      }
+    ],
+    "initial": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "rootCauses": {
+          "total": 2,
+          "byStatus": {
+            "409": 2
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 783,
+          "y": 340,
+          "w": 75,
+          "h": 28,
+          "bottom": 368,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "dark",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(10, 10, 11)",
+      "darkBackground": true,
+      "toasts": []
+    },
+    "afterFocusReconnect": {
+      "url": "http://localhost:3100/dashboard/develop/6a5d7b57-7344-476e-a30b-a323e5dd5e1b/compare/summary?runs=31a40f83-0517-5ba0-ac7f-e6794e9c12b9%2Cd5b0f941-c8ea-5632-8d08-ee744aba491d&baseline=31a40f83-0517-5ba0-ac7f-e6794e9c12b9&cand=d5b0f941-c8ea-5632-8d08-ee744aba491d",
+      "quiet": true,
+      "counts": {
+        "results": {
+          "total": 0,
+          "byStatus": {}
+        },
+        "analysis": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "rootCauses": {
+          "total": 4,
+          "byStatus": {
+            "409": 4
+          }
+        },
+        "taskCompare": {
+          "total": 0,
+          "byStatus": {}
+        }
+      },
+      "inlineVisibleCount": 0,
+      "inlineVisible": false,
+      "drawerVisible": false,
+      "geometry": {
+        "pageOverflowX": 0,
+        "back": {
+          "x": 208,
+          "y": 14,
+          "w": 71,
+          "h": 28,
+          "bottom": 42,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "title": {
+          "x": 295,
+          "y": 19,
+          "w": 82,
+          "h": 18,
+          "bottom": 37,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "primary": {
+          "x": 783,
+          "y": 340,
+          "w": 75,
+          "h": 28,
+          "bottom": 368,
+          "hitsSelf": true,
+          "hitBy": null
+        },
+        "inline": null,
+        "drawerClose": null,
+        "drawerPanel": null,
+        "band": null,
+        "toasts": []
+      },
+      "title": "Compare runs",
+      "headings": ["Summary"],
+      "bodyText": "Back\n\nCompare runs\n\n2 runs · e2e-exp014-0-mx0mx9gi-incomplete\n\nBaseline\n\n#1\n\nCandidate\n#2\nTest a fix\nShare\nData\nMatrix\nPaths\nSummary\n\n#2\n\nPrompt\nSummary\nThese runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "paragraphs": [
+        "Compare runs",
+        "2 runs · e2e-exp014-0-mx0mx9gi-incomplete",
+        "Baseline",
+        "#1",
+        "#2"
+      ],
+      "statusTexts": [],
+      "alertPanels": [
+        "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry"
+      ],
+      "stateHeading": "These runs can't be compared",
+      "statePanelText": "These runs can't be compared\nAnalysis isn't available for these runs: their recorded evidence is incomplete.\nError 409\nRetry",
+      "primaryAction": {
+        "text": "Retry",
+        "enabled": true
+      },
+      "retryVisible": true,
+      "actions": [
+        {
+          "text": "Back",
+          "enabled": true
+        },
+        {
+          "text": "e2e-exp014-0-mx0mx9gi-incomplete",
+          "enabled": true
+        },
+        {
+          "text": "Baseline\n\n#1",
+          "enabled": true
+        },
+        {
+          "text": "Candidate\n#2",
+          "enabled": true
+        },
+        {
+          "text": "Test a fix",
+          "enabled": true
+        },
+        {
+          "text": "Share",
+          "enabled": true
+        },
+        {
+          "text": "Data",
+          "enabled": true
+        },
+        {
+          "text": "Matrix",
+          "enabled": true
+        },
+        {
+          "text": "Paths",
+          "enabled": true
+        },
+        {
+          "text": "Summary",
+          "enabled": true
+        },
+        {
+          "text": "Prompt",
+          "enabled": true
+        },
+        {
+          "text": "Retry",
+          "enabled": true
+        }
+      ],
+      "htmlTheme": "dark",
+      "backgrounds": [
+        {
+          "element": "MAIN",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "BODY",
+          "color": "rgb(10, 10, 11)"
+        },
+        {
+          "element": "HTML",
+          "color": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "effectiveBackground": "rgb(10, 10, 11)",
+      "darkBackground": true,
+      "toasts": []
+    }
+  }
+]

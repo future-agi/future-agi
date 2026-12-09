@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "boldsign"
+version: "1.0.0"
+name: "BoldSign"
+description: "Modern developer e-signature API with embedded signing, SMS authentication, and branded templates."
+vendor:
+  name: "Syncfusion"
+  domains:
+    - "boldsign.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "esignature"
+  - "contracts"
+  - "legal"
+tags:
+  - "boldsign"
+  - "embedded-signing"
+  - "sms-otp"
+  - "webhooks"
+docsUrl: "https://developers.boldsign.com/documents/overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.boldsign.com/documents/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -34,19 +34,8 @@ from tracer.services.clickhouse.query_builders.base import (
 )
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
-from tracer.services.simulation_visibility import (
-    SIMULATION_FILTER_EXCLUDE,
-    SIMULATION_FILTER_INCLUDE,
-    SIMULATION_FILTER_ONLY,
-    is_marked_span_attributes,
-    marked_row_sql,
-    resolve_simulation_filter,
-)
-from tracer.services.simulator_phones import (
-    SIMULATOR_PHONE_NUMBERS,
-    all_simulator_phone_numbers,
-    normalize_phone_number,
-)
+from tracer.services.eval_quality import ch_eval_not_assessed_expr
+from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
 from tracer.utils.attribute_accessor import vapi_customer
 
 # Backward-compatible public name used by existing callers and tests.
@@ -1391,8 +1380,8 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         count_inner_projection = ""
         if count_mode:
             count_projection = f"""
-            , countIf(if(isNull(latest_output_bool), latest_output_float >= 0.5, latest_output_bool = 1) AND {completed}) AS pass_count
-            , countIf(if(isNull(latest_output_bool), latest_output_float < 0.5, latest_output_bool = 0) AND {completed}) AS fail_count
+            , countIf(if(isNull(latest_output_bool), latest_output_float >= 0.5, latest_output_bool = 1) AND {completed} AND NOT latest_not_assessed) AS pass_count
+            , countIf(if(isNull(latest_output_bool), latest_output_float < 0.5, latest_output_bool = 0) AND {completed} AND NOT latest_not_assessed) AS fail_count
             , argMax(latest_target_type, latest_created_at) AS target_type
             """
             count_inner_projection = f""",
@@ -1400,6 +1389,15 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 argMax(created_at, {version}) AS latest_created_at,
                 argMax(target_type, {version}) AS latest_target_type"""
 
+        # Late-span identity (target + span) for the not-assessed projection;
+        # count mode already projects both.
+        identity_inner_projection = (
+            ""
+            if count_mode
+            else f""",
+                argMax(observation_span_id, {version}) AS latest_observation_span_id,
+                argMax(target_type, {version}) AS latest_target_type"""
+        )
         collapsed = f"""(
             SELECT
                 id AS grouped_eval_id,
@@ -1412,7 +1410,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 argMax(error, {version}) AS latest_error,
                 {status_aggregate} AS latest_status,
                 {skipped_reason_aggregate} AS latest_skipped_reason,
-                {deleted_aggregate} AS latest_is_deleted{count_inner_projection}
+                {deleted_aggregate} AS latest_is_deleted{count_inner_projection}{identity_inner_projection}
             FROM {table}
             PREWHERE trace_id IN %(trace_ids)s
               AND custom_eval_config_id IN %(eval_config_ids)s
@@ -1430,6 +1428,52 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             eval_source = f"""{collapsed} AS latest_voice_evals
         WHERE latest_is_deleted = 0"""
 
+        # Not assessed: the span is late (fi.trial.after_deadline) or the row is
+        # a late-input skip. The span lookup is bounded by the eval rows this
+        # page scores (same trace ids and configs), never a project-wide scan.
+        # v2 (schema 011) has no lifecycle columns; latest_status/skipped_reason
+        # are already synthesized above, so only the span branch can match.
+        window_sql = (
+            "SELECT toString(window_eval.trace_id), "
+            "ifNull(window_eval.observation_span_id, '') "
+            f"FROM {table} AS window_eval "
+            "WHERE window_eval.trace_id IN %(trace_ids)s "
+            "AND window_eval.custom_eval_config_id IN %(eval_config_ids)s "
+            "AND window_eval.target_type = 'span'"
+        )
+        late_projects = [
+            str(value) for value in (self.project_ids or [self.project_id]) if value
+        ]
+        late_parts = []
+        for index, late_project in enumerate(late_projects):
+            params[f"late_project_id_{index}"] = late_project
+            part, late_params = ch_eval_not_assessed_expr(
+                "voice_eval", window_sql, project_param=f"late_project_id_{index}"
+            )
+            params.update(late_params)
+            late_parts.append(part)
+        if not late_parts:
+            late_parts = ["0"]
+        not_assessed = "(" + " OR ".join(late_parts) + ")"
+        not_assessed_source = f"""(
+            SELECT voice_eval.*, {not_assessed} AS latest_not_assessed
+            FROM (
+                SELECT *,
+                    latest_trace_id AS trace_id,
+                    latest_target_type AS target_type,
+                    latest_observation_span_id AS observation_span_id,
+                    latest_status AS status,
+                    latest_skipped_reason AS skipped_reason
+                FROM {eval_source}
+            ) AS voice_eval
+        ) AS voice_eval_scored"""
+        scored = (
+            "latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' "
+            "AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored') "
+            "AND NOT latest_not_assessed"
+        )
+        live = "NOT latest_not_assessed"
+
         query = f"""
         SELECT
             latest_trace_id AS trace_id,
@@ -1438,29 +1482,30 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             -- which json.dumps(allow_nan=False) rejects. NULL serializes as null.
             ifNotFinite(avgIf(
                 latest_output_float,
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                {scored}
             ), NULL) AS avg_score,
             ifNotFinite(avgIf(
                 CASE WHEN latest_output_bool = 1 THEN 100.0 ELSE 0.0 END,
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                {scored}
             ), NULL) AS pass_rate,
             countIf(
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                {scored}
             ) AS success_count,
             countIf(
-                latest_error = 1 OR ifNull(latest_output_str, '') = 'ERROR' OR latest_status = 'errored'
+                (latest_error = 1 OR ifNull(latest_output_str, '') = 'ERROR' OR latest_status = 'errored') AND {live}
             ) AS error_count,
-            count() AS eval_count,
+            countIf({live}) AS eval_count,
             groupArrayIf(
                 {count_mode_choice_array("latest_") if count_mode else "latest_output_str_list"},
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+                {scored}
             ) AS str_lists,
-            countIf(latest_status = 'skipped') AS skipped_count,
-            countIf(latest_status = 'running') AS running_count,
-            countIf(latest_status = 'pending') AS pending_count,
-            anyIf(latest_skipped_reason, latest_status = 'skipped') AS skipped_reason
+            countIf(latest_status = 'skipped' AND {live}) AS skipped_count,
+            countIf(latest_status = 'running' AND {live}) AS running_count,
+            countIf(latest_status = 'pending' AND {live}) AS pending_count,
+            anyIf(latest_skipped_reason, latest_status = 'skipped' AND {live}) AS skipped_reason,
+            countIf(latest_not_assessed) AS not_assessed_count
             {count_projection}
-        FROM {eval_source}
+        FROM {not_assessed_source}
         GROUP BY latest_trace_id, latest_eval_config_id
         ORDER BY latest_trace_id ASC, latest_eval_config_id ASC
         LIMIT 5001

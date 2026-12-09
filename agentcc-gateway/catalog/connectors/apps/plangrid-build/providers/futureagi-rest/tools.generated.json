@@ -1,0 +1,780 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.fieldwire.com/",
+    "sha256": "dca4e9caef7859a76249fc1859ad4b93a4ef08ac0e94daea0a9c0e858a646d3d"
+  },
+  "tools": [
+    {
+      "name": "list_fw_projects",
+      "title": "List Fieldwire fw projects",
+      "description": "Retrieve a paginated list of fw projects from Fieldwire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fw projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fw_project",
+      "title": "Get Fieldwire fw project",
+      "description": "Fetch full details for one Fieldwire fw project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire fw project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fw_project",
+      "title": "Create Fieldwire fw project",
+      "description": "Create a new fw project record in Fieldwire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Jobsite project name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Site street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fw_project",
+      "title": "Update Fieldwire fw project",
+      "description": "Update fields on an existing Fieldwire fw project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire fw project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Jobsite project name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Site street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fw_project",
+      "title": "Delete Fieldwire fw project",
+      "description": "Permanently delete a fw project from Fieldwire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire fw project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_plan_sheets",
+      "title": "List Fieldwire plan sheets",
+      "description": "Retrieve a paginated list of plan sheets from Fieldwire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/sheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum plan sheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_plan_sheet",
+      "title": "Get Fieldwire plan sheet",
+      "description": "Fetch full details for one Fieldwire plan sheet by sheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/sheets/{sheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "sheet_id": {
+            "type": "string",
+            "description": "Fieldwire plan sheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "sheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_plan_sheets",
+      "title": "Search Fieldwire plan sheets",
+      "description": "Search and filter Fieldwire plan sheets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/sheets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for plan sheets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_plan_sheet",
+      "title": "Update Fieldwire plan sheet",
+      "description": "Update fields on an existing Fieldwire plan sheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/projects/{project_id}/sheets/{sheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "sheet_id": {
+            "type": "string",
+            "description": "Fieldwire plan sheet identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Blueprint sheet number e.g. A101"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "sheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_field_tasks",
+      "title": "List Fieldwire field tasks",
+      "description": "Retrieve a paginated list of field tasks from Fieldwire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum field tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_field_task",
+      "title": "Get Fieldwire field task",
+      "description": "Fetch full details for one Fieldwire field task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "Fieldwire field task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_field_task",
+      "title": "Create Fieldwire field task",
+      "description": "Create a new field task record in Fieldwire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Blueprint-pinned field task"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Priority rank 1 to 3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "name",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_field_task",
+      "title": "Update Fieldwire field task",
+      "description": "Update fields on an existing Fieldwire field task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/projects/{project_id}/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "Fieldwire field task identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Blueprint-pinned field task"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Priority rank 1 to 3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_field_task",
+      "title": "Delete Fieldwire field task",
+      "description": "Permanently delete a field task from Fieldwire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/projects/{project_id}/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "Fieldwire field task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_site_checklists",
+      "title": "List Fieldwire site checklists",
+      "description": "Retrieve a paginated list of site checklists from Fieldwire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum site checklists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_site_checklist",
+      "title": "Get Fieldwire site checklist",
+      "description": "Fetch full details for one Fieldwire site checklist by checklist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/projects/{project_id}/checklists/{checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "checklist_id": {
+            "type": "string",
+            "description": "Fieldwire site checklist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_site_checklist",
+      "title": "Create Fieldwire site checklist",
+      "description": "Create a new site checklist record in Fieldwire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "QA/QC inspection checklist title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_site_checklist",
+      "title": "Delete Fieldwire site checklist",
+      "description": "Permanently delete a site checklist from Fieldwire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/projects/{project_id}/checklists/{checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Fieldwire project UUID"
+          },
+          "checklist_id": {
+            "type": "string",
+            "description": "Fieldwire site checklist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "attach_task_photo",
+      "title": "Attach site photo to Fieldwire task",
+      "description": "Upload a geo-tagged progress photo directly onto a blueprint task pin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/bubbles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "Field task UUID"
+          },
+          "photo_url": {
+            "type": "string",
+            "description": "Signed JPEG photo URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "task_id",
+          "photo_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_asbuilt_pdf",
+      "title": "Export Fieldwire as-built sheet PDF",
+      "description": "Generate a flattened PDF containing latest blueprint markups and linked photos.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/projects/{project_id}/sheets/{sheet_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "sheet_id": {
+            "type": "string",
+            "description": "Sheet UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://client-api.us.fieldwire.com",
+        "required": [
+          "project_id",
+          "sheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

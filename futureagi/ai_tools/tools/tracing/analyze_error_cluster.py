@@ -1,5 +1,4 @@
 from collections import Counter
-from typing import Optional
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
@@ -21,7 +20,7 @@ class AnalyzeErrorClusterInput(PydanticBaseModel):
     cluster_id: str = Field(
         description="The cluster ID to analyze",
     )
-    question: Optional[str] = Field(
+    question: str | None = Field(
         default=None,
         description=(
             "A specific question to investigate about this cluster, e.g., "
@@ -112,10 +111,9 @@ class AnalyzeErrorClusterTool(BaseTool):
                 data={"cluster_id": cluster.cluster_id, "traces_analyzed": 0},
             )
 
-        error_details = list(
-            db.get_error_details_for_traces(trace_ids, project_id=project_id)
-        )
-        analyses = list(db.get_analyses_for_traces(trace_ids, project_id=project_id))
+        from tracer.services.analysis_result_snapshot import cluster_snapshot
+
+        error_details, analyses = cluster_snapshot(trace_ids)
         analysis_by_trace = {str(a.trace_id): a for a in analyses}
 
         # ── Aggregate root causes ───────────────────────────────────

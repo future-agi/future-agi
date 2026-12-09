@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from accounts.key_scopes import KEY_SCOPE_CHOICES, SCOPE_HELP_TEXT
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 
 ACCOUNTS_ERROR_RESULT_SCHEMA = {
@@ -352,6 +353,10 @@ class AdditionalOrganizationCreateResponseSerializer(serializers.Serializer):
     result = AdditionalOrganizationCreateResultSerializer()
 
 
+class AWSOnboardingExchangeResponseSerializer(serializers.Serializer):
+    onboarding_attempt = serializers.CharField()
+
+
 class AWSMarketplaceSignupResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_email = serializers.EmailField()
@@ -411,6 +416,15 @@ class PasswordResetInitiateResultSerializer(serializers.Serializer):
             "that account's password."
         ),
     )
+    email_unavailable = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "True when this self-hosted deployment cannot send email, so no "
+            "reset link went out; message then tells the caller to ask their "
+            "administrator. Absent on every other answer, and the same for "
+            "every address."
+        ),
+    )
 
 
 class PasswordResetInitiateResponseSerializer(serializers.Serializer):
@@ -424,8 +438,9 @@ class PasswordResetConfirmRequestSerializer(serializers.Serializer):
 
 
 class AcceptInvitationRequestSerializer(serializers.Serializer):
-    new_password = serializers.CharField(write_only=True)
-    repeat_password = serializers.CharField(write_only=True)
+    # Required by the handler only when this invitation activates the identity.
+    new_password = serializers.CharField(write_only=True, required=False)
+    repeat_password = serializers.CharField(write_only=True, required=False)
 
 
 class UserIdsRequestSerializer(serializers.Serializer):
@@ -456,6 +471,10 @@ class AWSMarketplaceTokenFormSerializer(serializers.Serializer):
     x_amzn_marketplace_token = serializers.CharField()
     x_amzn_marketplace_product_id = serializers.CharField(required=False)
     x_amzn_marketplace_agreement_id = serializers.CharField(required=False)
+
+
+class AWSOnboardingExchangeRequestSerializer(serializers.Serializer):
+    code = serializers.CharField()
 
 
 class AWSMarketplaceSignupRequestSerializer(serializers.Serializer):
@@ -599,15 +618,26 @@ class PasskeyRenameResponseSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
-class SecretKeyDataResponseSerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    api_key = serializers.CharField()
-    secret_key = serializers.CharField()
+class SecretKeysRetiredRefusalSerializer(serializers.Serializer):
+    """The refusal envelope's ``error`` object (docs/reference/refusal-codes.md)."""
+
+    type = serializers.CharField(default="refusal")
+    kind = serializers.CharField(default="policy")
+    code = serializers.CharField(default="KEYS_ORG_RETIRED")
+    cause = serializers.CharField()
+    next = serializers.CharField()
+    retryable = serializers.BooleanField(default=False)
 
 
-class SecretKeysResponseSerializer(serializers.Serializer):
-    status = serializers.CharField()
-    data = SecretKeyDataResponseSerializer()
+class SecretKeysRetiredResponseSerializer(serializers.Serializer):
+    """410 for the retired GET /accounts/keys/: the legacy code and create_url,
+    and the refusal KEYS_ORG_RETIRED whose next step names the Keys page and
+    POST /accounts/key/generate_secret_key/. It carries no key."""
+
+    status = serializers.BooleanField(default=False)
+    code = serializers.CharField(default="org_keys_retired")
+    create_url = serializers.CharField()
+    error = SecretKeysRetiredRefusalSerializer()
 
 
 class SecretKeyListMetadataSerializer(serializers.Serializer):
@@ -629,6 +659,9 @@ class SecretKeyListItemSerializer(serializers.Serializer):
     can_switch = serializers.BooleanField()
     expires_at = serializers.DateTimeField(allow_null=True)
     is_expired = serializers.BooleanField()
+    scope = serializers.ChoiceField(
+        choices=KEY_SCOPE_CHOICES, help_text=SCOPE_HELP_TEXT
+    )
 
 
 class SecretKeyListResultSerializer(serializers.Serializer):
@@ -649,6 +682,9 @@ class SecretKeyCreateResultSerializer(serializers.Serializer):
     secret_key = serializers.CharField()
     masked_secret_key = serializers.CharField()
     expires_at = serializers.DateTimeField(allow_null=True)
+    scope = serializers.ChoiceField(
+        choices=KEY_SCOPE_CHOICES, help_text=SCOPE_HELP_TEXT
+    )
 
 
 class SecretKeyCreateResponseSerializer(serializers.Serializer):
@@ -660,6 +696,8 @@ class AcceptInvitationPreviewResponseSerializer(serializers.Serializer):
     valid = serializers.BooleanField()
     email = serializers.EmailField()
     org_name = serializers.CharField()
+    requires_password = serializers.BooleanField()
+    requires_login = serializers.BooleanField()
 
 
 class UserInfoOrganizationSerializer(serializers.Serializer):

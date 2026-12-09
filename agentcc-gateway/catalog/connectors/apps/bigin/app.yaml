@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bigin"
+version: "1.0.0"
+name: "Bigin by Zoho"
+description: "Pipeline-centric CRM for small businesses managing customer ops across team pipelines."
+vendor:
+  name: "Zoho"
+  domains:
+    - "bigin.com"
+    - "zohoapis.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "smb"
+  - "pipelines"
+tags:
+  - "crm"
+  - "zoho"
+  - "pipelines"
+  - "smb"
+docsUrl: "https://www.bigin.com/developer/docs/apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.bigin.com/developer/docs/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

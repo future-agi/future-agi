@@ -282,6 +282,31 @@ def _detect_adapter(attributes: dict[str, Any]) -> BaseTraceAdapter | None:
     return None
 
 
+# Producer scopes whose non-LLM spans report an aggregate of the LLM usage
+# below them. traceai_crewai puts crew.usage_metrics on the Crew.kickoff CHAIN
+# span; the LLM spans under it carry the same tokens again.
+_SUMMARY_USAGE_SCOPES = frozenset({"traceai_crewai"})
+_LLM_KINDS = frozenset({"LLM", "llm"})
+
+
+def _mark_summary_usage(span_data: dict[str, Any]) -> None:
+    """Mark a producer's aggregate usage as non-additive (a turn summary).
+
+    normalize_span then moves the usage keys under ``fi.source.summary.*``,
+    exactly as for a qualified profile's summary operation. An explicit
+    ``fi.usage.contribution`` from the producer always wins.
+    """
+    if (span_data.get("scope") or {}).get("name") not in _SUMMARY_USAGE_SCOPES:
+        return
+    attributes = span_data.get("attributes") or {}
+    kind = attributes.get("gen_ai.span.kind") or attributes.get("fi.span.kind")
+    if kind in _LLM_KINDS or "fi.usage.contribution" in attributes:
+        return
+    if any(key.startswith(("gen_ai.usage.", "llm.token_count.")) for key in attributes):
+        attributes["fi.usage.contribution"] = "none"
+        attributes["fi.usage.scope"] = "turn"
+
+
 def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
     """
     Normalize span attributes in-place for a batch of parsed OTLP spans.
@@ -295,6 +320,7 @@ def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
     for span_data in otel_data_list:
         if not span_data.get("attributes"):
             continue
+        _mark_summary_usage(span_data)
         attributes = normalize_span(span_data)
 
         adapter = _detect_adapter(attributes)
@@ -322,3 +348,19 @@ def _propagate_to_span_data(span_data: dict[str, Any]) -> None:
     # metadata: bulk converter reads otel_span["metadata"], not attributes["metadata"]
     if not span_data.get("metadata") and attributes.get("metadata"):
         span_data["metadata"] = attributes["metadata"]
+
+    # status: propagate adapter-mapped status without downgrading an existing ERROR
+    status_code = attributes.get("otel.status_code")
+    if status_code in ("OK", "ERROR", "UNSET"):
+        current_status = span_data.get("status")
+        if not current_status or current_status == "UNSET" or status_code == "ERROR":
+            span_data["status"] = status_code
+
+    # status_message: propagate adapter-mapped status message when unset on span
+    status_description = attributes.get("otel.status_description")
+    if (
+        not span_data.get("status_message")
+        and isinstance(status_description, str)
+        and status_description
+    ):
+        span_data["status_message"] = status_description

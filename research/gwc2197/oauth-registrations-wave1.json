@@ -1,0 +1,126 @@
+[
+  {
+    "app": "shopify",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://shopify.dev/docs/apps/build/storefront-mcp",
+      "https://shopify.dev/docs/apps/build/customer-accounts-mcp",
+      "https://shopify.dev/docs/apps/build/devmcp"
+    ],
+    "skipReason": "Shopify has no single hosted OAuth MCP server FA can connect to. (1) Storefront/UCP MCP at https://{shop}/api/ucp/mcp is per-store and takes an agent profile on each request. Its docs describe no OAuth sign-in, and Checkout MCP needs requests to be authenticated or signed (https://shopify.dev/docs/apps/build/storefront-mcp). (2) Customer Accounts MCP is per-store, found by GET https://{shop}/.well-known/customer-account-api, which returns mcp_api such as https://{shop}/customer/api/mcp. It needs OAuth 2.0 authorization code with PKCE, scope customer-account-mcp-api:full, and the app's own AppID as client_id. Redirect URIs must be declared in shopify.app.toml, and there is no dynamic client registration and no protected-resource metadata (https://shopify.dev/docs/apps/build/customer-accounts-mcp). Its authorize and token endpoints contain a per-shop id, https://{shop}/authentication/{shop_id}/oauth/..., so they cannot be a fixed anchored tenant pattern. It is also a buyer-facing API, so each merchant would have to build a Shopify app. (3) The Dev MCP (@shopify/dev-mcp) is a local stdio npx package with no auth (https://shopify.dev/docs/apps/build/devmcp). No official hosted merchant-admin MCP with OAuth is documented."
+  },
+  {
+    "app": "quickbooks",
+    "oauthModel": "skipped",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://github.com/intuit/quickbooks-online-mcp-server",
+      "https://ai-inc.quickbooks.intuit.com/v1/mcp",
+      "https://mcpservers.org/remote-mcp-servers/quickbooks",
+      "https://help.developer.intuit.com/s/question/0D5TR00001LtKZk0AN/is-there-a-plan-or-timeline-for-when-intuit-will-provide-a-hosted-quickbooks-mcp-server-we-are-exploring-the-possibility-of-a-multitenant-integration-with-quickbooks-and-selfhosted-is-not-a-viable-option-for-us"
+    ],
+    "skipReason": "No vendor-documented hosted MCP could be verified. The https://ai-inc.quickbooks.intuit.com/v1/mcp URL appears only in third-party listings (mcpservers.org, marked \"authentication not verified\"). Unauthenticated GETs to that host's /v1/mcp and /.well-known/oauth-protected-resource returned Akamai 403 Access Denied, so the OAuth model could not be read from metadata. Intuit's own repo https://github.com/intuit/quickbooks-online-mcp-server documents only a local stdio server and names no hosted endpoint. A separate \"hosted pilot\" at mcp.quickbooks.intuit.com is invite-only and unverified, and an Intuit support reply (help.developer.intuit.com) said no hosted-server timeline exists. Nothing was committed."
+  },
+  {
+    "app": "typeform",
+    "oauthModel": "cimd",
+    "appConsoleUrl": "not needed (self-registering via CIMD or DCR)",
+    "appType": "vendor_mcp hosted, streamable http, oauth2 with registration [cimd, dcr]",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "accounts:read",
+      "forms:read",
+      "forms:write",
+      "responses:read",
+      "workspaces:read",
+      "offline_access"
+    ],
+    "sources": [
+      "https://www.typeform.com/developers/mcp/",
+      "https://api.typeform.com/.well-known/oauth-protected-resource",
+      "https://api.typeform.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://api.typeform.com/mcp"
+  },
+  {
+    "app": "greenhouse",
+    "oauthModel": "dcr",
+    "appConsoleUrl": "https://app.greenhouse.io (Dev Center > MCP Access > Clients; site admin only, no stable public URL)",
+    "appType": "hosted MCP (streamable http), OAuth 2.0 auth code + PKCE S256, DCR public clients (no secret)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "greenhouse:mcp_client"
+    ],
+    "sources": [
+      "https://support.greenhouse.io/hc/en-us/articles/52096319906971-Set-up-Greenhouse-MCP-with-supported-AI-tools",
+      "https://mcp.greenhouse.io/.well-known/oauth-protected-resource",
+      "https://auth.greenhouse.io/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.greenhouse.io/mcp"
+  },
+  {
+    "app": "launchdarkly",
+    "oauthModel": "cimd",
+    "appType": "vendor_mcp, streamable HTTP, oauth2 (registration: cimd, dcr)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "reader",
+      "writer",
+      "observability",
+      "offline_access"
+    ],
+    "sources": [
+      "https://launchdarkly.com/docs/home/getting-started/mcp-hosted",
+      "https://mcp.launchdarkly.com/.well-known/oauth-protected-resource",
+      "https://app.launchdarkly.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.launchdarkly.com/mcp"
+  },
+  {
+    "app": "clay",
+    "oauthModel": "dcr",
+    "appType": "crm",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "mcp"
+    ],
+    "sources": [
+      "https://api.clay.com/.well-known/oauth-protected-resource/v3/mcp",
+      "https://api.clay.com/.well-known/oauth-authorization-server",
+      "https://www.clay.com/guides/clay-mcp"
+    ],
+    "mcpUrl": "https://api.clay.com/v3/mcp"
+  },
+  {
+    "app": "jotform",
+    "oauthModel": "dcr",
+    "appType": "oauth2 vendor_mcp, http streamable, upstream_mcp tools, x-omega ee: exclude",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "readOnly",
+      "full"
+    ],
+    "sources": [
+      "https://www.jotform.com/developers/mcp/",
+      "https://mcp.jotform.com/.well-known/oauth-protected-resource",
+      "https://mcp.jotform.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.jotform.com"
+  },
+  {
+    "app": "amazon",
+    "oauthModel": "cimd",
+    "appType": "vendor_mcp, streamable HTTP, auth mcp_oauth (no declared oauth2 spec)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://github.com/amzn/selling-partner-agentic-toolkit",
+      "https://sellingpartner-ai.amazon.com/.well-known/oauth-protected-resource/mcp",
+      "https://sellingpartner-ai.amazon.com/.well-known/oauth-authorization-server/mcp"
+    ],
+    "mcpUrl": "https://sellingpartner-ai.amazon.com/mcp"
+  }
+]

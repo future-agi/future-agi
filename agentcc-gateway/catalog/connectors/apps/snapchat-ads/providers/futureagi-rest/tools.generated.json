@@ -1,0 +1,809 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://marketingapi.snapchat.com/docs/",
+    "sha256": "4853b91725b63758b4ff859353b706e3d0ef6eb5157b4650dda8a6f4c5ef2825"
+  },
+  "tools": [
+    {
+      "name": "list_snap_campaigns",
+      "title": "List Snapchat Marketing snap campaigns",
+      "description": "Retrieve a paginated list of snap campaigns from Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adaccounts/{ad_account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snap campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snap_campaign",
+      "title": "Get Snapchat Marketing snap campaign",
+      "description": "Fetch full details for one Snapchat Marketing snap campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adaccounts/{ad_account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Snapchat Marketing snap campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_snap_campaign",
+      "title": "Create Snapchat Marketing snap campaign",
+      "description": "Create a new snap campaign record in Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/adaccounts/{ad_account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snap campaign name"
+          },
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or PAUSED"
+          },
+          "objective": {
+            "type": "string",
+            "description": "WEB_CONVERSION or AWARENESS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "name",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_snap_campaign",
+      "title": "Update Snapchat Marketing snap campaign",
+      "description": "Update fields on an existing Snapchat Marketing snap campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/adaccounts/{ad_account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Snapchat Marketing snap campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snap campaign name"
+          },
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or PAUSED"
+          },
+          "objective": {
+            "type": "string",
+            "description": "WEB_CONVERSION or AWARENESS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_snap_campaign",
+      "title": "Delete Snapchat Marketing snap campaign",
+      "description": "Permanently delete a snap campaign from Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/adaccounts/{ad_account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Snapchat Marketing snap campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ad_squads",
+      "title": "List Snapchat Marketing ad squads",
+      "description": "Retrieve a paginated list of ad squads from Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns/{campaign_id}/adsquads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Snapchat Marketing campaign id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ad squads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ad_squad",
+      "title": "Get Snapchat Marketing ad squad",
+      "description": "Fetch full details for one Snapchat Marketing ad squad by adsquad_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns/{campaign_id}/adsquads/{adsquad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Snapchat Marketing campaign id parameter"
+          },
+          "adsquad_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad squad identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "campaign_id",
+          "adsquad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ad_squad",
+      "title": "Create Snapchat Marketing ad squad",
+      "description": "Create a new ad squad record in Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/campaigns/{campaign_id}/adsquads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Snapchat Marketing campaign id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad Squad title"
+          },
+          "daily_budget_micro": {
+            "type": "integer",
+            "description": "Daily budget micros"
+          },
+          "targeting": {
+            "type": "object",
+            "description": "Audience targeting spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "campaign_id",
+          "name",
+          "daily_budget_micro",
+          "targeting"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ad_squad",
+      "title": "Update Snapchat Marketing ad squad",
+      "description": "Update fields on an existing Snapchat Marketing ad squad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/campaigns/{campaign_id}/adsquads/{adsquad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Snapchat Marketing campaign id parameter"
+          },
+          "adsquad_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad squad identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad Squad title"
+          },
+          "daily_budget_micro": {
+            "type": "integer",
+            "description": "Daily budget micros"
+          },
+          "targeting": {
+            "type": "object",
+            "description": "Audience targeting spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "campaign_id",
+          "adsquad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_snap_creatives",
+      "title": "List Snapchat Marketing snap creatives",
+      "description": "Retrieve a paginated list of snap creatives from Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adaccounts/{ad_account_id}/creatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snap creatives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snap_creative",
+      "title": "Get Snapchat Marketing snap creative",
+      "description": "Fetch full details for one Snapchat Marketing snap creative by creative_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adaccounts/{ad_account_id}/creatives/{creative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "creative_id": {
+            "type": "string",
+            "description": "Snapchat Marketing snap creative identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "creative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_snap_creative",
+      "title": "Create Snapchat Marketing snap creative",
+      "description": "Create a new snap creative record in Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/adaccounts/{ad_account_id}/creatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Creative title"
+          },
+          "type": {
+            "type": "string",
+            "description": "SNAP_AD or STORY"
+          },
+          "top_snap_media_id": {
+            "type": "string",
+            "description": "Media asset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "name",
+          "type",
+          "top_snap_media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_snap_creative",
+      "title": "Update Snapchat Marketing snap creative",
+      "description": "Update fields on an existing Snapchat Marketing snap creative.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/adaccounts/{ad_account_id}/creatives/{creative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "creative_id": {
+            "type": "string",
+            "description": "Snapchat Marketing snap creative identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Creative title"
+          },
+          "type": {
+            "type": "string",
+            "description": "SNAP_AD or STORY"
+          },
+          "top_snap_media_id": {
+            "type": "string",
+            "description": "Media asset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "creative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sam_segments",
+      "title": "List Snapchat Marketing sam segments",
+      "description": "Retrieve a paginated list of sam segments from Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adaccounts/{ad_account_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sam segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sam_segment",
+      "title": "Get Snapchat Marketing sam segment",
+      "description": "Fetch full details for one Snapchat Marketing sam segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/adaccounts/{ad_account_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Snapchat Marketing sam segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sam_segment",
+      "title": "Create Snapchat Marketing sam segment",
+      "description": "Create a new sam segment record in Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/adaccounts/{ad_account_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snap Audience Match segment"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "FIRST_PARTY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "name",
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sam_segment",
+      "title": "Delete Snapchat Marketing sam segment",
+      "description": "Permanently delete a sam segment from Snapchat Marketing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/adaccounts/{ad_account_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Snapchat Marketing ad account id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Snapchat Marketing sam segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "ad_account_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snap_campaign_stats",
+      "title": "Get Snapchat campaign statistics",
+      "description": "Fetch swipes, impressions, spend, and conversion stats for a Snap campaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns/{campaign_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "granularity": {
+            "type": "string",
+            "description": "DAY or HOUR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "campaign_id",
+          "granularity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_snap_capi_event",
+      "title": "Post Snapchat Conversions API event",
+      "description": "Send server-side purchase or signup attribution events to Snapchat CAPI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/capi/v2/event"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pixel_id": {
+            "type": "string",
+            "description": "Snap Pixel ID"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "PURCHASE or SIGN_UP"
+          },
+          "hashed_email": {
+            "type": "string",
+            "description": "SHA256 email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://adsapi.snapchat.com",
+        "required": [
+          "pixel_id",
+          "event_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "availity"
+version: "1.0.0"
+name: "Availity"
+description: "Verify multi-payer health plan coverages, cost estimates, and authorizations in Availity."
+vendor:
+  name: "Availity"
+  domains:
+    - "availity.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "rcm"
+  - "payer-network"
+tags:
+  - "availity"
+  - "coverages"
+  - "authorizations"
+  - "cost-estimate"
+docsUrl: "https://developer.availity.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.availity.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

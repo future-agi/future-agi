@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "descartes-macro"
+version: "1.0.0"
+name: "Descartes MacroPoint"
+description: "Automate freight broker load visibility, driver ELD pings, and stop geofence events in MacroPoint."
+vendor:
+  name: "Descartes Systems"
+  domains:
+    - "descartes.com"
+    - "macropoint.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "freight"
+  - "visibility"
+  - "truckload"
+tags:
+  - "descartes"
+  - "macropoint"
+  - "eld-tracking"
+  - "brokers"
+docsUrl: "https://developer.descartes.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.descartes.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

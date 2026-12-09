@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.transistor.fm/",
+    "sha256": "51cd092719ecdfd7a1ad228f1a4b8b06879c793de29fd5d7f496dbb629f52b50"
+  },
+  "tools": [
+    {
+      "name": "list_podcast_shows",
+      "title": "List Transistor podcast shows",
+      "description": "Retrieve a paginated list of podcast shows from Transistor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podcast shows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podcast_show",
+      "title": "Get Transistor podcast show",
+      "description": "Fetch full details for one Transistor podcast show by show_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shows/{show_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "show_id": {
+            "type": "string",
+            "description": "Transistor podcast show identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "show_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_podcast_shows",
+      "title": "Search Transistor podcast shows",
+      "description": "Search and filter Transistor podcast shows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for podcast shows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_podcast_show",
+      "title": "Update Transistor podcast show",
+      "description": "Update fields on an existing Transistor podcast show.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shows/{show_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "show_id": {
+            "type": "string",
+            "description": "Transistor podcast show identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Podcast show title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Show summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "show_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_podcast_episodes",
+      "title": "List Transistor podcast episodes",
+      "description": "Retrieve a paginated list of podcast episodes from Transistor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/episodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podcast episodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podcast_episode",
+      "title": "Get Transistor podcast episode",
+      "description": "Fetch full details for one Transistor podcast episode by episode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/episodes/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Transistor podcast episode identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_podcast_episode",
+      "title": "Create Transistor podcast episode",
+      "description": "Create a new podcast episode record in Transistor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/episodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "show_id": {
+            "type": "string",
+            "description": "Show ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Episode title"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Source audio URL"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Episode show notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "show_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_podcast_episode",
+      "title": "Update Transistor podcast episode",
+      "description": "Update fields on an existing Transistor podcast episode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/episodes/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Transistor podcast episode identifier"
+          },
+          "show_id": {
+            "type": "string",
+            "description": "Show ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Episode title"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Source audio URL"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Episode show notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_podcast_episode",
+      "title": "Delete Transistor podcast episode",
+      "description": "Permanently delete a podcast episode from Transistor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/episodes/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Transistor podcast episode identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_private_subscribers",
+      "title": "List Transistor private subscribers",
+      "description": "Retrieve a paginated list of private subscribers from Transistor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum private subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_private_subscriber",
+      "title": "Get Transistor private subscriber",
+      "description": "Fetch full details for one Transistor private subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Transistor private subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_private_subscriber",
+      "title": "Create Transistor private subscriber",
+      "description": "Create a new private subscriber record in Transistor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "show_id": {
+            "type": "string",
+            "description": "Private podcast show ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Listener email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "show_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_private_subscriber",
+      "title": "Delete Transistor private subscriber",
+      "description": "Permanently delete a private subscriber from Transistor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Transistor private subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_episode_webhooks",
+      "title": "List Transistor episode webhooks",
+      "description": "Retrieve a paginated list of episode webhooks from Transistor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum episode webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_episode_webhook",
+      "title": "Get Transistor episode webhook",
+      "description": "Fetch full details for one Transistor episode webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Transistor episode webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_episode_webhook",
+      "title": "Create Transistor episode webhook",
+      "description": "Create a new episode webhook record in Transistor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_name": {
+            "type": "string",
+            "description": "episode_published or subscriber_created"
+          },
+          "show_id": {
+            "type": "string",
+            "description": "Show ID"
+          },
+          "url": {
+            "type": "string",
+            "description": "Webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "event_name",
+          "show_id",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_episode_webhook",
+      "title": "Delete Transistor episode webhook",
+      "description": "Permanently delete a episode webhook from Transistor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Transistor episode webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_transistor_episode",
+      "title": "Publish Transistor podcast episode",
+      "description": "Transition a drafted podcast episode to published or scheduled RSS release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/episodes/{episode_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Episode ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "published, scheduled, or draft"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "episode_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_transistor_show_analytics",
+      "title": "Get Transistor download analytics",
+      "description": "Retrieve daily podcast episode downloads and listener geography stats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/{show_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "show_id": {
+            "type": "string",
+            "description": "Show ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "dd-mm-yyyy"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "dd-mm-yyyy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transistor.fm",
+        "required": [
+          "show_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

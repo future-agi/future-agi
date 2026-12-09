@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "statuscake"
+version: "1.0.0"
+name: "StatusCake"
+description: "Automate StatusCake uptime tests, SSL certificate monitors, PageSpeed checks, and heartbeats."
+vendor:
+  name: "StatusCake"
+  domains:
+    - "statuscake.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "uptime-monitoring"
+  - "ssl-monitoring"
+  - "observability"
+tags:
+  - "statuscake"
+  - "uptime"
+  - "pagespeed"
+  - "ssl"
+docsUrl: "https://developers.statuscake.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.statuscake.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

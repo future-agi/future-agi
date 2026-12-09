@@ -91,4 +91,27 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         queue="default",
         description="Daily annotation digest at user-local morning",
     ),
+    ScheduleConfig(
+        schedule_id="dataset-import-preview-sweep",
+        activity_name="sweep_stale_import_previews",
+        interval_seconds=3600,  # 1 hour; previews expire after 24 hours
+        queue="default",
+        description="Delete dataset import previews never committed",
+    ),
+    ScheduleConfig(
+        schedule_id="import-image-slot-sweep",
+        activity_name="sweep_import_image_slots",
+        # Hourly; each run is bounded (SWEEP_BATCH x SWEEP_MAX_BATCHES claims)
+        # and the activity retries, so a failed purge is retried within hours.
+        interval_seconds=3600,
+        queue="default",
+        description="Delete stored images and claims of deleted import image slots",
+    ),
+    ScheduleConfig(
+        schedule_id="dispatch-experiment-schedules",
+        activity_name="dispatch_experiment_schedules",
+        interval_seconds=60,
+        queue="tasks_s",
+        description="Start due scheduled experiment runs and alert on regressions",
+    ),
 ]

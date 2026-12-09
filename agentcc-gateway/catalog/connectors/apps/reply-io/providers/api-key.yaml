@@ -1,0 +1,43 @@
+# Reply.io's hosted MCP server with a scoped personal API key. The vendor's
+# docs say to send it as "Authorization: Bearer <key>"; the key comes from
+# Settings, API Key in the Reply dashboard, and its scopes limit the tools it
+# can call. The server also offers OAuth for clients without header auth, but
+# that grants all scopes, so this provider uses the key.
+schema: "connector-manifest/v1#provider"
+app: reply-io
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.reply.io/
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "A Reply.io personal API key from Settings, API Key. Its scopes limit which tools it can call."
+      helpUrl: https://docs.reply.io/mcp/connect
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.reply.io/mcp/overview
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.reply.io/mcp/connect
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.reply.io/mcp/connect
+    fetchedAt: 2026-11-21

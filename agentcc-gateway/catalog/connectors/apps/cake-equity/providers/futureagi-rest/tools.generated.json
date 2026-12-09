@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cakeequity.com/",
+    "sha256": "cd6ff30b890735063c08018f479ec51eb8cdabbdc3f85a49851286ef37ff4fbc"
+  },
+  "tools": [
+    {
+      "name": "list_cake_offers",
+      "title": "List Cake Equity cake offers",
+      "description": "Retrieve a paginated list of cake offers from Cake Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/equity-offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/accepted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cake offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cake_offer",
+      "title": "Get Cake Equity cake offer",
+      "description": "Fetch full details for one Cake Equity cake offer by cake_offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/equity-offers/{cake_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/accepted"
+          },
+          "cake_offer_id": {
+            "type": "string",
+            "description": "Cake Equity cake offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cake_offer",
+      "title": "Create Cake Equity cake offer",
+      "description": "Create a new cake offer record in Cake Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/equity-offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/accepted"
+          },
+          "stakeholder_id": {
+            "type": "string",
+            "description": "Stakeholder UUID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Option pool UUID"
+          },
+          "units": {
+            "type": "integer",
+            "description": "Offered option units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "stakeholder_id",
+          "plan_id",
+          "units"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cake_offer",
+      "title": "Delete Cake Equity cake offer",
+      "description": "Permanently delete a cake offer from Cake Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/equity-offers/{cake_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/accepted"
+          },
+          "cake_offer_id": {
+            "type": "string",
+            "description": "Cake Equity cake offer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cake_convertibles",
+      "title": "List Cake Equity cake convertibles",
+      "description": "Retrieve a paginated list of cake convertibles from Cake Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/convertibles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/converted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cake convertibles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cake_convertible",
+      "title": "Get Cake Equity cake convertible",
+      "description": "Fetch full details for one Cake Equity cake convertible by cake_convertible_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/convertibles/{cake_convertible_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/converted"
+          },
+          "cake_convertible_id": {
+            "type": "string",
+            "description": "Cake Equity cake convertible identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_convertible_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cake_convertible",
+      "title": "Create Cake Equity cake convertible",
+      "description": "Create a new cake convertible record in Cake Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/convertibles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/converted"
+          },
+          "investor_name": {
+            "type": "string",
+            "description": "Investor entity name"
+          },
+          "amount_usd": {
+            "type": "number",
+            "description": "SAFE investment principal"
+          },
+          "val_cap": {
+            "type": "number",
+            "description": "Valuation cap USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "investor_name",
+          "amount_usd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cake_convertible",
+      "title": "Delete Cake Equity cake convertible",
+      "description": "Permanently delete a cake convertible from Cake Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/convertibles/{cake_convertible_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/converted"
+          },
+          "cake_convertible_id": {
+            "type": "string",
+            "description": "Cake Equity cake convertible identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_convertible_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cake_vesting_plans",
+      "title": "List Cake Equity cake vesting plans",
+      "description": "Retrieve a paginated list of cake vesting plans from Cake Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vesting-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cake vesting plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cake_vesting_plan",
+      "title": "Get Cake Equity cake vesting plan",
+      "description": "Fetch full details for one Cake Equity cake vesting plan by cake_vesting_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vesting-templates/{cake_vesting_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "cake_vesting_plan_id": {
+            "type": "string",
+            "description": "Cake Equity cake vesting plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_vesting_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cake_vesting_plan",
+      "title": "Create Cake Equity cake vesting plan",
+      "description": "Create a new cake vesting plan record in Cake Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vesting-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vesting schedule label"
+          },
+          "duration_months": {
+            "type": "integer",
+            "description": "Total vesting months"
+          },
+          "cliff_months": {
+            "type": "integer",
+            "description": "Cliff duration months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "name",
+          "duration_months",
+          "cliff_months"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cake_vesting_plan",
+      "title": "Update Cake Equity cake vesting plan",
+      "description": "Update fields on an existing Cake Equity cake vesting plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/vesting-templates/{cake_vesting_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "cake_vesting_plan_id": {
+            "type": "string",
+            "description": "Cake Equity cake vesting plan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vesting schedule label"
+          },
+          "duration_months": {
+            "type": "integer",
+            "description": "Total vesting months"
+          },
+          "cliff_months": {
+            "type": "integer",
+            "description": "Cliff duration months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_vesting_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cake_stakeholders",
+      "title": "List Cake Equity cake stakeholders",
+      "description": "Retrieve a paginated list of cake stakeholders from Cake Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stakeholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Tax domicile ISO code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cake stakeholders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cake_stakeholder",
+      "title": "Get Cake Equity cake stakeholder",
+      "description": "Fetch full details for one Cake Equity cake stakeholder by cake_stakeholder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stakeholders/{cake_stakeholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Tax domicile ISO code"
+          },
+          "cake_stakeholder_id": {
+            "type": "string",
+            "description": "Cake Equity cake stakeholder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_stakeholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cake_stakeholder",
+      "title": "Create Cake Equity cake stakeholder",
+      "description": "Create a new cake stakeholder record in Cake Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stakeholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Tax domicile ISO code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Stakeholder full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Stakeholder email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cake_stakeholder",
+      "title": "Update Cake Equity cake stakeholder",
+      "description": "Update fields on an existing Cake Equity cake stakeholder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stakeholders/{cake_stakeholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Tax domicile ISO code"
+          },
+          "cake_stakeholder_id": {
+            "type": "string",
+            "description": "Cake Equity cake stakeholder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Stakeholder full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Stakeholder email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "cake_stakeholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "simulate_cake_round",
+      "title": "Model Cake Equity Funding Round",
+      "description": "Simulate post-money dilution across SAFEs, notes, and option pools.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/modeling/round"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pre_money_usd": {
+            "type": "number",
+            "description": "Pre-money valuation"
+          },
+          "raise_usd": {
+            "type": "number",
+            "description": "New equity raised"
+          },
+          "pool_pct": {
+            "type": "number",
+            "description": "Target pool %"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "pre_money_usd",
+          "raise_usd",
+          "pool_pct"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cake_vested_units",
+      "title": "Fetch Cake Vested Equity Report",
+      "description": "Retrieve vested and exercisable option balances as of a date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/vesting"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "description": "Cutoff date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cakeequity.com",
+        "required": [
+          "as_of_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

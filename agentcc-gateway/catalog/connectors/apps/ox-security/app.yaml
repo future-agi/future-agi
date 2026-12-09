@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ox-security"
+version: "1.0.0"
+name: "OX Security"
+description: "Active ASPM tracking Pipeline Bill of Materials (PBOM) and prioritizing exploitable risks."
+vendor:
+  name: "OX Security"
+  domains:
+    - "ox.security"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "aspm"
+  - "appsec"
+  - "security"
+tags:
+  - "ox-security"
+  - "pbom"
+  - "prioritization"
+  - "devsecops"
+docsUrl: "https://docs.ox.security/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ox.security/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

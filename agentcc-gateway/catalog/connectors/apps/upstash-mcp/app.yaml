@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "upstash-mcp"
+version: "1.0.0"
+name: "Upstash Serverless Data MCP"
+description: "Remote MCP server for Upstash serverless Redis caches, QStash queues, and usage telemetry."
+vendor:
+  name: "Upstash"
+  domains:
+    - "upstash.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "redis"
+  - "serverless-db"
+  - "mcp"
+tags:
+  - "upstash"
+  - "redis"
+  - "qstash"
+  - "mcp"
+docsUrl: "https://upstash.com/docs/redis/overall/getstarted"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://upstash.com/docs/redis/overall/getstarted"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

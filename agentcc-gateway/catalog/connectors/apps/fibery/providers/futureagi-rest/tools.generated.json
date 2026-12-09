@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://the.fibery.io/@public/User_Guide",
+    "sha256": "6d9db2b5f9a7a449b790edcb9c27da67f189f8e37b0805ab2eb29e1120a54b8a"
+  },
+  "tools": [
+    {
+      "name": "list_fibery_entities",
+      "title": "List Fibery fibery entities",
+      "description": "Retrieve a paginated list of fibery entities from Fibery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fibery entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fibery_entity",
+      "title": "Get Fibery fibery entity",
+      "description": "Fetch full details for one Fibery fibery entity by fibery_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/entities/{fibery_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_entity_id": {
+            "type": "string",
+            "description": "Fibery fibery entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fibery_entity",
+      "title": "Create Fibery fibery entity",
+      "description": "Create a new fibery entity record in Fibery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Space/Database type name"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Entity field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "type",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fibery_entity",
+      "title": "Update Fibery fibery entity",
+      "description": "Update fields on an existing Fibery fibery entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/entities/{fibery_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_entity_id": {
+            "type": "string",
+            "description": "Fibery fibery entity identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "Space/Database type name"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Entity field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fibery_entity",
+      "title": "Delete Fibery fibery entity",
+      "description": "Permanently delete a fibery entity from Fibery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/entities/{fibery_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_entity_id": {
+            "type": "string",
+            "description": "Fibery fibery entity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fibery_documents",
+      "title": "List Fibery fibery documents",
+      "description": "Retrieve a paginated list of fibery documents from Fibery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fibery documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fibery_document",
+      "title": "Get Fibery fibery document",
+      "description": "Fetch full details for one Fibery fibery document by fibery_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/documents/{fibery_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_document_id": {
+            "type": "string",
+            "description": "Fibery fibery document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fibery_document",
+      "title": "Create Fibery fibery document",
+      "description": "Create a new fibery document record in Fibery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "Document secret UUID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "secret",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fibery_document",
+      "title": "Update Fibery fibery document",
+      "description": "Update fields on an existing Fibery fibery document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/documents/{fibery_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_document_id": {
+            "type": "string",
+            "description": "Fibery fibery document identifier"
+          },
+          "secret": {
+            "type": "string",
+            "description": "Document secret UUID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fibery_spaces",
+      "title": "List Fibery fibery spaces",
+      "description": "Retrieve a paginated list of fibery spaces from Fibery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/schema/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fibery spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fibery_space",
+      "title": "Get Fibery fibery space",
+      "description": "Fetch full details for one Fibery fibery space by fibery_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/schema/spaces/{fibery_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_space_id": {
+            "type": "string",
+            "description": "Fibery fibery space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fibery_spaces",
+      "title": "Search Fibery fibery spaces",
+      "description": "Search and filter Fibery fibery spaces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/schema/spaces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fibery spaces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fibery_webhooks",
+      "title": "List Fibery fibery webhooks",
+      "description": "Retrieve a paginated list of fibery webhooks from Fibery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fibery webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fibery_webhook",
+      "title": "Get Fibery fibery webhook",
+      "description": "Fetch full details for one Fibery fibery webhook by fibery_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/webhooks/{fibery_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_webhook_id": {
+            "type": "string",
+            "description": "Fibery fibery webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fibery_webhook",
+      "title": "Create Fibery fibery webhook",
+      "description": "Create a new fibery webhook record in Fibery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Webhook HTTPS URL"
+          },
+          "type": {
+            "type": "string",
+            "description": "Watched entity type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "url",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fibery_webhook",
+      "title": "Delete Fibery fibery webhook",
+      "description": "Permanently delete a fibery webhook from Fibery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/webhooks/{fibery_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fibery_webhook_id": {
+            "type": "string",
+            "description": "Fibery fibery webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "fibery_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_fibery_command",
+      "title": "Execute Fibery batch command",
+      "description": "Run structured Fibery query, create, or link commands atomically.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/commands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commands": {
+            "type": "array",
+            "description": "Fibery command objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "commands"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_fibery_entities",
+      "title": "Query Fibery entity graph",
+      "description": "Fetch filtered entities and nested relational links from Fibery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/commands/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Entity type"
+          },
+          "select": {
+            "type": "array",
+            "description": "Fields to return",
+            "items": {
+              "type": "string"
+            }
+          },
+          "where": {
+            "type": "array",
+            "description": "Filter expression",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fibery.io",
+        "required": [
+          "from",
+          "select"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

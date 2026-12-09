@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://signrequest.com/api/v1/docs/",
+    "sha256": "09a6ef5072d5c76eb8fc7046edb5050aa5927d1af14d6b1eb0e827b103d4d836"
+  },
+  "tools": [
+    {
+      "name": "list_sr_requests",
+      "title": "List SignRequest sr requests",
+      "description": "Retrieve a paginated list of sr requests from SignRequest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/signrequests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si/de/ca"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_request",
+      "title": "Get SignRequest sr request",
+      "description": "Fetch full details for one SignRequest sr request by sr_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/signrequests/{sr_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si/de/ca"
+          },
+          "sr_request_id": {
+            "type": "string",
+            "description": "SignRequest sr request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "sr_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sr_request",
+      "title": "Create SignRequest sr request",
+      "description": "Create a new sr request record in SignRequest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/signrequests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si/de/ca"
+          },
+          "document": {
+            "type": "string",
+            "description": "Uploaded document URI"
+          },
+          "signers": {
+            "type": "array",
+            "description": "Signer email objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "document",
+          "signers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sr_request",
+      "title": "Update SignRequest sr request",
+      "description": "Update fields on an existing SignRequest sr request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/signrequests/{sr_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si/de/ca"
+          },
+          "sr_request_id": {
+            "type": "string",
+            "description": "SignRequest sr request identifier"
+          },
+          "document": {
+            "type": "string",
+            "description": "Uploaded document URI"
+          },
+          "signers": {
+            "type": "array",
+            "description": "Signer email objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "sr_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sr_documents",
+      "title": "List SignRequest sr documents",
+      "description": "Retrieve a paginated list of sr documents from SignRequest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_document",
+      "title": "Get SignRequest sr document",
+      "description": "Fetch full details for one SignRequest sr document by sr_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/documents/{sr_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si"
+          },
+          "sr_document_id": {
+            "type": "string",
+            "description": "SignRequest sr document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "sr_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sr_document",
+      "title": "Create SignRequest sr document",
+      "description": "Create a new sr document record in SignRequest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si"
+          },
+          "file_from_url": {
+            "type": "string",
+            "description": "Public HTTPS PDF URL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "file_from_url",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sr_document",
+      "title": "Delete SignRequest sr document",
+      "description": "Permanently delete a sr document from SignRequest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/documents/{sr_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "co/se/si"
+          },
+          "sr_document_id": {
+            "type": "string",
+            "description": "SignRequest sr document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "sr_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sr_templates",
+      "title": "List SignRequest sr templates",
+      "description": "Retrieve a paginated list of sr templates from SignRequest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "who": {
+            "type": "string",
+            "description": "m/mo/o signer scope"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_template",
+      "title": "Get SignRequest sr template",
+      "description": "Fetch full details for one SignRequest sr template by sr_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/{sr_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "who": {
+            "type": "string",
+            "description": "m/mo/o signer scope"
+          },
+          "sr_template_id": {
+            "type": "string",
+            "description": "SignRequest sr template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "sr_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sr_templates",
+      "title": "Search SignRequest sr templates",
+      "description": "Search and filter SignRequest sr templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "who": {
+            "type": "string",
+            "description": "m/mo/o signer scope"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sr templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sr_teams",
+      "title": "List SignRequest sr teams",
+      "description": "Retrieve a paginated list of sr teams from SignRequest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active teams"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_team",
+      "title": "Get SignRequest sr team",
+      "description": "Fetch full details for one SignRequest sr team by sr_team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams/{sr_team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active teams"
+          },
+          "sr_team_id": {
+            "type": "string",
+            "description": "SignRequest sr team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "sr_team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sr_team",
+      "title": "Create SignRequest sr team",
+      "description": "Create a new sr team record in SignRequest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active teams"
+          },
+          "name": {
+            "type": "string",
+            "description": "Signing team name"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Team subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "name",
+          "subdomain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sr_team",
+      "title": "Update SignRequest sr team",
+      "description": "Update fields on an existing SignRequest sr team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/teams/{sr_team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active teams"
+          },
+          "sr_team_id": {
+            "type": "string",
+            "description": "SignRequest sr team identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Signing team name"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Team subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "sr_team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_sr_request",
+      "title": "Cancel SignRequest Envelope",
+      "description": "Cancel an unsigned SignRequest envelope immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/signrequests/{uuid}/cancel_signrequest/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "SignRequest UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resend_sr_email",
+      "title": "Resend SignRequest Notification",
+      "description": "Resend pending signature invitation email to unsigned recipients.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/signrequests/{uuid}/resend_signrequest_email/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "SignRequest UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://signrequest.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -21,10 +21,7 @@ from tracer.serializers.saved_view import (
     SavedViewReorderSerializer,
     SavedViewUpdateSerializer,
 )
-from tracer.views.trace_session import (
-    _project_queryset_for_request,
-    _project_workspace_scope_q,
-)
+from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
 
@@ -85,12 +82,15 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
         try:
             project_id = request.query_params.get("project_id")
             if project_id:
-                # The project must belong to the caller's organization and
-                # workspace. Stays on `default`: Project isn't opted in to
-                # replica routing, and a stale 404 here would be confusing
-                # right after a project create.
+                # The project must be one of the caller's (organization and
+                # workspace); another organization's id answers like an unknown
+                # one. The SavedView rows themselves are scoped by
+                # `BaseModelViewSetMixin.get_queryset()` below.
+                # Stays on `default`: Project isn't opted in to replica
+                # routing, and a stale 404 here would be confusing right
+                # after a project create.
                 try:
-                    _project_queryset_for_request(request).get(id=project_id)
+                    project_queryset_for_request(request).get(id=project_id)
                 except Project.DoesNotExist:
                     return self._gm.not_found("Project not found.")
 
@@ -148,7 +148,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             project = None
             if project_id:
                 try:
-                    project = _project_queryset_for_request(request).get(id=project_id)
+                    project = project_queryset_for_request(request).get(id=project_id)
                 except Project.DoesNotExist:
                     return self._gm.not_found("Project not found.")
             else:
@@ -204,6 +204,13 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            if (
+                instance.tab_type == "trace_drawer"
+                and instance.created_by_id != request.user.id
+            ):
+                return self._gm.forbidden_response(
+                    "Only the owner of a view can change it."
+                )
             partial = kwargs.get("partial", False)
             serializer = SavedViewUpdateSerializer(data=request.data, partial=partial)
             if not serializer.is_valid():
@@ -263,6 +270,13 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            if (
+                instance.tab_type == "trace_drawer"
+                and instance.created_by_id != request.user.id
+            ):
+                return self._gm.forbidden_response(
+                    "Only the owner of a view can delete it."
+                )
             instance.delete()  # BaseModel soft delete
             return self._gm.success_response({"message": "View deleted."})
         except Exception as e:

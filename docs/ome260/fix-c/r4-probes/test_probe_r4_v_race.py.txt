@@ -1,0 +1,366 @@
+import base64
+import threading
+from datetime import timedelta
+
+import pytest
+from django.db import connection
+from minio import Minio
+
+from model_hub.models.choices import CellStatus, DataTypeChoices
+from model_hub.models.develop_dataset import Cell
+from model_hub.services import import_image_slots
+from model_hub.tests.test_image_upload_worker_redrive import (
+    _STALLED_BYTES,
+    _TAKEOVER_BYTES,
+    _Attempt,
+    _db_value,
+    _objects_under,
+    _png,
+    _slot_claim,
+    _slot_state,
+    _stored_bytes,
+    _wait_until,
+    image_events,
+    image_objects,
+    import_slot,
+    pytestmark,
+)
+from model_hub.views.utils import hugginface
+from tfc.utils import storage
+
+
+_WAIT = 15
+_LEASE = timedelta(seconds=1)
+_PAYLOADS = {
+    "first": _STALLED_BYTES,
+    "second": _TAKEOVER_BYTES,
+    "third": _png("green", (37, 41)),
+}
+
+
+def _wait(event, reason):
+    assert event.wait(_WAIT), reason
+
+
+class _Put:
+    def __init__(self):
+        self.inside = threading.Event()
+        self.allow_write = threading.Event()
+        self.allow_write.set()
+        self.written = threading.Event()
+        self.allow_return = threading.Event()
+        self.allow_return.set()
+        self.pid = None
+        self.thread = None
+        self.key = None
+
+
+class _Probe:
+    def __init__(self, monkeypatch, slot, objects, events):
+        self.slot = slot
+        self.objects = objects
+        self.events = events
+        self.puts = {name: _Put() for name in _PAYLOADS}
+        self.attempts = {}
+        self.other_threads = []
+        self.unblock = []
+        self.late = []
+        self.expected = None
+        self.written = []
+        self.errors = []
+        real_put = Minio.put_object
+        by_length = {len(data): name for name, data in _PAYLOADS.items()}
+        assert len(by_length) == len(_PAYLOADS)
+
+        def source(*args, **kwargs):
+            data = _PAYLOADS[threading.current_thread().name]
+            return [{"image": base64.b64encode(data).decode("ascii")}]
+
+        def put(client, *args, **kwargs):
+            # The import invokes this in its pool, not on its activity thread.
+            name = by_length[kwargs["length"]]
+            stage = self.puts[name]
+            if stage.inside.is_set():
+                result = real_put(client, *args, **kwargs)
+                self.written.append(name)
+                return result
+            assert connection.in_atomic_block
+            stage.pid = _db_value("SELECT pg_backend_pid()")
+            stage.thread = threading.get_ident()
+            stage.key = kwargs["object_name"]
+            stage.inside.set()
+            _wait(stage.allow_write, f"{name} was not released into storage")
+            result = real_put(client, *args, **kwargs)
+            self.written.append(name)
+            stage.written.set()
+            _wait(stage.allow_return, f"{name} was not released from storage")
+            return result
+
+        monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", _LEASE)
+        monkeypatch.setattr(hugginface, "load_hf_dataset_with_retries", source)
+        monkeypatch.setattr(Minio, "put_object", put)
+
+    def start(self, name):
+        attempt = _Attempt(self.slot)
+        attempt.name = name
+        self.attempts[name] = attempt
+        attempt.start()
+
+    def finish(self, name):
+        assert self.attempts[name].finish(_WAIT) is None, f"{name} import raised"
+
+    def start_expired_put(self, name):
+        stage = self.puts[name]
+        stage.allow_write.clear()
+        self.start(name)
+        _wait(stage.inside, f"{name} did not start its put")
+        held = _slot_claim(self.slot)
+        assert held.claim_token is not None and held.image_url is None
+        assert held.stored_key is None and held.cell_id is None
+        _wait_until(
+            lambda: _db_value("SELECT clock_timestamp()") >= held.lease_expires_at,
+            f"{name} lease did not expire",
+            timeout=_WAIT,
+        )
+        _wait_until(
+            lambda: not _db_value(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = %s)",
+                [stage.pid],
+            ),
+            f"Postgres did not end the {name} put session",
+            timeout=_WAIT,
+        )
+        self.late.append(stage.key)
+        return held
+
+    def write_late(self, name):
+        stage = self.puts[name]
+        assert not stage.written.is_set()
+        assert self.attempts[name].is_alive()
+        stage.allow_write.set()
+        _wait(stage.written, f"{name} put did not land in storage")
+
+    def pause_commit(self, monkeypatch, name, *, after):
+        paused, resume, committed = (threading.Event() for _ in range(3))
+        self.unblock.append(resume)
+        real_commit = import_image_slots.commit_cell
+
+        def commit(claim, write_cell):
+            target = threading.get_ident() == self.puts[name].thread
+            if not target or paused.is_set():
+                return real_commit(claim, write_cell)
+            if after:
+                real_commit(claim, write_cell)
+                committed.set()
+            assert not connection.in_atomic_block
+            paused.set()
+            _wait(resume, f"{name} cell step was not released")
+            if not after:
+                real_commit(claim, write_cell)
+                committed.set()
+
+        monkeypatch.setattr(import_image_slots, "commit_cell", commit)
+        return paused, resume, committed
+
+    def cells(self):
+        dataset, row, column = self.slot
+        return Cell.no_workspace_objects.filter(dataset=dataset, row=row, column=column)
+
+    def assert_final(self, winner, before):
+        expected = _PAYLOADS[winner]
+        self.expected = winner
+        cells, objects, events, distinct_ids = _slot_state(
+            self.slot, self.objects, self.events
+        )
+        assert (cells, events, distinct_ids) == (1, 1, 1)
+        cell = self.cells().get()
+        claim = _slot_claim(self.slot)
+        assert claim is not None and claim.stored_key
+        assert cell.status == CellStatus.PASS.value
+        assert cell.value.endswith(f"/{claim.stored_key}")
+        assert _stored_bytes(cell.value) == expected, (
+            "the committed key did not hold the committing attempt's bytes"
+        )
+        assert claim.claim_token is None and claim.cell_id == cell.id
+        assert claim.image_url == cell.value
+        assert claim.stored_key == self.puts[winner].key
+        assert [(e.event_id, e.amount) for e in self.events] == [
+            (str(claim.event_id), len(expected))
+        ]
+        assert claim.amount == len(expected) and claim.published_at is not None
+        assert (claim.stored_key, claim.image_url, claim.event_id, claim.published_at) == (
+            before.stored_key, before.image_url, before.event_id, before.published_at
+        )
+        if before.cell_id is not None:
+            assert cell.id == before.cell_id
+        keys = set(self.objects(self.slot[0]))
+        assert claim.stored_key in keys
+        others = keys - {claim.stored_key}
+        assert all(key.startswith(claim.object_prefix) for key in others)
+        assert claim.stored_key not in self.late
+        assert others <= set(self.late), "an extra key was not a stale attempt's key"
+        assert len(keys) == objects <= 1 + len(self.late)
+        assert keys == set(_objects_under(claim.object_prefix))
+
+    def stop(self):
+        for resume in self.unblock:
+            resume.set()
+        for stage in self.puts.values():
+            stage.allow_write.set()
+            stage.allow_return.set()
+        for thread in [*self.attempts.values(), *self.other_threads]:
+            thread.join(_WAIT)
+            assert not thread.is_alive(), f"{thread.name} was not joined"
+
+    def diagnostics(self):
+        try:
+            state = _slot_state(self.slot, self.objects, self.events)
+        except Exception as error:
+            state = f"unavailable ({type(error).__name__})"
+        claim = _slot_claim(self.slot)
+        held = None
+        if claim is not None and claim.image_url and claim.stored_key:
+            try:
+                data = _stored_bytes(claim.image_url)
+            except Exception as error:
+                held = f"unavailable ({type(error).__name__})"
+            else:
+                held = next(
+                    (name for name, payload in _PAYLOADS.items() if data == payload),
+                    f"unrecognized ({len(data)} bytes)",
+                )
+        print(
+            f"cells/objects/events/distinct_ids={state}; committed bytes={held}; "
+            f"expected={self.expected}; storage completion order={self.written}; "
+            f"observed events={[(e.event_id, e.amount) for e in self.events]}"
+        )
+
+
+@pytest.fixture
+def probe(monkeypatch, import_slot, image_objects, image_events):
+    slot = import_slot(DataTypeChoices.IMAGE.value)
+    race = _Probe(monkeypatch, slot, image_objects, image_events)
+    yield race
+    race.stop()
+    race.diagnostics()
+
+
+def test_db_ends_holder_session_before_takeover_and_stale_upload(probe):
+    """Y: the loser finishes its external write after the winner's import."""
+    held = probe.start_expired_put("first")
+    probe.start("second")
+    probe.finish("second")
+    before = _slot_claim(probe.slot)
+    assert before.cell_id is not None and before.event_id == held.event_id
+    assert _stored_bytes(before.image_url) == _TAKEOVER_BYTES
+    probe.write_late("first")
+    probe.finish("first")
+    assert probe.written == ["second", "first"]
+    probe.assert_final("second", before)
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["before-cell", "after-cell"])
+def test_stale_upload_at_takeover_cell_boundary(probe, monkeypatch, after):
+    """B1/B2: the winner remains in flight on either side of commit_cell."""
+    probe.start_expired_put("first")
+    paused, resume, committed = probe.pause_commit(monkeypatch, "second", after=after)
+    probe.start("second")
+    _wait(paused, "the takeover did not arrive at the cell boundary")
+    before = _slot_claim(probe.slot)
+    assert probe.puts["second"].written.is_set()
+    assert before.stored_key == probe.puts["second"].key
+    assert before.published_at is not None
+    assert (before.cell_id is not None) == after
+    assert probe.attempts["second"].is_alive()
+    probe.write_late("first")
+    if after:
+        # The takeover still hasn't run its final tidy; the stale import has.
+        probe.finish("first")
+    resume.set()
+    probe.finish("second")
+    probe.finish("first")
+    assert committed.is_set(), "the gated takeover did not commit its cell"
+    assert probe.written == ["second", "first"]
+    probe.assert_final("second", before)
+
+
+@pytest.mark.parametrize(
+    "order", [("first", "second"), ("second", "first")],
+    ids=["first-then-second", "second-then-first"],
+)
+def test_two_expired_puts_land_after_third_attempt_commits(probe, order):
+    first = probe.start_expired_put("first")
+    second = probe.start_expired_put("second")
+    assert first.claim_token != second.claim_token
+    assert first.event_id == second.event_id
+    probe.start("third")
+    probe.finish("third")
+    before = _slot_claim(probe.slot)
+    assert before.cell_id is not None and before.event_id == first.event_id
+    assert _stored_bytes(before.image_url) == _PAYLOADS["third"]
+    for name in order:
+        probe.write_late(name)
+        probe.finish(name)
+    assert probe.written == ["third", *order]
+    probe.assert_final("third", before)
+
+
+def test_orphan_cleanup_waits_for_the_live_attempt_put(probe, monkeypatch):
+    """Sweep a real orphan while the winner's stored put is not yet recorded."""
+    monkeypatch.setattr(import_image_slots, "ORPHAN_CLOCK_MARGIN", timedelta(0))
+    first = probe.puts["first"]
+    first.allow_return.clear()
+    held = probe.start_expired_put("first")
+    probe.write_late("first")
+    # Keep the stale put parked after it hits MinIO. Use the listing's
+    # timestamp, like the cleaner (HEAD can have lower precision).
+    stale_object, = storage.get_storage_client().list_objects(
+        storage.UPLOAD_BUCKET_NAME, prefix=first.key, recursive=True
+    )
+    last_modified = stale_object.last_modified
+    _wait_until(
+        lambda: _db_value("SELECT clock_timestamp()") - _LEASE > last_modified,
+        "the orphan did not age past the cleanup cutoff",
+        timeout=_WAIT,
+    )
+    live = probe.puts["second"]
+    live.allow_return.clear()
+    probe.start("second")
+    _wait(live.written, "the live holder did not finish storing its bytes")
+    current = _slot_claim(probe.slot)
+    assert current.claim_token != held.claim_token and current.stored_key is None
+    cleaner_pid, result = [], []
+
+    def clean():
+        try:
+            cleaner_pid.append(_db_value("SELECT pg_backend_pid()"))
+            result.append(import_image_slots.remove_uncommitted_objects(held.pk, _LEASE))
+        except Exception as error:
+            probe.errors.append(error)
+        finally:
+            connection.close()
+
+    cleaner = threading.Thread(target=clean, name="slot-cleaner", daemon=True)
+    probe.other_threads.append(cleaner)
+    cleaner.start()
+    _wait_until(
+        lambda: cleaner_pid and _db_value(
+            "SELECT %s = ANY(pg_blocking_pids(%s))", [live.pid, cleaner_pid[0]]
+        ),
+        "the cleaner never waited for the live put transaction",
+        timeout=_WAIT,
+    )
+    live.allow_return.set()
+    cleaner.join(_WAIT)
+    assert not cleaner.is_alive()
+    assert not probe.errors, probe.errors
+    # The import also tidies after commit; either actor can remove the orphan.
+    assert result in ([0], [1])
+    probe.finish("second")
+    before = _slot_claim(probe.slot)
+    assert before.cell_id is not None
+    first.allow_return.set()
+    probe.finish("first")
+    assert probe.written == ["first", "second"]
+    probe.assert_final("second", before)
+    assert _objects_under(before.object_prefix) == [live.key]

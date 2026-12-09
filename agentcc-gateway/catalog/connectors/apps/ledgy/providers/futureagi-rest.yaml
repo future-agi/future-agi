@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ledgy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ledgy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Ledgy API key"
+      help: "API credential from your Ledgy developer settings."
+      helpUrl: "https://docs.ledgy.com/"
+  verify:
+    tool: "list_ledgy_stakeholders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.ledgy.com/"
+    format: "openapi-3"
+    sha256: "6f80cd9450dc4401ecdaa60db0c14902f465b4d6c51b112b33ab8a2734eb1beb"
+    licence: "Vendor API specification at ledgy.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.ledgy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

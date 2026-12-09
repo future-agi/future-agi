@@ -28,10 +28,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.services.trace_investigation import record_trace_notifications
 from tracer.utils.adapters import normalize_span_attributes
-from tracer.utils.otel import (
-    SpanAttributes,
-    bulk_convert_otel_spans_to_observation_spans,
-)
+from tracer.utils.otel import _is_openrouter, bulk_convert_otel_spans_to_observation_spans
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
@@ -50,20 +47,42 @@ OTLP_STATUS_MAP = {
 
 
 def _convert_attributes(
-    attributes: list[dict[str, Any]], *, int_values: bool = False
+    attributes: list[dict[str, Any]] | None, *, string_keys=(), integer_keys=(),
 ) -> dict[str, Any]:
-    """Convert a list of OTLP key-value pairs to a Python dictionary.
-
-    With *int_values*, an ``int_value`` comes back as an int: protobuf
-    ``MessageToDict`` and OTLP/JSON give an int64 as a decimal string.
-    """
-    if not attributes:
-        return {}
-    return {
-        item["key"]: _attribute_value(item["value"], int_values)
-        for item in attributes
-        if "key" in item and "value" in item and item["value"]
-    }
+    """Unwrap OTLP values, applying type rules only to the specified keys."""
+    # MessageToDict writes int64 as decimal strings and NaN/Infinity doubles as
+    # strings. Restore the typed value of cost keys so the collector's range
+    # and finiteness rules apply; drop kinds the collector ignores.
+    usage_cost_keys = (
+        "gen_ai.cost.total", "llm.cost.total", "gen_ai.cost.input", "llm.cost.prompt",
+        "gen_ai.cost.output", "llm.cost.completion",
+        "gen_ai.usage.total_cost", "gen_ai.usage.input_cost", "gen_ai.usage.output_cost",
+    )
+    converted = {}
+    for item in attributes or ():
+        key, value = item.get("key"), item.get("value")
+        if key is None or not isinstance(value, dict) or len(value) != 1:
+            continue
+        kind, raw = next(iter(value.items()))
+        if key in string_keys and (
+            kind not in ("string_value", "stringValue") or not isinstance(raw, str)
+        ):
+            continue
+        # Protobuf JSON encodes int64 token counts as decimal strings.
+        if key in integer_keys and kind in ("int_value", "intValue"):
+            raw = int(raw)
+        if key in usage_cost_keys:
+            try:
+                if kind in ("int_value", "intValue"):
+                    raw = int(raw)
+                elif kind in ("double_value", "doubleValue"):
+                    raw = float(raw)
+                elif kind not in ("string_value", "stringValue", "bool_value", "boolValue"):
+                    continue
+            except (TypeError, ValueError):
+                continue
+        converted[key] = raw
+    return converted
 
 
 _INT_VALUE_FIELDS = ("int_value", "intValue")
@@ -294,17 +313,9 @@ def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
                 copy.write_row(row)
 
 
-def _traces_by_id(trace_ids) -> dict[uuid.UUID, Trace]:
-    """The Trace rows with these ids, read from the primary.
-
-    Rows are keyed by id alone, whichever project owns them, and soft-deleted
-    rows are included: a deleted row still holds its id, so the batch must not
-    create it again. A caller must check ``project_id`` and ``deleted`` before
-    it attaches a span to a row or edits one.
-    """
-    return {
-        t.id: t for t in Trace.all_objects.using("default").filter(id__in=trace_ids)
-    }
+def _is_batch_trace(trace: Trace, batch_projects: dict[uuid.UUID, set]) -> bool:
+    """True when the trace is live and its project sends spans under it here."""
+    return not trace.deleted and trace.project_id in batch_projects[trace.id]
 
 
 def _fetch_or_create_traces(
@@ -314,19 +325,26 @@ def _fetch_or_create_traces(
     Fetches existing traces or creates new ones for the given spans,
     returning a dictionary of all relevant traces.
 
-    A trace id is unique across projects, so a returned row may belong to a
-    project other than the one a span resolved to, or be soft-deleted. Such a
-    row is returned (so it is not created again) and must not be used for that
-    span: ``_prepare_observation_spans_and_trace_updates`` skips the span.
+    An existing trace is returned only when it is live and its own project
+    sends spans under it in this batch. A trace id that a trace of another
+    project or a deleted trace keeps is left out and not created again, so
+    the batch stores nothing under it.
     """
-    trace_ids = {uuid.UUID(d["trace"]) for d in parsed_data_list if d.get("trace")}
-    if not trace_ids:
+    batch_projects: dict[uuid.UUID, set] = defaultdict(set)
+    for d in parsed_data_list:
+        if d.get("trace"):
+            batch_projects[uuid.UUID(d["trace"])].add(d["project"].id)
+    if not batch_projects:
         return {}
 
+    # The trace id alone is the table key, so one read of every stored row,
+    # deleted rows included, tells an id this batch may write from a new one.
     # Primary: an earlier export batch of the same trace creates it moments
     # before this one, and a replica that has not applied it would make this
     # batch COPY it again.
-    existing_traces = _traces_by_id(trace_ids)
+    held = list(Trace.all_objects.using("default").filter(id__in=list(batch_projects)))
+    held_ids = {t.id for t in held}
+    existing_traces = {t.id: t for t in held if _is_batch_trace(t, batch_projects)}
 
     unique_new_traces = {}
     for d in parsed_data_list:
@@ -335,7 +353,7 @@ def _fetch_or_create_traces(
             continue
         try:
             trace_id = uuid.UUID(trace_id_str)
-            if trace_id not in existing_traces and trace_id not in unique_new_traces:
+            if trace_id not in held_ids and trace_id not in unique_new_traces:
                 unique_new_traces[trace_id] = {
                     "project": d["project"],
                     "project_version": d.get("project_version"),
@@ -381,8 +399,60 @@ def _fetch_or_create_traces(
         else:
             for trace in new_traces_to_create:
                 existing_traces[trace.id] = trace
+        except Exception as e:
+            from django.db import DatabaseError
+            from psycopg.errors import UniqueViolation
+
+            if isinstance(getattr(e, "__cause__", None), UniqueViolation) or isinstance(
+                e, DatabaseError
+            ):
+                # Race condition: another worker inserted the same trace(s) — re-fetch
+                refetched = {
+                    t.id: t
+                    for t in Trace.all_objects.using("default").filter(
+                        id__in=[t.id for t in new_traces_to_create]
+                    )
+                    if _is_batch_trace(t, batch_projects)
+                }
+                existing_traces.update(refetched)
+            else:
+                raise
 
     return existing_traces
+
+
+def _drop_spans_of_refused_traces(
+    parsed_data_list: list[dict[str, Any]], all_traces: dict[uuid.UUID, Trace]
+) -> list[dict[str, Any]]:
+    """Keeps the spans whose trace belongs to the span's own project.
+
+    A span whose trace id a trace of another project or a deleted trace keeps
+    is not stored, and no trace takes its input, output or session. The other
+    traces of the request are stored as usual. One log line counts the trace
+    ids and spans that are not stored.
+    """
+    kept = []
+    refused_trace_ids = set()
+    for d in parsed_data_list:
+        try:
+            trace_id = uuid.UUID(d["trace"])
+        except (KeyError, TypeError, ValueError):
+            # _prepare_observation_spans_and_trace_updates reports this span.
+            kept.append(d)
+            continue
+        trace = all_traces.get(trace_id)
+        if trace is None or trace.project_id != d["project"].id:
+            refused_trace_ids.add(trace_id)
+            continue
+        kept.append(d)
+
+    if refused_trace_ids:
+        logger.warning(
+            "bulk_ingest_trace_ids_refused",
+            refused_traces=len(refused_trace_ids),
+            refused_spans=len(parsed_data_list) - len(kept),
+        )
+    return kept
 
 
 def _resolve_session_ids(
@@ -538,6 +608,21 @@ def _fetch_prompt_versions(
 
 def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Parses a dict from an OTLP request and extracts a flat list of span data."""
+    from tracer.utils.semantic_conventions import AttributeAliases
+
+    # Only span-level model inputs feed adapters and pricing. A same-named
+    # event, link or resource attribute is metadata, not a model identifier.
+    model_keys = {*AttributeAliases.MODEL_NAME, "langfuse.observation.model.name"}
+    token_keys = {
+        *AttributeAliases.INPUT_TOKENS,
+        *AttributeAliases.OUTPUT_TOKENS,
+        *AttributeAliases.TOTAL_TOKENS,
+    }
+    # Match the collector's modelNameKeys. Other names (e.g. embedding.model_name)
+    # are fallbacks, not overrides for the model selected during normalization.
+    billing_aliases = (
+        "llm.model_name", "gen_ai.request.model", "gen_ai.response.model", "llm.request.model",
+    )
     resource_spans = request_data.get("resource_spans", [])
     otel_data_list = []
 
@@ -546,11 +631,29 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
             resource_span.get("resource", {}).get("attributes", [])
         )
         scope_spans = resource_span.get("scope_spans", [])
+        # Scan across scopes before flattening. A provider on one child is
+        # not a sibling hint; only the metadata namespaces are group-wide.
+        openrouter_resource = _is_openrouter({}, resource_attributes, metadata_keys=(
+            item.get("key")
+            for scope in scope_spans
+            for span in scope.get("spans", [])
+            for item in (span.get("attributes") or ())
+        ))
         for scope_span in scope_spans:
             for span in scope_span.get("spans", []):
                 start_time_unix_nano = int(span.get("start_time_unix_nano", 0))
                 end_time_unix_nano = int(span.get("end_time_unix_nano", 0))
+                attributes = _convert_attributes(
+                    span.get("attributes"), string_keys=model_keys, integer_keys=token_keys,
+                )
+                # Adapters can synthesize llm.model_name from the response for
+                # display. Preserve the first nonempty original pricing alias.
+                pricing_model = next(
+                    (attributes[key] for key in billing_aliases if attributes.get(key)), None,
+                )
                 span_data = {
+                    "_pricing_model": pricing_model,
+                    "_openrouter_resource": openrouter_resource,
                     "resource": {"attributes": resource_attributes},
                     "scope": scope_span.get("scope", {}),
                     "trace_id": _format_if_needed(span.get("trace_id")),
@@ -558,7 +661,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                     "name": span.get("name"),
                     "start_time": start_time_unix_nano,
                     "end_time": end_time_unix_nano,
-                    "attributes": _convert_span_attributes(span.get("attributes")),
+                    "attributes": attributes,
                     "events": [
                         {
                             "name": event.get("name"),
@@ -1064,25 +1167,28 @@ def bulk_create_observation_span_task(
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
-            # 1.6. PII scrubbing (per-project, after normalization). A project is
-            # identified as the conversion below resolves it: by name, project
-            # type and the batch's workspace. A name sent as a number or bool is
-            # made a string once, so the lookup, scrub and conversion all agree.
-            pii_projects: set[tuple[str, str | None]] = set()
-            for s in otel_data_list:
-                name = s.get("project_name")
-                if name:
-                    if isinstance(name, int | float):
-                        name = s["project_name"] = str(name)
-                    pii_projects.add((name, s.get("project_type")))
-            if pii_projects:
+            # 1.6. PII scrubbing (per-project, after normalization)
+
+            project_names = {
+                (s.get("project_name"), s.get("project_type"))
+                for s in otel_data_list if s.get("project_name")
+            }
+            resolved_projects = {}
+            if project_names:
                 pii_settings = get_pii_settings_for_projects(
-                    pii_projects, str(organization_id), workspace_id
+                    project_names, str(organization_id), include_modes=True,
+                    workspace_id=workspace_id, user_id=user_id,
+                    resolved_projects=resolved_projects,
                 )
                 scrub_pii_in_span_batch(otel_data_list, pii_settings)
 
             parsed_data_list = bulk_convert_otel_spans_to_observation_spans(
-                otel_data_list, organization_id, user_id, workspace_id
+                otel_data_list, organization_id, user_id, workspace_id,
+                projects={
+                    (name, organization_id, trace_type): project
+                    for (name, trace_type), project in resolved_projects.items()
+                    if name and trace_type  # Match the converter's project-key extraction.
+                },
             )
             if not parsed_data_list:
                 return
@@ -1092,6 +1198,14 @@ def bulk_create_observation_span_task(
             # P3b flip computes their DETERMINISTIC ids (no PG create) and the
             # curated rows go to CH only.
             all_traces = _fetch_or_create_traces(parsed_data_list)
+
+            # A span is stored only under a trace of its own project; the
+            # request's other spans are stored as usual.
+            parsed_data_list = _drop_spans_of_refused_traces(
+                parsed_data_list, all_traces
+            )
+            if not parsed_data_list:
+                return
 
             # Resolve deterministic end-user / session ids (id map drives the
             # column stamp; the CuratedEndUser/CuratedSession lists are the CH
@@ -1175,6 +1289,11 @@ def bulk_create_observation_span_task(
 
     except PIIScrubError as exc:
         # Raised before the first write: the transaction rolled back, nothing is stored.
+        if not getattr(exc, "retryable", True):
+            # An unresolved project is refused, not retried. Drop the raw batch from
+            # this frame first: error reports attach the variables of every frame.
+            payload_bytes = request_data = otel_data_list = None
+            raise
         _retry_unscrubbed_batch(
             payload_key,
             payload_bytes,

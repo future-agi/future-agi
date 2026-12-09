@@ -157,6 +157,8 @@ def test_prompt_choice_labels_are_bound_parameters_not_sql_fragments():
     sql, _cte_name, params = _prompt_eval_cte(config)
 
     assert choice not in sql
+    # ADD110: the late-span exclusion fragment is constant SQL and binds no
+    # parameters, so the choice labels and the config id are the only ones.
     assert params == [choice, choice, str(config.id)]
     assert "INNER JOIN base" in sql
     assert "el.deleted = FALSE" in sql

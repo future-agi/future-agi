@@ -1,0 +1,552 @@
+{
+  "area": "matrix",
+  "arm": "base",
+  "seeds": {
+    "dataset": "9a4eb730-2374-4af7-9d2f-c7d818b4fa05",
+    "version": "17c67b46-8dee-41c3-b90c-04843b1c2857",
+    "examples": [
+      {
+        "example_id": "048b15fe-8651-4da5-bce9-1a06995fa47f",
+        "legacy_row_id": "0a87ba1e-df7c-4b5d-95db-f266e1266116",
+        "input": {
+          "question": "Check an invoice with a missing order number"
+        },
+        "expected": {
+          "answer": "Request the order number"
+        }
+      },
+      {
+        "example_id": "2a13e50d-3846-4ac4-8430-54158238132e",
+        "legacy_row_id": "e031a9f4-6fc0-43f2-b48f-4953383c2617",
+        "input": {
+          "question": "Confirm a matching invoice"
+        },
+        "expected": {
+          "answer": "Confirm the invoice"
+        }
+      }
+    ],
+    "metric": {
+      "metric_id": "dc578955-a70e-4ab3-893a-8451522e565f",
+      "evaluator_version_id": "2ceb3f56-e8f3-4d3a-923d-e17918ce62b7",
+      "template_id": "dc2bfb9b-5236-4f5e-af37-7bb2079a7fa5",
+      "version_number": 1,
+      "dataset_id": "9a4eb730-2374-4af7-9d2f-c7d818b4fa05",
+      "name": "Correct invoice action",
+      "output_type": "pass_fail",
+      "higher_is_better": true,
+      "pass_threshold": null,
+      "source_hash": "ae1fcba4d039f3b50c1e284cb72e3a9f521db0ab5bb0f0649002a69bc0b3e4b1",
+      "created_at": "2026-11-29T05:15:13.717556Z",
+      "created": true
+    },
+    "runs": [
+      {
+        "id": "f91d1eec-94b9-4c4c-aeb1-7b38025550c8",
+        "label": "#1",
+        "name": "Invoice review baseline"
+      },
+      {
+        "id": "38a30353-f925-4248-b1ba-9cb1480c8c81",
+        "label": "#2",
+        "name": "Fast invoice review candidate"
+      }
+    ],
+    "traces": [
+      {
+        "run": "f91d1eec-94b9-4c4c-aeb1-7b38025550c8",
+        "example": "048b15fe-8651-4da5-bce9-1a06995fa47f",
+        "traceId": "6e02472b-d680-4c33-942b-9d02ac44e413",
+        "rootSpanId": "2ea899dbf6c66d69"
+      },
+      {
+        "run": "f91d1eec-94b9-4c4c-aeb1-7b38025550c8",
+        "example": "2a13e50d-3846-4ac4-8430-54158238132e",
+        "traceId": "da9b98d5-08da-40d5-ac75-f6b3af87795d",
+        "rootSpanId": "d5628026d371ed84"
+      },
+      {
+        "run": "38a30353-f925-4248-b1ba-9cb1480c8c81",
+        "example": "048b15fe-8651-4da5-bce9-1a06995fa47f",
+        "traceId": "483c23c2-3974-44e9-bee4-a58eaaafb124",
+        "rootSpanId": "83a5c0080cb63903"
+      },
+      {
+        "run": "38a30353-f925-4248-b1ba-9cb1480c8c81",
+        "example": "2a13e50d-3846-4ac4-8430-54158238132e",
+        "traceId": "037a27bb-8390-4117-b90b-458e9164e6b9",
+        "rootSpanId": "00b6f1ae2375a664"
+      }
+    ]
+  },
+  "issues": [],
+  "steps": [
+    {
+      "step": "01-compare-tabs",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/data?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Compare tabs visible",
+        "Compare Data toolbar"
+      ],
+      "observations": [
+        "Compare tabs (viewport x/y/w/h, hit test): [{\"label\":\"Data\",\"selected\":\"true\",\"box\":[220,60,63,32],\"centerHittable\":true},{\"label\":\"Matrix\",\"selected\":\"false\",\"box\":[291,60,73,32],\"centerHittable\":true},{\"label\":\"Paths\",\"selected\":\"false\",\"box\":[372,60,68,32],\"centerHittable\":true},{\"label\":\"Summary\",\"selected\":\"false\",\"box\":[448,60,92,32],\"centerHittable\":true}]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-compare-tabs-1440x900-light-compare-landing.png"]
+    },
+    {
+      "step": "02-matrix-tab",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": ["Compare runs heading", "Matrix tab", "Matrix grid"],
+      "observations": [
+        "Compare tabs (viewport x/y/w/h, hit test): [{\"label\":\"Data\",\"selected\":\"false\",\"box\":[220,60,63,32],\"centerHittable\":true},{\"label\":\"Matrix\",\"selected\":\"true\",\"box\":[291,60,73,32],\"centerHittable\":true},{\"label\":\"Paths\",\"selected\":\"false\",\"box\":[372,60,68,32],\"centerHittable\":true},{\"label\":\"Summary\",\"selected\":\"false\",\"box\":[448,60,92,32],\"centerHittable\":true}]",
+        "Matrix cell labels: [\"#1 1: 1 of 1 trials passed\",\"#2 1: 0 of 1 trials passed\",\"#1 2: 1 of 1 trials passed\",\"#2 2: 1 of 1 trials passed\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-matrix-tab-1440x900-light-matrix.png"]
+    },
+    {
+      "step": "03-paths-switch",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81&pmode=table",
+      "reached": [
+        "Compare runs heading",
+        "Paths tab",
+        "Paths content or empty/error state",
+        "Paths Table view",
+        "Paths Table selected",
+        "Return to Matrix tab",
+        "Matrix grid"
+      ],
+      "observations": [
+        "Paths data is not available in this release; recording the view switch only."
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-paths-switch-1440x900-light-paths-landing.png",
+        "03-paths-switch-1440x900-light-paths-switched.png",
+        "03-paths-switch-1440x900-light-matrix-return.png"
+      ]
+    },
+    {
+      "step": "04-cell-side-by-side",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Scored Matrix cell",
+        "Side by side workspace",
+        "Steps toolbar",
+        "Side by side closed with Enter on its return control",
+        "Matrix grid"
+      ],
+      "observations": [
+        "Side by side closed by Escape: surface remained visible"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-cell-side-by-side-1440x900-light-side-by-side.png",
+        "04-cell-side-by-side-1440x900-light-first-escape.png",
+        "04-cell-side-by-side-1440x900-light-after-keyboard-close.png"
+      ]
+    },
+    {
+      "step": "05-row-drawer",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Matrix row header",
+        "Result drawer",
+        "Result drawer closed with Enter on its return control"
+      ],
+      "observations": [
+        "Result drawer closed by Escape: surface remained visible"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-row-drawer-1440x900-light-drawer-open.png",
+        "05-row-drawer-1440x900-light-first-escape.png",
+        "05-row-drawer-1440x900-light-after-keyboard-close.png"
+      ]
+    },
+    {
+      "step": "06-empty-filter-recovery",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Flaky filter",
+        "No matching rows (one trial per row)",
+        "Show all rows",
+        "Rows restored"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "06-empty-filter-recovery-1440x900-light-filtered-empty.png",
+        "06-empty-filter-recovery-1440x900-light-all-rows-restored.png"
+      ]
+    },
+    {
+      "step": "07-why-explain",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Matrix Why menu",
+        "Explain option",
+        "Root-causes explanation",
+        "Explanation dismissed by Escape"
+      ],
+      "observations": [
+        "Explanation shown: Why #2 moved vs #1 Open the first failing task side by side"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "07-why-explain-1440x900-light-why-menu.png",
+        "07-why-explain-1440x900-light-explanation.png",
+        "07-why-explain-1440x900-light-explanation-dismissed.png"
+      ]
+    },
+    {
+      "step": "01-compare-tabs",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/data?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Compare tabs visible",
+        "Compare Data toolbar"
+      ],
+      "observations": [
+        "Compare tabs (viewport x/y/w/h, hit test): [{\"label\":\"Data\",\"selected\":\"true\",\"box\":[16,252,90,44],\"centerHittable\":true},{\"label\":\"Matrix\",\"selected\":\"false\",\"box\":[106,252,90,44],\"centerHittable\":true},{\"label\":\"Paths\",\"selected\":\"false\",\"box\":[195,252,90,44],\"centerHittable\":true},{\"label\":\"Summary\",\"selected\":\"false\",\"box\":[285,252,90,44],\"centerHittable\":true}]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-compare-tabs-390x844-light-compare-landing.png"]
+    },
+    {
+      "step": "02-matrix-tab",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": ["Compare runs heading", "Matrix tab", "Matrix grid"],
+      "observations": [
+        "Compare tabs (viewport x/y/w/h, hit test): [{\"label\":\"Data\",\"selected\":\"false\",\"box\":[16,264,90,44],\"centerHittable\":true},{\"label\":\"Matrix\",\"selected\":\"true\",\"box\":[106,264,90,44],\"centerHittable\":true},{\"label\":\"Paths\",\"selected\":\"false\",\"box\":[195,264,90,44],\"centerHittable\":true},{\"label\":\"Summary\",\"selected\":\"false\",\"box\":[285,264,90,44],\"centerHittable\":true}]",
+        "Matrix cell labels: [\"#1 1: 1 of 1 trials passed\",\"#2 1: 0 of 1 trials passed\",\"#1 2: 1 of 1 trials passed\",\"#2 2: 1 of 1 trials passed\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-matrix-tab-390x844-light-matrix.png"]
+    },
+    {
+      "step": "03-paths-switch",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81&pmode=graph",
+      "reached": [
+        "Compare runs heading",
+        "Paths tab",
+        "Paths content or empty/error state",
+        "Paths Graph view",
+        "Paths Graph selected",
+        "Return to Matrix tab",
+        "Matrix grid"
+      ],
+      "observations": [
+        "Paths data is not available in this release; recording the view switch only."
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-paths-switch-390x844-light-paths-landing.png",
+        "03-paths-switch-390x844-light-paths-switched.png",
+        "03-paths-switch-390x844-light-matrix-return.png"
+      ]
+    },
+    {
+      "step": "04-cell-side-by-side",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Scored Matrix cell",
+        "Side by side workspace",
+        "Steps toolbar",
+        "Side by side closed with Enter on its return control",
+        "Matrix grid"
+      ],
+      "observations": [
+        "Side by side closed by Escape: surface remained visible"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 295,
+      "shots": [
+        "04-cell-side-by-side-390x844-light-side-by-side.png",
+        "04-cell-side-by-side-390x844-light-first-escape.png",
+        "04-cell-side-by-side-390x844-light-after-keyboard-close.png"
+      ]
+    },
+    {
+      "step": "05-row-drawer",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Matrix row header",
+        "Result drawer",
+        "Result drawer closed with Enter on its return control"
+      ],
+      "observations": [
+        "Result drawer closed by Escape: surface remained visible"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-row-drawer-390x844-light-drawer-open.png",
+        "05-row-drawer-390x844-light-first-escape.png",
+        "05-row-drawer-390x844-light-after-keyboard-close.png"
+      ]
+    },
+    {
+      "step": "06-empty-filter-recovery",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Matrix grid",
+        "Flaky filter",
+        "No matching rows (one trial per row)",
+        "Show all rows",
+        "Rows restored"
+      ],
+      "observations": ["Compare runs heading: not visible within 30000 ms"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "06-empty-filter-recovery-390x844-light-filtered-empty.png",
+        "06-empty-filter-recovery-390x844-light-all-rows-restored.png"
+      ]
+    },
+    {
+      "step": "07-why-explain",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Matrix Why menu",
+        "Explain option",
+        "Root-causes explanation",
+        "Explanation dismissed by Escape"
+      ],
+      "observations": [
+        "Explanation shown: Why #2 moved vs #1 Open the first failing task side by side"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "07-why-explain-390x844-light-why-menu.png",
+        "07-why-explain-390x844-light-explanation.png",
+        "07-why-explain-390x844-light-explanation-dismissed.png"
+      ]
+    },
+    {
+      "step": "01-compare-tabs",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/data?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Compare tabs visible",
+        "Compare Data toolbar"
+      ],
+      "observations": [
+        "Compare tabs (viewport x/y/w/h, hit test): [{\"label\":\"Data\",\"selected\":\"true\",\"box\":[220,60,63,32],\"centerHittable\":true},{\"label\":\"Matrix\",\"selected\":\"false\",\"box\":[291,60,73,32],\"centerHittable\":true},{\"label\":\"Paths\",\"selected\":\"false\",\"box\":[372,60,68,32],\"centerHittable\":true},{\"label\":\"Summary\",\"selected\":\"false\",\"box\":[448,60,92,32],\"centerHittable\":true}]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-compare-tabs-1440x900-dark-compare-landing.png"]
+    },
+    {
+      "step": "02-matrix-tab",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": ["Compare runs heading", "Matrix tab", "Matrix grid"],
+      "observations": [
+        "Compare tabs (viewport x/y/w/h, hit test): [{\"label\":\"Data\",\"selected\":\"false\",\"box\":[220,60,63,32],\"centerHittable\":true},{\"label\":\"Matrix\",\"selected\":\"true\",\"box\":[291,60,73,32],\"centerHittable\":true},{\"label\":\"Paths\",\"selected\":\"false\",\"box\":[372,60,68,32],\"centerHittable\":true},{\"label\":\"Summary\",\"selected\":\"false\",\"box\":[448,60,92,32],\"centerHittable\":true}]",
+        "Matrix cell labels: [\"#1 1: 1 of 1 trials passed\",\"#2 1: 0 of 1 trials passed\",\"#1 2: 1 of 1 trials passed\",\"#2 2: 1 of 1 trials passed\"]"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["02-matrix-tab-1440x900-dark-matrix.png"]
+    },
+    {
+      "step": "03-paths-switch",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81&pmode=table",
+      "reached": [
+        "Compare runs heading",
+        "Paths tab",
+        "Paths content or empty/error state",
+        "Paths Table view",
+        "Paths Table selected",
+        "Return to Matrix tab",
+        "Matrix grid"
+      ],
+      "observations": [
+        "Paths data is not available in this release; recording the view switch only."
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-paths-switch-1440x900-dark-paths-landing.png",
+        "03-paths-switch-1440x900-dark-paths-switched.png",
+        "03-paths-switch-1440x900-dark-matrix-return.png"
+      ]
+    },
+    {
+      "step": "04-cell-side-by-side",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Scored Matrix cell",
+        "Side by side workspace",
+        "Steps toolbar",
+        "Side by side closed with Enter on its return control",
+        "Matrix grid"
+      ],
+      "observations": [
+        "Side by side closed by Escape: surface remained visible"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "04-cell-side-by-side-1440x900-dark-side-by-side.png",
+        "04-cell-side-by-side-1440x900-dark-first-escape.png",
+        "04-cell-side-by-side-1440x900-dark-after-keyboard-close.png"
+      ]
+    },
+    {
+      "step": "05-row-drawer",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Matrix row header",
+        "Result drawer",
+        "Result drawer closed with Enter on its return control"
+      ],
+      "observations": [
+        "Result drawer closed by Escape: surface remained visible"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "05-row-drawer-1440x900-dark-drawer-open.png",
+        "05-row-drawer-1440x900-dark-first-escape.png",
+        "05-row-drawer-1440x900-dark-after-keyboard-close.png"
+      ]
+    },
+    {
+      "step": "06-empty-filter-recovery",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Flaky filter",
+        "No matching rows (one trial per row)",
+        "Show all rows",
+        "Rows restored"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "06-empty-filter-recovery-1440x900-dark-filtered-empty.png",
+        "06-empty-filter-recovery-1440x900-dark-all-rows-restored.png"
+      ]
+    },
+    {
+      "step": "07-why-explain",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/9a4eb730-2374-4af7-9d2f-c7d818b4fa05/compare/matrix?runs=f91d1eec-94b9-4c4c-aeb1-7b38025550c8%2C38a30353-f925-4248-b1ba-9cb1480c8c81&baseline=f91d1eec-94b9-4c4c-aeb1-7b38025550c8&cand=38a30353-f925-4248-b1ba-9cb1480c8c81",
+      "reached": [
+        "Compare runs heading",
+        "Matrix grid",
+        "Matrix Why menu",
+        "Explain option",
+        "Root-causes explanation",
+        "Explanation dismissed by Escape"
+      ],
+      "observations": [
+        "Explanation shown: Why #2 moved vs #1 Open the first failing task side by side"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "07-why-explain-1440x900-dark-why-menu.png",
+        "07-why-explain-1440x900-dark-explanation.png",
+        "07-why-explain-1440x900-dark-explanation-dismissed.png"
+      ]
+    }
+  ]
+}

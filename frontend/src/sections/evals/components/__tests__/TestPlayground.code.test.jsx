@@ -204,3 +204,225 @@ describe("Test Evaluation refused by the rate limit", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("Test Evaluation of code the sandbox refused", () => {
+  // The backend's fixed sentences (agentic_eval exceptions.SANDBOX_POLICY_MESSAGES).
+  const fileWrite =
+    "This code tried to write a file outside its temporary directories, which the code sandbox doesn't allow. Code evals can write only in their own temporary directories, such as /tmp; the rest of the file system is read-only.";
+  const fileAccess =
+    "This code was denied access to a file. Code evals run as an unprivileged user that can open only the files it is permitted to, and can write only in their own temporary directories, such as /tmp.";
+  const network =
+    "This code's network call failed: its host could not be reached. Code evals reach only public internet addresses, on the ports this deployment allows (80 and 443 by default).";
+
+  it.each([
+    ["file_write", fileWrite],
+    ["file_access", fileAccess],
+    ["network", network],
+  ])(
+    "shows the sandbox's %s refusal instead of asking for a retry",
+    async (kind, message) => {
+      // The app's axios interceptor rejects with the flattened response body.
+      axios.post.mockRejectedValueOnce({
+        status: false,
+        type: "invalid_request_error",
+        code: "sandbox_policy_blocked",
+        error_code: "sandbox_policy_blocked",
+        kind,
+        retryable: false,
+        detail: message,
+        message,
+        error: message,
+        result: message,
+        statusCode: 400,
+      });
+      const ref = React.createRef();
+      const onTestResult = vi.fn();
+      render(
+        <TestPlayground
+          ref={ref}
+          templateId="code"
+          evalType="code"
+          onTestResult={onTestResult}
+        />,
+      );
+      await act(async () => {
+        ref.current.runTest();
+      });
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(onTestResult).toHaveBeenCalledWith(false, message);
+      expect(
+        screen.queryByText("Failed to run evaluation. Please retry."),
+      ).not.toBeInTheDocument();
+    },
+  );
+});
+
+describe("Test Evaluation while the code sandbox has no API token", () => {
+  const serverMessage =
+    "The code executor has no CODE_EXECUTOR_API_TOKEN (or one under 32 characters), so it refuses every code eval. Set the same token, at least 32 characters, on the code-executor service and on every backend service. See INSTALLATION.md, Code evals and the sandbox.";
+  const shown =
+    "The code sandbox is not ready: its API token is not set. Set the same token, at least 32 characters, on the code-executor service and on every backend service. See INSTALLATION.md, Code evals and the sandbox.";
+
+  it("names the setup cause, links the setup checks and does not ask for a retry", async () => {
+    // The eval playground's 400 body, as the axios interceptor flattens it.
+    axios.post.mockRejectedValueOnce({
+      type: "validation_error",
+      code: "invalid",
+      message: serverMessage,
+      statusCode: 400,
+    });
+    const ref = React.createRef();
+    const onTestResult = vi.fn();
+    render(
+      <TestPlayground
+        ref={ref}
+        templateId="code"
+        evalType="code"
+        onTestResult={onTestResult}
+      />,
+    );
+    await act(async () => {
+      ref.current.runTest();
+    });
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(onTestResult).toHaveBeenCalledWith(false, shown);
+    expect(
+      screen.getByRole("link", { name: "Open setup checks" }),
+    ).toHaveAttribute("href", "/setup");
+    expect(screen.queryByText(/Please retry/)).not.toBeInTheDocument();
+  });
+
+  it("shows another long refusal the server words for users", async () => {
+    const sandbox =
+      "The code sandbox could not start a run on this host: nsjail could not create the run's isolated environment (its Linux namespaces). Docker on this host runs with userns-remap, which puts every container inside a remapped user namespace, and code evaluations do not run there. See INSTALLATION.md, Code evals and the sandbox.";
+    axios.post.mockRejectedValueOnce({
+      type: "validation_error",
+      code: "invalid",
+      message: sandbox,
+      statusCode: 400,
+    });
+    const ref = React.createRef();
+    render(<TestPlayground ref={ref} templateId="code" evalType="code" />);
+    await act(async () => {
+      ref.current.runTest();
+    });
+    expect(await screen.findByText(sandbox)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Open setup checks" }),
+    ).toBeNull();
+  });
+
+  it("keeps the generic line when the server gives nothing usable", async () => {
+    axios.post.mockRejectedValueOnce({ statusCode: 500 });
+    const ref = React.createRef();
+    render(<TestPlayground ref={ref} templateId="code" evalType="code" />);
+    await act(async () => {
+      ref.current.runTest();
+    });
+    expect(
+      await screen.findByText("Failed to run evaluation. Please retry."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Test Evaluation refused because the code sandbox is not ready", () => {
+  const legacy =
+    "The code executor has no CODE_EXECUTOR_API_TOKEN (or one under 32 characters), so it refuses every code eval.";
+  // The token cause in the words the legacy message showed, so the setup
+  // checks link follows the refusal too.
+  const cause = "The code sandbox is not ready: its API token is not set.";
+  const next =
+    "Run deploy/setup.sh to check the install, then set the same CODE_EXECUTOR_API_TOKEN, at least 32 characters, on the code-executor service and on every backend service.";
+
+  it("shows the refusal's cause and next step and links the setup checks", async () => {
+    // The app's axios interceptor rejects with the flattened response body.
+    axios.post.mockRejectedValueOnce({
+      status: false,
+      type: "invalid_request_error",
+      code: "bad_request",
+      detail: legacy,
+      message: legacy,
+      result: legacy,
+      error: {
+        type: "refusal",
+        kind: "setup",
+        code: "SANDBOX_NOT_READY",
+        cause,
+        next,
+        retryable: false,
+      },
+      statusCode: 400,
+    });
+    const ref = React.createRef();
+    const onTestResult = vi.fn();
+    render(
+      <TestPlayground
+        ref={ref}
+        templateId="code"
+        evalType="code"
+        onTestResult={onTestResult}
+      />,
+    );
+    await act(async () => {
+      ref.current.runTest();
+    });
+    expect(await screen.findByText(`${cause} ${next}`)).toBeInTheDocument();
+    expect(onTestResult).toHaveBeenCalledWith(false, `${cause} ${next}`);
+    expect(
+      screen.queryByText("Failed to run evaluation. Please retry."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open setup checks" }),
+    ).toHaveAttribute("href", "/setup");
+  });
+
+  it("shows the same refusal with its retry advice when the server answers 503", async () => {
+    axios.post.mockRejectedValueOnce({
+      status: false,
+      type: "service_unavailable",
+      code: "service_unavailable",
+      detail: legacy,
+      message: legacy,
+      result: legacy,
+      error: {
+        type: "refusal",
+        kind: "setup",
+        code: "SANDBOX_NOT_READY",
+        cause,
+        next,
+        retryable: false,
+      },
+      statusCode: 503,
+    });
+    const ref = React.createRef();
+    const onTestResult = vi.fn();
+    render(
+      <TestPlayground
+        ref={ref}
+        templateId="code"
+        evalType="code"
+        onTestResult={onTestResult}
+      />,
+    );
+    await act(async () => {
+      ref.current.runTest();
+    });
+    expect(await screen.findByText(`${cause} ${next}`)).toBeInTheDocument();
+    expect(onTestResult).toHaveBeenCalledWith(false, `${cause} ${next}`);
+    expect(
+      screen.getByRole("link", { name: "Open setup checks" }),
+    ).toHaveAttribute("href", "/setup");
+  });
+
+  it("keeps the old text for a failure that is not a refusal", async () => {
+    axios.post.mockRejectedValueOnce({ message: "network down" });
+    const ref = React.createRef();
+    render(<TestPlayground ref={ref} templateId="code" evalType="code" />);
+    await act(async () => {
+      ref.current.runTest();
+    });
+    expect(
+      await screen.findByText("Failed to run evaluation. Please retry."),
+    ).toBeInTheDocument();
+  });
+});

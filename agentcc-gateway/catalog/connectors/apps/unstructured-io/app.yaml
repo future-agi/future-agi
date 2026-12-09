@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "unstructured-io"
+version: "1.0.0"
+name: "Unstructured"
+description: "Document partitioning, table extraction, and RAG-ready chunking workflows."
+vendor:
+  name: "Unstructured Technologies"
+  domains:
+    - "unstructured.io"
+    - "unstructuredapp.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "document-extraction"
+  - "rag-etl"
+  - "parsing"
+tags:
+  - "unstructured"
+  - "pdf-parsing"
+  - "chunking"
+  - "rag"
+docsUrl: "https://docs.unstructured.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.unstructured.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

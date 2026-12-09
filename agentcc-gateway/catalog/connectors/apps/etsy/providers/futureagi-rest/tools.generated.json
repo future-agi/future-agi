@@ -1,0 +1,843 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.etsy.com/documentation/",
+    "sha256": "4dfdf50fdb4eda2c8287d09bf5fd7a0ee026a55942d95e3824216d265a204f62"
+  },
+  "tools": [
+    {
+      "name": "list_etsy_listings",
+      "title": "List Etsy etsy listings",
+      "description": "Retrieve a paginated list of etsy listings from Etsy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/listings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum etsy listings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_etsy_listing",
+      "title": "Get Etsy etsy listing",
+      "description": "Fetch full details for one Etsy etsy listing by listing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "listing_id": {
+            "type": "string",
+            "description": "Etsy etsy listing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_etsy_listing",
+      "title": "Create Etsy etsy listing",
+      "description": "Create a new etsy listing record in Etsy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/application/shops/{shop_id}/listings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Available quantity"
+          },
+          "title": {
+            "type": "string",
+            "description": "Listing title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Listing copy"
+          },
+          "price": {
+            "type": "number",
+            "description": "Listing price"
+          },
+          "who_made": {
+            "type": "string",
+            "description": "i_did or collective"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "quantity",
+          "title",
+          "description",
+          "price",
+          "who_made"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_etsy_listing",
+      "title": "Update Etsy etsy listing",
+      "description": "Update fields on an existing Etsy etsy listing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/application/shops/{shop_id}/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "listing_id": {
+            "type": "string",
+            "description": "Etsy etsy listing identifier"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Available quantity"
+          },
+          "title": {
+            "type": "string",
+            "description": "Listing title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Listing copy"
+          },
+          "price": {
+            "type": "number",
+            "description": "Listing price"
+          },
+          "who_made": {
+            "type": "string",
+            "description": "i_did or collective"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_etsy_listing",
+      "title": "Delete Etsy etsy listing",
+      "description": "Permanently delete a etsy listing from Etsy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/application/shops/{shop_id}/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "listing_id": {
+            "type": "string",
+            "description": "Etsy etsy listing identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shop_receipts",
+      "title": "List Etsy shop receipts",
+      "description": "Retrieve a paginated list of shop receipts from Etsy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/receipts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shop receipts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shop_receipt",
+      "title": "Get Etsy shop receipt",
+      "description": "Fetch full details for one Etsy shop receipt by receipt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/receipts/{receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "receipt_id": {
+            "type": "string",
+            "description": "Etsy shop receipt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_shop_receipts",
+      "title": "Search Etsy shop receipts",
+      "description": "Search and filter Etsy shop receipts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/receipts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for shop receipts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shop_receipt",
+      "title": "Update Etsy shop receipt",
+      "description": "Update fields on an existing Etsy shop receipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/application/shops/{shop_id}/receipts/{receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "receipt_id": {
+            "type": "string",
+            "description": "Etsy shop receipt identifier"
+          },
+          "was_shipped": {
+            "type": "boolean",
+            "description": "Shipped state"
+          },
+          "was_paid": {
+            "type": "boolean",
+            "description": "Paid state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shop_sections",
+      "title": "List Etsy shop sections",
+      "description": "Retrieve a paginated list of shop sections from Etsy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shop sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shop_section",
+      "title": "Get Etsy shop section",
+      "description": "Fetch full details for one Etsy shop section by shop_section_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/sections/{shop_section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "shop_section_id": {
+            "type": "string",
+            "description": "Etsy shop section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "shop_section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shop_section",
+      "title": "Create Etsy shop section",
+      "description": "Create a new shop section record in Etsy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/application/shops/{shop_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Shop storefront section title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shop_section",
+      "title": "Update Etsy shop section",
+      "description": "Update fields on an existing Etsy shop section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/application/shops/{shop_id}/sections/{shop_section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "shop_section_id": {
+            "type": "string",
+            "description": "Etsy shop section identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Shop storefront section title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "shop_section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shop_section",
+      "title": "Delete Etsy shop section",
+      "description": "Permanently delete a shop section from Etsy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/application/shops/{shop_id}/sections/{shop_section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "shop_section_id": {
+            "type": "string",
+            "description": "Etsy shop section identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "shop_section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shipping_profiles",
+      "title": "List Etsy shipping profiles",
+      "description": "Retrieve a paginated list of shipping profiles from Etsy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/shipping-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shipping profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shipping_profile",
+      "title": "Get Etsy shipping profile",
+      "description": "Fetch full details for one Etsy shipping profile by shipping_profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/application/shops/{shop_id}/shipping-profiles/{shipping_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "shipping_profile_id": {
+            "type": "string",
+            "description": "Etsy shipping profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "shipping_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shipping_profile",
+      "title": "Create Etsy shipping profile",
+      "description": "Create a new shipping profile record in Etsy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/application/shops/{shop_id}/shipping-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Shipping profile label"
+          },
+          "origin_country_iso": {
+            "type": "string",
+            "description": "Origin ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "title",
+          "origin_country_iso"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shipping_profile",
+      "title": "Delete Etsy shipping profile",
+      "description": "Permanently delete a shipping profile from Etsy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/application/shops/{shop_id}/shipping-profiles/{shipping_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Etsy shop id parameter"
+          },
+          "shipping_profile_id": {
+            "type": "string",
+            "description": "Etsy shipping profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "shipping_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_etsy_receipt_tracking",
+      "title": "Add Etsy order shipment tracking",
+      "description": "Submit carrier tracking code on an Etsy shop receipt and notify the buyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/application/shops/{shop_id}/receipts/{receipt_id}/tracking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "integer",
+            "description": "Shop ID"
+          },
+          "receipt_id": {
+            "type": "integer",
+            "description": "Receipt ID"
+          },
+          "tracking_code": {
+            "type": "string",
+            "description": "Tracking code"
+          },
+          "carrier_name": {
+            "type": "string",
+            "description": "Carrier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "shop_id",
+          "receipt_id",
+          "tracking_code",
+          "carrier_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_etsy_listing_inventory",
+      "title": "Update Etsy listing SKU inventory",
+      "description": "Update per-variation quantities, prices, and SKU codes on an Etsy listing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v3/application/listings/{listing_id}/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "integer",
+            "description": "Listing ID"
+          },
+          "products": {
+            "type": "array",
+            "description": "Variation SKU offerings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.etsy.com",
+        "required": [
+          "listing_id",
+          "products"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

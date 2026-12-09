@@ -93,7 +93,7 @@ describe.each(["light", "dark"])(
   "real task pages with production %s theme",
   (mode) => {
     it.each([false, true])(
-      "shows the saved selection beside the task heading with local dates and exact UTC (%s)",
+      "shows the saved selection beside the task heading with UTC dates and exact timestamps (%s)",
       async (advanced) => {
         const window = {
           start: "2026-10-01T12:34:56.123456Z",
@@ -131,20 +131,14 @@ describe.each(["light", "dark"])(
         expect(summary).toBeVisible();
         expect(summary).toHaveTextContent("Historical data");
         expect(summary).toHaveTextContent(
-          new Intl.DateTimeFormat(undefined, {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-            timeZoneName: "short",
-          }).format(new Date(window.start)),
+          "Fixed window: Oct 01, 2026 12:34 – Oct 02, 2026 12:34 (UTC)",
         );
         const utc = summary.querySelector("details");
         expect(utc).not.toHaveAttribute("open");
         await userEvent.click(utc.querySelector("summary"));
-        expect(utc).toHaveTextContent(window.start);
-        expect(utc).toHaveTextContent(window.end);
+        expect(utc).toHaveTextContent(/Oct 1, 2026.*12:34:56\.123456 UTC/);
+        expect(utc).toHaveTextContent(/Oct 2, 2026.*12:34:56\.654321 UTC/);
+        expect(utc).not.toHaveTextContent(window.start);
         if (advanced) {
           expect(summary).toHaveTextContent(
             "Custom identity: Metadata: account.id",

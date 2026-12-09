@@ -1,12 +1,15 @@
-import { request as pwRequest } from '@playwright/test';
-import { test as base, expect } from './backend-request';
+import { randomUUID } from 'node:crypto';
+import { expect, request as pwRequest } from '@playwright/test';
+import { test as base } from './trace-hygiene/fixture';
 import { E2E } from './env';
 import { provisionActor, TestActor } from './provisioning';
 import { authInitScript } from './auth';
 import { StateProbe } from './state-probe';
+import { inviteOrgMember } from './org-member';
+import { withSecondMemberSession, type SecondMemberSession } from './second-member-session.mjs';
 
 type WorkerFixtures = { actor: TestActor };
-type TestFixtures = { probe: StateProbe };
+type TestFixtures = { probe: StateProbe; secondMember: SecondMemberSession };
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   actor: [async ({}, use, workerInfo) => {
@@ -14,7 +17,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     const actor = await provisionActor(req, `w${workerInfo.workerIndex}`);
     await use(actor);
     await req.dispose();
-  }, { scope: 'worker' }],
+  // Above the 120s default: on local Standalone provisionActor also seeds the demo workspace (Django start + --wait 120).
+  }, { scope: 'worker', timeout: 300_000 }],
 
   context: async ({ context, actor }, use) => {
     await context.addInitScript(authInitScript, {
@@ -24,6 +28,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       workspaceId: actor.workspaceId,
     });
     await use(context);
+  },
+
+  // Lazy, per-test and independent of the owner context. The walk signs each
+  // actor in to the connector separately, using its own page and session.
+  secondMember: async ({ actor, browser }, use) => {
+    await withSecondMemberSession(browser,
+      () => inviteOrgMember(actor, `catalog-member-${randomUUID()}`, 3, { separateLogin: true }), use);
   },
 
   probe: async ({ actor }, use) => {

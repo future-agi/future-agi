@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "breezy-hr"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/breezy-hr/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Breezy HR API key"
+      help: "API credential from your Breezy HR developer settings."
+      helpUrl: "https://developer.breezy.hr"
+  verify:
+    tool: "list_breezy_positions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.breezy.hr"
+    format: "openapi-3"
+    sha256: "6bf454ee05451ca1692f000f5b22ecece6ddf0afb8f199365af1edef83ba2766"
+    licence: "Vendor API specification at breezy.hr"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.breezy.hr"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

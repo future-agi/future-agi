@@ -1,0 +1,15 @@
+AS01-after-skip-by-secret-F	BASE=OK	R4=OK	FIX3=LEAK	FINAL=LEAK	NEW
+AS03-after-skip-F-covers-most-of-t	BASE=OK	R4=OK	FIX3=LEAK	FINAL=LEAK	NEW
+AS04-after-skip-chain3	BASE=OK	R4=OK	FIX3=LEAK	FINAL=LEAK	NEW
+AS05-after-skip-by-earlier-unrelated-part	BASE=OK	R4=OK	FIX3=LEAK	FINAL=LEAK	NEW
+AS06-after-skip-by-front-of-F	BASE=OK	R4=OK	FIX3=LEAK	FINAL=LEAK	NEW
+AS07-after-skip-by-long-part	BASE=OK	R4=OK	FIX3=LEAK	FINAL=LEAK	NEW
+AS09-after-skip-two-echoes	BASE=OK	R4=OK	FIX3=LEAK	FINAL=LEAK	NEW
+PERM-AS01-after-skip-by-secret-F-p000	R4=OK	FINAL=LEAK	NEW
+PERM-AS01-after-skip-by-secret-F-p001	R4=OK	FINAL=LEAK	NEW
+PERM-AS03-after-skip-F-covers-most-of-t-p000	R4=OK	FINAL=LEAK	NEW
+PERM-AS03-after-skip-F-covers-most-of-t-p001	R4=OK	FINAL=LEAK	NEW
+PERM-AS04-after-skip-chain3-p000	R4=OK	FINAL=LEAK	NEW
+PERM-AS04-after-skip-chain3-p002	R4=OK	FINAL=LEAK	NEW
+PERM-AS04-after-skip-chain3-p003	R4=OK	FINAL=LEAK	NEW
+PERM-PM06-prefix-parts-after-p023	R4=OK	FINAL=LEAK	NEW

@@ -26,9 +26,9 @@ from datetime import datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.dashboard import (
-    AGGREGATIONS,
     DashboardQueryBuilder,
     _sanitize_attr_key,
+    _span_aggregate,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     LatestFilterPredicate,
@@ -37,6 +37,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     compile_span_attribute_row_predicate,
     compile_span_filter_plans,
 )
+from tracer.services.clickhouse.query_builders.ttft import TTFT_UNIT_ATTRIBUTE
 from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
@@ -120,6 +121,9 @@ class DashboardMetricGroupQuery:
     metrics: tuple[dict[str, Any], ...]
     value_columns: tuple[str, ...]
     has_breakdown: bool
+    # Per-metric sampling flags, used when the grouped metrics disagree on
+    # weighting (e.g. Count with p95 Latency). Empty: one shared column.
+    estimated_columns: tuple[str, ...] = ()
 
 
 def _split_select_expressions(fragment: str) -> tuple[str, ...]:
@@ -187,6 +191,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
     # read-only production identity is intentionally not granted dictionary
     # access) while preserving latest-live + id-remap semantics.
     _direct_end_users_available: bool = True
+    _nullable_metrics = DashboardQueryBuilder._common_nullable_metrics
 
     # Project-scope trace-attached annotations through the direct-write traces
     # table. The locked production read-only identity has no dictionary grants.
@@ -322,6 +327,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         params: dict[str, object] | None,
         *,
         root_only: bool = False,
+        metric_name: str | None = None,
     ) -> str | None:
         """Narrow identities only; mutable conditions never constrain replay.
 
@@ -331,7 +337,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         values. Deleted/key-removed/corrected versions must still win replay.
         """
 
-        if params is None:
+        # The replay's packed Map optimization inlines sanitized keys. Group-by
+        # keys must remain bindings even when they contain only ASCII; retain
+        # the bounded FINAL source rather than introducing a literal-key path.
+        if params is None or self.group_by:
             return None
         witnesses = []
         for index, plan in enumerate(
@@ -384,7 +393,9 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 )
         if not witnesses:
             return None
-        attribute_keys = self._exact_replay_attribute_keys(per_metric_filters)
+        attribute_keys = self._exact_replay_attribute_keys(
+            per_metric_filters, metric_name=metric_name
+        )
         if attribute_keys is None:
             return None
         witness = " AND ".join(f"({predicate})" for predicate in witnesses)
@@ -532,9 +543,29 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         except UnsupportedFilterShapeError:
             return None
 
+    def _reads_ttft(
+        self,
+        metric_name: str | None,
+        per_metric_filters: list[dict],
+    ) -> bool:
+        """Can this statement read TTFT, as its metric, a filter or a breakdown?
+
+        Besides sampling provenance, TTFT reads its unit from ``attrs_string``.
+        Over-inclusion only keeps a key nothing reads.
+        """
+
+        items = [*self.global_filters, *(per_metric_filters or []), *self.breakdowns]
+        names = [metric_name] + [
+            item.get("metric_name") or item.get("name") or item.get("id")
+            for item in items
+        ]
+        return any(str(name or "").lower() == "time_to_first_token" for name in names)
+
     def _exact_replay_attribute_keys(
         self,
         per_metric_filters: list[dict],
+        *,
+        metric_name: str | None = None,
     ) -> tuple[str, ...] | None:
         """Every ``attrs_string`` key the outer statement can read, or None.
 
@@ -551,7 +582,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         literal ``attrs_number`` key no filter or breakdown enumerates.
         """
 
-        keys: list[str] = []
+        # Every span-backed estimate reads the writer's string attestation.
+        keys = ["fi.sampling.ratio.validated"]
         for item in self.global_filters + (per_metric_filters or []):
             item_type = item.get("metric_type") or item.get("type")
             if item_type == "system_metric":
@@ -572,6 +604,9 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         metric_presence = getattr(self, "_exact_metric_presence", None)
         if metric_presence is not None:
             keys.append(metric_presence[1])
+        if self._reads_ttft(metric_name, per_metric_filters):
+            # Dropping the marker would read every seconds span as milliseconds.
+            keys.append(TTFT_UNIT_ATTRIBUTE)
         try:
             # This optimized source inlines keys into a Map expression below.
             # Arbitrary UTF-8 keys remain supported by the untouched FINAL
@@ -667,6 +702,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 alias,
                 params,
                 root_only=metric_name == "latency",
+                metric_name=metric_name,
             )
             if candidate_source is not None:
                 return candidate_source
@@ -785,7 +821,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             for item in scalar_filters
         )
         if (
-            metric.get("attribute_type", "number") != "number"
+            self.group_by
+            or metric.get("attribute_type", "number") != "number"
             or (self.breakdowns and breakdown_map is None)
             or not local_scalar_filters
         ):
@@ -832,17 +869,37 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             if exact_filters
             else ""
         )
-        aggregate = AGGREGATIONS.get(aggregation, "avg({col})").format(
-            col="metric_value"
+        # Only a row count extrapolates; other aggregates neither carry the
+        # probability in the winner nor read the string-Map attestation.
+        weighted = aggregation == "count"
+        # A distinct count stays exact but carries the probability for its
+        # estimated flag only.
+        carries_ratio = weighted or aggregation == "count_distinct"
+        aggregate = _span_aggregate(
+            aggregation, "metric_value", "metric_sampling_ratio" if weighted else None
         )
+        winner_sampling_ratio = ""
+        live_sampling_ratio = ""
+        if carries_ratio:
+            sampling_ratio = self._qualify_span_expression(
+                self._sampling_ratio_expression(), "custom_metric_source"
+            )
+            # Append probability after optional fields to preserve their positions.
+            sampling_state_index = 5 + 2 * bool(breakdown_map) + bool(exact_filters)
+            winner_sampling_ratio = f""",
+                            {sampling_ratio}"""
+            live_sampling_ratio = f""",
+                    tupleElement(latest_metric_state, {sampling_state_index}) AS metric_sampling_ratio"""
         # Project compact FINAL winners before mutable predicates. Keep
         # presence and values together, including cleared keys and nulls.
         breakdown_state = ""
         breakdown_select = ""
         breakdown_live_predicate = ""
-        dimensions = [f"{bucket_fn}(start_time) AS time_bucket"]
+        dimensions = [self._time_bucket_select(bucket_fn, "start_time")]
         group_columns = ["time_bucket"]
         live_columns = ["start_time", "metric_value"]
+        if carries_ratio:
+            live_columns.append("metric_sampling_ratio")
         if breakdown_map is not None:
             params["_custom_bd_key_0"] = _validate_attribute_key(
                 scalar_breakdown["name"]
@@ -850,9 +907,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             breakdown_state = f""",
                             mapContains(custom_metric_source.{breakdown_map}, %(_custom_bd_key_0)s),
                             custom_metric_source.{breakdown_map}[%(_custom_bd_key_0)s]"""
-            breakdown_select = (
-                ", tupleElement(latest_metric_state, 6) AS breakdown_value"
-            )
+            breakdown_expr = "tupleElement(latest_metric_state, 6)"
+            if scalar_breakdown.get("attribute_type") == "number":
+                breakdown_expr = f"toString({breakdown_expr})"
+            breakdown_select = f", {breakdown_expr} AS breakdown_value"
             breakdown_live_predicate = "AND tupleElement(latest_metric_state, 5) = 1"
             dimensions.append("breakdown_value AS breakdown_value")
             group_columns.append("breakdown_value")
@@ -872,7 +930,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                             ),
                             custom_metric_source.attrs_number[
                                 %(custom_metric_attr_key)s
-                            ]{breakdown_state}{filter_state}
+                            ]{breakdown_state}{filter_state}{winner_sampling_ratio}
                         ) AS metric_winner
                 FROM spans AS custom_metric_source FINAL
                 PREWHERE custom_metric_source.project_id IN %(project_ids)s
@@ -893,7 +951,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             ), live_custom_metric_spans AS (
                 SELECT
                     tupleElement(latest_metric_state, 2) AS start_time,
-                    tupleElement(latest_metric_state, 4) AS metric_value{breakdown_select}
+                    tupleElement(latest_metric_state, 4) AS metric_value{breakdown_select}{live_sampling_ratio}
                 FROM latest_custom_metric_spans
                 ARRAY JOIN [metric_winner] AS latest_metric_state
                 WHERE tupleElement(latest_metric_state, 1) = 0
@@ -910,12 +968,20 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         # share this exact source and exact percentile state in one statement.
         sql = (
             "SELECT "
-            + ", ".join([*dimensions, f"{aggregate} AS value"])
+            + ", ".join(
+                [
+                    *dimensions,
+                    f"{aggregate} AS value",
+                    "max(metric_sampling_ratio < 1) AS estimated"
+                    if carries_ratio
+                    else "0 AS estimated",
+                ]
+            )
             + "\nFROM ("
             + scalar_source
             + ") AS custom_metric_rows"
-            + "\nGROUP BY "
-            + ", ".join(group_columns)
+            + "\n"
+            + self._group_by(group_columns)
             + "\nORDER BY "
             + ", ".join(group_columns)
             + "\nSETTINGS optimize_move_to_prewhere=0, optimize_move_to_prewhere_if_final=0"
@@ -977,7 +1043,15 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             aliases.append(alias_match.group("alias"))
         if not aliases or aliases[0] != "time_bucket":
             return None
-        if aliases[1:] not in ([], ["breakdown_value"]):
+        ordinary_aliases = [
+            # Shared aggregate metadata is carried alongside dimensions, not
+            # treated as a breakdown. Its expression remains in the grouping
+            # compatibility key, so only identical populations/flags combine.
+            alias
+            for alias in aliases
+            if alias not in {"is_period_aggregate", "estimated"}
+        ]
+        if ordinary_aliases[1:] not in ([], ["breakdown_value"]):
             return None
         return (
             dimensions,
@@ -993,10 +1067,11 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         value_expressions: tuple[str, ...],
         tail: str,
         query_settings: str,
+        column_names: tuple[str, ...] | None = None,
     ) -> tuple[str, tuple[str, ...]]:
         """Render one scan and share exact percentile state where possible."""
 
-        value_columns = tuple(
+        value_columns = column_names or tuple(
             f"dashboard_metric_value_{index}" for index in range(len(value_expressions))
         )
         quantile_groups: dict[str, list[tuple[int, str]]] = {}
@@ -1101,32 +1176,73 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 groups.append((None, [index], []))
                 continue
             dimensions, value, tail, query_settings = parsed
-            key = (dimensions, tail, query_settings, params)
+            # Weighted and unweighted metrics over one population differ only
+            # in their sampling flag. Keep it per metric, not in the key, so
+            # narrowing unweighted reads does not split one scan into many.
+            estimated = None
+            population = []
+            for expression in dimensions:
+                if _SELECT_ALIAS_RE.search(expression).group("alias") == "estimated":
+                    estimated = expression
+                else:
+                    population.append(expression)
+            key = (tuple(population), tail, query_settings, params)
             for reference, indices, values in groups:
                 if reference is not None and key == reference:
                     indices.append(index)
-                    values.append(value)
+                    values.append((value, estimated, dimensions))
                     break
             else:
-                groups.append((key, [index], [value]))
+                groups.append((key, [index], [(value, estimated, dimensions)]))
 
         plans = []
-        for key, indices, values in groups:
+        for key, indices, members in groups:
             plan = None
             if len(indices) > 1:
-                dimensions, tail, query_settings, params = key
-                sql, columns = self._render_metric_group_sql(
-                    dimensions=dimensions,
-                    value_expressions=tuple(values),
+                population, tail, query_settings, params = key
+                values = tuple(value for value, _estimated, _dims in members)
+                flags = [estimated for _value, estimated, _dims in members]
+                value_columns = tuple(
+                    f"dashboard_metric_value_{index}" for index in range(len(values))
+                )
+                estimated_columns: tuple[str, ...] = ()
+                if len(set(flags)) == 1:
+                    # Identical flags: the original single shared column.
+                    dimensions = members[0][2]
+                    value_expressions = values
+                else:
+                    # Flags are plain aggregates, never quantile-shared.
+                    dimensions = population
+                    value_expressions = (
+                        *values,
+                        *(
+                            _SELECT_ALIAS_RE.sub("", flag) if flag else "0"
+                            for flag in flags
+                        ),
+                    )
+                    estimated_columns = tuple(
+                        f"dashboard_metric_estimated_{index}"
+                        for index in range(len(values))
+                    )
+                sql, _columns = self._render_metric_group_sql(
+                    dimensions=tuple(dimensions),
+                    value_expressions=value_expressions,
                     tail=tail,
                     query_settings=query_settings,
+                    column_names=(*value_columns, *estimated_columns),
                 )
+                columns = value_columns
                 plan = DashboardMetricGroupQuery(
                     sql=sql,
                     params=dict(params),
                     metrics=tuple(prepared[index][0] for index in indices),
                     value_columns=columns,
-                    has_breakdown=len(dimensions) == 2,
+                    has_breakdown=any(
+                        _SELECT_ALIAS_RE.search(expression).group("alias")
+                        == "breakdown_value"
+                        for expression in dimensions
+                    ),
+                    estimated_columns=estimated_columns,
                 )
             plans.append((tuple(indices), plan))
         return plans
@@ -1204,6 +1320,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             metrics=raw.metrics,
             value_columns=raw.value_columns,
             has_breakdown=raw.has_breakdown,
+            estimated_columns=raw.estimated_columns,
         )
 
     def metric_group_results(
@@ -1214,7 +1331,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         """Split a combined statement back into the established metric shape."""
 
         metric_results = []
-        for metric, value_column in zip(plan.metrics, plan.value_columns, strict=True):
+        estimated_columns = plan.estimated_columns or (None,) * len(plan.metrics)
+        for metric, value_column, estimated_column in zip(
+            plan.metrics, plan.value_columns, estimated_columns, strict=True
+        ):
             metric_info = self.metric_info(metric)
             metric_info.update(
                 {
@@ -1232,6 +1352,14 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                     "time_bucket": row["time_bucket"],
                     "value": row[value_column],
                 }
+                if estimated_column is not None:
+                    if estimated_column not in row:
+                        raise ValueError("dashboard metric group result is malformed")
+                    metric_row["estimated"] = row[estimated_column]
+                elif "estimated" in row:
+                    metric_row["estimated"] = row["estimated"]
+                if "is_period_aggregate" in row:
+                    metric_row["is_period_aggregate"] = row["is_period_aggregate"]
                 if plan.has_breakdown:
                     metric_row["breakdown_value"] = row.get("breakdown_value")
                 metric_rows.append(metric_row)
@@ -1250,7 +1378,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         # keeps the v2 default.
         sql = _append_v2_settings(
             rewrite_v1_sql_to_v2(sql),
-            aggregation_in_order=_EXACT_REPLAY_CANDIDATE_CTE not in sql,
+            aggregation_in_order=(
+                not self.include_period_aggregate
+                and _EXACT_REPLAY_CANDIDATE_CTE not in sql
+            ),
         )
         sql = _restore_usage_cdc_columns(sql)
         # Mixed-table query: rewrite already fixed spans refs, now restore

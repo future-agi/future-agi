@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "luma-dream-machine"
+version: "1.0.0"
+name: "Luma Dream Machine"
+description: "Generate cinematic AI video clips, keyframe transitions, and Ray renders via Luma Dream Machine."
+vendor:
+  name: "Luma AI"
+  domains:
+    - "lumalabs.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-video"
+  - "generative-3d"
+  - "creative"
+tags:
+  - "luma"
+  - "ray2"
+  - "video-generation"
+  - "keyframes"
+docsUrl: "https://docs.lumalabs.ai/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.lumalabs.ai/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

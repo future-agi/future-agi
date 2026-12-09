@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "lemon-squeezy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/lemon-squeezy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Lemon Squeezy API key"
+      help: "API credential from your Lemon Squeezy developer settings."
+      helpUrl: "https://docs.lemonsqueezy.com/api"
+  verify:
+    tool: "list_ls_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.lemonsqueezy.com/api"
+    format: "openapi-3"
+    sha256: "bd97262f94545105b70ed5ed5ac32501a53f6e9a1ba373ff1858b034e6b2e7a9"
+    licence: "Vendor API specification at lemonsqueezy.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.lemonsqueezy.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

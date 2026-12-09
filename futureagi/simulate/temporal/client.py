@@ -873,3 +873,32 @@ async def _hosted_harness_gateway_workflow_running_async(job_id: str) -> bool:
             return False
         raise
     return description.status == WorkflowExecutionStatus.RUNNING
+
+
+def test_execution_workflow_running(test_execution_id: str) -> bool:
+    """Return True if either the native or hosted-runner workflow is RUNNING."""
+    return async_to_sync(_test_execution_workflow_running_async)(test_execution_id)
+
+
+async def _test_execution_workflow_running_async(test_execution_id: str) -> bool:
+    from temporalio.client import WorkflowExecutionStatus
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_ids = (
+        f"{TEST_EXECUTION_WORKFLOW_ID_PREFIX}-{test_execution_id}",
+        f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}",
+    )
+    for workflow_id in workflow_ids:
+        handle = client.get_workflow_handle(workflow_id)
+        try:
+            description = await handle.describe()
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                continue
+            raise
+        if description.status == WorkflowExecutionStatus.RUNNING:
+            return True
+    return False

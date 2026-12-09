@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "exact-online"
+version: "1.0.0"
+name: "Exact Online"
+description: "Benelux and European cloud accounting ERP for GL entries, sales invoices, projects, and VAT."
+vendor:
+  name: "Exact"
+  domains:
+    - "exact.com"
+    - "exactonline.nl"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "erp"
+  - "europe"
+tags:
+  - "exact-online"
+  - "benelux"
+  - "gl"
+  - "vat"
+docsUrl: "https://start.exactonline.nl/docs/HlpRestAPIResources.aspx"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://start.exactonline.nl/docs/HlpRestAPIResources.aspx"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "hashicorp-vault"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hashicorp-vault/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Vault-Token"
+      secret: true
+      label: "HashiCorp Vault API key"
+      help: "API credential from your HashiCorp Vault developer settings."
+      helpUrl: "https://developer.hashicorp.com/vault/api-docs"
+  verify:
+    tool: "list_vault_kv_secrets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.hashicorp.com/vault/api-docs"
+    format: "openapi-3"
+    sha256: "09dad08d067b8af5f20dcbb3b38d7dd8810d8f517191675ff8a90ed1c014e4f5"
+    licence: "Vendor API specification at hashicorp.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.hashicorp.com/vault/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

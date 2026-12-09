@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sprout-social"
+version: "1.0.0"
+name: "Sprout Social"
+description: "Enterprise social media management platform for publishing, Smart Inbox, and social analytics."
+vendor:
+  name: "Sprout Social"
+  domains:
+    - "sproutsocial.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-media"
+  - "publishing"
+  - "social-listening"
+tags:
+  - "sprout"
+  - "social-inbox"
+  - "publishing"
+  - "analytics"
+docsUrl: "https://api.sproutsocial.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.sproutsocial.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

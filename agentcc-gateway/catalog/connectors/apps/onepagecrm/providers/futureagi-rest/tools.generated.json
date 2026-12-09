@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.onepagecrm.com/api/",
+    "sha256": "994d2215ec55806069a7fe3abdc897f1168fbb56e49e022fbf9dfcf74abceb42"
+  },
+  "tools": [
+    {
+      "name": "list_action_stream_items",
+      "title": "List OnePageCRM action stream items",
+      "description": "Retrieve a paginated list of action stream items from OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum action stream items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_action_stream_item",
+      "title": "Get OnePageCRM action stream item",
+      "description": "Fetch full details for one OnePageCRM action stream item by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "OnePageCRM action stream item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_action_stream_item",
+      "title": "Create OnePageCRM action stream item",
+      "description": "Create a new action stream item record in OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Next action text"
+          },
+          "date": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "contact_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_action_stream_item",
+      "title": "Update OnePageCRM action stream item",
+      "description": "Update fields on an existing OnePageCRM action stream item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "OnePageCRM action stream item identifier"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Next action text"
+          },
+          "date": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_action_stream_item",
+      "title": "Delete OnePageCRM action stream item",
+      "description": "Permanently delete a action stream item from OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "OnePageCRM action stream item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_onepage_contacts",
+      "title": "List OnePageCRM onepage contacts",
+      "description": "Retrieve a paginated list of onepage contacts from OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum onepage contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onepage_contact",
+      "title": "Get OnePageCRM onepage contact",
+      "description": "Fetch full details for one OnePageCRM onepage contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "OnePageCRM onepage contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_onepage_contact",
+      "title": "Create OnePageCRM onepage contact",
+      "description": "Create a new onepage contact record in OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "last_name": {
+            "type": "string",
+            "description": "Contact last name"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_onepage_contact",
+      "title": "Update OnePageCRM onepage contact",
+      "description": "Update fields on an existing OnePageCRM onepage contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "OnePageCRM onepage contact identifier"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Contact last name"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_onepage_deals",
+      "title": "List OnePageCRM onepage deals",
+      "description": "Retrieve a paginated list of onepage deals from OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum onepage deals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onepage_deal",
+      "title": "Get OnePageCRM onepage deal",
+      "description": "Fetch full details for one OnePageCRM onepage deal by deal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/deals/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "OnePageCRM onepage deal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_onepage_deal",
+      "title": "Create OnePageCRM onepage deal",
+      "description": "Create a new onepage deal record in OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deal name"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Linked contact ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "name",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_onepage_deal",
+      "title": "Update OnePageCRM onepage deal",
+      "description": "Update fields on an existing OnePageCRM onepage deal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/deals/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "OnePageCRM onepage deal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deal name"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Linked contact ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deal_lead_sources",
+      "title": "List OnePageCRM deal lead sources",
+      "description": "Retrieve a paginated list of deal lead sources from OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/lead_sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deal lead sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deal_lead_source",
+      "title": "Get OnePageCRM deal lead source",
+      "description": "Fetch full details for one OnePageCRM deal lead source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/lead_sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "OnePageCRM deal lead source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deal_lead_source",
+      "title": "Create OnePageCRM deal lead source",
+      "description": "Create a new deal lead source record in OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/lead_sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Lead source label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_deal_lead_source",
+      "title": "Delete OnePageCRM deal lead source",
+      "description": "Permanently delete a deal lead source from OnePageCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/lead_sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "OnePageCRM deal lead source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_onepage_action",
+      "title": "Complete OnePageCRM action",
+      "description": "Mark a contact next-action item complete and queue the follow-up.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v3/actions/{action_id}/mark_as_done"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "Action ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onepage_action_stream",
+      "title": "Get OnePageCRM action stream",
+      "description": "Retrieve the prioritized sales action stream ordered by urgency.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/action_stream"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "per_page": {
+            "type": "integer",
+            "description": "Items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onepagecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

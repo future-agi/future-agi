@@ -1,0 +1,327 @@
+/* eslint-disable react/prop-types */
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "src/utils/test-utils";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
+import EvalPickerProvider from "../context/EvalPickerProvider";
+import EvalPickerConfigFull from "../EvalPickerConfigFull";
+import { serializeEvalConfig } from "../serializeEvalConfig";
+
+vi.mock("src/sections/evals/components/DatasetTestMode", () => {
+  const M = React.forwardRef((props, _ref) => {
+    const { onReadyChange } = props;
+    React.useEffect(() => {
+      onReadyChange?.(true, { output: "col-output" });
+    }, [onReadyChange]);
+    return <div />;
+  });
+  M.displayName = "DatasetTestModeMock";
+  return { default: M, JsonValueTree: () => <div /> };
+});
+
+vi.mock("src/sections/evals/components/TracingTestMode", () => {
+  const M = React.forwardRef((props, _ref) => {
+    const { onReadyChange } = props;
+    React.useEffect(() => {
+      onReadyChange?.(true, { output: "span.output" });
+    }, [onReadyChange]);
+    return <div />;
+  });
+  M.displayName = "TracingTestModeMock";
+  return { default: M };
+});
+
+vi.mock("src/sections/evals/components/SimulationTestMode", () => {
+  const M = React.forwardRef((props, _ref) => {
+    const { onReadyChange } = props;
+    React.useEffect(() => {
+      onReadyChange?.(true, { output: "sim.output" });
+    }, [onReadyChange]);
+    return <div />;
+  });
+  M.displayName = "SimulationTestModeMock";
+  return { default: M };
+});
+
+vi.mock("src/sections/evals/components/CreateSimulationPreviewMode", () => {
+  const M = React.forwardRef((props, _ref) => {
+    const { onReadyChange } = props;
+    React.useEffect(() => {
+      onReadyChange?.(true, { output: "sim.output" });
+    }, [onReadyChange]);
+    return <div />;
+  });
+  M.displayName = "CreateSimulationPreviewModeMock";
+  return { default: M };
+});
+
+vi.mock("src/sections/evals/components/TestPlayground", () => {
+  const M = React.forwardRef(() => <div />);
+  M.displayName = "TestPlaygroundMock";
+  return { default: M };
+});
+
+vi.mock("src/sections/evals/components/ModelSelector", () => ({
+  default: () => <div />,
+  FAGI_MODEL_VALUES: new Set(["turing_large", "turing_small", "turing_flash"]),
+}));
+
+vi.mock("src/sections/evals/components/InstructionEditor", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/sections/evals/components/LLMPromptEditor", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/sections/common/DecisionJudges/DecisionQuestionEditor", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/sections/evals/components/CodeEvalEditor", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/sections/evals/components/OutputTypeConfig", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/sections/evals/components/FewShotExamples", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/sections/tasks/components/TaskFilterBar", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/sections/tasks/components/TaskLivePreview", () => ({
+  buildApiFilterArray: () => [],
+}));
+
+vi.mock("src/components/tooltip/CustomTooltip", () => ({
+  default: ({ children }) => <>{children}</>,
+}));
+
+vi.mock("src/sections/evals/components/EvalResultDisplay", () => ({
+  default: () => <div />,
+}));
+
+vi.mock("src/hooks/useCapabilities", () => ({
+  CAPABILITY: {
+    TURING_MODELS: "turing_models",
+    AGENTIC_EVAL: "agentic_eval",
+    JEV_MODELS: "jev_models",
+  },
+  useFeatureLocked: () => ({ locked: false, isLoading: false }),
+  useFeatureDenied: () => false,
+}));
+
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isLoading: false, isSelfHosted: false }),
+}));
+
+vi.mock("src/hooks/useErrorLocalization", () => ({
+  useErrorLocalizationAvailable: () => false,
+}));
+
+const { detail, versions } = vi.hoisted(() => ({
+  detail: {
+    data: {
+      id: "tpl-v-1",
+      name: "groundedness_judge",
+      eval_type: "llm",
+      owner: "user",
+      current_version: 2,
+      config: {
+        model: "gpt-4.1-mini",
+        rule_prompt: "Check groundedness for {{output}}",
+        output: "pass_fail",
+        required_keys: ["output"],
+      },
+    },
+  },
+  versions: {
+    data: {
+      versions: [
+        {
+          id: "ver-2",
+          version_number: 2,
+          is_default: true,
+          model: "gpt-4.1-mini",
+          config_snapshot: {
+            model: "gpt-4.1-mini",
+            rule_prompt: "Check groundedness v2 for {{output}}",
+            output: "pass_fail",
+            required_keys: ["output"],
+          },
+        },
+        {
+          id: "ver-1",
+          version_number: 1,
+          is_default: false,
+          model: "gpt-4o-mini",
+          config_snapshot: {
+            model: "gpt-4o-mini",
+            rule_prompt: "Check groundedness v1 for {{output}}",
+            output: "pass_fail",
+            required_keys: ["output"],
+          },
+        },
+      ],
+    },
+  },
+}));
+
+vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
+  useEvalDetail: () => ({
+    data: detail.data,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  useUpdateEval: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
+vi.mock("src/sections/evals/hooks/useEvalVersions", () => ({
+  useEvalVersions: () => ({
+    data: versions.data,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  useCreateEvalVersion: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
+function renderPicker({
+  source = "dataset",
+  evalData = {},
+  onSave = vi.fn(),
+} = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const mergedEval = {
+    id: "tpl-v-1",
+    templateId: "tpl-v-1",
+    name: "groundedness_judge",
+    eval_type: "llm",
+    owner: "user",
+    ...evalData,
+  };
+  return {
+    onSave,
+    ...render(
+      <QueryClientProvider client={client}>
+        <EvalPickerProvider
+          source={source}
+          sourceId="src-1"
+          sourceRowType="traces"
+          sourceColumns={[{ id: "col-output", name: "output" }]}
+          existingEvals={[]}
+          onEvalAdded={vi.fn()}
+          onClose={vi.fn()}
+          initialEval={evalData.userEvalId ? mergedEval : null}
+        >
+          <EvalPickerConfigFull
+            evalData={mergedEval}
+            onBack={vi.fn()}
+            onSave={onSave}
+            isSaving={false}
+          />
+        </EvalPickerProvider>
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+beforeEach(() => {
+  setLaunchOverrideForTest({
+    launch: true,
+    showUnreleased: false,
+    experimentsBasic: true,
+    madeReal: ["dataset.evalVersions", "evals.editorHeader"],
+  });
+});
+
+afterEach(() => {
+  setLaunchOverrideForTest(null);
+});
+
+describe("EvalPickerConfigFull saved-version selector & pin clarity (E735-5)", () => {
+  it.each(["dataset", "task", "simulation", "create-simulate", "experiment"])(
+    "renders an interactive Saved eval version selector, pin clarity badge, and saves chosen version on %s host",
+    async (source) => {
+      const { onSave } = renderPicker({ source });
+
+      const selector = await screen.findByRole("combobox", {
+        name: "Saved eval version",
+      });
+      expect(selector).toBeInTheDocument();
+      expect(screen.getByTestId("eval-picker-pin-status")).toHaveTextContent(
+        /Auto · Default \(V2\)/,
+      );
+
+      fireEvent.mouseDown(selector);
+      const listbox = await screen.findByRole("listbox");
+      fireEvent.click(within(listbox).getByRole("option", { name: /^V1\b/ }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("eval-picker-pin-status")).toHaveTextContent(
+          /Pinned · V1/,
+        );
+      });
+
+      const addBtn = screen.getByRole("button", { name: /Add Evaluation/i });
+      await waitFor(() => expect(addBtn).toBeEnabled());
+      fireEvent.click(addBtn);
+
+      await waitFor(() => {
+        expect(onSave).toHaveBeenCalled();
+      });
+      const selection = onSave.mock.calls[0][0];
+      expect(selection.versionId).toBe("ver-1");
+      expect(selection.pinned_version_id).toBe("ver-1");
+      expect(selection.config.version_pin).toBe("v1");
+
+      if (["task", "simulation", "create-simulate"].includes(source)) {
+        const serialized = serializeEvalConfig(selection);
+        expect(serialized.config.version_pin).toBe("v1");
+        expect(serialized.config.run_config.version_pin).toBe("v1");
+        expect(serialized.config.run_config.pinned_version_id).toBe("ver-1");
+      }
+    },
+  );
+
+  it("shows explicit Pinned status when reopening a task/dataset binding pinned to V1 and switches back to Auto on Default", async () => {
+    renderPicker({
+      source: "task",
+      evalData: {
+        userEvalId: "binding-9",
+        config: { run_config: { version_pin: "v1", pinned_version_id: "ver-1" } },
+      },
+    });
+
+    const selector = await screen.findByRole("combobox", {
+      name: "Saved eval version",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("eval-picker-pin-status")).toHaveTextContent(
+        /Pinned · V1/,
+      );
+    });
+
+    fireEvent.mouseDown(selector);
+    const listbox = await screen.findByRole("listbox");
+    fireEvent.click(
+      within(listbox).getByRole("option", { name: /Default version/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("eval-picker-pin-status")).toHaveTextContent(
+        /Auto · Default \(V2\)/,
+      );
+    });
+  });
+});

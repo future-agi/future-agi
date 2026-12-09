@@ -1,0 +1,81 @@
+== f9 f9cbb8b6f19277441169b43362b1689409162f07
+goos: linux
+goarch: amd64
+pkg: github.com/futureagi/agentcc-gateway/internal/models
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkRedactSecretEchoes/chain/1MB-8         	       3	  14995862 ns/op	         1.807 alloc-B/in-B	 1894285 B/op	       5 allocs/op
+BenchmarkRedactSecretEchoes/chain/4MB-8         	       3	  59743176 ns/op	         1.795 alloc-B/in-B	 7528496 B/op	       3 allocs/op
+BenchmarkRedactSecretEchoes/chain/16MB-8        	       3	 245651595 ns/op	         1.792 alloc-B/in-B	30072837 B/op	       2 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/1MB-8      	       3	   8895768 ns/op	         1.336 alloc-B/in-B	 1400869 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/4MB-8      	       3	  34646052 ns/op	         1.334 alloc-B/in-B	 5595136 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/16MB-8     	       3	 156886751 ns/op	         1.333 alloc-B/in-B	22372389 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/plain/1MB-8         	       3	    782912 ns/op	         1.000 alloc-B/in-B	 1048576 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/plain/4MB-8         	       3	   1824713 ns/op	         1.000 alloc-B/in-B	 4194304 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/plain/16MB-8        	       3	  27850040 ns/op	         1.000 alloc-B/in-B	16777253 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/leftward/1MB-8      	       3	   3242774 ns/op	         3.000 alloc-B/in-B	 3145765 B/op	       3 allocs/op
+BenchmarkRedactSecretEchoes/leftward/4MB-8      	       3	  18508904 ns/op	         3.000 alloc-B/in-B	12582949 B/op	       3 allocs/op
+BenchmarkRedactSecretEchoes/leftward/16MB-8     	       3	  83944174 ns/op	         3.000 alloc-B/in-B	50331685 B/op	       3 allocs/op
+BenchmarkRedactSecretEchoes/periodic/1MB-8      	       3	   4850561 ns/op	         0.0000153 alloc-B/in-B	      16 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/periodic/4MB-8      	       3	  18628715 ns/op	         0.0000038 alloc-B/in-B	      16 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/periodic/16MB-8     	       3	  79279672 ns/op	         0.0000010 alloc-B/in-B	      16 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/1MB-8      	       3	   8321614 ns/op	         1.000 alloc-B/in-B	 1048613 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/4MB-8      	       3	  30409246 ns/op	         1.000 alloc-B/in-B	 4194304 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/16MB-8     	       3	 133979789 ns/op	         1.000 alloc-B/in-B	16777216 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/1MB-8     	       3	   7439277 ns/op	         1.000 alloc-B/in-B	 1048576 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/4MB-8     	       3	  30238375 ns/op	         1.000 alloc-B/in-B	 4194304 B/op	       1 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/16MB-8    	       3	 126501350 ns/op	         1.000 alloc-B/in-B	16777253 B/op	       1 allocs/op
+PASS
+== r5 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+goos: linux
+goarch: amd64
+pkg: github.com/futureagi/agentcc-gateway/internal/models
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkRedactSecretEchoes/chain/1MB-8         	       3	 234101383 ns/op	         6.011 alloc-B/in-B	 6302946 B/op	      26 allocs/op
+BenchmarkRedactSecretEchoes/chain/4MB-8         	       3	 971442093 ns/op	         6.002 alloc-B/in-B	25175376 B/op	      23 allocs/op
+BenchmarkRedactSecretEchoes/chain/16MB-8        	       3	6694613982 ns/op	         6.001 alloc-B/in-B	100672853 B/op	      23 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/1MB-8      	       3	 180868650 ns/op	         6.011 alloc-B/in-B	 6302589 B/op	      23 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/4MB-8      	       3	 678883832 ns/op	         6.002 alloc-B/in-B	25175056 B/op	      20 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/16MB-8     	       3	2407413182 ns/op	         6.001 alloc-B/in-B	100672528 B/op	      20 allocs/op
+BenchmarkRedactSecretEchoes/plain/1MB-8         	       3	  33122909 ns/op	         6.008 alloc-B/in-B	 6299840 B/op	       5 allocs/op
+BenchmarkRedactSecretEchoes/plain/4MB-8         	       3	  77937656 ns/op	         6.002 alloc-B/in-B	25174208 B/op	       5 allocs/op
+BenchmarkRedactSecretEchoes/plain/16MB-8        	       3	 304136834 ns/op	         6.000 alloc-B/in-B	100671680 B/op	       5 allocs/op
+BenchmarkRedactSecretEchoes/leftward/1MB-8      	       3	  45683655 ns/op	         6.008 alloc-B/in-B	 6299978 B/op	       7 allocs/op
+BenchmarkRedactSecretEchoes/leftward/4MB-8      	       3	 135098162 ns/op	         6.002 alloc-B/in-B	25174272 B/op	       7 allocs/op
+BenchmarkRedactSecretEchoes/leftward/16MB-8     	       3	 590652561 ns/op	         6.001 alloc-B/in-B	100671744 B/op	       7 allocs/op
+BenchmarkRedactSecretEchoes/periodic/1MB-8      	       3	 243606129 ns/op	        70.01 alloc-B/in-B	73408586 B/op	      19 allocs/op
+BenchmarkRedactSecretEchoes/periodic/4MB-8      	       3	 804949079 ns/op	        70.00 alloc-B/in-B	293609509 B/op	      19 allocs/op
+BenchmarkRedactSecretEchoes/periodic/16MB-8     	       3	3018059390 ns/op	        70.00 alloc-B/in-B	1174413312 B/op	      19 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/1MB-8      	       3	 263121351 ns/op	         6.009 alloc-B/in-B	 6300570 B/op	      18 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/4MB-8      	       3	 693548892 ns/op	         6.002 alloc-B/in-B	25174901 B/op	      18 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/16MB-8     	       3	2707587656 ns/op	         6.001 alloc-B/in-B	100672336 B/op	      18 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/1MB-8     	       3	 233374828 ns/op	         6.009 alloc-B/in-B	 6300533 B/op	      18 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/4MB-8     	       3	 717178805 ns/op	         6.002 alloc-B/in-B	25174864 B/op	      18 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/16MB-8    	       3	2812461431 ns/op	         6.001 alloc-B/in-B	100672336 B/op	      18 allocs/op
+PASS
+== tip 1ec23c842d61af4a7d389928ff2f08fa7d74d7cd
+goos: linux
+goarch: amd64
+pkg: github.com/futureagi/agentcc-gateway/internal/models
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkRedactSecretEchoes/chain/1MB-8         	       3	  55908205 ns/op	         2.031 alloc-B/in-B	 2129312 B/op	      40 allocs/op
+BenchmarkRedactSecretEchoes/chain/4MB-8         	       3	 154649968 ns/op	         1.976 alloc-B/in-B	 8287800 B/op	      38 allocs/op
+BenchmarkRedactSecretEchoes/chain/16MB-8        	       3	 581865139 ns/op	         1.963 alloc-B/in-B	32929378 B/op	      38 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/1MB-8      	       3	  65763442 ns/op	         2.020 alloc-B/in-B	 2118200 B/op	      21 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/4MB-8      	       3	 221706745 ns/op	         1.974 alloc-B/in-B	 8278589 B/op	      21 allocs/op
+BenchmarkRedactSecretEchoes/prefixes/16MB-8     	       3	 962686798 ns/op	         1.962 alloc-B/in-B	32920120 B/op	      21 allocs/op
+BenchmarkRedactSecretEchoes/plain/1MB-8         	       3	   1233729 ns/op	         1.469 alloc-B/in-B	 1540256 B/op	       4 allocs/op
+BenchmarkRedactSecretEchoes/plain/4MB-8         	       3	  10196941 ns/op	         1.461 alloc-B/in-B	 6127776 B/op	       4 allocs/op
+BenchmarkRedactSecretEchoes/plain/16MB-8        	       3	  54191629 ns/op	         1.459 alloc-B/in-B	24477893 B/op	       4 allocs/op
+BenchmarkRedactSecretEchoes/leftward/1MB-8      	       3	  62805073 ns/op	         2.018 alloc-B/in-B	 2115842 B/op	      14 allocs/op
+BenchmarkRedactSecretEchoes/leftward/4MB-8      	       3	 252513954 ns/op	         1.973 alloc-B/in-B	 8276226 B/op	      14 allocs/op
+BenchmarkRedactSecretEchoes/leftward/16MB-8     	       3	 931236421 ns/op	         1.962 alloc-B/in-B	32917800 B/op	      14 allocs/op
+BenchmarkRedactSecretEchoes/periodic/1MB-8      	       3	 118320374 ns/op	         3.469 alloc-B/in-B	 3637552 B/op	       6 allocs/op
+BenchmarkRedactSecretEchoes/periodic/4MB-8      	       3	 445047097 ns/op	         3.461 alloc-B/in-B	14516528 B/op	       6 allocs/op
+BenchmarkRedactSecretEchoes/periodic/16MB-8     	       3	1314563944 ns/op	         3.459 alloc-B/in-B	58032432 B/op	       6 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/1MB-8      	       3	 183829757 ns/op	         8.442 alloc-B/in-B	 8851848 B/op	     447 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/4MB-8      	       3	 754207732 ns/op	         8.396 alloc-B/in-B	35216392 B/op	    1678 allocs/op
+BenchmarkRedactSecretEchoes/fan-left/16MB-8     	       3	2980857890 ns/op	         8.404 alloc-B/in-B	140999688 B/op	    6598 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/1MB-8     	       3	 182295291 ns/op	         8.442 alloc-B/in-B	 8851853 B/op	     447 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/4MB-8     	       3	 745813596 ns/op	         8.396 alloc-B/in-B	35216429 B/op	    1678 allocs/op
+BenchmarkRedactSecretEchoes/fan-right/16MB-8    	       3	2954817031 ns/op	         8.404 alloc-B/in-B	140999688 B/op	    6598 allocs/op
+PASS

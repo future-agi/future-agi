@@ -1,0 +1,716 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rise.ai/",
+    "sha256": "83193d0447cfe5b6ace045be353191ad0790e95b01e13e4af0804f88601865fb"
+  },
+  "tools": [
+    {
+      "name": "list_gift_cards",
+      "title": "List Rise.ai gift cards",
+      "description": "Retrieve a paginated list of gift cards from Rise.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gift-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gift cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gift_card",
+      "title": "Get Rise.ai gift card",
+      "description": "Fetch full details for one Rise.ai gift card by gift_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gift-cards/{gift_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gift_card_id": {
+            "type": "string",
+            "description": "Rise.ai gift card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "gift_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gift_card",
+      "title": "Create Rise.ai gift card",
+      "description": "Create a new gift card record in Rise.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/gift-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "initial_value": {
+            "type": "number",
+            "description": "Starting gift balance"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "recipient_email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "initial_value",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gift_card",
+      "title": "Update Rise.ai gift card",
+      "description": "Update fields on an existing Rise.ai gift card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/gift-cards/{gift_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gift_card_id": {
+            "type": "string",
+            "description": "Rise.ai gift card identifier"
+          },
+          "initial_value": {
+            "type": "number",
+            "description": "Starting gift balance"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "recipient_email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "gift_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gift_card",
+      "title": "Delete Rise.ai gift card",
+      "description": "Permanently delete a gift card from Rise.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/gift-cards/{gift_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gift_card_id": {
+            "type": "string",
+            "description": "Rise.ai gift card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "gift_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_store_wallets",
+      "title": "List Rise.ai store wallets",
+      "description": "Retrieve a paginated list of store wallets from Rise.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum store wallets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_store_wallet",
+      "title": "Get Rise.ai store wallet",
+      "description": "Fetch full details for one Rise.ai store wallet by wallet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets/{wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Rise.ai store wallet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_store_wallet",
+      "title": "Create Rise.ai store wallet",
+      "description": "Create a new store wallet record in Rise.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Wallet currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "customer_email",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_store_wallet",
+      "title": "Update Rise.ai store wallet",
+      "description": "Update fields on an existing Rise.ai store wallet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/wallets/{wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Rise.ai store wallet identifier"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Wallet currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_credit_workflows",
+      "title": "List Rise.ai credit workflows",
+      "description": "Retrieve a paginated list of credit workflows from Rise.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum credit workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_credit_workflow",
+      "title": "Get Rise.ai credit workflow",
+      "description": "Fetch full details for one Rise.ai credit workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Rise.ai credit workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_credit_workflow",
+      "title": "Create Rise.ai credit workflow",
+      "description": "Create a new credit workflow record in Rise.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Automated cashback or refund credit rule"
+          },
+          "trigger_event": {
+            "type": "string",
+            "description": "order_paid or return_approved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "name",
+          "trigger_event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_credit_workflow",
+      "title": "Update Rise.ai credit workflow",
+      "description": "Update fields on an existing Rise.ai credit workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Rise.ai credit workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automated cashback or refund credit rule"
+          },
+          "trigger_event": {
+            "type": "string",
+            "description": "order_paid or return_approved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wallet_transactions",
+      "title": "List Rise.ai wallet transactions",
+      "description": "Retrieve a paginated list of wallet transactions from Rise.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets/{wallet_id}/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Rise.ai wallet id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wallet transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wallet_transaction",
+      "title": "Get Rise.ai wallet transaction",
+      "description": "Fetch full details for one Rise.ai wallet transaction by tx_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets/{wallet_id}/transactions/{tx_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Rise.ai wallet id parameter"
+          },
+          "tx_id": {
+            "type": "string",
+            "description": "Rise.ai wallet transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "wallet_id",
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wallet_transaction",
+      "title": "Create Rise.ai wallet transaction",
+      "description": "Create a new wallet transaction record in Rise.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wallets/{wallet_id}/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Rise.ai wallet id parameter"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Credit or debit amount"
+          },
+          "type": {
+            "type": "string",
+            "description": "CREDIT or DEBIT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "wallet_id",
+          "amount",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wallet_transaction",
+      "title": "Delete Rise.ai wallet transaction",
+      "description": "Permanently delete a wallet transaction from Rise.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/wallets/{wallet_id}/transactions/{tx_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Rise.ai wallet id parameter"
+          },
+          "tx_id": {
+            "type": "string",
+            "description": "Rise.ai wallet transaction identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "wallet_id",
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_rise_store_credit",
+      "title": "Issue Rise.ai customer store credit",
+      "description": "Deposit instant store credit into a shopper's branded Rise.ai wallet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wallets/credit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Credit amount"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Credit reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "customer_email",
+          "amount",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "disable_rise_gift_card",
+      "title": "Disable Rise.ai gift card",
+      "description": "Deactivate a lost or fraudulent digital gift card immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/gift-cards/{gift_card_id}/disable"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gift_card_id": {
+            "type": "string",
+            "description": "Gift card ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.rise.ai",
+        "required": [
+          "gift_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

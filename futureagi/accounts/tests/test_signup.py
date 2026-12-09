@@ -5,6 +5,7 @@ Tests for user registration, logout, password reset, and account management.
 """
 
 import os
+from unittest.mock import patch
 
 import pytest
 from django.conf import settings
@@ -12,7 +13,6 @@ from django.contrib.auth.tokens import default_token_generator
 from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
-from unittest.mock import patch
 
 
 def assert_unknown_field(response, field_name):
@@ -821,10 +821,29 @@ class TestPasswordResetValidation:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_password_reset_confirm_passwords_mismatch(self, api_client, db):
+    def test_password_reset_confirm_passwords_mismatch(self, api_client, user):
         """Password reset confirm fails when passwords don't match."""
+        from django.core.cache import cache
+
+        # Intended difference: a link that cannot be read is refused with the
+        # one bad-link 403 before the passwords are compared, so the mismatch
+        # is checked on the live link password-reset-initiate mails.
+        cache.clear()
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.email_helper") as mailed,
+        ):
+            initiated = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert initiated.status_code == status.HTTP_200_OK, initiated.content
+        uidb64 = mailed.call_args.args[2]["uid"]
+        token = mailed.call_args.args[2]["token"]
+
         response = api_client.post(
-            "/accounts/password-reset-confirm/test-uid/test-token/",
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
             {
                 "new_password": "NewPass123!",
                 "repeat_password": "DifferentPass123!",
@@ -832,6 +851,7 @@ class TestPasswordResetValidation:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "do not match" in response.json()["message"].lower()
 
 
 @pytest.mark.integration
@@ -1107,7 +1127,7 @@ class TestActivateAccountAPI:
         assert "Activation link is invalid or has expired." in response.json()["result"]
 
     def test_activate_account_unknown_user(self, api_client, db):
-        """Unknown uid returns bad request."""
+        """Unknown uid gets the same answer as any other bad activation link."""
         from django.core.cache import cache
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
@@ -1115,7 +1135,14 @@ class TestActivateAccountAPI:
         cache.clear()
         uid = urlsafe_base64_encode(force_bytes("00000000-0000-0000-0000-000000000000"))
         response = api_client.get(f"/accounts/activate/{uid}/any-token/")
+        # Intended difference: this answered 400 "User does not exist.", which
+        # told an anonymous caller which accounts exist. A uid naming no
+        # account gets the same answer as a bad token.
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"] == (
+            "Activation link is invalid or has expired."
+        )
+        assert "does not exist" not in response.content.decode().lower()
 
 
 def _reset_token(user_id: str, token_id: str) -> str:
@@ -1137,22 +1164,27 @@ class TestPasswordResetConfirmHappyPath:
     """Happy-path coverage for POST /accounts/password-reset-confirm/."""
 
     def test_password_reset_confirm_valid_token(self, api_client, user):
-        """Valid encrypted token resets password and returns success."""
+        """The link password-reset-initiate mails resets the password once."""
         from django.contrib.auth.hashers import check_password
-        from django.utils import timezone
-        from django.utils.encoding import force_bytes
-        from django.utils.http import urlsafe_base64_encode
 
+        from accounts.authentication import decrypt_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
-        access = AuthToken.objects.create(
-            user=user,
-            auth_type=AuthTokenType.ACCESS.value,
-            is_active=True,
-            last_used_at=timezone.now(),
-        )
-        token = _reset_token(str(user.id), str(access.id))
-        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        # A login ACCESS token is not a reset link; take the one Cloud mails.
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.email_helper") as mailed,
+        ):
+            initiated = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert initiated.status_code == status.HTTP_200_OK, initiated.content
+        uidb64 = mailed.call_args.args[2]["uid"]
+        token = mailed.call_args.args[2]["token"]
+        link = AuthToken.objects.get(id=decrypt_message(token)["id"])
+        assert link.auth_type == AuthTokenType.PASSWORD_RESET.value
         new_password = "BrandNewPass123!"
 
         response = api_client.post(
@@ -1164,8 +1196,8 @@ class TestPasswordResetConfirmHappyPath:
 
         user.refresh_from_db()
         assert check_password(new_password, user.password)
-        access.refresh_from_db()
-        assert access.is_active is False
+        link.refresh_from_db()
+        assert link.is_active is False
 
 
 @pytest.mark.integration
@@ -1792,17 +1824,19 @@ class TestPasswordResetConfirmEdgeCases:
     """Edge-case tests for POST /accounts/password-reset-confirm/<uidb64>/<token>/."""
 
     @pytest.mark.parametrize("bad_uid", ["a", "_w", "bm90LWEtdXVpZA", "4piD", "bnVsbA"])
-    def test_password_reset_confirm_malformed_uid_returns_bad_request(
+    def test_password_reset_confirm_malformed_uid_is_refused_as_a_bad_link(
         self, api_client, db, bad_uid
     ):
-        """Malformed base64, UTF-8 or UUID identifiers return 400, not 500."""
+        """Malformed base64, UTF-8 or UUID identifiers get the bad-link 403."""
+        # Intended difference: these answered 400 "Invalid reset link."; every
+        # bad link (uid included) answers the same 403, and none answers 500.
         response = api_client.post(
             f"/accounts/password-reset-confirm/{bad_uid}/any-token/",
             {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Invalid reset link." in response.json()["result"]
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "invalid or has expired" in response.json()["message"].lower()
 
     @pytest.mark.parametrize("bad_token", ["None", "not-a-fernet-token", "Z0FBQUFB"])
     def test_password_reset_confirm_undecryptable_token_returns_bad_request(
@@ -1831,7 +1865,7 @@ class TestPasswordResetConfirmEdgeCases:
 
         access = AuthToken.objects.create(
             user=user,
-            auth_type=AuthTokenType.ACCESS.value,
+            auth_type=AuthTokenType.PASSWORD_RESET.value,
             is_active=False,  # Inactive token
             last_used_at=timezone.now(),
         )
@@ -1847,7 +1881,7 @@ class TestPasswordResetConfirmEdgeCases:
         assert "expired" in response.json()["message"].lower()
 
     def test_expired_auth_token_rejected(self, api_client, user):
-        """Reset confirm rejects when the AuthToken's last_used_at is too old."""
+        """Reset confirm rejects a link older than the hour the email promises."""
         from datetime import timedelta
 
         from django.utils import timezone
@@ -1856,14 +1890,17 @@ class TestPasswordResetConfirmEdgeCases:
 
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
+        issued = timezone.now() - timedelta(minutes=61)  # past the 1-hour limit
         access = AuthToken.objects.create(
             user=user,
-            auth_type=AuthTokenType.ACCESS.value,
+            auth_type=AuthTokenType.PASSWORD_RESET.value,
             is_active=True,
-            last_used_at=timezone.now()
-            - timedelta(days=3),  # 3 days ago (exceeds 2-day limit)
+            last_used_at=issued,
         )
-        token = _reset_token(str(user.id), str(access.id))
+        AuthToken.objects.filter(id=access.id).update(created_at=issued)
+        token = generate_encrypted_message(
+            {"user_id": str(user.id), "id": str(access.id)}
+        )
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1892,7 +1929,7 @@ class TestPasswordResetConfirmEdgeCases:
         # Create token for other_user
         access = AuthToken.objects.create(
             user=other_user,
-            auth_type=AuthTokenType.ACCESS.value,
+            auth_type=AuthTokenType.PASSWORD_RESET.value,
             is_active=True,
             last_used_at=timezone.now(),
         )
@@ -1907,7 +1944,7 @@ class TestPasswordResetConfirmEdgeCases:
             format="json",
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert "invalid token" in response.json()["message"].lower()
+        assert "invalid or has expired" in response.json()["message"].lower()
 
     def test_nonexistent_auth_token_id_rejected(self, api_client, user):
         """Reset confirm rejects when token references a non-existent AuthToken ID."""
@@ -1926,7 +1963,7 @@ class TestPasswordResetConfirmEdgeCases:
             format="json",
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert "invalid token id" in response.json()["message"].lower()
+        assert "invalid or has expired" in response.json()["message"].lower()
 
     def test_same_password_as_old_rejected(self, api_client, user):
         """Reset confirm rejects when new password is identical to the old one."""
@@ -1938,7 +1975,7 @@ class TestPasswordResetConfirmEdgeCases:
 
         access = AuthToken.objects.create(
             user=user,
-            auth_type=AuthTokenType.ACCESS.value,
+            auth_type=AuthTokenType.PASSWORD_RESET.value,
             is_active=True,
             last_used_at=timezone.now(),
         )
@@ -2038,8 +2075,12 @@ class TestPasswordResetConfirmEdgeCases:
             {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "does not exist" in response.json()["message"].lower()
+        # Intended difference: this answered 400 "User does not exist.", which
+        # told an anonymous caller which accounts exist. A uid naming no
+        # account gets the same 403 as any other bad link.
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "invalid or has expired" in response.json()["message"].lower()
+        assert "does not exist" not in response.json()["message"].lower()
 
 
 @pytest.mark.integration
@@ -2067,12 +2108,16 @@ class TestAcceptInvitationEdgeCases:
             invited_by=inviter,
         )
 
-    def _make_invite_token(self, user):
+    def _make_invite_token(self, user, invite=None):
+        """The link the invitation email carries: a token bound to one pending
+        invitation, not the account's password credential."""
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
+        from accounts.services.invitation_links import make_invitation_token
+
         uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
+        token = None if invite is None else make_invitation_token(user, invite)
         return uid, token
 
     def test_authenticated_user_mismatch_rejected(self, api_client, user, db):
@@ -2083,14 +2128,14 @@ class TestAcceptInvitationEdgeCases:
         target_user = self._create_inactive_user(
             db, "invite-target-mismatch@test.com", org
         )
-        OrganizationInvite.objects.create(
+        invite = OrganizationInvite.objects.create(
             target_email=target_user.email,
             organization=org,
             level=3,
             invited_by=user,
             status=InviteStatus.PENDING,
         )
-        uid, token = self._make_invite_token(target_user)
+        uid, token = self._make_invite_token(target_user, invite)
         # Supply a real bearer token so the view can detect the mismatch.
         from django.utils import timezone
 
@@ -2128,15 +2173,18 @@ class TestAcceptInvitationEdgeCases:
 
         org = Organization.objects.create(name="Cancelled Invite Org")
         target_user = self._create_inactive_user(db, "invite-cancelled@test.com", org)
-        # Create a CANCELLED invite
-        OrganizationInvite.objects.create(
+        # The link was sent while the invite was pending; then it was cancelled.
+        invite = OrganizationInvite.objects.create(
             target_email=target_user.email,
             organization=org,
             level=3,
             invited_by=target_user,
-            status=InviteStatus.CANCELLED,
+            status=InviteStatus.PENDING,
         )
-        uid, token = self._make_invite_token(target_user)
+        uid, token = self._make_invite_token(target_user, invite)
+        OrganizationInvite.objects.filter(pk=invite.pk).update(
+            status=InviteStatus.CANCELLED
+        )
 
         response = api_client.post(
             f"/accounts/accept-invitation/{uid}/{token}/",
@@ -2151,12 +2199,35 @@ class TestAcceptInvitationEdgeCases:
 
     def test_no_pending_invitation_rejected(self, api_client, db):
         """POST rejected when no OrganizationInvite record exists at all."""
+        from uuid import uuid4
+
+        from django.core import signing
+
         from accounts.models.organization import Organization
+        from accounts.models.organization_invite import OrganizationInvite
+        from accounts.services import invitation_links
 
         org = Organization.objects.create(name="No Invite Org")
         target_user = self._create_inactive_user(db, "invite-none@test.com", org)
-        # No OrganizationInvite created
-        uid, token = self._make_invite_token(target_user)
+        # No OrganizationInvite created: a correctly signed link whose
+        # invitation id names no row.
+        uid, _ = self._make_invite_token(target_user)
+        token = signing.dumps(
+            {
+                "invite": str(uuid4()),
+                "organization": str(org.id),
+                "user": str(target_user.pk),
+                "email": target_user.email.casefold(),
+                "generation": "none",
+                "delivery": "email",
+                "activation": True,
+            },
+            salt=invitation_links.SALT,
+            compress=True,
+        )
+        assert not OrganizationInvite.objects.filter(
+            target_email__iexact=target_user.email
+        ).exists()
 
         response = api_client.post(
             f"/accounts/accept-invitation/{uid}/{token}/",
@@ -2192,14 +2263,14 @@ class TestAcceptInvitationEdgeCases:
 
         org = Organization.objects.create(name="Validate Org")
         target_user = self._create_inactive_user(db, "invite-validate@test.com", org)
-        OrganizationInvite.objects.create(
+        invite = OrganizationInvite.objects.create(
             target_email=target_user.email,
             organization=org,
             level=3,
             invited_by=target_user,
             status=InviteStatus.PENDING,
         )
-        uid, token = self._make_invite_token(target_user)
+        uid, token = self._make_invite_token(target_user, invite)
 
         response = api_client.get(
             f"/accounts/accept-invitation/{uid}/{token}/",
@@ -2215,6 +2286,52 @@ class TestAcceptInvitationEdgeCases:
             f"/accounts/accept-invitation/{uid}/{token}/",
         )
         assert response2.status_code == status.HTTP_200_OK
+
+    @pytest.mark.parametrize("method", ["GET", "POST"])
+    def test_password_credential_token_is_not_an_invitation(
+        self, api_client, db, method
+    ):
+        """A token from the account's password credential (the format links
+        had before invitations were bound to one invite) is refused and writes
+        nothing; the invitee is told the link is from before an update and to
+        ask for the invitation again."""
+        from accounts.models.organization import Organization
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        org = Organization.objects.create(name="Credential Token Org")
+        target_user = self._create_inactive_user(db, "invite-credential@test.com", org)
+        invite = OrganizationInvite.objects.create(
+            target_email=target_user.email,
+            organization=org,
+            level=3,
+            invited_by=target_user,
+            status=InviteStatus.PENDING,
+        )
+        uid, _ = self._make_invite_token(target_user, invite)
+        url = (
+            f"/accounts/accept-invitation/{uid}/"
+            f"{default_token_generator.make_token(target_user)}/"
+        )
+
+        if method == "GET":
+            response = api_client.get(url)
+        else:
+            response = api_client.post(
+                url,
+                {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"] == (
+            "This invitation link is from before an update. "
+            "Ask the person who invited you to send it again."
+        )
+        assert "access" not in response.json()
+        target_user.refresh_from_db()
+        invite.refresh_from_db()
+        assert target_user.is_active is False
+        assert invite.status == InviteStatus.PENDING
 
 
 @pytest.mark.integration
@@ -2664,22 +2781,38 @@ class TestOssResetUnavailableMessage:
             ),
         ],
     )
-    def test_names_the_recovery_command_of_the_setup(self, setup, command):
-        """There is no container called futureagi-backend-1 in any setup."""
-        from accounts.views.signup import oss_reset_unavailable_message
+    def test_logs_the_recovery_command_of_the_setup(self, setup, command):
+        """There is no container called futureagi-backend-1 in any setup. The
+        command is for the host's administrator, so it goes to the server log;
+        the person who asked is only told to ask them."""
+        from accounts.views.signup import (
+            log_oss_reset_unavailable,
+            oss_reset_unavailable_message,
+        )
 
-        with patch("tfc.utils.install_setup.current_setup", return_value=setup):
+        with (
+            patch("tfc.utils.install_setup.current_setup", return_value=setup),
+            patch("accounts.views.signup.logger") as logger,
+        ):
+            log_oss_reset_unavailable()
             message = oss_reset_unavailable_message()
 
-        assert f"`{command} reset_password --email <address>`" in message
-        assert "MAILGUN_API_KEY" in message
+        logger.warning.assert_called_once()
+        logged = logger.warning.call_args
+        assert logged.kwargs["recovery_command"] == (
+            f"{command} reset_password --email <address>"
+        )
+        assert "MAILGUN_API_KEY" in str(logged)
+        assert "manage.py" not in message
+        assert "MAILGUN_API_KEY" not in message
 
 
 @pytest.mark.integration
 @pytest.mark.api
 class TestOssPasswordResetByEmail:
     """A self-hosted install with email delivery configured mails the reset
-    link like Cloud does; without it, the answer names the recovery command."""
+    link like Cloud does; without it, the caller is sent to an administrator and
+    the recovery command is logged."""
 
     @pytest.fixture(autouse=True)
     def _link_withheld(self):
@@ -2727,12 +2860,14 @@ class TestOssPasswordResetByEmail:
         no_outbound_email.assert_called_once()
 
     @override_settings(EMAIL_BACKEND=CONSOLE_EMAIL_BACKEND)
-    def test_without_delivery_the_answer_names_the_recovery_command(
+    def test_without_delivery_the_recovery_command_goes_to_the_log(
         self, api_client, user, no_outbound_email, monkeypatch
     ):
+        """The signed-out caller is told to ask an administrator; the command
+        itself is logged for that administrator, not shown to the caller."""
         monkeypatch.setenv("FI_EMBEDDED_TEMPORAL_WORKER", "true")
         monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
-        with _oss():
+        with _oss(), patch("accounts.views.signup.logger") as logger:
             response = api_client.post(
                 "/accounts/password-reset-initiate/",
                 {"email": user.email},
@@ -2741,9 +2876,11 @@ class TestOssPasswordResetByEmail:
 
         assert response.status_code == status.HTTP_200_OK
         message = response.json()["result"]["message"]
+        assert "manage.py" not in message
+        assert "Ask your administrator" in message
         assert (
             "docker compose exec app python manage.py reset_password "
-            "--email <address>" in message
+            "--email <address>" in str(logger.warning.call_args_list)
         )
         no_outbound_email.assert_not_called()
 
@@ -2775,7 +2912,6 @@ def test_every_signup_dispatches_demo_seeding_after_commit(
         patch("accounts.utils.process_post_registration") as dispatch,
         patch("accounts.utils.is_cloud_env", return_value=False),
         patch("accounts.utils._fire_deployment_telemetry_registration"),
-        patch("accounts.utils._record_signup_api_key_event"),
     ):
         with django_capture_on_commit_callbacks(execute=True):
             user = first_signup(payload)
@@ -2803,7 +2939,6 @@ def test_signup_survives_unavailable_post_registration_worker(
         ) as dispatch,
         patch("accounts.utils.is_cloud_env", return_value=False),
         patch("accounts.utils._fire_deployment_telemetry_registration") as telemetry,
-        patch("accounts.utils._record_signup_api_key_event"),
     ):
         with django_capture_on_commit_callbacks(execute=True):
             user = first_signup(payload)
@@ -3047,24 +3182,23 @@ class TestAuthLinkBuilders:
             "/auth/jwt/verify/UID123/TOKEN456"
         )
 
-    def test_invite_and_reset_links_target_different_routes(self, user):
+    def test_invite_and_reset_links_target_different_routes(self, pending_invite):
         from accounts.utils import build_invite_accept_link, build_password_reset_link
 
-        assert "/auth/jwt/invitation/accept/" in build_invite_accept_link(user)
+        assert "/auth/jwt/invitation/accept/" in build_invite_accept_link(
+            pending_invite, organization=pending_invite.organization
+        )
         assert "/auth/jwt/verify/" in build_password_reset_link("u", "t")
 
     @override_settings(APP_URL="localhost:3000", APP_BASE_URL="http://localhost:3000")
-    def test_links_carry_a_scheme(self):
+    def test_links_carry_a_scheme(self, pending_invite):
         """APP_URL is a bare host; a link built from it alone
         (``localhost:3000/auth/...``) does not open from a copied invite."""
-        from accounts.models import User
         from accounts.utils import build_invite_accept_link, build_password_reset_link
 
-        invitee = User(email="invitee-oss@futureagi.com")
-
-        assert build_invite_accept_link(invitee).startswith(
-            "http://localhost:3000/auth/jwt/invitation/accept/"
-        )
+        assert build_invite_accept_link(
+            pending_invite, organization=pending_invite.organization
+        ).startswith("http://localhost:3000/auth/jwt/invitation/accept/")
         assert build_password_reset_link("UID123", "TOKEN456") == (
             "http://localhost:3000/auth/jwt/verify/UID123/TOKEN456"
         )

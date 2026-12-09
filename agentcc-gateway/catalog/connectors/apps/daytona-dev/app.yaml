@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "daytona-dev"
+version: "1.0.0"
+name: "Daytona"
+description: "Provision Daytona code sandboxes, container snapshots, persistent volumes, and workspaces."
+vendor:
+  name: "Daytona Platforms"
+  domains:
+    - "daytona.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "dev-environments"
+  - "sandboxes"
+  - "devops"
+tags:
+  - "daytona"
+  - "sandboxes"
+  - "devcontainers"
+  - "snapshots"
+docsUrl: "https://www.daytona.io/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.daytona.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

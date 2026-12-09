@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kaspr"
+version: "1.0.0"
+name: "Kaspr"
+description: "B2B contact data API enriching LinkedIn prospects with verified emails and phone numbers."
+vendor:
+  name: "Kaspr"
+  domains:
+    - "kaspr.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-intelligence"
+  - "lead-enrichment"
+  - "prospecting"
+tags:
+  - "enrichment"
+  - "linkedin"
+  - "phone-finder"
+  - "b2b"
+docsUrl: "https://developers.kaspr.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.kaspr.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -4,25 +4,31 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter, useLocation } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import "./utils/apexchartsCompat";
+import { importWithRecovery } from "./utils/chunkRecovery";
+import { configureLocalMonaco } from "./utils/localMonaco";
 
-// Self-hosted Inter font — loads from bundle, no external request to Google Fonts
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/500.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/inter/700.css";
-// Every Quill editor in the app uses the snow theme, so its CSS loads globally.
-import "quill/dist/quill.snow.css";
+configureLocalMonaco();
+
+// Self-hosted WOFF2 faces, including the editor's IBM Plex Sans.
+import "./assets/fonts/fonts.css";
 
 import App from "./app";
-import { bootstrapSamlSession } from "./auth/saml-bootstrap";
+import "./launch/installLaunchGuard"; // L6: launch builds refuse DSX-only paths
 import { SplashScreen } from "./components/loading-screen";
 import {
   CURRENT_ENVIRONMENT,
   GOOGLE_SITE_KEY,
   HOST_API,
+  RUNTIME_CONFIG_MISSING,
   SENTRY_DSN,
 } from "./config-global";
+import RuntimeConfigMissing from "./components/runtime-config-missing";
 import * as Sentry from "@sentry/react";
+import { guardSentryTransport } from "./sections/omega/embed/telemetry/sentry-replay-transport";
+import {
+  redactEmbedSecrets,
+  scrubEmbedSecrets,
+} from "./sections/omega/embed/telemetry/guard";
 import {
   noteSentryReplayPath,
   samlUrlPrivacyIntegration,
@@ -41,6 +47,12 @@ import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
 // import { initReddit } from "./utils/redditAds";
 // import { initTwitter } from "./utils/twitterAds";
 import { applyTranslationDomGuard } from "./utils/translationDomGuard";
+import {
+  sentryBeforeBreadcrumb,
+  sentryScrubEvent,
+  sentryShouldTraceRequest,
+} from "./sections/omega/embed/telemetry/sdk-guards";
+import { settleOmegaConsoleSwitch } from "./sections/omega/shell/flags";
 
 applyTranslationDomGuard();
 
@@ -97,6 +109,8 @@ const SENTRY_IGNORE_ERRORS = [
 
 Sentry.init({
   dsn: SENTRY_DSN,
+  transport: (options) =>
+    guardSentryTransport(Sentry.makeFetchTransport(options)),
   // Do not attach IP/user PII automatically; user context is set explicitly
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
@@ -104,15 +118,26 @@ Sentry.init({
   release: import.meta.env.VITE_APP_VERSION || undefined,
   integrations: [
     Sentry.browserTracingIntegration({
+      // 9.28.1 emits INP as standalone spans, outside beforeSendTransaction.
+      // Disable that producer; the span hook and transport remain defenses.
+      enableInp: false,
+      beforeStartSpan: (options) => ({
+        ...options,
+        name: redactEmbedSecrets(options.name),
+      }),
       // Don't instrument third-party marketing/analytics beacons (Google Ads,
       // GTM, GA, Reddit/Twitter pixels) — their repeated conversion pings get
       // flagged as N+1 API-call perf issues even though they aren't app fetches.
+      // Nor requests to a server on the user's computer (a local Studio).
       shouldCreateSpanForRequest: (url) =>
         !/(?:googleadservices|googletagmanager|google-analytics|doubleclick|googlesyndication|redditstatic|reddit\.com|ads-twitter|t\.co|analytics\.twitter)\.com/i.test(
           url,
-        ),
+        ) && sentryShouldTraceRequest(url),
     }),
     samlUrlPrivacyIntegration(),
+    // Session Replay is added after the first paint (AfterFirstPaint below),
+    // with its masking, Omega-frame blocking and recording guard in
+    // utils/sentry-replay.
   ],
   // 100% tracing in production is expensive and noisy; sample at 10% there and
   // keep full fidelity in lower environments. Override via VITE_SENTRY_TRACES_SAMPLE_RATE.
@@ -124,10 +149,6 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
-  beforeBreadcrumb: scrubSamlBreadcrumb,
-  // Standalone SDK span envelopes are sent without beforeSendTransaction.
-  beforeSendSpan: scrubSamlSpan,
-  beforeSendTransaction: scrubSamlTelemetryEvent,
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
   // be null (e.g. "Cannot read properties of null (reading 'useContext')").
@@ -152,8 +173,18 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return scrubSamlTelemetryEvent(event);
+    // SAML sign-in URLs are projected first; the embed scrubber decides last.
+    return sentryScrubEvent(scrubSamlTelemetryEvent(event));
   },
+  // No SAML sign-in URL, connect fragment or local-server URL in any
+  // breadcrumb, transaction or span: the SAML projection runs first, then the
+  // embed scrubber. Standalone SDK span envelopes are sent without
+  // beforeSendTransaction.
+  beforeBreadcrumb: (breadcrumb) =>
+    sentryBeforeBreadcrumb(scrubSamlBreadcrumb(breadcrumb)),
+  beforeSendTransaction: (event) =>
+    sentryScrubEvent(scrubSamlTelemetryEvent(event)),
+  beforeSendSpan: (span) => scrubEmbedSecrets(scrubSamlSpan(span)),
 });
 
 // Initialize PostHog (autocapture, session replay, web vitals)
@@ -164,16 +195,23 @@ initPostHog();
 // initReddit();
 // initTwitter();
 
+// Mock requests require an explicit development opt-in. Static environment
+// checks keep the mock server and its dependencies out of built bundles.
 if (
-  CURRENT_ENVIRONMENT === "local" &&
-  import.meta.env.VITE_ENABLE_MSW !== "false"
+  import.meta.env.DEV &&
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_ENABLE_MSW === "true"
 ) {
   logger.debug("STARTING MOCK SERVER");
   // Loaded only here so the mock server never ships in the first-load bundle.
-  import("./_mock/api/browser").then(({ worker }) =>
-    worker.start({ onUnhandledRequest: "bypass" }),
-  );
+  importWithRecovery(() => import("./_mock/api/browser"))
+    .then(({ worker }) => worker.start({ onUnhandledRequest: "bypass" }))
+    .catch((error) => logger.error("Mock server failed to start:", error));
 }
+
+// AG Grid's modules, licence and global options are set in utils/ag-grid-setup,
+// imported by every file that renders a grid, so the grid code loads with the
+// first grid instead of before the first paint.
 
 // Register service worker in production
 if (CURRENT_ENVIRONMENT !== "local" && "serviceWorker" in navigator) {
@@ -285,18 +323,31 @@ function AfterFirstPaint() {
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
 
-bootstrapSamlSession();
+// /config.js did not load: say so with a Retry, never a blank page that
+// calls the viewer's own computer (config-global.js apiHostFor).
+const renderApp = () =>
+  root.render(
+    RUNTIME_CONFIG_MISSING ? (
+      <RuntimeConfigMissing />
+    ) : (
+      <HelmetProvider>
+        <AfterFirstPaint />
+        <BrowserRouter>
+          <ReplayRoute />
+          <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
+            <Suspense fallback={<SplashScreen />}>
+              <App />
+            </Suspense>
+          </GoogleReCaptchaProvider>
+        </BrowserRouter>
+      </HelmetProvider>
+    ),
+  );
 
-root.render(
-  <HelmetProvider>
-    <AfterFirstPaint />
-    <BrowserRouter>
-      <ReplayRoute />
-      <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
-        <Suspense fallback={<SplashScreen />}>
-          <App />
-        </Suspense>
-      </GoogleReCaptchaProvider>
-    </BrowserRouter>
-  </HelmetProvider>,
-);
+// With VITE_OMEGA_CONSOLE unset, the Omega tabs show only where this origin's
+// Omega gateway answers (sections/omega/shell/gatewayProbe.js). Ask it once
+// as the app boots; the first render does not wait. Until it answers, Omega
+// URLs show the loading screen and the tabs stay hidden; then they appear, or
+// the URLs fall to the 404. A set switch ("1", "0", "false") asks nothing.
+settleOmegaConsoleSwitch();
+renderApp();

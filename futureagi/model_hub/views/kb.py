@@ -45,6 +45,13 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
     filter_backends = [filters.SearchFilter]
     search_fields = ["name"]
     _gm: GeneralMethods = GeneralMethods()
+    # supported_embedding_models is also mounted at a hyphenated alias route.
+    swagger_route_operation_ids = {
+        (
+            "get",
+            "/model-hub/kb/supported-embedding-models",
+        ): "model-hub_kb_supported-embedding-models_list",
+    }
 
     def get_queryset(self):
         # Get base queryset with automatic filtering from mixin

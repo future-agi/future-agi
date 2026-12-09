@@ -1,0 +1,1572 @@
+{
+  "variant": "tip",
+  "chromium": "143.0.7499.4",
+  "viewports": [
+    {
+      "width": 360,
+      "height": 780,
+      "phone": true,
+      "cases": [
+        {
+          "key": "Enter",
+          "action": "Save",
+          "shot": "enter",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 634,
+              "width": 310,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with Enter)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with Enter)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "writes": [
+            {
+              "rowId": "support-03",
+              "column": "question",
+              "value": "Where can I find my saved replies? (updated with Enter)"
+            }
+          ]
+        },
+        {
+          "key": "F2",
+          "action": "Save",
+          "shot": "f2",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 634.155029296875,
+              "width": 310,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with F2)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with F2)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": [
+            {
+              "rowId": "support-03",
+              "column": "question",
+              "value": "Where can I find my saved replies? (updated with F2)"
+            }
+          ]
+        },
+        {
+          "key": "Enter",
+          "action": "Escape",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 634,
+              "width": 310,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "writes": []
+        },
+        {
+          "key": "F2",
+          "action": "Escape",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 634,
+              "width": 310,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        },
+        {
+          "key": "F2",
+          "action": "Cancel",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 634,
+              "width": 310,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        },
+        {
+          "key": "Pointer double-click",
+          "action": "Escape",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 634,
+              "width": 310,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 328,
+                "height": 112
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 328,
+                "height": 112
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 328,
+                "height": 112
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "phone": true,
+      "cases": [
+        {
+          "key": "Enter",
+          "action": "Save",
+          "shot": "enter",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 698,
+              "width": 340,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with Enter)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with Enter)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "writes": [
+            {
+              "rowId": "support-03",
+              "column": "question",
+              "value": "Where can I find my saved replies? (updated with Enter)"
+            }
+          ]
+        },
+        {
+          "key": "F2",
+          "action": "Save",
+          "shot": "f2",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 698,
+              "width": 340,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with F2)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies? (updated with F2)",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": [
+            {
+              "rowId": "support-03",
+              "column": "question",
+              "value": "Where can I find my saved replies? (updated with F2)"
+            }
+          ]
+        },
+        {
+          "key": "Enter",
+          "action": "Escape",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 698,
+              "width": 340,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "writes": []
+        },
+        {
+          "key": "F2",
+          "action": "Escape",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 702.115966796875,
+              "width": 340,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        },
+        {
+          "key": "F2",
+          "action": "Cancel",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 712.17138671875,
+              "width": 340,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [
+              {
+                "display": "none",
+                "connected": true,
+                "width": 0,
+                "height": 0
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        },
+        {
+          "key": "Pointer double-click",
+          "action": "Escape",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": {
+              "x": 25,
+              "y": 712.1535034179688,
+              "width": 340,
+              "height": 72
+            },
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 358,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 358,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 358,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        }
+      ]
+    },
+    {
+      "width": 768,
+      "height": 1024,
+      "phone": false,
+      "cases": [
+        {
+          "key": "Enter",
+          "action": "Open row",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": [
+              "support-03"
+            ]
+          },
+          "closed": null,
+          "arrowAfterClose": null,
+          "writes": []
+        },
+        {
+          "key": "F2",
+          "action": "Escape",
+          "shot": "f2",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Edit Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 1,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": {
+              "x": 85,
+              "y": 314,
+              "width": 342,
+              "height": 48
+            },
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 360,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 360,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 360,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "phone": false,
+      "cases": [
+        {
+          "key": "Enter",
+          "action": "Open row",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": [
+              "support-03"
+            ]
+          },
+          "closed": null,
+          "arrowAfterClose": null,
+          "writes": []
+        },
+        {
+          "key": "F2",
+          "action": "Escape",
+          "shot": "f2",
+          "start": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 0,
+            "popupShells": [],
+            "rowOpens": []
+          },
+          "opened": {
+            "activeElement": "TEXTAREA",
+            "activeRole": null,
+            "activeLabel": "Edit Question",
+            "activeRow": null,
+            "activeColumn": null,
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 1,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": {
+              "x": 97,
+              "y": 314,
+              "width": 342,
+              "height": 48
+            },
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 360,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "closed": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "2",
+            "activeColumn": "question",
+            "activeIsOriginalCell": true,
+            "focusedCell": {
+              "row": 2,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 360,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "arrowAfterClose": {
+            "activeElement": "DIV",
+            "activeRole": "gridcell",
+            "activeLabel": null,
+            "activeRow": "3",
+            "activeColumn": "question",
+            "activeIsOriginalCell": false,
+            "focusedCell": {
+              "row": 3,
+              "column": "question"
+            },
+            "gridEditingCells": 0,
+            "cellText": "Where can I find my saved replies?",
+            "sheet": null,
+            "inlinePopup": null,
+            "popupAttachments": 1,
+            "popupShells": [
+              {
+                "display": "block",
+                "connected": true,
+                "width": 360,
+                "height": 85
+              }
+            ],
+            "rowOpens": []
+          },
+          "writes": []
+        }
+      ]
+    }
+  ]
+}

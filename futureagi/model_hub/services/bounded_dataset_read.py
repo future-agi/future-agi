@@ -8,9 +8,10 @@ the cross-request snapshot guarantees of ``dataset_table_snapshot``.
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
-from django.db import connection
+from django.db import connection, transaction
 
 from model_hub.services.dataset_read_limits import DATASET_READ_LIMITS
 from model_hub.services.dataset_table_snapshot import (
@@ -36,6 +37,28 @@ class BoundedDatasetPageDepthExceeded(ValueError):
     """A numbered page would require an excessive database offset scan."""
 
 
+@contextmanager
+def bounded_dataset_read():
+    """Keep SET LOCAL effective in autocommit and restore an enclosing read.
+
+    Releasing a successful savepoint does not undo SET LOCAL. Restore explicitly
+    on success; on failure atomic rolls back the savepoint (and its settings).
+    Never try to restore with SQL in an aborted transaction.
+    """
+    with transaction.atomic():
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW statement_timeout")
+                previous = cursor.fetchone()[0]
+        yield
+        if connection.vendor == "postgresql" and not connection.needs_rollback:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config(%s, %s, true)",
+                    ["statement_timeout", previous],
+                )
+
+
 @dataclass(frozen=True)
 class BoundedDatasetReadDeadline:
     expires_at: float
@@ -56,13 +79,15 @@ class BoundedDatasetReadDeadline:
         self.remaining_ms()
 
     def before_query(self) -> None:
-        """Apply a transaction-local PostgreSQL timeout to the next query."""
+        """Refresh the SQL budget inside a ``bounded_dataset_read`` scope."""
 
         timeout_ms = self.remaining_ms()
         if connection.vendor != "postgresql":
             # Unit tests and local lightweight backends still get the Python
             # wall. Production PostgreSQL additionally receives statement_timeout.
             return
+        if not connection.in_atomic_block:
+            raise RuntimeError("A bounded dataset read requires a read scope.")
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT set_config('statement_timeout', %s, true)",

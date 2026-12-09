@@ -1,0 +1,70 @@
+package mcp
+
+import (
+	"context"
+	"net/http"
+)
+
+// ConnectorProxyCredential reuses the MCP identity, tenant and personal vault
+// path. Shared accounts never stand in for a caller's own connected account.
+// declared must accept the catalog_ref before any credential is read.
+func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared func(string) bool) (*AuthOverride, *Denial) {
+	refuse := func(status int, code string) (*AuthOverride, *Denial) {
+		return nil, &Denial{HTTPStatus: status, Code: code}
+	}
+	if s == nil || s.keyAuth == nil || s.Tenancy() == nil {
+		return refuse(401, "proxy_unauthorized")
+	}
+	caller, failure := s.resolveCaller(r)
+	if failure != nil || caller == nil || caller.anonymous || caller.principal.OrgID == "" || caller.principal.UserID == "" || (caller.principal.Kind != PrincipalKey && caller.principal.Kind != PrincipalOAuth) {
+		return refuse(401, "proxy_unauthorized")
+	}
+	cc := &CallContext{ctx: r.Context(), req: r, Principal: caller.principal, Upstream: UpstreamRef{ServerID: id}}
+	if resolveTenant(s, cc) != nil || cc.OrgConfig == nil || cc.OrgConfig.MCP == nil || !cc.OrgConfig.MCP.Enabled {
+		return refuse(409, "connector_not_connected")
+	}
+	cfg, exists := cc.OrgConfig.MCPServer(id)
+	pool := TenantPoolOf(cc)
+	ps, present := pool.Server(id)
+	if !exists || !present || !cfg.Enabled || pool.OrgID() != cc.Principal.OrgID {
+		return refuse(409, "connector_not_connected")
+	}
+	if declared == nil || !declared(cfg.CatalogRef) {
+		return refuse(404, "proxy_not_available")
+	}
+	if !ps.PerUser || cfg.CredentialMode != "per_user" {
+		return refuse(409, "connector_not_connected")
+	}
+	gate, ok := pool.(ClientAdmissionPool)
+	if !ok {
+		return refuse(409, "connector_not_connected")
+	}
+	admission := func() error {
+		if d := gate.ClientAdmission(id); d != nil {
+			return d
+		}
+		return nil
+	}
+	if admission() != nil {
+		return refuse(409, "connector_not_connected")
+	}
+	auth, denial := s.Deps().CredentialResolver.Resolve(cc)
+	if denial != nil || auth == nil || len(auth.Header) == 0 {
+		return refuse(409, "connector_not_connected")
+	}
+	pinned, check := *auth, auth.Check
+	pinned.TenantID = caller.principal.OrgID
+	pinned.Header = auth.Header.Clone()
+	pinned.Check = func(ctx context.Context) error {
+		if err := admission(); err != nil {
+			return err
+		}
+		if check != nil {
+			if err := check(ctx); err != nil {
+				return err
+			}
+		}
+		return admission()
+	}
+	return &pinned, nil
+}

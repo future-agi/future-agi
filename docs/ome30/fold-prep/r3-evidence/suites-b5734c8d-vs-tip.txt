@@ -1,0 +1,306 @@
+OME-30 r3: BASE vs TIP
+Comparison: /tmp/o30r3-proof/compare.txt
+Inputs: summary.json, per_module.json and logs under /tmp/o30r3-proof/base and /tmp/o30r3-proof/tip
+TIP: 17a471eca4819b349c0e02c18ad3810a2281b24b (/tmp/o30r3-tip)
+
+Suite totals (runner summary; loadfails below are module counts):
+Suite          Arm    Modules  Total  Passed  Failed  Errors  Skipped  Loadfails
+deploy-update  BASE       81   4760    4452     149     100       59          3
+deploy-update  TIP        81   4768    4476     133     100       59          3
+scripts        BASE       11    248     165       0       4       79          4
+scripts        TIP        11    248     165       0       4       79          4
+The runner subtracts failure/error/skip events from Ran for Passed; subtest and fixture events can make that differ from unique passing methods.
+
+Suite count drift (TIP vs BASE):
+- deploy-update: +8 tests (+0.17%), +0 modules (+0.00%)
+- scripts: +0 tests (+0.00%), +0 modules (+0.00%)
+More than 10% below BASE: none.
+
+Test ID comparisons use module.Class.method. Subtest failures roll up to their parent method; fixture/loader markers are separate. FAIL, ERROR and unexpected success count as non-passing failures.
+BASE unique method outcomes: 5003 total; 4697 pass, 98 fail, 72 error, 136 skipped.
+BASE verbose-log outcome not captured in JSON: deploy.tests.test_update_qualify_assembly.DispatchTests.test_bounded_milestones_alone_refuse_before_any_docker_with_exact_pins (ok).
+TIP unique method outcomes: 5011 total; 4713 pass, 90 fail, 72 error, 136 skipped.
+TIP verbose-log outcome not captured in JSON: deploy.tests.test_update_qualify_assembly.DispatchTests.test_bounded_milestones_alone_refuse_before_any_docker_with_exact_pins (ok).
+In the grouped lists, each indented method completes the ID shown on the line above its group.
+
+P2F (BASE pass to TIP fail/error/missing) (0): none
+
+F2P (BASE fail/error to TIP pass) (8):
+  deploy.tests.test_update_safety_gate.StaticEntryPointTests
+    test_declaration_addition_reaches_the_same_django_risk_gate
+    test_declaration_only_addition_passes_static_gate
+    test_new_migration_helper_module_is_not_a_migration
+    test_registered_source_without_statements_does_not_need_a_declaration
+    test_reviewed_edit_accepts_any_listed_base_version
+    test_reviewed_edit_of_an_existing_migration_passes_on_an_exact_match
+    test_truncate_modifiers_and_bash_sources_reach_static_review_gate
+    test_verified_test_directory_is_not_a_product_schema_change
+
+Failed/errored at both arms (162):
+  deploy.tests.test_update_automation_boundaries.FullObserverBudgetTests
+    test_a_cached_period_is_not_authority_for_a_new_attempt_or_a_different_policy
+    test_completed_observation_cannot_cross_an_attempt_roster_or_configuration
+    test_full_observer_interval_still_guards_watermark_health_and_restarts
+    test_one_genuine_600_second_period_fits_forward_and_restore_frozen_budgets
+    test_shipping_engine_shares_the_period_and_restore_metadata_reuses_its_evidence
+  deploy.tests.test_update_automation_cli.CliIntegrationTests
+    test_explicit_check_publishes_verified_candidate_without_changing_schedule
+    test_manual_download_works_disabled_and_busy_never_publishes
+    test_notify_download_cli_and_app_file
+  deploy.tests.test_update_automation_cli.ControlTests
+    test_control_publication_preserves_freshness_and_failure_is_nonfatal
+    test_controls_persist_without_docker_or_enabling_on_resume
+    test_pause_offset_and_rejected_timestamps
+    test_pause_timestamps_whose_utc_form_overflows_are_a_typed_refusal
+    test_retry_exact_identity_and_confirmation_preserve_failure_evidence
+  deploy.tests.test_update_automation_cli.ManualOutcomeTests
+    test_dry_run_is_a_check_without_a_transaction
+    test_only_completed_transaction_reports_apply_succeeded
+    test_stage_reports_the_returned_staged_receipt_not_success
+    test_up_to_date_apply_is_a_check_without_a_transaction
+  deploy.tests.test_update_automation_cli.ProductionOverlayTests
+    test_all_manual_commands_and_download_preserve_exact_file_set
+    test_changed_selection_cannot_reinitialize_existing_registration
+    test_inventory_and_signed_deployment_bytes_fail_closed
+    test_json_status_and_public_export_with_inactive_initialization_profile
+    test_overlay_never_promotes_unverified_manifest
+    test_production_stage_reports_awaiting_initialization_until_completed
+    test_real_notify_and_download_ticks_use_registered_overlay
+    test_registered_ownership_mismatch_fails_closed
+    test_runner_receives_only_registered_overlay
+    test_tampered_reordered_extra_or_short_registration_refuses_every_command
+    test_three_file_enrollment_round_trip_idempotent_and_readonly
+    test_two_file_production_enrollment_and_unenrolled_status_unchanged
+  deploy.tests.test_update_automation_cli.PublicationRegressionTests
+    test_busy_report_retries_original_ticket_and_later_finish_still_works
+    test_capture_busy_is_nonfatal_to_manual_command_but_not_misdiagnosed
+    test_controls_and_heartbeats_do_not_fence_manual_terminal_report
+    test_controls_preserve_live_operation_and_its_next_progress_report
+    test_explicit_export_publish_failure_and_conflict_are_nonzero_once
+    test_failed_registration_write_leaves_no_published_slot_and_retries
+    test_interruption_before_or_after_initial_publication_is_retryable
+  deploy.tests.test_update_automation_cli.ReportingTests
+    test_capture_precedes_slow_work_and_cas_conflict_is_not_retried
+    test_prepared_empty_slot_is_accepted_but_foreign_content_is_not
+    test_status_text_json_export_are_distinct_and_read_only_by_default
+    test_unknown_initial_snapshot_idempotent_same_slot_no_env_change
+  deploy.tests.test_update_automation_cli.RunnerControlPublicationTests
+    test_pause_cli_during_automatic_backup_keeps_progress_and_terminal_owner
+  deploy.tests.test_update_automation_cli.RunnerWiringTests
+    test_busy_runner_is_zero_and_publishes_nothing
+    test_exit_and_accounting_are_not_reclassified_after_fallback
+    test_real_default_run_is_local_only
+    test_reporting_setup_failure_warns_without_changing_tick_outcome
+  deploy.tests.test_update_automation_cli.ScheduleTests
+    test_enrollment_readonly_docker_identity_and_reinit
+    test_init_dispatch_and_path_refusals
+  deploy.tests.test_update_automation_cli.ShortLockTests
+    test_control_lock_never_silently_loses_an_operator_command
+    test_public_busy_after_control_commit_reports_partial_effect_honestly
+    test_public_busy_after_registration_commit_is_explicit_and_retryable
+    test_registration_and_export_locks_are_nonzero_without_effect
+    test_retry_state_lock_keeps_latch_and_is_nonzero
+    test_schedule_enrollment_state_and_control_locks_are_retried_without_reprobing_docker
+    test_schedule_lock_deadline_stops_before_five_attempts_without_reprobing_docker
+    test_transient_control_lock_retries_once_and_records_once
+  deploy.tests.test_update_automation_cli.WrapperRegressionTests
+    test_pause_timestamps_that_overflow_utc_normalization_are_control_invalid
+  deploy.tests.test_update_build_contexts.BuildContextPolicyTests
+    test_all_ignore_policies_end_with_private_exclusion
+    test_every_dockerfile_has_a_guarded_effective_ignore_policy
+    test_literal_compose_and_workflow_contexts_are_inventoried
+  deploy.tests.test_update_closure_repairs.DirectoryProvenanceRepairs
+    test_bound_creation_recovers_but_replacement_inode_does_not
+    test_process_death_before_mkdir_cannot_adopt_later_directory
+  deploy.tests.test_update_closure_repairs.DiscoveryOverlapRepairs
+    test_manual_start_during_discovery_preserves_terminal_and_later_idle_ticks
+  deploy.tests.test_update_closure_repairs.ExportRepairs
+    test_export_after_terminal_and_between_controls_and_heartbeat_preserves_epoch
+    test_export_during_backup_preserves_owner_operation_and_safety
+    test_real_cli_export_conflict_is_nonzero
+    test_report_during_export_observation_refuses_without_overwriting_newer_data
+  deploy.tests.test_update_closure_repairs.LockProbeRepairs
+    test_regular_held_and_missing_locks_across_control_modes
+  deploy.tests.test_update_closure_repairs.TerminalRetryRepairs
+    test_control_and_heartbeat_between_attempts_do_not_fence_terminal
+    test_disk_error_is_never_retried
+    test_interruption_between_attempts_is_nonfatal_and_not_retried
+    test_new_operation_between_attempts_fences_old_terminal_without_recapture
+    test_one_transient_terminal_lock_retries_same_ticket_and_survives_idle_ticks
+    test_permanent_lock_exhaustion_is_bounded_and_warns_without_engine_retry
+    test_terminal_retry_obeys_deadline_as_well_as_attempt_limit
+  deploy.tests.test_update_commit_errors.CommitErrorPathsTests
+    test_private_directory_mode_rejected_during_creation_and_inspection
+  deploy.tests.test_update_compatibility.ReleaseProofTests
+    test_service_inventory_matches_checked_in_compose_with_inherited_profiles
+  deploy.tests.test_update_docker_host.VolumeCapacityTests
+    test_backup_capacity_reads_only_the_selected_directory
+  deploy.tests.test_update_enrollment.SetupCliTests
+    test_actual_subprocess_missing_docker_and_compose_are_incomplete
+  deploy.tests.test_update_eval_task_reference.EvalTaskReferenceTests
+    test_both_pinned_source_objects_match_inventory_and_nonrunnable_contract
+  deploy.tests.test_update_host_facts.OverlayAdapterTests
+    test_fixed_inventory_missing_malformed_unsafe_and_nondirectory_refuse
+  deploy.tests.test_update_host_facts.SelectionTests
+    test_executor_inventory_matches_producer_and_never_borrows_proof_digest
+    test_safe_paths_reject_symlink_parent_mode_relative_and_nondirectory
+  deploy.tests.test_update_httpcache.CacheTests
+    test_unsafe_directory_or_record_name_is_rejected
+  deploy.tests.test_update_install_cli.CliCheckoutOwnershipTests
+    test_same_owner_can_stage_finish_and_rollback
+  deploy.tests.test_update_install_cli.CliRound3FullStackTests
+    test_the_printed_recovery_for_another_installs_journal_only_recovers_it
+  deploy.tests.test_update_install_cli.CliRound4FullStackTests
+    test_commands_printed_to_an_operator_in_another_directory_work_pasted_there
+    test_every_command_plans_with_the_service_model_never_config_no_interpolate
+    test_the_next_command_check_prints_in_another_directory_works_pasted_there
+    test_the_recover_only_rollback_exits_0_and_changes_nothing_else
+  deploy.tests.test_update_install_cli.CliRound5FullStackTests
+    test_a_disabled_profiles_service_neither_blocks_nor_starts
+    test_an_enabled_profiles_service_is_updated_and_rolled_back_with_the_rest
+    test_compose_v2_24_7s_json_does_not_make_a_disabled_profiles_service_active
+  deploy.tests.test_update_install_cli.FullStackProductionTests
+    test_a_finishing_run_that_fails_before_the_restart_leaves_the_staged_update_pending
+    test_a_killed_update_is_finished_with_the_printed_command
+    test_a_killed_update_is_rolled_back_with_the_printed_command
+    test_a_newer_release_waits_for_the_staged_one_and_the_printed_finish_command_works
+    test_another_installs_staged_update_in_the_same_checkout_is_not_this_ones
+    test_one_off_containers_are_not_the_stack
+    test_production_updates_in_two_steps_then_rolls_back
+  deploy.tests.test_update_install_cli.IntegratorRound5CliTests
+    test_check_plans_the_staged_update_and_status_says_the_journal_is_left_over
+  deploy.tests.test_update_install_cli.RepositoryConsistencyTests
+    test_every_future_agi_image_maps_to_a_component_and_its_variable
+  deploy.tests.test_update_processes.RegisteredContextProbeTests
+    test_native_capacity_succeeds_through_real_supervisor_and_adapter_validation
+  deploy.tests.test_update_public_status.ProjectionTests
+    test_actual_published_json_matches_frozen_schema
+  deploy.tests.test_update_public_status.PublicationConcurrencyTests
+    test_busy_public_lock_is_typed_and_does_not_consume_owner_ticket
+    test_control_and_heartbeat_io_failures_are_sanitized
+    test_controls_and_heartbeat_merge_newer_operation_instead_of_stale_capture
+    test_controls_keep_manual_ticket_and_newest_progress_safety_and_observations
+    test_failed_operation_rebased_over_heartbeat_remains_blocked
+    test_first_control_report_does_not_fence_a_manual_command_already_started
+    test_legacy_metadata_upgrades_and_invalid_epochs_are_rejected
+    test_manual_terminal_report_survives_heartbeat_without_refreshing_observations
+    test_operation_rebases_intervening_controls_not_its_old_automation_snapshot
+    test_pause_expiry_during_manual_operation_is_recomputed_when_rebasing
+  deploy.tests.test_update_public_status.PublicationCrashTests
+    test_crash_before_chmod_recovers_only_matching_owned_inode
+    test_creation_race_never_adopts_another_creators_directory
+    test_killed_writer_temp_is_reclaimed_without_touching_any_other_entry
+    test_unbound_parent_and_slot_mkdir_crashes_require_manual_remediation
+  deploy.tests.test_update_public_status.PublisherTests
+    test_atomic_replacement_and_modes
+    test_cas_generation_and_operation_token
+    test_failed_discovery_cannot_advance_success_during_cas_publish
+    test_failure_before_replace_preserves_old_file_and_consumes_private_sequence
+    test_fsync_failure_never_leaves_sensitive_or_partial_public_temp
+    test_hardlink_and_fifo_and_bad_permissions_refuse
+    test_heartbeat_retains_stale_discovery_versions_and_active_progress
+    test_heartbeat_without_tick_keeps_all_observations
+    test_private_presentation_history_not_public_authority
+    test_scheduler_private_umask_still_creates_public_modes
+  deploy.tests.test_update_public_status_recovery.RecoveryReportingTests
+    test_refused_manual_commands_publish_without_erasing_recovery
+    test_unresolved_recovery_survives_controls_heartbeat_and_read_only_export
+  deploy.tests.test_update_public_status_recovery.RunnerRecoveryReportingTests
+    test_conclusive_runner_recovery_terminals_clear_unresolved_status
+    test_later_automatic_success_clears_a_missed_recovery_completion
+    test_phase_less_metadata_recovery_error_retains_accepted_forward_result
+    test_refused_manual_commands_preserve_phase_less_accepted_success
+  deploy.tests.test_update_qualification_executor.ExactPairPlanTests
+    test_exact_executor_assembles_the_authenticated_retained_map_without_docker
+  deploy.tests.test_update_qualify_assembly.RealCosignPackageTests
+    test_ephemeral_local_test_package_signs_and_verifies_with_real_cosign
+  deploy.tests.test_update_rehearsal_driver.SourceSnapshotMilestoneTests
+    test_real_tag_archive_plus_current_updater_preserves_retained_A_bytes
+  deploy.tests.test_update_runner.ApplyAndReportingTests
+    test_engine_busy_keeps_existing_public_outcome
+    test_late_discovery_cannot_replace_newer_manual_failure
+    test_progress_after_guard_updates_closed_states_and_does_not_retry_cas
+  deploy.tests.test_update_runner.LocalExitTests
+    test_busy_runner_does_not_change_public_or_state
+  deploy.tests.test_update_runner.PendingRecoveryOrderingTests
+    test_busy_publication_cannot_cancel_safety_recovery
+    test_pending_recovery_precedes_all_controls_modes_windows_and_current_pin
+    test_success_decision_metadata_error_keeps_forward_success_and_never_restores
+  deploy.tests.test_update_runner.RunnerConcurrencyTests
+    test_busy_initial_capture_is_noop_and_idle_heartbeat_failure_is_not_sticky
+    test_busy_progress_publication_skips_only_that_report
+    test_control_between_tick_progress_and_terminal_preserves_failed_fallback_report
+    test_idle_ticks_cannot_fence_manual_apply_check_or_download
+    test_live_manual_journal_is_busy_with_no_state_event_or_public_change
+    test_retry_state_write_between_read_and_save_is_merged_once
+  deploy.tests.test_update_safety_gate.InspectedNonClickHousePinsTests
+    test_each_exact_pin_is_scoped_to_its_inspected_blob_and_path
+  deploy.tests.test_update_trace_reference.TraceReferenceTests
+    test_source_schema_projection_matches_both_releases_and_exact_target_delta
+  deploy.tests.test_update_usage_pending_scope.CompleteUsagePendingIntersectionTests
+    test_complete_latest_and_floor_inventory
+    test_pending_inventory_rejects_unknown_missing_and_substituted_migrations
+    test_reviewed_latest_and_floor_scope_including_unique_lookup_inbound_edges
+    test_sampling_layer_has_exact_table_scopes
+    test_sql_index_operations_have_explicit_state_table_scope
+    test_unexpected_migration_still_fails_complete_inventory
+    test_unique_name_is_the_non_pk_reason_usage_is_selected
+  deploy.tests.test_update_usage_reference.UsageReferenceTests
+    test_pinned_source_schema_choices_bootstrap_and_billing_selectors
+    test_usage_source_inspection_rejects_assignment_selector_and_refund_drift
+    test_usage_source_inspection_rejects_missing_and_duplicate_definitions
+    test_usage_source_inspection_tolerates_unrelated_newer_syntax
+
+NEW (only in TIP) (8):
+  deploy.tests.test_update_safety_gate.DeclarationTests
+    test_placeholder_check_keeps_every_other_mandatory_field [ok]
+    test_placeholder_reviewer_is_refused_in_a_clickhouse_change_review [ok]
+    test_placeholder_reviewers_are_refused [ok]
+    test_real_looking_logins_pass_the_reviewer_syntax_check [ok]
+  deploy.tests.test_update_safety_gate.RepositoryReviewRegistryTests
+    test_each_unsigned_ome18_review_fails_on_its_placeholder_reviewer [ok]
+    test_the_repository_registry_fails_the_gate [ok]
+    test_the_signed_rows_pass_declaration_validation [ok]
+    test_the_unsigned_rows_are_exactly_the_nine_ome18_reviews [ok]
+
+Safety gate: 9 failing methods in BASE, 1 in TIP; 8 BASE failures now pass, and TIP adds 8 methods in the module.
+
+Fixture/loader error markers at both arms (11):
+- deploy.tests.test_update_automatic_integration.AutomaticIntegrationTests.setUpClass
+- deploy.tests.test_update_automatic_integration.BookkeepingDockerComponentTests.setUpClass
+- deploy.tests.test_update_automation_boundaries.ScheduledGuardTests.setUpClass
+- deploy.tests.test_update_baseline.BaselineCoreTests.setUpClass
+- deploy.tests.test_update_enrollment.EnrollmentTests.setUpClass
+- deploy.tests.test_update_env_commit [loader error]
+- deploy.tests.test_update_runner.RealLayoutTests.setUpClass
+- scripts.test_falcon_snapshot_results_hotfix [loader error]
+- scripts.test_sim_snapshot_projection [loader error]
+- scripts.test_snapshot_admin_hotfix [loader error]
+- scripts.tests.test_experiment_run_control_temporal [loader error]
+
+Loadfail modules and first diagnostic lines (NO_TESTS below was an opt-in E2E skip, not an import error):
+BASE and TIP (identical): 7 each
+- deploy.tests.test_update_e2e_distributed [NO_TESTS]
+  setUpModule (deploy.tests.test_update_e2e_distributed) ... skipped 'set FUTURE_AGI_UPDATE_E2E=1 to run the Docker end-to-end tests of bin/update'
+- deploy.tests.test_update_e2e_standalone [NO_TESTS]
+  setUpModule (deploy.tests.test_update_e2e_standalone) ... skipped 'set FUTURE_AGI_UPDATE_E2E=1 to run the Docker end-to-end tests of bin/update'
+- deploy.tests.test_update_env_commit [IMPORT_OR_LOAD_ERROR]
+  ERROR: test_update_env_commit (unittest.loader._FailedTest.test_update_env_commit)
+  ImportError: Failed to import test module: test_update_env_commit
+  ModuleNotFoundError: No module named 'test_update_apply'
+- scripts.test_falcon_snapshot_results_hotfix [IMPORT_OR_LOAD_ERROR]
+  ERROR: test_falcon_snapshot_results_hotfix (unittest.loader._FailedTest.test_falcon_snapshot_results_hotfix)
+  ImportError: Failed to import test module: test_falcon_snapshot_results_hotfix
+  ModuleNotFoundError: No module named 'django'
+- scripts.test_sim_snapshot_projection [IMPORT_OR_LOAD_ERROR]
+  ERROR: test_sim_snapshot_projection (unittest.loader._FailedTest.test_sim_snapshot_projection)
+  ImportError: Failed to import test module: test_sim_snapshot_projection
+  ModuleNotFoundError: No module named 'django'
+- scripts.test_snapshot_admin_hotfix [IMPORT_OR_LOAD_ERROR]
+  ERROR: test_snapshot_admin_hotfix (unittest.loader._FailedTest.test_snapshot_admin_hotfix)
+  ImportError: Failed to import test module: test_snapshot_admin_hotfix
+  ModuleNotFoundError: No module named 'django'
+- scripts.tests.test_experiment_run_control_temporal [IMPORT_OR_LOAD_ERROR]
+  ERROR: test_experiment_run_control_temporal (unittest.loader._FailedTest.test_experiment_run_control_temporal)
+  ImportError: Failed to import test module: test_experiment_run_control_temporal
+  ModuleNotFoundError: No module named 'pytest'

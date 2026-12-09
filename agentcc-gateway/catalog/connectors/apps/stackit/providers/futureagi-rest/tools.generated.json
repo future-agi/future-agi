@@ -1,0 +1,778 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.api.stackit.cloud/",
+    "sha256": "bee65e4ea10cdaaa6e23e524cf222e764ee898932a781edce058653c3d9916ec"
+  },
+  "tools": [
+    {
+      "name": "list_stackit_servers",
+      "title": "List STACKIT Cloud stackit servers",
+      "description": "Retrieve a paginated list of stackit servers from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stackit servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stackit_server",
+      "title": "Get STACKIT Cloud stackit server",
+      "description": "Fetch full details for one STACKIT Cloud stackit server by server_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stackit_server",
+      "title": "Create STACKIT Cloud stackit server",
+      "description": "Create a new stackit server record in STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Server name"
+          },
+          "machineType": {
+            "type": "string",
+            "description": "Machine flavor"
+          },
+          "availabilityZone": {
+            "type": "string",
+            "description": "AZ code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "name",
+          "machineType",
+          "availabilityZone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stackit_server",
+      "title": "Update STACKIT Cloud stackit server",
+      "description": "Update fields on an existing STACKIT Cloud stackit server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit server identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Server name"
+          },
+          "machineType": {
+            "type": "string",
+            "description": "Machine flavor"
+          },
+          "availabilityZone": {
+            "type": "string",
+            "description": "AZ code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stackit_server",
+      "title": "Delete STACKIT Cloud stackit server",
+      "description": "Permanently delete a stackit server from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stackit_volumes",
+      "title": "List STACKIT Cloud stackit volumes",
+      "description": "Retrieve a paginated list of stackit volumes from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stackit volumes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stackit_volume",
+      "title": "Get STACKIT Cloud stackit volume",
+      "description": "Fetch full details for one STACKIT Cloud stackit volume by volume_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "volume_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit volume identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stackit_volume",
+      "title": "Create STACKIT Cloud stackit volume",
+      "description": "Create a new stackit volume record in STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Volume name"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Size in GB"
+          },
+          "availabilityZone": {
+            "type": "string",
+            "description": "AZ code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "name",
+          "size",
+          "availabilityZone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stackit_volume",
+      "title": "Delete STACKIT Cloud stackit volume",
+      "description": "Permanently delete a stackit volume from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "volume_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit volume identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stackit_networks",
+      "title": "List STACKIT Cloud stackit networks",
+      "description": "Retrieve a paginated list of stackit networks from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stackit networks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stackit_network",
+      "title": "Get STACKIT Cloud stackit network",
+      "description": "Fetch full details for one STACKIT Cloud stackit network by network_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/networks/{network_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "network_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit network identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stackit_network",
+      "title": "Create STACKIT Cloud stackit network",
+      "description": "Create a new stackit network record in STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Network name"
+          },
+          "ipv4Nameservers": {
+            "type": "array",
+            "description": "DNS server list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stackit_network",
+      "title": "Delete STACKIT Cloud stackit network",
+      "description": "Permanently delete a stackit network from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/networks/{network_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "network_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit network identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stackit_public_ips",
+      "title": "List STACKIT Cloud stackit public ips",
+      "description": "Retrieve a paginated list of stackit public ips from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/public-ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stackit public ips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stackit_public_ip",
+      "title": "Get STACKIT Cloud stackit public ip",
+      "description": "Fetch full details for one STACKIT Cloud stackit public ip by public_ip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/public-ips/{public_ip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "public_ip_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit public ip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "public_ip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stackit_public_ip",
+      "title": "Create STACKIT Cloud stackit public ip",
+      "description": "Create a new stackit public ip record in STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/public-ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "labels": {
+            "type": "object",
+            "description": "Key-value metadata labels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stackit_public_ip",
+      "title": "Delete STACKIT Cloud stackit public ip",
+      "description": "Permanently delete a stackit public ip from STACKIT Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/public-ips/{public_ip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "STACKIT project UUID"
+          },
+          "public_ip_id": {
+            "type": "string",
+            "description": "STACKIT Cloud stackit public ip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "public_ip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_stackit_server",
+      "title": "Reboot STACKIT VM server",
+      "description": "Send a soft or hard reboot to a STACKIT Cloud compute instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/servers/{server_id}/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Server UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resize_stackit_volume",
+      "title": "Resize STACKIT storage volume",
+      "description": "Expand an existing STACKIT Cloud block storage volume.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/volumes/{volume_id}/resize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "volume_id": {
+            "type": "string",
+            "description": "Volume UUID"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Target size in GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.api.eu01.stackit.cloud",
+        "required": [
+          "project_id",
+          "volume_id",
+          "size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

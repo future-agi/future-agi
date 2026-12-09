@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appfolio"
+version: "1.0.0"
+name: "AppFolio"
+description: "Manage multifamily and commercial units, tenant leases, rent rolls, and repairs in AppFolio."
+vendor:
+  name: "AppFolio"
+  domains:
+    - "appfolio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "property-management"
+  - "real-estate"
+  - "leasing"
+tags:
+  - "appfolio"
+  - "leases"
+  - "tenants"
+  - "work-orders"
+docsUrl: "https://developer.appfolio.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.appfolio.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

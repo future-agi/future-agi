@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "splunk-observability"
+version: "1.0.0"
+name: "Splunk Observability Cloud"
+description: "Manage Splunk Observability Cloud SignalFlow detectors, muting rules, SLOs, and chart dashboards."
+vendor:
+  name: "Splunk"
+  domains:
+    - "splunk.com"
+    - "signalfx.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "apm"
+  - "metrics"
+  - "observability"
+tags:
+  - "splunk"
+  - "signalfx"
+  - "detectors"
+  - "signalflow"
+docsUrl: "https://dev.splunk.com/observability/reference/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.splunk.com/observability/reference/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

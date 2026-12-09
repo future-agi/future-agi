@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "uber-direct"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/uber-direct/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Uber Direct API key"
+      help: "API credential from your Uber Direct developer settings."
+      helpUrl: "https://developer.uber.com/docs/deliveries/overview"
+  verify:
+    tool: "list_delivery_quotes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.uber.com/docs/deliveries/overview"
+    format: "openapi-3"
+    sha256: "f003f50be1802e294e820e0a2f3beae861f5af7a8005dfc8a7a505777f428d04"
+    licence: "Vendor API specification at uber.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.uber.com/docs/deliveries/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.dialpad.com/reference",
+    "sha256": "c64248c2d7ab62d7e393ba512aeda8779c29523a5d06d741dc1767ac09bf4eb1"
+  },
+  "tools": [
+    {
+      "name": "list_dp_calls",
+      "title": "List Dialpad dp calls",
+      "description": "Retrieve a paginated list of dp calls from Dialpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dp calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dp_call",
+      "title": "Get Dialpad dp call",
+      "description": "Fetch full details for one Dialpad dp call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/call/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Dialpad dp call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dp_call",
+      "title": "Create Dialpad dp call",
+      "description": "Create a new dp call record in Dialpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Caller Dialpad user ID"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Destination E.164 phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "user_id",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dp_call",
+      "title": "Delete Dialpad dp call",
+      "description": "Permanently delete a dp call from Dialpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/call/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Dialpad dp call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dp_sms",
+      "title": "List Dialpad dp sms",
+      "description": "Retrieve a paginated list of dp sms from Dialpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dp sms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dp_sms_msg",
+      "title": "Get Dialpad dp sms msg",
+      "description": "Fetch full details for one Dialpad dp sms msg by sms_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sms/{sms_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sms_id": {
+            "type": "string",
+            "description": "Dialpad dp sms msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "sms_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dp_sms_msg",
+      "title": "Create Dialpad dp sms msg",
+      "description": "Create a new dp sms msg record in Dialpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_number": {
+            "type": "string",
+            "description": "Business line E.164"
+          },
+          "to_numbers": {
+            "type": "array",
+            "description": "Recipient phones",
+            "items": {
+              "type": "string"
+            }
+          },
+          "text": {
+            "type": "string",
+            "description": "Message copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "from_number",
+          "to_numbers",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dp_sms_msg",
+      "title": "Delete Dialpad dp sms msg",
+      "description": "Permanently delete a dp sms msg from Dialpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/sms/{sms_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sms_id": {
+            "type": "string",
+            "description": "Dialpad dp sms msg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "sms_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dp_departments",
+      "title": "List Dialpad dp departments",
+      "description": "Retrieve a paginated list of dp departments from Dialpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dp departments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dp_department",
+      "title": "Get Dialpad dp department",
+      "description": "Fetch full details for one Dialpad dp department by department_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/departments/{department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "description": "Dialpad dp department identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dp_department",
+      "title": "Create Dialpad dp department",
+      "description": "Create a new dp department record in Dialpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Phone ring department name"
+          },
+          "office_id": {
+            "type": "integer",
+            "description": "Office ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "name",
+          "office_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dp_department",
+      "title": "Update Dialpad dp department",
+      "description": "Update fields on an existing Dialpad dp department.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/departments/{department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "description": "Dialpad dp department identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Phone ring department name"
+          },
+          "office_id": {
+            "type": "integer",
+            "description": "Office ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dp_department",
+      "title": "Delete Dialpad dp department",
+      "description": "Permanently delete a dp department from Dialpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/departments/{department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "description": "Dialpad dp department identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dp_callcenters",
+      "title": "List Dialpad dp callcenters",
+      "description": "Retrieve a paginated list of dp callcenters from Dialpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/callcenters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dp callcenters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dp_callcenter",
+      "title": "Get Dialpad dp callcenter",
+      "description": "Fetch full details for one Dialpad dp callcenter by callcenter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/callcenters/{callcenter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "callcenter_id": {
+            "type": "string",
+            "description": "Dialpad dp callcenter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "callcenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dp_callcenter",
+      "title": "Create Dialpad dp callcenter",
+      "description": "Create a new dp callcenter record in Dialpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/callcenters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Voice queue call center name"
+          },
+          "office_id": {
+            "type": "integer",
+            "description": "Office ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "name",
+          "office_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dp_callcenter",
+      "title": "Update Dialpad dp callcenter",
+      "description": "Update fields on an existing Dialpad dp callcenter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/callcenters/{callcenter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "callcenter_id": {
+            "type": "string",
+            "description": "Dialpad dp callcenter identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Voice queue call center name"
+          },
+          "office_id": {
+            "type": "integer",
+            "description": "Office ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "callcenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dialpad_call_transcript",
+      "title": "Get Dialpad Ai call transcript",
+      "description": "Fetch real-time Dialpad Ai speech transcript and action items for a call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/transcripts/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Call ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_dialpad_number",
+      "title": "Assign Dialpad business phone number",
+      "description": "Provision and assign an available phone number to a user or department.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/numbers/assign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Phone E.164"
+          },
+          "target_id": {
+            "type": "string",
+            "description": "User or department ID"
+          },
+          "target_type": {
+            "type": "string",
+            "description": "user or department"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dialpad.com",
+        "required": [
+          "number",
+          "target_id",
+          "target_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

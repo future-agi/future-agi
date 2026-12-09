@@ -1,0 +1,835 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.pubnub.com/docs/general/reference/rest-api",
+    "sha256": "0f2e927d7af2a2ee84e8431029928b545629e9644c26e712ebd24fe1c05b5c1a"
+  },
+  "tools": [
+    {
+      "name": "list_pn_objects_users",
+      "title": "List PubNub pn objects users",
+      "description": "Retrieve a paginated list of pn objects users from PubNub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/objects/{sub_key}/uuids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pn objects users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pn_objects_user",
+      "title": "Get PubNub pn objects user",
+      "description": "Fetch full details for one PubNub pn objects user by uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/objects/{sub_key}/uuids/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "uuid": {
+            "type": "string",
+            "description": "PubNub pn objects user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pn_objects_user",
+      "title": "Create PubNub pn objects user",
+      "description": "Create a new pn objects user record in PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/objects/{sub_key}/uuids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "User display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "custom": {
+            "type": "object",
+            "description": "App Context metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pn_objects_user",
+      "title": "Update PubNub pn objects user",
+      "description": "Update fields on an existing PubNub pn objects user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/objects/{sub_key}/uuids/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "uuid": {
+            "type": "string",
+            "description": "PubNub pn objects user identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "User display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "custom": {
+            "type": "object",
+            "description": "App Context metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pn_objects_user",
+      "title": "Delete PubNub pn objects user",
+      "description": "Permanently delete a pn objects user from PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/objects/{sub_key}/uuids/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "uuid": {
+            "type": "string",
+            "description": "PubNub pn objects user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pn_channels",
+      "title": "List PubNub pn channels",
+      "description": "Retrieve a paginated list of pn channels from PubNub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/objects/{sub_key}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pn channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pn_channel",
+      "title": "Get PubNub pn channel",
+      "description": "Fetch full details for one PubNub pn channel by channel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/objects/{sub_key}/channels/{channel}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "channel": {
+            "type": "string",
+            "description": "PubNub pn channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pn_channel",
+      "title": "Create PubNub pn channel",
+      "description": "Create a new pn channel record in PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/objects/{sub_key}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Realtime channel title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Channel overview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pn_channel",
+      "title": "Update PubNub pn channel",
+      "description": "Update fields on an existing PubNub pn channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/objects/{sub_key}/channels/{channel}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "channel": {
+            "type": "string",
+            "description": "PubNub pn channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Realtime channel title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Channel overview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pn_channel",
+      "title": "Delete PubNub pn channel",
+      "description": "Permanently delete a pn channel from PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/objects/{sub_key}/channels/{channel}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "channel": {
+            "type": "string",
+            "description": "PubNub pn channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_channel_groups",
+      "title": "List PubNub channel groups",
+      "description": "Retrieve a paginated list of channel groups from PubNub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/channel-registration/sub-key/{sub_key}/channel-group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum channel groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_channel_group",
+      "title": "Get PubNub channel group",
+      "description": "Fetch full details for one PubNub channel group by group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/channel-registration/sub-key/{sub_key}/channel-group/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "PubNub channel group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_channel_group",
+      "title": "Create PubNub channel group",
+      "description": "Create a new channel group record in PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/channel-registration/sub-key/{sub_key}/channel-group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "add": {
+            "type": "string",
+            "description": "Comma-separated channel names"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "add"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_channel_group",
+      "title": "Delete PubNub channel group",
+      "description": "Permanently delete a channel group from PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/channel-registration/sub-key/{sub_key}/channel-group/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "PubNub channel group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pn_memberships",
+      "title": "List PubNub pn memberships",
+      "description": "Retrieve a paginated list of pn memberships from PubNub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/objects/{sub_key}/uuids/{uuid}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "PubNub uuid parameter"
+          },
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pn memberships per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "uuid",
+          "sub_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pn_membership",
+      "title": "Get PubNub pn membership",
+      "description": "Fetch full details for one PubNub pn membership by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/objects/{sub_key}/uuids/{uuid}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "PubNub uuid parameter"
+          },
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "PubNub pn membership identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "uuid",
+          "sub_key",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pn_membership",
+      "title": "Create PubNub pn membership",
+      "description": "Create a new pn membership record in PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/objects/{sub_key}/uuids/{uuid}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "PubNub uuid parameter"
+          },
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "channel": {
+            "type": "object",
+            "description": "Channel ID object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "uuid",
+          "sub_key",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pn_membership",
+      "title": "Delete PubNub pn membership",
+      "description": "Permanently delete a pn membership from PubNub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/objects/{sub_key}/uuids/{uuid}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "PubNub uuid parameter"
+          },
+          "sub_key": {
+            "type": "string",
+            "description": "PubNub sub key parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "PubNub pn membership identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "uuid",
+          "sub_key",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_pubnub_message",
+      "title": "Publish PubNub realtime message",
+      "description": "Publish a low-latency JSON payload to all subscribers on a PubNub channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/publish/{pub_key}/{sub_key}/0/{channel}/0"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pub_key": {
+            "type": "string",
+            "description": "Publish key"
+          },
+          "sub_key": {
+            "type": "string",
+            "description": "Subscribe key"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Target channel name"
+          },
+          "payload": {
+            "type": "object",
+            "description": "JSON message payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "pub_key",
+          "sub_key",
+          "channel",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pubnub_here_now",
+      "title": "Get PubNub channel presence HereNow",
+      "description": "Fetch live online occupancy count and active UUIDs on a realtime channel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/presence/sub-key/{sub_key}/channel/{channel}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_key": {
+            "type": "string",
+            "description": "Subscribe key"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Channel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ps.pndsn.com",
+        "required": [
+          "sub_key",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

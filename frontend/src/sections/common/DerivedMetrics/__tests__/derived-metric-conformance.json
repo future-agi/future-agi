@@ -1,0 +1,68 @@
+{
+  "metric_defs": [
+    { "key": "eval:quality", "name": "Quality", "kind": "eval", "output_type": "score" },
+    { "key": "eval:correctness", "name": "Correctness", "kind": "eval", "output_type": "pass_fail" }
+  ],
+  "aggregate": {
+    "metrics": {
+      "eval:quality": { "value": 0.25, "n": 2 },
+      "eval:correctness": { "value": 0.5, "n": 2 }
+    },
+    "latency_p50": 200,
+    "latency_p90": 400,
+    "tokens": 10,
+    "cost_usd": 0.02,
+    "rows": 3,
+    "errors": 0,
+    "error_rate": 0
+  },
+  "cases": [
+    { "formula": "max(quality, null)", "value": 0.25, "parts": { "quality": 0.25 } },
+    { "formula": "min(null, '0.1', quality)", "value": 0.1, "parts": { "quality": 0.25 } },
+    { "formula": "'2' + quality", "value": 2.25, "parts": { "quality": 0.25 } },
+    { "formula": "quality + '0.5'", "value": 0.75, "parts": { "quality": 0.25 } },
+    { "formula": "'2' + '3'", "value": null, "parts": {} },
+    { "formula": "abs('2' + '3')", "value": 23, "parts": {} },
+    { "formula": "quality * ('2' + '3')", "value": 5.75, "parts": { "quality": 0.25 } },
+    { "formula": "max('0x10', quality)", "value": 16, "parts": { "quality": 0.25 } },
+    { "formula": "max('0b11', '0o10', null)", "value": 8, "parts": {} },
+    { "formula": "max(true, false, quality)", "value": 0.25, "parts": { "quality": 0.25 } },
+    { "formula": "max(null, true, '', 'oops')", "value": null, "parts": {} },
+    { "formula": "round('1.255', '2')", "value": 1.25, "parts": {} },
+    { "formula": "round('-1.5')", "value": -1, "parts": {} },
+    { "formula": "round(0.49999999999999994)", "value": 0, "parts": {} },
+    { "formula": "round(quality, null)", "value": 0, "parts": { "quality": 0.25 } },
+    { "formula": "-'2'", "value": -2, "parts": {} },
+    { "formula": "max(quality, null) + round(abs('-0.5'), '1')", "value": 0.75, "parts": { "quality": 0.25 } },
+    { "formula": "abs('2\\0')", "value": 20, "parts": {} },
+    { "formula": "abs(“2.5”)", "value": 2.5, "parts": {} },
+    { "formula": "MAX(`Quality`, NULL)", "value": 0.25, "parts": { "quality": 0.25 } },
+    { "formula": "min(quality / 0, correctness)", "value": 0.5, "parts": { "quality": 0.25, "correctness": 0.5 } },
+    { "formula": "quality >= .2 and not correctness < .5", "value": null, "parts": { "quality": 0.25, "correctness": 0.5 } },
+    { "formula": "quality is not empty", "value": null, "parts": { "quality": 0.25 } },
+    { "formula": "null is empty or false", "value": null, "parts": {} },
+    { "formula": "'AbC' contains 'b'", "value": null, "parts": {} },
+    { "formula": "'TEXT' not startswith 'te'", "value": null, "parts": {} },
+    { "formula": "'abc' not contains 'z'", "value": null, "parts": {} },
+    { "formula": "quality in (0.25, null)", "value": null, "parts": { "quality": 0.25 } },
+    { "formula": "quality not in (-1, null, '0.25')", "value": null, "parts": { "quality": 0.25 } },
+    { "formula": "'b' in 'AbC'", "value": null, "parts": {} },
+    { "formula": "quality = '0.25'", "value": null, "parts": { "quality": 0.25 } },
+    { "formula": "null != quality", "value": null, "parts": { "quality": 0.25 } },
+    { "formula": "(quality > .1) + 1", "value": null, "parts": { "quality": 0.25 } },
+    { "formula": "min(quality >= .2, correctness)", "value": 0.5, "parts": { "quality": 0.25, "correctness": 0.5 } },
+    { "formula": "quality ≤ correctness and quality ≠ 0", "value": null, "parts": { "quality": 0.25, "correctness": 0.5 } },
+    { "formula": "true", "value": null, "parts": {} },
+    { "formula": "null", "value": null, "parts": {} },
+    { "formula": "pass", "value": null, "parts": {} },
+    { "formula": "latency_p50 + latency_p90", "value": 600, "parts": { "latency_p50": 200, "latency_p90": 400 } },
+    { "formula": "round(abs(quality - correctness) * 100) / quality.n", "value": 12.5, "parts": { "quality": 0.25, "correctness": 0.5, "quality.n": 2 } }
+  ],
+  "invalid": [
+    "unknown_field", "quality ** 2", "quality[0]", "quality.__class__",
+    "[quality for x in rows]", "max(x=quality)", "abs()", "round(1, 2, 3)",
+    "min()", "coalesce(quality, 0)", "len('a')", "quality in (unquoted)",
+    "quality > pass", "'unterminated", "quality = 1 = 2",
+    "quality in (-quality)", "quality in (not true)"
+  ]
+}

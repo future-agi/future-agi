@@ -37,6 +37,7 @@ _STATUS_TO_ERROR_CODE = {
     401: error_codes.PERMISSION_DENIED,
     403: error_codes.PERMISSION_DENIED,
     404: error_codes.NOT_FOUND,
+    409: error_codes.CONFLICT,
     413: error_codes.VALIDATION_ERROR,
     422: error_codes.VALIDATION_ERROR,
     429: error_codes.RATE_LIMITED,
@@ -77,9 +78,11 @@ class GeneratedAPITool(BaseTool):
         return bool(self.generated.annotations.get("readOnlyHint"))
 
     def run(self, raw_params: dict | None, context: ToolContext) -> ToolResult:
-        refusal = ToolResult.background_refusal(context)
-        if refusal is not None:
-            return refusal
+        from ai_tools.background import background_tool_denial
+
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            return denial
         return self._invoke(self._coerce_params(raw_params or {}), context)
 
     def execute(
@@ -90,6 +93,11 @@ class GeneratedAPITool(BaseTool):
         return self._invoke(dict(params or {}), context)
 
     def _invoke(self, arguments: dict[str, Any], context: ToolContext) -> ToolResult:
+        from ai_tools.background import background_tool_denial
+
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            return denial
         _ensure_urlconf_loaded_once()
         request_context = MCPRequestContext(
             user=context.user,

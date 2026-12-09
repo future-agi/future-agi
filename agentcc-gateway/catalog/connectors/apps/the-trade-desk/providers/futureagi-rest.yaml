@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "the-trade-desk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/the-trade-desk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "TTD-Auth"
+      secret: true
+      label: "The Trade Desk API key"
+      help: "API credential from your The Trade Desk developer settings."
+      helpUrl: "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases"
+  verify:
+    tool: "list_dsp_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases"
+    format: "openapi-3"
+    sha256: "4c1c31e56a5e5a5085541e61fdf4717deda7358b363a2e3a2dd5b0d5d93da9b8"
+    licence: "Vendor API specification at thetradedesk.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

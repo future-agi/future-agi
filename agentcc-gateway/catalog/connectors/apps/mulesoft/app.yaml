@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mulesoft"
+version: "1.0.0"
+name: "MuleSoft Anypoint"
+description: "Enterprise API management and CloudHub integration runtime orchestration."
+vendor:
+  name: "Salesforce"
+  domains:
+    - "mulesoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "enterprise-ipaas"
+  - "api-management"
+  - "integration"
+tags:
+  - "mulesoft"
+  - "anypoint"
+  - "cloudhub"
+  - "mule"
+docsUrl: "https://docs.mulesoft.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mulesoft.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

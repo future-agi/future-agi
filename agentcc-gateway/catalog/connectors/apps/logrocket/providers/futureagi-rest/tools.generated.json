@@ -1,0 +1,781 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.logrocket.com",
+    "sha256": "eae6e81f81bbafffe254741f25bb0f8c8eb4983e8c44ca2d54a69f0ea625daf2"
+  },
+  "tools": [
+    {
+      "name": "list_replay_sessions",
+      "title": "List LogRocket replay sessions",
+      "description": "Retrieve a paginated list of replay sessions from LogRocket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum replay sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_replay_session",
+      "title": "Get LogRocket replay session",
+      "description": "Fetch full details for one LogRocket replay session by replay_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/sessions/{replay_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "replay_session_id": {
+            "type": "string",
+            "description": "LogRocket replay session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "replay_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_replay_sessions",
+      "title": "Search LogRocket replay sessions",
+      "description": "Search and filter LogRocket replay sessions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/sessions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for replay sessions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lr_funnels",
+      "title": "List LogRocket lr funnels",
+      "description": "Retrieve a paginated list of lr funnels from LogRocket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/funnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lr funnels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lr_funnel",
+      "title": "Get LogRocket lr funnel",
+      "description": "Fetch full details for one LogRocket lr funnel by lr_funnel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/funnels/{lr_funnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "lr_funnel_id": {
+            "type": "string",
+            "description": "LogRocket lr funnel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "lr_funnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lr_funnel",
+      "title": "Create LogRocket lr funnel",
+      "description": "Create a new lr funnel record in LogRocket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/funnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Funnel name"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Funnel event steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "name",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lr_funnel",
+      "title": "Update LogRocket lr funnel",
+      "description": "Update fields on an existing LogRocket lr funnel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/funnels/{lr_funnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "lr_funnel_id": {
+            "type": "string",
+            "description": "LogRocket lr funnel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Funnel name"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Funnel event steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "lr_funnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lr_funnel",
+      "title": "Delete LogRocket lr funnel",
+      "description": "Permanently delete a lr funnel from LogRocket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/funnels/{lr_funnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "lr_funnel_id": {
+            "type": "string",
+            "description": "LogRocket lr funnel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "lr_funnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_galileo_issues",
+      "title": "List LogRocket galileo issues",
+      "description": "Retrieve a paginated list of galileo issues from LogRocket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum galileo issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_galileo_issue",
+      "title": "Get LogRocket galileo issue",
+      "description": "Fetch full details for one LogRocket galileo issue by galileo_issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/issues/{galileo_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "galileo_issue_id": {
+            "type": "string",
+            "description": "LogRocket galileo issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "galileo_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_galileo_issue",
+      "title": "Create LogRocket galileo issue",
+      "description": "Create a new galileo issue record in LogRocket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "UX issue title"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, ignored, or resolved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "title",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_galileo_issue",
+      "title": "Update LogRocket galileo issue",
+      "description": "Update fields on an existing LogRocket galileo issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/issues/{galileo_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "galileo_issue_id": {
+            "type": "string",
+            "description": "LogRocket galileo issue identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "UX issue title"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, ignored, or resolved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "galileo_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lr_metrics",
+      "title": "List LogRocket lr metrics",
+      "description": "Retrieve a paginated list of lr metrics from LogRocket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lr metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lr_metric",
+      "title": "Get LogRocket lr metric",
+      "description": "Fetch full details for one LogRocket lr metric by lr_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/metrics/{lr_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "lr_metric_id": {
+            "type": "string",
+            "description": "LogRocket lr metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "lr_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lr_metric",
+      "title": "Create LogRocket lr metric",
+      "description": "Create a new lr metric record in LogRocket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom chart metric name"
+          },
+          "event_selector": {
+            "type": "string",
+            "description": "CSS or event selector"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "name",
+          "event_selector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_session_analytics",
+      "title": "Export LogRocket session data",
+      "description": "Trigger a data warehouse export of session telemetry and events.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "start_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redact_user_sessions",
+      "title": "Delete LogRocket user sessions",
+      "description": "Permanently purge recorded sessions for a given user identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org_id}/apps/{app_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logrocket.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

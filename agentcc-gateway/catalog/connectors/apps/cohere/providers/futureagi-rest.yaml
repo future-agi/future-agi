@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "cohere"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cohere/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Cohere API credential"
+      help: "Credential from your Cohere developer dashboard."
+      helpUrl: "https://docs.cohere.com/reference/about"
+  verify:
+    tool: "embed_v2"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.cohere.com/reference/about"
+    format: "openapi-3"
+    sha256: "c90857bdfdaba43cd7bbd6b99d6dd5e6ba2bb61bf9590cd4b12d047583f9879f"
+    licence: "Vendor API specification at cohere.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.cohere.com/reference/about"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "fortnox"
+version: "1.0.0"
+name: "Fortnox"
+description: "Sweden's leading cloud accounting platform for invoices, vouchers, supplier bills, and SIE exports."
+vendor:
+  name: "Fortnox"
+  domains:
+    - "fortnox.se"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "nordics"
+  - "invoicing"
+tags:
+  - "fortnox"
+  - "sweden"
+  - "sie"
+  - "vouchers"
+  - "ap"
+docsUrl: "https://api.fortnox.se/apidocs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.fortnox.se/apidocs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "toggl-track"
+version: "1.0.0"
+name: "Toggl Track"
+description: "Cross-platform time tracking for live timers, projects, tags, and billable stats."
+vendor:
+  name: "Toggl"
+  domains:
+    - "toggl.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "time-tracking"
+  - "productivity"
+  - "reporting"
+tags:
+  - "toggl"
+  - "time-entries"
+  - "timers"
+  - "billable"
+docsUrl: "https://engineering.toggl.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://engineering.toggl.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

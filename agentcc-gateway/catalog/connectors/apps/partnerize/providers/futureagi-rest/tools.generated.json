@@ -1,0 +1,765 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.partnerize.com/",
+    "sha256": "72bc6e7786c9075b39ebb3aedc4dd6101c04777b3d09771dcdcd69a9d1e15958"
+  },
+  "tools": [
+    {
+      "name": "list_pz_campaigns",
+      "title": "List Partnerize pz campaigns",
+      "description": "Retrieve a paginated list of pz campaigns from Partnerize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pz campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pz_campaign",
+      "title": "Get Partnerize pz campaign",
+      "description": "Fetch full details for one Partnerize pz campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize pz campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pz_campaign",
+      "title": "Create Partnerize pz campaign",
+      "description": "Create a new pz campaign record in Partnerize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Affiliate campaign title"
+          },
+          "default_currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "title",
+          "default_currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pz_campaign",
+      "title": "Update Partnerize pz campaign",
+      "description": "Update fields on an existing Partnerize pz campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize pz campaign identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Affiliate campaign title"
+          },
+          "default_currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pz_publishers",
+      "title": "List Partnerize pz publishers",
+      "description": "Retrieve a paginated list of pz publishers from Partnerize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{campaign_id}/publisher"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pz publishers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pz_publisher",
+      "title": "Get Partnerize pz publisher",
+      "description": "Fetch full details for one Partnerize pz publisher by publisher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{campaign_id}/publisher/{publisher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "publisher_id": {
+            "type": "string",
+            "description": "Partnerize pz publisher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "publisher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pz_publisher",
+      "title": "Create Partnerize pz publisher",
+      "description": "Create a new pz publisher record in Partnerize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaign/{campaign_id}/publisher"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Publisher name"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved or pending"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pz_publisher",
+      "title": "Update Partnerize pz publisher",
+      "description": "Update fields on an existing Partnerize pz publisher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/campaign/{campaign_id}/publisher/{publisher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "publisher_id": {
+            "type": "string",
+            "description": "Partnerize pz publisher identifier"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Publisher name"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved or pending"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "publisher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_commission_tiers",
+      "title": "List Partnerize commission tiers",
+      "description": "Retrieve a paginated list of commission tiers from Partnerize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{campaign_id}/commissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum commission tiers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_commission_tier",
+      "title": "Get Partnerize commission tier",
+      "description": "Fetch full details for one Partnerize commission tier by commission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{campaign_id}/commissions/{commission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "commission_id": {
+            "type": "string",
+            "description": "Partnerize commission tier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "commission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_commission_tier",
+      "title": "Create Partnerize commission tier",
+      "description": "Create a new commission tier record in Partnerize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaign/{campaign_id}/commissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "description": {
+            "type": "string",
+            "description": "Commission rule label"
+          },
+          "commission_rate": {
+            "type": "number",
+            "description": "Percentage rate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "description",
+          "commission_rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_commission_tier",
+      "title": "Update Partnerize commission tier",
+      "description": "Update fields on an existing Partnerize commission tier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/campaign/{campaign_id}/commissions/{commission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "commission_id": {
+            "type": "string",
+            "description": "Partnerize commission tier identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Commission rule label"
+          },
+          "commission_rate": {
+            "type": "number",
+            "description": "Percentage rate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "commission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_commission_tier",
+      "title": "Delete Partnerize commission tier",
+      "description": "Permanently delete a commission tier from Partnerize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/campaign/{campaign_id}/commissions/{commission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "commission_id": {
+            "type": "string",
+            "description": "Partnerize commission tier identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "commission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_voucher_codes",
+      "title": "List Partnerize voucher codes",
+      "description": "Retrieve a paginated list of voucher codes from Partnerize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{campaign_id}/vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum voucher codes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_voucher_code",
+      "title": "Get Partnerize voucher code",
+      "description": "Fetch full details for one Partnerize voucher code by voucher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{campaign_id}/vouchers/{voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "voucher_id": {
+            "type": "string",
+            "description": "Partnerize voucher code identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_voucher_code",
+      "title": "Create Partnerize voucher code",
+      "description": "Create a new voucher code record in Partnerize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaign/{campaign_id}/vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "code": {
+            "type": "string",
+            "description": "Exclusive affiliate coupon"
+          },
+          "publisher_id": {
+            "type": "string",
+            "description": "Assigned publisher ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_voucher_code",
+      "title": "Delete Partnerize voucher code",
+      "description": "Permanently delete a voucher code from Partnerize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/campaign/{campaign_id}/vouchers/{voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Partnerize campaign id parameter"
+          },
+          "voucher_id": {
+            "type": "string",
+            "description": "Partnerize voucher code identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_partnerize_conversions",
+      "title": "Get Partnerize conversion report",
+      "description": "Fetch affiliate conversions, basket values, and commission payouts over a period.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reporting/report_advertiser/campaign/{campaign_id}/conversion.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End ISO datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_partnerize_conversion",
+      "title": "Approve or reject Partnerize sale",
+      "description": "Validate or reject pending affiliate conversion line items before settlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/campaign/{campaign_id}/conversion/{conversion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "conversion_id": {
+            "type": "string",
+            "description": "Conversion ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved or rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.partnerize.com",
+        "required": [
+          "campaign_id",
+          "conversion_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

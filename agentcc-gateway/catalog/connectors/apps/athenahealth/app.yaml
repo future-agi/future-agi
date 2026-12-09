@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "athenahealth"
+version: "1.0.0"
+name: "athenahealth"
+description: "Automate ambulatory clinic charts, provider schedules, referrals, and claims in athenaOne."
+vendor:
+  name: "athenahealth"
+  domains:
+    - "athenahealth.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "ehr"
+  - "practice-management"
+tags:
+  - "athenaone"
+  - "ambulatory"
+  - "rcm"
+  - "charting"
+docsUrl: "https://docs.athenahealth.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.athenahealth.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

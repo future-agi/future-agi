@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "route-protection"
+version: "1.0.0"
+name: "Route"
+description: "Post-purchase package protection, visual order tracking, and one-click claim resolution for DTC."
+vendor:
+  name: "Route App"
+  domains:
+    - "route.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "post-purchase"
+  - "shipping-protection"
+  - "ecommerce"
+tags:
+  - "package-protection"
+  - "claims"
+  - "tracking"
+  - "dtc"
+docsUrl: "https://docs.route.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.route.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

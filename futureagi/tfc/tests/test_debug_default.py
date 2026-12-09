@@ -1,5 +1,6 @@
 """DEBUG stays off unless it is set explicitly, whatever ENV_TYPE says."""
 
+import base64
 import json
 import os
 import subprocess
@@ -9,6 +10,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+# A non-local process refuses to start without its own API secret pepper and
+# integration encryption key (see test_settings_env.py), so the probe supplies
+# synthetic ones; local and test processes derive both from SECRET_KEY.
+SYNTHETIC_PEPPER = "synthetic-debug-probe-pepper-only-" + "p" * 32
+SYNTHETIC_FERNET_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
 PROBE = """
 import json
 import sys
@@ -50,6 +56,8 @@ def render_error_with_settings(env_type=None, debug=None):
         PYTHONPATH=str(ROOT),
         DJANGO_SETTINGS_MODULE="tfc.settings.settings",
         SECRET_KEY="synthetic-debug-probe-only-do-not-deploy-0123456789",
+        FI_API_SECRET_PEPPER=SYNTHETIC_PEPPER,
+        INTEGRATION_ENCRYPTION_KEY=SYNTHETIC_FERNET_KEY,
         BASE_URL="https://api.debug-probe.example",
         ALLOWED_HOSTS="api.debug-probe.example",
         APP_URL="https://app.debug-probe.example",

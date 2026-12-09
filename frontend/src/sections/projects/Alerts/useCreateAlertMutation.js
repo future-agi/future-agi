@@ -1,23 +1,79 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 
+// Saved credentials stay on the server unless replaced or explicitly cleared.
+export const buildNotificationPayload = (
+  notification = {},
+  { saved = false } = {},
+) => {
+  const { method, slack, webhook, pagerduty, dynatrace } = notification;
+  const savedMethod = dynatrace?.configured
+    ? "dynatrace"
+    : pagerduty?.configured
+      ? "pagerduty"
+      : webhook?.configured
+        ? "webhook"
+        : slack?.configured
+          ? "slack"
+          : "email";
+  const payload = {
+    notification_emails: method === "email" ? notification.emails ?? [] : [],
+    slack_notes: method === "slack" ? slack?.notes ?? "" : "",
+    dynatrace_environment_url:
+      method === "dynatrace" ? dynatrace?.environmentUrl ?? "" : "",
+    // An empty edit keeps the stored token; switching channels clears it.
+    ...(method !== "dynatrace"
+      ? { dynatrace_api_token: "" }
+      : dynatrace?.apiToken
+        ? { dynatrace_api_token: dynatrace.apiToken }
+        : {}),
+  };
+  for (const [channel, field, value] of [
+    ["slack", "slack_webhook_url", slack?.webhookUrl],
+    ["webhook", "webhook_url", webhook?.url],
+    ["pagerduty", "pagerduty_routing_key", pagerduty?.routingKey],
+  ]) {
+    const state = notification[channel];
+    if (method === channel && value) payload[field] = value;
+    else if (
+      state?.clear ||
+      (method !== savedMethod && method !== channel && state?.configured)
+    ) {
+      // Choosing another channel explicitly disables the saved destination.
+      payload[field] = "";
+    } else if (!saved) payload[field] = "";
+    // An untouched blank field on edit (or server-side copy) keeps its secret.
+  }
+  return payload;
+};
+
 // Fields sent with the alert saved event: the alert's kind, frequency and
 // notification channel. Webhook URLs, notes, names and filters are not part
 // of the event.
-export const alertEventFields = (variables = {}, metricType) => {
+export const alertEventFields = (
+  variables = {},
+  metricType,
+  notificationMethod,
+) => {
   const fields = {
     metricType,
     thresholdType: variables?.threshold_type,
     metric_type: variables?.metric_type,
     alert_frequency: variables?.alert_frequency,
     threshold_operator: variables?.threshold_operator,
-    notification_method: variables?.slack_webhook_url
-      ? "slack"
-      : variables?.webhook_url
-        ? "webhook"
-        : "email",
+    notification_method:
+      notificationMethod ??
+      (variables?.dynatrace_environment_url
+        ? "dynatrace"
+        : variables?.pagerduty_configured || variables?.pagerduty_routing_key
+          ? "pagerduty"
+          : variables?.webhook_configured || variables?.webhook_url
+            ? "webhook"
+            : variables?.slack_configured || variables?.slack_webhook_url
+              ? "slack"
+              : "email"),
     notification_email_count: Array.isArray(variables?.notification_emails)
       ? variables.notification_emails.length
       : 0,
@@ -30,25 +86,52 @@ export const alertEventFields = (variables = {}, metricType) => {
 export const useCreateAlertMutation = ({
   metricType,
   onSuccessCallback,
-  reset,
   handleClose,
+  duplicateId,
+  notificationMethod,
 }) => {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data) => axios.post(endpoints.project.createMonitor, data),
+    mutationFn: (data) => {
+      if (!duplicateId)
+        return axios.post(endpoints.project.createMonitor, data);
+      // Validate and create once. A fresh definition uses the current rule,
+      // matching the duplicate preview; omitted secrets come from the source.
+      return axios.post(endpoints.project.duplicateMonitorList(), {
+        id: duplicateId,
+        name: data.name,
+        definition: data,
+      });
+    },
 
-    onSuccess: (data, variables) => {
-      enqueueSnackbar("Alert created successfully", { variant: "success" });
-
+    onSuccess: async (data, variables) => {
       trackEvent(Events.createAlertConfirmed, {
-        [PropertyName.formFields]: alertEventFields(variables, metricType),
+        [PropertyName.formFields]: alertEventFields(
+          variables,
+          metricType,
+          notificationMethod,
+        ),
       });
 
       if (typeof handleClose === "function") handleClose();
-      if (typeof reset === "function") reset();
+      // The form is not reset here: the drawer keeps it on screen while it
+      // slides away, and it is discarded when the drawer unmounts.
+
+      // Behind the empty state the list is not mounted, so its cached empty
+      // page would come back first and hide the new alert again. Refetch every
+      // alerts list, mounted or not, before the caller shows the list.
+      await queryClient.invalidateQueries({
+        queryKey: ["alerts-list"],
+        refetchType: "all",
+      });
 
       if (typeof onSuccessCallback === "function") {
         onSuccessCallback(data, variables);
       }
+
+      // Confirm only once the list behind holds the new alert, so the toast
+      // never sits over a stale "No alerts yet".
+      enqueueSnackbar("Alert created successfully", { variant: "success" });
     },
   });
 };

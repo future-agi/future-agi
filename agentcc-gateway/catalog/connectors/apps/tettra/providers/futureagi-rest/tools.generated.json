@@ -1,0 +1,650 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.tettra.com",
+    "sha256": "037a06d0969b0f59ec873a96357e06f2a9164bc682409e458ee143e097c80bcf"
+  },
+  "tools": [
+    {
+      "name": "list_tettra_pages",
+      "title": "List Tettra tettra pages",
+      "description": "Retrieve a paginated list of tettra pages from Tettra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tettra pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tettra_page",
+      "title": "Get Tettra tettra page",
+      "description": "Fetch full details for one Tettra tettra page by tettra_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pages/{tettra_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tettra_page_id": {
+            "type": "string",
+            "description": "Tettra tettra page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "tettra_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tettra_page",
+      "title": "Create Tettra tettra page",
+      "description": "Create a new tettra page record in Tettra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Page title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML page body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "title",
+          "body",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tettra_page",
+      "title": "Update Tettra tettra page",
+      "description": "Update fields on an existing Tettra tettra page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/pages/{tettra_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tettra_page_id": {
+            "type": "string",
+            "description": "Tettra tettra page identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Page title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML page body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "tettra_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tettra_page",
+      "title": "Delete Tettra tettra page",
+      "description": "Permanently delete a tettra page from Tettra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/pages/{tettra_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tettra_page_id": {
+            "type": "string",
+            "description": "Tettra tettra page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "tettra_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tettra_categories",
+      "title": "List Tettra tettra categories",
+      "description": "Retrieve a paginated list of tettra categories from Tettra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tettra categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tettra_category",
+      "title": "Get Tettra tettra category",
+      "description": "Fetch full details for one Tettra tettra category by tettra_category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/categories/{tettra_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tettra_category_id": {
+            "type": "string",
+            "description": "Tettra tettra category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "tettra_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tettra_category",
+      "title": "Create Tettra tettra category",
+      "description": "Create a new tettra category record in Tettra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Category name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Category overview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tettra_category",
+      "title": "Update Tettra tettra category",
+      "description": "Update fields on an existing Tettra tettra category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/categories/{tettra_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tettra_category_id": {
+            "type": "string",
+            "description": "Tettra tettra category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Category name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Category overview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "tettra_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tettra_questions",
+      "title": "List Tettra tettra questions",
+      "description": "Retrieve a paginated list of tettra questions from Tettra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/questions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tettra questions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tettra_question",
+      "title": "Get Tettra tettra question",
+      "description": "Fetch full details for one Tettra tettra question by tettra_question_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/questions/{tettra_question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tettra_question_id": {
+            "type": "string",
+            "description": "Tettra tettra question identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "tettra_question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tettra_question",
+      "title": "Create Tettra tettra question",
+      "description": "Create a new tettra question record in Tettra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/questions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Team question"
+          },
+          "assignee_id": {
+            "type": "integer",
+            "description": "Expert user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tettra_question",
+      "title": "Update Tettra tettra question",
+      "description": "Update fields on an existing Tettra tettra question.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/questions/{tettra_question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tettra_question_id": {
+            "type": "string",
+            "description": "Tettra tettra question identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Team question"
+          },
+          "assignee_id": {
+            "type": "integer",
+            "description": "Expert user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "tettra_question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_page_suggestions",
+      "title": "List Tettra page suggestions",
+      "description": "Retrieve a paginated list of page suggestions from Tettra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/suggestions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum page suggestions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_page_suggestion",
+      "title": "Get Tettra page suggestion",
+      "description": "Fetch full details for one Tettra page suggestion by page_suggestion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/suggestions/{page_suggestion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_suggestion_id": {
+            "type": "string",
+            "description": "Tettra page suggestion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "page_suggestion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_page_suggestion",
+      "title": "Create Tettra page suggestion",
+      "description": "Create a new page suggestion record in Tettra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/suggestions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "Page ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Suggested update note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "page_id",
+          "note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tettra_pages",
+      "title": "Search Tettra knowledge pages",
+      "description": "Search published wiki pages and answered questions in Tettra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_tettra_page",
+      "title": "Mark Tettra page verified",
+      "description": "Confirm page accuracy and reset its verification schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pages/{page_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "Page ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.tettra.co",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

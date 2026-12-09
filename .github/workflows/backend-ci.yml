@@ -157,197 +157,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - name: Exercise the candidate policy against Git fixtures
-        run: python3 -I .github/scripts/test_ci_scope.py
-      - name: '"CI ran on this base" verdicts on recorded API payloads'
-        run: python3 -I .github/scripts/test_ci_base_gate.py
-      - name: Registry pull retries on a fake registry
-        run: python3 -I .github/scripts/test_registry_retry.py
-      - name: EE branch resolution on a fake EE remote
-        run: python3 -I .github/scripts/test_checkout_ee_action.py
-      - name: setup-buildx driver image checker on fixtures
-        run: python3 -I .github/scripts/test_check_buildx_driver_image.py
-      - name: Every setup-buildx driver image comes from the pinned pull
-        run: python3 -I .github/scripts/check_buildx_driver_image.py
-      - name: Public E2E cache secret guard on fixtures
-        run: python3 -I .github/scripts/test_check_public_cache_inputs.py
-      - name: The public E2E cache build takes no secret inputs
-        run: python3 -I .github/scripts/check_public_cache_inputs.py
-      - name: Queue runner pool fork check on a fake API
-        run: python3 -I .github/scripts/test_merge_group_forks.py
-      - name: GCE shard routing and watchdog on constructed API payloads
-        run: python3 -I .github/scripts/test_gce_route.py
-
-  changes:
-    needs: queue-pool
-    if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read # the ci:full label, read when the run starts
-    outputs:
-      queue_target: ${{ steps.queue.outputs.target }}
-      backend: ${{ steps.filter.outputs.backend }}
-      update_safety: ${{ steps.filter.outputs.update_safety }}
-      executor_base: ${{ steps.filter.outputs.executor_base }}
-      metrics: ${{ steps.filter.outputs.metrics }}
-      agentic_eval: ${{ steps.filter.outputs.backend }}
-      scope: ${{ steps.filter.outputs.scope }}
-      shards: ${{ steps.shards.outputs.matrix }}
-      internal: ${{ steps.overlay.outputs.internal }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-          sparse-checkout: |
-            .github/scripts
-            .github/workflows
-      - id: queue
-        if: github.event_name == 'merge_group'
-        env:
-          BASE_REF: ${{ github.event.merge_group.base_ref }}
-        run: |
-          [[ $BASE_REF == refs/heads/* ]]
-          git check-ref-format "$BASE_REF"
-          printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
-      - name: Read the ci:full label
-        id: label
-        # Read now, not from the event: a re-run replays the event payload,
-        # which predates a label added after it. ci:full keeps the full
-        # backend suite on a pull request into dev whose paths the merge
-        # queue would otherwise test alone. Any failure keeps the suite.
-        # The base too: a retarget starts no run, and main has no merge
-        # queue, so a re-run after a move off dev runs the full suite.
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          if live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.ref, .labels[].name'); then
-            read -r base <<<"$live"
-            if [[ $base != dev ]] || tail -n +2 <<<"$live" | grep -qxF ci:full; then full=true; else full=false; fi
-          else
-            echo "::warning title=Backend scope::Could not read the labels; the full backend suite runs."
-            full=true
-          fi
-          echo "full=$full" >> "$GITHUB_OUTPUT"
-      - name: Plan from the event base and complete candidate diff
-        id: filter
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
-          CI_FULL_LABEL: ${{ steps.label.outputs.full }}
-          # "on" runs the full backend suite on every pull request again.
-          BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
-          STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
-        # Bootstrap is workflow policy; never execute a candidate loader.
-        run: |
-          set -euo pipefail
-          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-          case "$GITHUB_EVENT_NAME" in
-            pull_request|merge_group)
-              for sha in "$BASE_SHA" "$HEAD_SHA"; do
-                [[ $sha =~ ^[0-9a-f]{40}$ && ! $sha =~ ^0+$ ]]
-                git cat-file -e "${sha}^{commit}"
-              done
-              if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
-                [[ $HEAD_SHA == "$GITHUB_SHA" ]]
-                git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"
-              else
-                # The event's base.sha can predate the base tip GitHub built its
-                # test merge on: it is not refreshed until the head merges the
-                # base. Plan from the merge's own first parent, which must
-                # descend from the event base, with the head as second parent.
-                read -r first second extra <<< "$(git show -s --format=%P HEAD)"
-                [[ -z ${extra:-} && ${second:-} == "$HEAD_SHA" ]]
-                git merge-base --is-ancestor "$BASE_SHA" "$first"
-                BASE_SHA=$first
-              fi
-              policy=$BASE_SHA ;;
-            *) policy=$GITHUB_SHA; export BASE_SHA=$policy HEAD_SHA=$policy ;;
-          esac
-          file=.github/scripts/ci_scope.py
-          # Check presence separately: a corrupt/missing object is not a legacy base.
-          entry=$(git ls-tree "$policy" -- "$file")
-          if [[ -n $entry ]]; then
-            git show "$policy:$file" > "$RUNNER_TEMP/ci-scope.py"
-            exec python3 -I "$RUNNER_TEMP/ci-scope.py"
-          fi
-          # First landing / stacked PR onto a base predating the planner. Run all suites.
-          # The unpublished executor-tag assertion applies only to changes to its inputs.
-          pin=false
-          if [[ $GITHUB_EVENT_NAME == pull_request || $GITHUB_EVENT_NAME == merge_group ]]; then
-            start=$BASE_SHA
-            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-              if ! start=$(git merge-base --all "$BASE_SHA" "$HEAD_SHA"); then start=unknown; fi
-            fi
-            if ! [[ $start =~ ^[0-9a-f]{40}$ ]] || ! git diff --quiet --no-renames "$start" "$HEAD_SHA" -- \
-                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt} ||
-                ! git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- \
-                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt}; then pin=true; fi
-          fi
-          {
-            for key in backend metrics any collector ordinary_update update_safety tooling built python; do echo "$key=true"; done
-            echo "executor_base=$pin"
-            echo "scope=$(jq -cn --arg sha "$GITHUB_SHA" --arg base "$policy" '{version:0,mode:"full",reason:"legacy policy base",tested_commit:$sha,policy_base:$base}')"
-          } >> "$GITHUB_OUTPUT"
-      - id: overlay
-        env:
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        run: |
-          # The merge-group event does not attest to the provenance of every member.
-          # A call from Retarget proof forwards no secrets: like a merge group,
-          # it runs without the private package (GITHUB_WORKFLOW is the caller's).
-          internal=false
-          if [[ $GITHUB_REPOSITORY == "future-agi/future-agi" ]]; then
-            case "$GITHUB_EVENT_NAME" in
-              pull_request) if [[ $GITHUB_WORKFLOW == "Backend CI" && -n $PR_HEAD_REPO && $PR_HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then internal=true; fi ;;
-              push|workflow_dispatch|schedule) internal=true ;;
-            esac
-          fi
-          echo "internal=$internal" >> "$GITHUB_OUTPUT"
-      - id: shards
-        # The pytest shard matrix: the main legs always, the Metrics legs only
-        # when that suite is due. An absent leg leaves no check, so say which.
-        env:
-          BACKEND: ${{ steps.filter.outputs.backend }}
-          METRICS: ${{ steps.filter.outputs.metrics }}
-          AGENTIC_EVAL: ${{ steps.filter.outputs.backend }}
-        run: |
-          set -euo pipefail
-          legs() { # suite, check name, marker term, timeout minutes, shard count
-            jq -nc --arg suite "$1" --arg name "$2" --arg markers "$3" \
-              --argjson timeout "$4" --argjson n "$5" \
-              '[{suite: $suite, name: $name, markers: $markers, timeout: $timeout,
-                 splits: $n, group: range(1; $n + 1)}]'
-          }
-          [[ "$METRICS" == true || "$METRICS" == false ]]
-          [[ "$BACKEND" == "$METRICS" ]]
-          [[ "$AGENTIC_EVAL" == true || "$AGENTIC_EVAL" == false ]]
-          [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ && $AGENTIC_EVAL_SPLITS =~ ^[1-9][0-9]*$ ]]
-          main='[]' metrics='[]' agentic_eval='[]'
-          if [[ $BACKEND == true ]]; then
-            main=$(legs main pytest "not metrics and not agentic_eval" 45 "$SPLITS")
-            metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
-            agentic_eval=$(legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS")
-          fi
-          echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" --argjson c "$agentic_eval" '{include: ($a + $b + $c)}')" >> "$GITHUB_OUTPUT"
-      # Draft pull requests: the plan above is unchanged, but the heavy jobs
-      # (plan, the shards and the other suites) carry the draft condition and
-      # skip. "Backend Tests Pass" still runs and fails on every draft's run,
-      # never skipped: its check sits on the head commit, which another pull
-      # request can share, and a skipped required check counts as passing.
-      # Marking the pull request ready for review starts a full run, which
-      # becomes the newest suite for the head commit.
-      - name: Draft pull request, heavy suites wait for ready for review
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        run: |
-          echo "::notice title=Draft pull request::Backend Tests Pass fails and the backend suites are skipped while this pull request is a draft. Mark it ready for review to start the full run."
+          filters: |
+            backend:
+              - 'futureagi/**'
+              - 'api_contracts/gateway/provider-url-policy.json'
+              - 'api_contracts/gateway/decision-cases.json'
+              - 'api_contracts/gateway/decision-providers.json'
+              - 'docker-compose*.yml'
+              - 'fi-collector/Dockerfile'
+              - 'bin/install*'
+              - 'bin/lib/**'
+              - 'bin/uninstall'
+              - 'deploy/**'
+              - '.github/workflows/backend-ci.yml'
+              # Read by futureagi/tests/test_env_reference.py and test_log_stream.py
+              # (deploy/env-reference.toml is under deploy/**)
+              - 'bin/dev'
+              - '.env.example'
+              - 'INSTALLATION.md'
+              - 'frontend/docker-entrypoint.sh'
+              - 'scripts/env_reference.py'
+              - 'scripts/docs_site.py'
+              - 'scripts/check_update_safety.py'
+              - 'agentcc-gateway/README.md'
+              - '.github/workflows/update-ci.yml'
+            # The gate also discovers shell sources by reading shebangs, which
+            # paths-filter cannot express (for example docs/rebuild-catalog).
+            # Run this daemon-free gate for every changed path without widening
+            # the separate backend filter that controls the heavy test shards.
+            update_safety:
+              - '**'
+            executor_base:
+              - 'futureagi/code-executor/Dockerfile.base'
+              - 'futureagi/code-executor/requirements.sandbox.txt'
+      - id: always
+        if: github.event_name != 'pull_request'
+        run: echo "backend=true" >> "$GITHUB_OUTPUT"
 
   update-safety:
     name: OSS migrations and unattended update safety
@@ -792,13 +637,63 @@ jobs:
           uv-cache: ${{ steps.off-pool-guard.outcome == 'success' && 'false' || 'true' }}
           apt-cache-prefix: ${{ steps.off-pool-guard.outcome == 'success' && 'mq-bs-' || '' }}
 
-      - name: Record the running service containers (observation only)
-        # Which image each service runs, read from the running containers by
-        # their own image IDs: no pull, no registry. It rides the collected-ids
-        # artifact and no verdict reads it. The script bounds all its reads to
-        # 60 s, so this timeout is only a backstop.
-        timeout-minutes: 2
-        run: python3 -I .ci/service_receipt.py "$RUNNER_TEMP/shard-receipt/services.json"
+      - name: Resolve the EE branch to test against
+        if: env.IS_INTERNAL_RUN == 'true'
+        working-directory: futureagi/ee/cloud
+        run: |
+          # EE's default branch trails its own dev, so never settle for whatever
+          # the checkout landed on: walk the same candidate chain the SDK
+          # compatibility workflow uses and take the first branch that exists.
+          for candidate in "${EE_REPO_BRANCH}" "${EE_BASE_REF}" dev main; do
+            if [ -z "${candidate}" ]; then
+              continue
+            fi
+            if git ls-remote --exit-code --heads origin "${candidate}" >/dev/null 2>&1; then
+              git fetch --depth=1 origin "${candidate}"
+              git checkout --detach FETCH_HEAD
+              echo "::notice::Using EE branch ${candidate}"
+              exit 0
+            fi
+          done
+          echo "::error::No EE branch found among ${EE_REPO_BRANCH}, ${EE_BASE_REF}, dev, main"
+          exit 1
+
+      - name: Drop EE checkout credentials
+        # always(): the branch-resolution step above hard-fails when no
+        # candidate branch exists, and the token must be scrubbed regardless.
+        if: ${{ always() && env.IS_INTERNAL_RUN == 'true' }}
+        working-directory: futureagi/ee/cloud
+        run: git config --unset-all http.https://github.com/.extraheader || true
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: futureagi/uv.lock
+
+      # The mock-gateway tests (agentcc/tests/test_openrouter_provisioning.py)
+      # build agentcc-gateway/cmd/agentcc-mockup offline. The runner's own Go
+      # is older than go.mod's go line, so install go.mod's Go; a host with no
+      # Go at all skips those tests.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+          cache: true
+          cache-dependency-path: agentcc-gateway/go.sum
+
+      - name: Identify exact runner image for the apt cache
+        id: image
+        run: echo "version=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Ubuntu test packages and indexes
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          # /tmp is traversable by apt's _apt user; ~/.cache need not be.
+          path: /tmp/futureagi-backend-ci-apt
+          # No prefix restores: package closure must match preinstalled libraries.
+          key: backend-ci-apt-ubuntu24-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('futureagi/.ci/install-test-packages.sh') }}
+
+      - name: Install ffmpeg, ffprobe and xmlsec1 from bounded Ubuntu cache
+        run: bash .ci/install-test-packages.sh /tmp/futureagi-backend-ci-apt
 
       - name: Fetch this run's pinned Temporal archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1357,36 +1252,12 @@ jobs:
           fi
           exit "$drift"
 
-      # A dependency change that needs a re-lock gets the files regenerated
-      # here, with this job's uv and the commands above, as a patch the author
-      # applies instead of running uv locally. Only after a failed lock or
-      # export check, and only for same-repository PRs: fork artifacts would be
-      # public and the queue re-tests merged code. A failed lock check skips
-      # the export check, so both exports are always regenerated.
-      - name: Re-lock and re-export the dependency files
-        if: failure() && (steps.lock-check.outcome == 'failure' || steps.export-check.outcome == 'failure') && github.event_name == 'pull_request' && github.workflow == 'Backend CI' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          set -euo pipefail
-          uv lock
-          uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt >/dev/null
-          uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev -o ee/requirements.txt >/dev/null
-          files=(uv.lock requirements.txt ee/requirements.txt)
-          changed=$(git diff --name-only -- "${files[@]}")
-          if [ -z "$changed" ]; then
-            echo "Re-locking changed none of the dependency files; no patch."
-            exit 0
-          fi
-          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/dependency-lock.patch"
-          echo "Files that differ after re-locking:"
-          sed 's/^/  /' <<<"$changed"
-          echo "::error::Apply the dependency-lock-patch artifact with git apply dependency-lock.patch from the repository root."
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure() && (steps.lock-check.outcome == 'failure' || steps.export-check.outcome == 'failure') && github.event_name == 'pull_request' && github.workflow == 'Backend CI' && github.event.pull_request.head.repo.full_name == github.repository
-        with:
-          name: dependency-lock-patch
-          path: ${{ runner.temp }}/dependency-lock.patch
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Import contracts (lint-imports)
+        # futureagi/.importlinter: webhooks/core is the framework-free seam
+        # (no Django, Temporal, tfc or other app) and sits below every other
+        # webhooks module, whose layers list is exhaustive. import-linter is
+        # pinned and run in its own environment, so the app's lock is untouched.
+        run: uvx --from import-linter==2.15 lint-imports --config .importlinter
 
       - name: Boot Django, load URLconf and temporal registry
         run: |

@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: asana
+version: 1.0.1
+name: Asana
+description: "Tasks, projects and work in Asana."
+vendor:
+  name: Asana
+  domains: [asana.com]
+eeCategory: productivity
+group: other
+categories: [productivity, project-management]
+tags: [tasks, projects]
+docsUrl: https://developers.asana.com/docs/integrating-with-asanas-mcp-server
+archetype: issue-tracker
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#F06A6A" d="M18.78 12.653c-2.882 0-5.22 2.336-5.22 5.22s2.338 5.22 5.22 5.22 5.22-2.34 5.22-5.22-2.336-5.22-5.22-5.22zm-13.56 0c-2.88 0-5.22 2.337-5.22 5.22s2.338 5.22 5.22 5.22 5.22-2.338 5.22-5.22-2.336-5.22-5.22-5.22zm12-6.525c0 2.883-2.337 5.22-5.22 5.22-2.882 0-5.22-2.337-5.22-5.22 0-2.88 2.338-5.22 5.22-5.22 2.883 0 5.22 2.34 5.22 5.22z"/></svg>'
+  color: '#F06A6A'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/asana.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.asana.com/docs/integrating-with-asanas-mcp-server
+    fetchedAt: 2026-10-21

@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.statuscake.com/api/",
+    "sha256": "5ffe1aa0062b8cedb18e577758fd530e5a8ea64a618627f6b729db3475614185"
+  },
+  "tools": [
+    {
+      "name": "list_scake_uptime_tests",
+      "title": "List StatusCake scake uptime tests",
+      "description": "Retrieve a paginated list of scake uptime tests from StatusCake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/uptime"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scake uptime tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scake_uptime_test",
+      "title": "Get StatusCake scake uptime test",
+      "description": "Fetch full details for one StatusCake scake uptime test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/uptime/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "StatusCake scake uptime test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scake_uptime_test",
+      "title": "Create StatusCake scake uptime test",
+      "description": "Create a new scake uptime test record in StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/uptime"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Uptime test name"
+          },
+          "website_url": {
+            "type": "string",
+            "description": "Target URL"
+          },
+          "test_type": {
+            "type": "string",
+            "description": "HTTP, TCP, DNS, or PING"
+          },
+          "check_rate": {
+            "type": "integer",
+            "description": "Interval seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "name",
+          "website_url",
+          "test_type",
+          "check_rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scake_uptime_test",
+      "title": "Update StatusCake scake uptime test",
+      "description": "Update fields on an existing StatusCake scake uptime test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/uptime/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "StatusCake scake uptime test identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Uptime test name"
+          },
+          "website_url": {
+            "type": "string",
+            "description": "Target URL"
+          },
+          "test_type": {
+            "type": "string",
+            "description": "HTTP, TCP, DNS, or PING"
+          },
+          "check_rate": {
+            "type": "integer",
+            "description": "Interval seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scake_uptime_test",
+      "title": "Delete StatusCake scake uptime test",
+      "description": "Permanently delete a scake uptime test from StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/uptime/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "StatusCake scake uptime test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scake_ssl_checks",
+      "title": "List StatusCake scake ssl checks",
+      "description": "Retrieve a paginated list of scake ssl checks from StatusCake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ssl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scake ssl checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scake_ssl_check",
+      "title": "Get StatusCake scake ssl check",
+      "description": "Fetch full details for one StatusCake scake ssl check by ssl_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ssl/{ssl_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ssl_id": {
+            "type": "string",
+            "description": "StatusCake scake ssl check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "ssl_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scake_ssl_check",
+      "title": "Create StatusCake scake ssl check",
+      "description": "Create a new scake ssl check record in StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ssl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "website_url": {
+            "type": "string",
+            "description": "HTTPS endpoint URL"
+          },
+          "check_rate": {
+            "type": "integer",
+            "description": "Check rate seconds"
+          },
+          "alert_at": {
+            "type": "array",
+            "description": "Expiry alert days",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "website_url",
+          "check_rate",
+          "alert_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scake_ssl_check",
+      "title": "Delete StatusCake scake ssl check",
+      "description": "Permanently delete a scake ssl check from StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/ssl/{ssl_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ssl_id": {
+            "type": "string",
+            "description": "StatusCake scake ssl check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "ssl_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scake_pagespeed",
+      "title": "List StatusCake scake pagespeed",
+      "description": "Retrieve a paginated list of scake pagespeed from StatusCake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pagespeed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scake pagespeed per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scake_pagespeed_test",
+      "title": "Get StatusCake scake pagespeed test",
+      "description": "Fetch full details for one StatusCake scake pagespeed test by pagespeed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pagespeed/{pagespeed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pagespeed_id": {
+            "type": "string",
+            "description": "StatusCake scake pagespeed test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "pagespeed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scake_pagespeed_test",
+      "title": "Create StatusCake scake pagespeed test",
+      "description": "Create a new scake pagespeed test record in StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pagespeed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "PageSpeed test label"
+          },
+          "website_url": {
+            "type": "string",
+            "description": "URL to audit"
+          },
+          "region": {
+            "type": "string",
+            "description": "Probe region"
+          },
+          "check_rate": {
+            "type": "integer",
+            "description": "Interval seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "name",
+          "website_url",
+          "region",
+          "check_rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scake_pagespeed_test",
+      "title": "Delete StatusCake scake pagespeed test",
+      "description": "Permanently delete a scake pagespeed test from StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pagespeed/{pagespeed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pagespeed_id": {
+            "type": "string",
+            "description": "StatusCake scake pagespeed test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "pagespeed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scake_heartbeats",
+      "title": "List StatusCake scake heartbeats",
+      "description": "Retrieve a paginated list of scake heartbeats from StatusCake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/heartbeat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scake heartbeats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scake_heartbeat",
+      "title": "Get StatusCake scake heartbeat",
+      "description": "Fetch full details for one StatusCake scake heartbeat by heartbeat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/heartbeat/{heartbeat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heartbeat_id": {
+            "type": "string",
+            "description": "StatusCake scake heartbeat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "heartbeat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scake_heartbeat",
+      "title": "Create StatusCake scake heartbeat",
+      "description": "Create a new scake heartbeat record in StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/heartbeat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cron heartbeat name"
+          },
+          "period": {
+            "type": "integer",
+            "description": "Expected ping period seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "name",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scake_heartbeat",
+      "title": "Delete StatusCake scake heartbeat",
+      "description": "Permanently delete a scake heartbeat from StatusCake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/heartbeat/{heartbeat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heartbeat_id": {
+            "type": "string",
+            "description": "StatusCake scake heartbeat identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "heartbeat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_scake_test_history",
+      "title": "Fetch StatusCake uptime history",
+      "description": "Retrieve recent probe pass/fail records and status codes for a test.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/uptime/{test_id}/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Uptime test ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_scake_test_periods",
+      "title": "Fetch StatusCake uptime periods",
+      "description": "Retrieve aggregated uptime SLA periods for a StatusCake check.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/uptime/{test_id}/periods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Uptime test ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.statuscake.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

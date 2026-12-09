@@ -1,0 +1,724 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.wistia.com/docs/data-api",
+    "sha256": "fd69de55e375ee02b9069519b2e9165e22ffb1d73fef2d01dcb72be4dba50d74"
+  },
+  "tools": [
+    {
+      "name": "list_wistia_medias",
+      "title": "List Wistia wistia medias",
+      "description": "Retrieve a paginated list of wistia medias from Wistia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/medias"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wistia medias per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wistia_media",
+      "title": "Get Wistia wistia media",
+      "description": "Fetch full details for one Wistia wistia media by hashed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/medias/{hashed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia wistia media identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wistia_media",
+      "title": "Update Wistia wistia media",
+      "description": "Update fields on an existing Wistia wistia media.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/medias/{hashed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia wistia media identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Video title in Wistia"
+          },
+          "description": {
+            "type": "string",
+            "description": "Video description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wistia_media",
+      "title": "Delete Wistia wistia media",
+      "description": "Permanently delete a wistia media from Wistia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/medias/{hashed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia wistia media identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wistia_folders",
+      "title": "List Wistia wistia folders",
+      "description": "Retrieve a paginated list of wistia folders from Wistia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wistia folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wistia_folder",
+      "title": "Get Wistia wistia folder",
+      "description": "Fetch full details for one Wistia wistia folder by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Wistia wistia folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wistia_folder",
+      "title": "Create Wistia wistia folder",
+      "description": "Create a new wistia folder record in Wistia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Wistia folder name"
+          },
+          "anonymous_can_upload": {
+            "type": "boolean",
+            "description": "Allow public uploads"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wistia_folder",
+      "title": "Update Wistia wistia folder",
+      "description": "Update fields on an existing Wistia wistia folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Wistia wistia folder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Wistia folder name"
+          },
+          "anonymous_can_upload": {
+            "type": "boolean",
+            "description": "Allow public uploads"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wistia_folder",
+      "title": "Delete Wistia wistia folder",
+      "description": "Permanently delete a wistia folder from Wistia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Wistia wistia folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_caption_tracks",
+      "title": "List Wistia caption tracks",
+      "description": "Retrieve a paginated list of caption tracks from Wistia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/medias/{hashed_id}/captions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia media hashed ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum caption tracks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_caption_track",
+      "title": "Get Wistia caption track",
+      "description": "Fetch full details for one Wistia caption track by lang_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/medias/{hashed_id}/captions/{lang_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia media hashed ID"
+          },
+          "lang_code": {
+            "type": "string",
+            "description": "Wistia caption track identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id",
+          "lang_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_caption_track",
+      "title": "Create Wistia caption track",
+      "description": "Create a new caption track record in Wistia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/medias/{hashed_id}/captions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia media hashed ID"
+          },
+          "caption_file": {
+            "type": "string",
+            "description": "SRT caption body"
+          },
+          "language": {
+            "type": "string",
+            "description": "3-letter ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id",
+          "caption_file",
+          "language"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_caption_track",
+      "title": "Delete Wistia caption track",
+      "description": "Permanently delete a caption track from Wistia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/medias/{hashed_id}/captions/{lang_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia media hashed ID"
+          },
+          "lang_code": {
+            "type": "string",
+            "description": "Wistia caption track identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id",
+          "lang_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_channel_episodes",
+      "title": "List Wistia channel episodes",
+      "description": "Retrieve a paginated list of channel episodes from Wistia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels/{channel_id}/episodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Wistia channel hashed ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum channel episodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_channel_episode",
+      "title": "Get Wistia channel episode",
+      "description": "Fetch full details for one Wistia channel episode by episode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels/{channel_id}/episodes/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Wistia channel hashed ID"
+          },
+          "episode_id": {
+            "type": "string",
+            "description": "Wistia channel episode identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "channel_id",
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_channel_episode",
+      "title": "Create Wistia channel episode",
+      "description": "Create a new channel episode record in Wistia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/channels/{channel_id}/episodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Wistia channel hashed ID"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Source media hashed ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Published episode title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "channel_id",
+          "media_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_channel_episode",
+      "title": "Update Wistia channel episode",
+      "description": "Update fields on an existing Wistia channel episode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/channels/{channel_id}/episodes/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Wistia channel hashed ID"
+          },
+          "episode_id": {
+            "type": "string",
+            "description": "Wistia channel episode identifier"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Source media hashed ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Published episode title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "channel_id",
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_viewer_heatmap",
+      "title": "Get Wistia viewer engagement",
+      "description": "Fetch play rate, conversion rate, and engagement heatmap for a media.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stats/medias/{hashed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Wistia media hashed ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trim_wistia_media",
+      "title": "Trim Wistia video clip",
+      "description": "Create a trimmed clip version from start and end timestamps.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/medias/{hashed_id}/trim"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashed_id": {
+            "type": "string",
+            "description": "Source media hashed ID"
+          },
+          "start_sec": {
+            "type": "number",
+            "description": "Clip start seconds"
+          },
+          "end_sec": {
+            "type": "number",
+            "description": "Clip end seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.wistia.com",
+        "required": [
+          "hashed_id",
+          "start_sec",
+          "end_sec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

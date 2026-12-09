@@ -1,0 +1,68 @@
+command: E2E_STACK=standalone DOCKER_CONTEXT=default E2E_WALK_MOCKS=1 E2E_WALK_MOCK_SERVICES="mcp-mock k2-mock otlp-sink siem-sink" bin/e2e test flows/observe/eval-count-tiles.spec.ts --project=parallel 
+checkout head: a439f7fd602c8114986bcb840f05e793fc35d527
+spec sha256: 805365d5c447594e9380f653d47ee540b7f9af0e05e8047b3428b2b9368374a4
+product image: sha256:d1741dffd7de32884a0ef0b748d6ac63c1b6d11eb221f1d6b52e8e215192326b
+started: Sat Nov 28 17:44:11 UTC 2026
+exit: 1  finished: Sat Nov 28 17:44:22 UTC 2026
+--- first 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/observe/eval-count-tiles.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✘  1 [parallel] › flows/observe/eval-count-tiles.spec.ts:109:1 › OBS-E2E-037: Observe count tiles use one latest completed eval per span @flow (7.2s)
+
+
+  1) [parallel] › flows/observe/eval-count-tiles.spec.ts:109:1 › OBS-E2E-037: Observe count tiles use one latest completed eval per span @flow 
+
+    Error: API 400 on /model-hub/custom_models/create/: {"status":false,"type":"validation_error","code":"invalid","detail":"The endpoint answered HTTP 503 Service Unavailable.","message":"The endpoint answered HTTP 503 Service Unavailable.","error":"The endpoint answered HTTP 503 Service Unavailable.","result":"The endpoint answered HTTP 503 Service Unavailable."}
+
+       at lib/api-client.ts:88
+
+      86 |     let body: unknown;
+      87 |     try { body = JSON.parse(raw); } catch { body = { raw }; }
+    > 88 |     if (res.status() >= 400) throw new ApiError(res.status(), path, body);
+         |                                    ^
+      89 |     return body as T;
+      90 |   }
+      91 |
+        at ApiClient.send (/srv/fleet/work/w1-base/e2e/lib/api-client.ts:88:36)
+        at registerMockModel (/srv/fleet/work/w1-base/e2e/lib/managed-mock.ts:758:19)
+        at Object.mockModel (/srv/fleet/work/w1-base/e2e/lib/mock-model-fixtures.ts:44:19)
+
+    Error: ENOENT: no such file or directory, unlink '/srv/fleet/work/w1-base/e2e/test-results/.playwright-artifacts-0/2264b49be5477087d8f70f399d859f62.zip'
+
+    attachment #3: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/flows-observe-eval-count-t-7eb7b-est-completed-eval-per-span-parallel/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+--- last 30 lines ---
+
+  1) [parallel] › flows/observe/eval-count-tiles.spec.ts:109:1 › OBS-E2E-037: Observe count tiles use one latest completed eval per span @flow 
+
+    Error: API 400 on /model-hub/custom_models/create/: {"status":false,"type":"validation_error","code":"invalid","detail":"The endpoint answered HTTP 503 Service Unavailable.","message":"The endpoint answered HTTP 503 Service Unavailable.","error":"The endpoint answered HTTP 503 Service Unavailable.","result":"The endpoint answered HTTP 503 Service Unavailable."}
+
+       at lib/api-client.ts:88
+
+      86 |     let body: unknown;
+      87 |     try { body = JSON.parse(raw); } catch { body = { raw }; }
+    > 88 |     if (res.status() >= 400) throw new ApiError(res.status(), path, body);
+         |                                    ^
+      89 |     return body as T;
+      90 |   }
+      91 |
+        at ApiClient.send (/srv/fleet/work/w1-base/e2e/lib/api-client.ts:88:36)
+        at registerMockModel (/srv/fleet/work/w1-base/e2e/lib/managed-mock.ts:758:19)
+        at Object.mockModel (/srv/fleet/work/w1-base/e2e/lib/mock-model-fixtures.ts:44:19)
+
+    Error: ENOENT: no such file or directory, unlink '/srv/fleet/work/w1-base/e2e/test-results/.playwright-artifacts-0/2264b49be5477087d8f70f399d859f62.zip'
+
+    attachment #3: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/flows-observe-eval-count-t-7eb7b-est-completed-eval-per-span-parallel/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/flows-observe-eval-count-t-7eb7b-est-completed-eval-per-span-parallel/error-context.md
+
+  1 failed
+    [parallel] › flows/observe/eval-count-tiles.spec.ts:109:1 › OBS-E2E-037: Observe count tiles use one latest completed eval per span @flow 
+error Command failed with exit code 1.
+info Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "confident-ai"
+version: "1.0.0"
+name: "Confident AI"
+description: "Cloud DeepEval platform for LLM unit testing, dataset curation, and red-teaming."
+vendor:
+  name: "Confident AI"
+  domains:
+    - "confident-ai.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-evals"
+  - "red-teaming"
+  - "testing"
+tags:
+  - "confident-ai"
+  - "deepeval"
+  - "metrics"
+  - "evals"
+docsUrl: "https://docs.confident-ai.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.confident-ai.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

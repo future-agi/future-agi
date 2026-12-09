@@ -1,0 +1,607 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.tink.com/api",
+    "sha256": "e50c799fec247b3358e674cfea8ed72d951948e64cc4d981ee82449e19e79dc8"
+  },
+  "tools": [
+    {
+      "name": "list_tink_accounts",
+      "title": "List Tink Open Banking tink accounts",
+      "description": "Retrieve a paginated list of tink accounts from Tink Open Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Filter by currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tink accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tink_account",
+      "title": "Get Tink Open Banking tink account",
+      "description": "Fetch full details for one Tink Open Banking tink account by tink_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/accounts/{tink_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Filter by currency"
+          },
+          "tink_account_id": {
+            "type": "string",
+            "description": "Tink Open Banking tink account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "tink_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tink_accounts",
+      "title": "Search Tink Open Banking tink accounts",
+      "description": "Search and filter Tink Open Banking tink accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Filter by currency"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tink accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tink_bank_txns",
+      "title": "List Tink Open Banking tink bank txns",
+      "description": "Retrieve a paginated list of tink bank txns from Tink Open Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booked_date_gte": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tink bank txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tink_bank_txn",
+      "title": "Get Tink Open Banking tink bank txn",
+      "description": "Fetch full details for one Tink Open Banking tink bank txn by tink_bank_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/transactions/{tink_bank_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booked_date_gte": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "tink_bank_txn_id": {
+            "type": "string",
+            "description": "Tink Open Banking tink bank txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "tink_bank_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tink_bank_txns",
+      "title": "Search Tink Open Banking tink bank txns",
+      "description": "Search and filter Tink Open Banking tink bank txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booked_date_gte": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tink bank txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tink_pay_requests",
+      "title": "List Tink Open Banking tink pay requests",
+      "description": "Retrieve a paginated list of tink pay requests from Tink Open Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/payments/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tink pay requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tink_pay_request",
+      "title": "Get Tink Open Banking tink pay request",
+      "description": "Fetch full details for one Tink Open Banking tink pay request by tink_pay_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/payments/requests/{tink_pay_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "tink_pay_request_id": {
+            "type": "string",
+            "description": "Tink Open Banking tink pay request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "tink_pay_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tink_pay_request",
+      "title": "Create Tink Open Banking tink pay request",
+      "description": "Create a new tink pay request record in Tink Open Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v2/payments/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "EUR/GBP/SEK"
+          },
+          "recipient_name": {
+            "type": "string",
+            "description": "Beneficiary name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "amount",
+          "currency",
+          "recipient_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tink_pay_request",
+      "title": "Update Tink Open Banking tink pay request",
+      "description": "Update fields on an existing Tink Open Banking tink pay request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/v2/payments/requests/{tink_pay_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "tink_pay_request_id": {
+            "type": "string",
+            "description": "Tink Open Banking tink pay request identifier"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "EUR/GBP/SEK"
+          },
+          "recipient_name": {
+            "type": "string",
+            "description": "Beneficiary name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "tink_pay_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tink_consents",
+      "title": "List Tink Open Banking tink consents",
+      "description": "Retrieve a paginated list of tink consents from Tink Open Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/consents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tink consents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tink_consent",
+      "title": "Get Tink Open Banking tink consent",
+      "description": "Fetch full details for one Tink Open Banking tink consent by tink_consent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/consents/{tink_consent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/EXPIRED"
+          },
+          "tink_consent_id": {
+            "type": "string",
+            "description": "Tink Open Banking tink consent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "tink_consent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tink_consent",
+      "title": "Delete Tink Open Banking tink consent",
+      "description": "Permanently delete a tink consent from Tink Open Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/v2/consents/{tink_consent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/EXPIRED"
+          },
+          "tink_consent_id": {
+            "type": "string",
+            "description": "Tink Open Banking tink consent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "tink_consent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_tink_income_check",
+      "title": "Fetch Tink Income Verification",
+      "description": "Generate verified income and payroll cashflow summary from bank feeds.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/income-checks/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Income check report ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tink_account_check",
+      "title": "Verify Account Ownership via Tink",
+      "description": "Confirm IBAN ownership and holder identity from live bank connection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/account-verification-reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Verification report ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_tink_user_access",
+      "title": "Delete Tink End-User Data",
+      "description": "Permanently delete a Tink end-user profile and all synced bank data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/v2/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Tink external user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tink.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

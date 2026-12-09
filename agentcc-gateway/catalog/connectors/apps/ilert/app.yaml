@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ilert"
+version: "1.0.0"
+name: "ilert"
+description: "Coordinate ilert alert sources, on-call schedules, escalation policies, heartbeats, and incidents."
+vendor:
+  name: "ilert"
+  domains:
+    - "ilert.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "on-call"
+  - "status-pages"
+tags:
+  - "ilert"
+  - "alerts"
+  - "escalations"
+  - "heartbeats"
+docsUrl: "https://api.ilert.com/api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.ilert.com/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

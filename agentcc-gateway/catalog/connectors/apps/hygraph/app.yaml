@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hygraph"
+version: "1.0.0"
+name: "Hygraph"
+description: "Federated GraphQL headless CMS unifying structured content models, stages, and remote sources."
+vendor:
+  name: "Hygraph"
+  domains:
+    - "hygraph.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "headless-cms"
+  - "federated-cms"
+  - "content-api"
+tags:
+  - "graphql-cms"
+  - "content-federation"
+  - "stages"
+  - "schemas"
+docsUrl: "https://hygraph.com/docs/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://hygraph.com/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

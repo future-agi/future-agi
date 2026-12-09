@@ -1,0 +1,624 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.glassbox.com",
+    "sha256": "7b3c065b649c710da0cf35a5708b05912c89b4128dc2c2bdbd729df404b79b64"
+  },
+  "tools": [
+    {
+      "name": "list_gb_sessions",
+      "title": "List Glassbox gb sessions",
+      "description": "Retrieve a paginated list of gb sessions from Glassbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_key": {
+            "type": "string",
+            "description": "Glassbox application key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gb sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gb_session",
+      "title": "Get Glassbox gb session",
+      "description": "Fetch full details for one Glassbox gb session by gb_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sessions/{gb_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_key": {
+            "type": "string",
+            "description": "Glassbox application key"
+          },
+          "gb_session_id": {
+            "type": "string",
+            "description": "Glassbox gb session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "gb_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gb_sessions",
+      "title": "Search Glassbox gb sessions",
+      "description": "Search and filter Glassbox gb sessions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sessions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_key": {
+            "type": "string",
+            "description": "Glassbox application key"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for gb sessions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_struggle_alerts",
+      "title": "List Glassbox struggle alerts",
+      "description": "Retrieve a paginated list of struggle alerts from Glassbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum struggle alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_struggle_alert",
+      "title": "Get Glassbox struggle alert",
+      "description": "Fetch full details for one Glassbox struggle alert by struggle_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts/{struggle_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "struggle_alert_id": {
+            "type": "string",
+            "description": "Glassbox struggle alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "struggle_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_struggle_alert",
+      "title": "Create Glassbox struggle alert",
+      "description": "Create a new struggle alert record in Glassbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Struggle score alert name"
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Struggle index threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "name",
+          "threshold"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_struggle_alert",
+      "title": "Update Glassbox struggle alert",
+      "description": "Update fields on an existing Glassbox struggle alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/alerts/{struggle_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "struggle_alert_id": {
+            "type": "string",
+            "description": "Glassbox struggle alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Struggle score alert name"
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Struggle index threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "struggle_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_struggle_alert",
+      "title": "Delete Glassbox struggle alert",
+      "description": "Permanently delete a struggle alert from Glassbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/alerts/{struggle_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "struggle_alert_id": {
+            "type": "string",
+            "description": "Glassbox struggle alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "struggle_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_journey_maps",
+      "title": "List Glassbox journey maps",
+      "description": "Retrieve a paginated list of journey maps from Glassbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/journeys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum journey maps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_journey_map",
+      "title": "Get Glassbox journey map",
+      "description": "Fetch full details for one Glassbox journey map by journey_map_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/journeys/{journey_map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "journey_map_id": {
+            "type": "string",
+            "description": "Glassbox journey map identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "journey_map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_journey_map",
+      "title": "Create Glassbox journey map",
+      "description": "Create a new journey map record in Glassbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/journeys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer journey name"
+          },
+          "entry_step": {
+            "type": "string",
+            "description": "Starting page or screen"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "name",
+          "entry_step"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_journey_map",
+      "title": "Update Glassbox journey map",
+      "description": "Update fields on an existing Glassbox journey map.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/journeys/{journey_map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "journey_map_id": {
+            "type": "string",
+            "description": "Glassbox journey map identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer journey name"
+          },
+          "entry_step": {
+            "type": "string",
+            "description": "Starting page or screen"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "journey_map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gb_events",
+      "title": "List Glassbox gb events",
+      "description": "Retrieve a paginated list of gb events from Glassbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gb events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gb_event",
+      "title": "Get Glassbox gb event",
+      "description": "Fetch full details for one Glassbox gb event by gb_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/events/{gb_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_event_id": {
+            "type": "string",
+            "description": "Glassbox gb event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "gb_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gb_event",
+      "title": "Create Glassbox gb event",
+      "description": "Create a new gb event record in Glassbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tracked interaction name"
+          },
+          "selector": {
+            "type": "string",
+            "description": "DOM or mobile element spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "name",
+          "selector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_struggle_index",
+      "title": "Compute Glassbox struggle index",
+      "description": "Calculate digital friction and struggle score across pages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/analytics/struggle-index"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_key": {
+            "type": "string",
+            "description": "Application key"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "app_key",
+          "date_from",
+          "date_to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_session_export",
+      "title": "Export Glassbox session metadata",
+      "description": "Generate an export bundle of session analytics records.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/exports/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_key": {
+            "type": "string",
+            "description": "Application key"
+          },
+          "filter": {
+            "type": "object",
+            "description": "Session filter query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glassbox.com",
+        "required": [
+          "app_key",
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

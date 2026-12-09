@@ -1,0 +1,1627 @@
+From 4e35519717664e018d70fd94fceeffcc1b128f69 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 01:36:36 +0000
+Subject: [PATCH 1/6] Show the classic Production note in the page so it wraps
+ on phones
+
+---
+ .../src/sections/task-compare/LanePicker.jsx  |  18 +-
+ .../task-compare/TaskCompareWorkspace.jsx     |  46 ++---
+ .../__tests__/r5p-legacy-lane-picker.test.jsx |   5 +-
+ .../__tests__/r5q-legacy-lanes-line.test.jsx  | 169 ++++++++++++++++++
+ 4 files changed, 196 insertions(+), 42 deletions(-)
+ create mode 100644 frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
+
+diff --git a/frontend/src/sections/task-compare/LanePicker.jsx b/frontend/src/sections/task-compare/LanePicker.jsx
+index 29e5a0b70..2ef430e14 100644
+--- a/frontend/src/sections/task-compare/LanePicker.jsx
++++ b/frontend/src/sections/task-compare/LanePicker.jsx
+@@ -288,23 +288,7 @@ export default function LanePicker({
+                 </Box>
+               );
+             })}
+-            {legacy ? (
+-              <Typography
+-                typography="s3"
+-                color="text.secondary"
+-                sx={{
+-                  mt: 0.5,
+-                  py: 0.5,
+-                  px: 0.5,
+-                  borderTop: "1px dashed",
+-                  borderColor: "divider",
+-                }}
+-              >
+-                {
+-                  "Production comparison isn't available for classic experiments (they have no production traces)."
+-                }
+-              </Typography>
+-            ) : sourceRef ? (
++            {!legacy && sourceRef ? (
+               <CustomTooltip
+                 describeChild
+                 show
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index d62017996..154840a2a 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -1660,29 +1660,29 @@ function Workspace({ datasetId }) {
+           />
+         }
+       />
+-      {legacyUnavailable ? (
+-        <Typography
+-          typography="s3"
+-          color="text.secondary"
+-          sx={{ px: 1.5, py: 0.75, flexShrink: 0 }}
+-        >
+-          Legacy experiments can’t be lined up row by row here. Back to{" "}
+-          <Link
+-            component={RouterLink}
+-            to={legacyCompareBackHref(datasetId, p.runIds)}
+-          >
+-            Experiments
+-          </Link>
+-        </Typography>
+-      ) : legacyCompare ? (
+-        <Typography
+-          typography="s3"
+-          color="text.secondary"
+-          sx={{ px: 1.5, py: 0.75, flexShrink: 0 }}
+-        >
+-          Side by side shows the saved answers. Analysis and Matrix need run
+-          records, which classic experiments don’t have.
+-        </Typography>
++      {legacyCompare ? (
++        <Stack spacing={0.25} sx={{ px: 1.5, py: 0.75, flexShrink: 0 }}>
++          <Typography typography="s3" color="text.secondary">
++            {legacyUnavailable ? (
++              <>
++                Legacy experiments can’t be lined up row by row here. Back to{" "}
++                <Link
++                  component={RouterLink}
++                  to={legacyCompareBackHref(datasetId, p.runIds)}
++                >
++                  Experiments
++                </Link>
++              </>
++            ) : (
++              "Side by side shows the saved answers. Analysis and Matrix need run records, which classic experiments don’t have."
++            )}
++          </Typography>
++          <Typography typography="s3" color="text.secondary">
++            {
++              "Production comparison isn't available for classic experiments (they have no production traces)."
++            }
++          </Typography>
++        </Stack>
+       ) : null}
+       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
+         {legacyCompare && !d.matrix ? (
+diff --git a/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx b/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx
+index 3390440dd..041040282 100644
+--- a/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx
++++ b/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx
+@@ -216,13 +216,14 @@ it("lists fallback lanes when the classic task is unavailable", async () => {
+   expect(picker.queryAllByRole("checkbox", { name: /^Lane / })).toHaveLength(2);
+   expectShown(picker, 2);
+   expect(picker.getAllByText(/^Classic experiment/)).toHaveLength(2);
+-  expect(picker.getByText(NOTE)).toBeVisible();
++  expect(picker.queryByText(NOTE)).not.toBeInTheDocument();
+ });
+ 
+ it("explains why Production cannot be shown for a classic task with a source", async () => {
+   await mountLegacy({ sourceRef: SOURCE_REF });
++  expect(screen.getByText(NOTE)).toBeVisible();
+   const picker = openPicker();
+-  expect(picker.queryByText(NOTE)).toBeVisible();
++  expect(picker.queryByText(NOTE)).not.toBeInTheDocument();
+   expect(
+     picker.queryByRole("checkbox", { name: /^Production/ }),
+   ).not.toBeInTheDocument();
+diff --git a/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx b/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
+new file mode 100644
+index 000000000..b6a315f23
+--- /dev/null
++++ b/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
+@@ -0,0 +1,169 @@
++import React from "react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { SnackbarProvider } from "notistack";
++import { MemoryRouter } from "react-router-dom";
++import { AuthContext } from "src/auth/context/jwt/auth-context";
++import { palette } from "src/theme/palette";
++import { afterEach, expect, it, vi } from "vitest";
++import TaskCompareWorkspace from "../TaskCompareWorkspace";
++
++const { get } = vi.hoisted(() => ({ get: vi.fn() }));
++vi.mock("src/utils/axios", async (importOriginal) => ({
++  ...(await importOriginal()),
++  default: { get },
++}));
++
++const DATASET = "241c0000-0000-4000-8000-000000000001";
++const ROW = "241c0000-0000-4000-8000-000000000002";
++const RUNS = [
++  "241c0000-0000-4000-8000-000000000003",
++  "241c0000-0000-4000-8000-000000000004",
++];
++const CLASSIC_RUNS = RUNS.map((id) => `legacy:${id}`);
++const SOURCE_REF = "chat-1052";
++const PRODUCTION = `session:${SOURCE_REF}`;
++const NOTE =
++  "Production comparison isn't available for classic experiments (they have no production traces).";
++const SAVED_COPY = /side by side shows the saved answers/i;
++const UNAVAILABLE_COPY =
++  /legacy experiments can’t be lined up row by row here/i;
++const TITLE = "Where is my parcel?";
++const theme = createTheme({ palette: palette("light") });
++const reply = (result) => ({ data: { status: true, result } });
++
++async function mountCompare({
++  runs = CLASSIC_RUNS,
++  kind = "sdk",
++  missingRow = false,
++  sourceRef = SOURCE_REF,
++} = {}) {
++  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
++    media: query,
++    addListener: vi.fn(),
++    removeListener: vi.fn(),
++    addEventListener: vi.fn(),
++    removeEventListener: vi.fn(),
++    matches: /min-width:\s*1440px/.test(query),
++  }));
++  const runOf = (id, index) => ({
++    run_id: id,
++    label: id === PRODUCTION ? "Production" : `Run ${index + 1}`,
++    name: `Experiment ${index + 1}`,
++    kind: id.startsWith("legacy:")
++      ? "prompt"
++      : id === PRODUCTION
++        ? "production"
++        : kind,
++  });
++  const results = runs.filter((id) => RUNS.includes(id)).map(runOf);
++  get.mockImplementation(async (url, { params } = {}) => {
++    if (url.endsWith("/task-compare/review/")) return reply({ rows: {} });
++    if (url.endsWith("/task-compare/")) {
++      if (missingRow) throw { statusCode: 404 };
++      return reply({
++        row: {
++          id: ROW,
++          label: "T1",
++          title: TITLE,
++          checks: [],
++          source: sourceRef ? { ref: sourceRef } : null,
++        },
++        lanes: params.runs.split(",").map((id, index) => ({
++          ...runOf(id, index),
++          ran_row: true,
++          selected_trial: 1,
++          trials: [
++            {
++              trial: 1,
++              outcome: "unknown",
++              final_answer: `Answer ${index + 1}`,
++            },
++          ],
++        })),
++      });
++    }
++    if (url.endsWith("/runs/"))
++      return reply({
++        count: results.length,
++        offset: 0,
++        has_more: false,
++        results,
++      });
++    if (url.endsWith("/results/"))
++      return reply({ rows: [], count: 0, offset: 0, has_more: false });
++    if (url.endsWith("/results/analysis/")) return reply({ root_causes: [] });
++    if (url.endsWith("/capabilities/")) return { data: { features: {} } };
++    throw new Error(`Unexpected request: ${url}`);
++  });
++  const client = new QueryClient({
++    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
++  });
++  const search = new URLSearchParams({ runs: runs.join(","), row: ROW });
++  render(
++    <ThemeProvider theme={theme}>
++      <QueryClientProvider client={client}>
++        <AuthContext.Provider value={{ user: { name: "Reviewer" } }}>
++          <SnackbarProvider>
++            <MemoryRouter
++              initialEntries={[
++                `/dashboard/develop/${DATASET}/compare/tasks?${search}`,
++              ]}
++            >
++              <TaskCompareWorkspace datasetId={DATASET} />
++            </MemoryRouter>
++          </SnackbarProvider>
++        </AuthContext.Provider>
++      </QueryClientProvider>
++    </ThemeProvider>,
++  );
++  const header = screen.getByRole("banner");
++  if (missingRow) await screen.findByText(UNAVAILABLE_COPY);
++  else await within(header).findByText(TITLE);
++  return header;
++}
++
++afterEach(() => {
++  vi.restoreAllMocks();
++  get.mockReset();
++});
++
++it.each([
++  {
++    state: "saved answers",
++    missingRow: false,
++    sourceRef: SOURCE_REF,
++    statusCopy: SAVED_COPY,
++  },
++  {
++    state: "no example",
++    missingRow: true,
++    sourceRef: null,
++    statusCopy: UNAVAILABLE_COPY,
++  },
++])(
++  "puts the Production note in the page strip for classic compare with $state",
++  async ({ missingRow, sourceRef, statusCopy }) => {
++    const header = await mountCompare({ missingRow, sourceRef });
++    const strip = header.nextElementSibling;
++    const note = within(strip).getByText(NOTE);
++    expect(note).toBeVisible();
++    expect(note.closest("[data-lane-picker]")).toBeNull();
++    expect(within(strip).getByText(statusCopy)).toBeVisible();
++  },
++);
++
++it.each(["sdk", "exec"])(
++  "keeps the Production checkbox for %s runs",
++  async (kind) => {
++    const header = await mountCompare({ runs: [...RUNS, PRODUCTION], kind });
++    fireEvent.click(within(header).getByRole("button", { name: "Lanes" }));
++    const picker = within(document.querySelector("[data-lane-picker]"));
++    expect(
++      picker.getByRole("checkbox", { name: `Production · ${SOURCE_REF}` }),
++    ).toBeChecked();
++    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
++    expect(picker.getByText("3 shown · up to 4")).toBeVisible();
++  },
++);
+-- 
+2.43.0
+
+
+From 038ced84e43cae76d1aa6048e2da5522489a3be2 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 01:40:33 +0000
+Subject: [PATCH 2/6] Replace the Lanes picker on classic compare with a line
+ saying lanes aren't available
+
+---
+ .../src/sections/task-compare/LanePicker.jsx  | 168 ++++++++----------
+ .../task-compare/TaskCompareWorkspace.jsx     |  79 +++-----
+ frontend/src/sections/task-compare/TopBar.jsx |  62 +++++--
+ .../__tests__/r5p-legacy-lane-picker.test.jsx | 133 ++------------
+ .../__tests__/r5q-legacy-lanes-line.test.jsx  |  31 +++-
+ 5 files changed, 189 insertions(+), 284 deletions(-)
+
+diff --git a/frontend/src/sections/task-compare/LanePicker.jsx b/frontend/src/sections/task-compare/LanePicker.jsx
+index 2ef430e14..df2d1bbbe 100644
+--- a/frontend/src/sections/task-compare/LanePicker.jsx
++++ b/frontend/src/sections/task-compare/LanePicker.jsx
+@@ -18,7 +18,7 @@ import Iconify from "src/components/iconify";
+ import CustomTooltip from "src/components/tooltip";
+ import { fmtCost, fmtMs } from "src/sections/common/format/fmt";
+ import { RailDot } from "./TaskRail";
+-import { MAX_LANES, dotOf, isLegacyId } from "./workspaceModel";
++import { MAX_LANES, dotOf } from "./workspaceModel";
+ 
+ export const LANE_SORTS = [
+   { value: "matrix", label: "Matrix order" },
+@@ -62,7 +62,6 @@ export default function LanePicker({
+   runs,
+   laneIds,
+   cells,
+-  legacy,
+   onChange,
+   sort,
+   onSort,
+@@ -130,31 +129,28 @@ export default function LanePicker({
+               {laneIds.length} shown · up to {MAX_LANES}
+             </Typography>
+             <Box sx={{ flex: 1 }} />
+-            {!legacy ? (
+-              <Select
+-                size="small"
+-                value={sort}
+-                onChange={(e) => onSort(e.target.value)}
+-                sx={{ typography: "s2", "& .MuiSelect-select": { py: 0.25 } }}
+-                aria-label="Sort lanes"
+-              >
+-                {LANE_SORTS.map((s) => (
+-                  <MenuItem
+-                    key={s.value}
+-                    value={s.value}
+-                    sx={{ typography: "s2" }}
+-                  >
+-                    Sort lanes: {s.label}
+-                  </MenuItem>
+-                ))}
+-              </Select>
+-            ) : null}
++            <Select
++              size="small"
++              value={sort}
++              onChange={(e) => onSort(e.target.value)}
++              sx={{ typography: "s2", "& .MuiSelect-select": { py: 0.25 } }}
++              aria-label="Sort lanes"
++            >
++              {LANE_SORTS.map((s) => (
++                <MenuItem
++                  key={s.value}
++                  value={s.value}
++                  sx={{ typography: "s2" }}
++                >
++                  Sort lanes: {s.label}
++                </MenuItem>
++              ))}
++            </Select>
+           </Stack>
+           <Stack sx={{ maxHeight: 360, overflowY: "auto" }}>
+             {runs.map((r) => {
+               const on = laneIds.includes(r.run_id);
+               const cell = cells?.[r.run_id];
+-              const classic = legacy && isLegacyId(r.run_id);
+               const disabled = on && laneIds.length <= 1;
+               const replaces = !on && full;
+               return (
+@@ -189,9 +185,7 @@ export default function LanePicker({
+                         disabled={disabled}
+                         onChange={() => toggle(r.run_id)}
+                         inputProps={{
+-                          "aria-label": classic
+-                            ? `Lane ${r.label}: ${r.name}`
+-                            : `Lane ${r.label}`,
++                          "aria-label": `Lane ${r.label}`,
+                         }}
+                         sx={{ p: 0.5 }}
+                       />
+@@ -200,10 +194,7 @@ export default function LanePicker({
+                           width: 10,
+                           height: 10,
+                           borderRadius: "50%",
+-                          bgcolor: blind
+-                            ? "text.disabled"
+-                            : r.color?.solid ??
+-                              (classic ? "text.disabled" : undefined),
++                          bgcolor: blind ? "text.disabled" : r.color?.solid,
+                           flexShrink: 0,
+                         }}
+                       />
+@@ -222,73 +213,65 @@ export default function LanePicker({
+                       >
+                         {r.name}
+                       </Typography>
+-                      {!classic ? (
+-                        <>
+-                          <RailDot cell={cell} run={r} />
+-                          <Typography
+-                            typography="s3"
+-                            color="text.secondary"
+-                            sx={{
+-                              flexShrink: 0,
+-                              fontVariantNumeric: "tabular-nums",
+-                            }}
+-                          >
+-                            {dotOf(cell, r.label).label.split(" · ")[1] ??
+-                              "didn't run"}
+-                          </Typography>
+-                          <IconButton
+-                            size="small"
+-                            onClick={() =>
+-                              setOpen((o) => ({
+-                                ...o,
+-                                [r.run_id]: !o[r.run_id],
+-                              }))
+-                            }
+-                            aria-label={`Trials of ${r.label}`}
+-                            sx={{ p: 0.25 }}
+-                            disabled={!cell}
+-                          >
+-                            <Iconify
+-                              icon={
+-                                open[r.run_id]
+-                                  ? "mdi:chevron-up"
+-                                  : "mdi:chevron-down"
+-                              }
+-                              width={16}
+-                            />
+-                          </IconButton>
+-                        </>
+-                      ) : null}
++                      <RailDot cell={cell} run={r} />
++                      <Typography
++                        typography="s3"
++                        color="text.secondary"
++                        sx={{
++                          flexShrink: 0,
++                          fontVariantNumeric: "tabular-nums",
++                        }}
++                      >
++                        {dotOf(cell, r.label).label.split(" · ")[1] ??
++                          "didn't run"}
++                      </Typography>
++                      <IconButton
++                        size="small"
++                        onClick={() =>
++                          setOpen((o) => ({
++                            ...o,
++                            [r.run_id]: !o[r.run_id],
++                          }))
++                        }
++                        aria-label={`Trials of ${r.label}`}
++                        sx={{ p: 0.25 }}
++                        disabled={!cell}
++                      >
++                        <Iconify
++                          icon={
++                            open[r.run_id]
++                              ? "mdi:chevron-up"
++                              : "mdi:chevron-down"
++                          }
++                          width={16}
++                        />
++                      </IconButton>
+                     </Stack>
+                   </CustomTooltip>
+-                  {!classic ? (
+-                    <Collapse in={Boolean(open[r.run_id])} unmountOnExit>
+-                      <Stack sx={{ pl: 5, pb: 0.5 }}>
+-                        {(cell?.trials ?? []).map((t, i) => (
+-                          <Typography
+-                            key={i}
+-                            typography="s3"
+-                            color="text.secondary"
+-                            sx={{ fontVariantNumeric: "tabular-nums" }}
+-                          >
+-                            Trial {i + 1} · {TRIAL_WORD[t] ?? "no result"}
+-                            {Number.isFinite(cell?.cost_usd?.[i]) &&
+-                            t !== "infra"
+-                              ? ` · ${fmtCost(cell.cost_usd[i])}`
+-                              : ""}
+-                            {Number.isFinite(cell?.wall_ms?.[i]) &&
+-                            t !== "infra"
+-                              ? ` · ${fmtMs(cell.wall_ms[i])}`
+-                              : ""}
+-                          </Typography>
+-                        ))}
+-                      </Stack>
+-                    </Collapse>
+-                  ) : null}
++                  <Collapse in={Boolean(open[r.run_id])} unmountOnExit>
++                    <Stack sx={{ pl: 5, pb: 0.5 }}>
++                      {(cell?.trials ?? []).map((t, i) => (
++                        <Typography
++                          key={i}
++                          typography="s3"
++                          color="text.secondary"
++                          sx={{ fontVariantNumeric: "tabular-nums" }}
++                        >
++                          Trial {i + 1} · {TRIAL_WORD[t] ?? "no result"}
++                          {Number.isFinite(cell?.cost_usd?.[i]) && t !== "infra"
++                            ? ` · ${fmtCost(cell.cost_usd[i])}`
++                            : ""}
++                          {Number.isFinite(cell?.wall_ms?.[i]) && t !== "infra"
++                            ? ` · ${fmtMs(cell.wall_ms[i])}`
++                            : ""}
++                        </Typography>
++                      ))}
++                    </Stack>
++                  </Collapse>
+                 </Box>
+               );
+             })}
+-            {!legacy && sourceRef ? (
++            {sourceRef ? (
+               <CustomTooltip
+                 describeChild
+                 show
+@@ -331,7 +314,7 @@ export default function LanePicker({
+               </CustomTooltip>
+             ) : null}
+           </Stack>
+-          {!legacy && runs.length > MAX_LANES ? (
++          {runs.length > MAX_LANES ? (
+             <Button
+               size="small"
+               sx={{ mt: 1, px: 0.5 }}
+@@ -376,7 +359,6 @@ LanePicker.propTypes = {
+   runs: PropTypes.array.isRequired,
+   laneIds: PropTypes.array.isRequired,
+   cells: PropTypes.object,
+-  legacy: PropTypes.bool,
+   onChange: PropTypes.func.isRequired,
+   sort: PropTypes.string,
+   onSort: PropTypes.func,
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index 154840a2a..fc4bde372 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -628,33 +628,6 @@ function Workspace({ datasetId }) {
+   // root causes), with the pair (`cand`, `baseline`) and the way back.
+   // Classic lanes point to saved experiment cells, not analysis run records.
+   const legacyCompare = p.runIds.some(isLegacyId);
+-  const [legacyRunHistory, setLegacyRunHistory] = useState(() => new Map());
+-  const responseLanes = d.data?.lanes;
+-  const linkedLegacyRuns = useMemo(() => {
+-    let next = legacyRunHistory;
+-    for (const id of p.runIds.filter(isLegacyId)) {
+-      const lane = responseLanes?.find((item) => item.run_id === id);
+-      const known = next.get(id);
+-      const label = lane?.label || known?.label;
+-      const name = lane?.name || known?.name;
+-      if (known && known.label === label && known.name === name) continue;
+-      if (next === legacyRunHistory) next = new Map(legacyRunHistory);
+-      next.set(id, { label, name });
+-    }
+-    return next;
+-  }, [legacyRunHistory, p.runIds, responseLanes]);
+-  useEffect(() => {
+-    if (linkedLegacyRuns !== legacyRunHistory)
+-      setLegacyRunHistory(linkedLegacyRuns);
+-  }, [legacyRunHistory, linkedLegacyRuns]);
+-  const legacyRuns = legacyCompare
+-    ? Array.from(linkedLegacyRuns, ([id, lane]) => ({
+-        run_id: id,
+-        label: lane?.label || "Classic",
+-        name: lane?.name || `Classic experiment ${id.slice(-8)}`,
+-        color: lanes.find((item) => item.id === id)?.color,
+-      }))
+-    : [];
+   const causeRuns = lanes.filter(
+     (l) => l.kind !== "production" && !isOffMatrixId(l.id),
+   );
+@@ -1627,37 +1600,29 @@ function Workspace({ datasetId }) {
+         shownRuns={lanes.filter((l) => l.kind !== "production").length}
+         selectionCount={d.cards ? 0 : d.selection.length}
+         onCards={() => st.set({ runIds: d.selection })}
++        lanesUnavailable={legacyCompare}
+         lanePicker={
+-          <LanePicker
+-            legacy={legacyCompare}
+-            runs={
+-              legacyCompare
+-                ? [
+-                    ...d.selectionRuns,
+-                    ...legacyRuns.filter(
+-                      (r) => !d.selection.includes(r.run_id),
+-                    ),
+-                  ]
+-                : d.selectionRuns
+-            }
+-            laneIds={d.cards ? [] : d.laneIds}
+-            cells={d.mrow?.cells}
+-            onChange={(ids) =>
+-              setLanes(
+-                legacyCompare ? ids : sortLaneIds(ids, laneSort, d.mrow?.cells),
+-              )
+-            }
+-            sort={laneSort}
+-            onSort={(s) => (
+-              setLaneSort(s), setLanes(sortLaneIds(d.laneIds, s, d.mrow?.cells))
+-            )}
+-            sourceRef={d.row?.source?.ref}
+-            productionId={productionId}
+-            blindOn={Boolean(p.blind)}
+-            onBlind={d.cards ? undefined : () => st.set({ blind: !p.blind })}
+-            onCards={() => st.set({ runIds: d.selection })}
+-            blind={d.blind}
+-          />
++          legacyCompare ? null : (
++            <LanePicker
++              runs={d.selectionRuns}
++              laneIds={d.cards ? [] : d.laneIds}
++              cells={d.mrow?.cells}
++              onChange={(ids) =>
++                setLanes(sortLaneIds(ids, laneSort, d.mrow?.cells))
++              }
++              sort={laneSort}
++              onSort={(s) => (
++                setLaneSort(s),
++                setLanes(sortLaneIds(d.laneIds, s, d.mrow?.cells))
++              )}
++              sourceRef={d.row?.source?.ref}
++              productionId={productionId}
++              blindOn={Boolean(p.blind)}
++              onBlind={d.cards ? undefined : () => st.set({ blind: !p.blind })}
++              onCards={() => st.set({ runIds: d.selection })}
++              blind={d.blind}
++            />
++          )
+         }
+       />
+       {legacyCompare ? (
+diff --git a/frontend/src/sections/task-compare/TopBar.jsx b/frontend/src/sections/task-compare/TopBar.jsx
+index a394656f3..a9ea85a00 100644
+--- a/frontend/src/sections/task-compare/TopBar.jsx
++++ b/frontend/src/sections/task-compare/TopBar.jsx
+@@ -29,11 +29,11 @@ const openLanePicker = () =>
+   document.querySelector("[data-lane-picker-btn]")?.click();
+ 
+ /**
+- * One-line top bar at sm and up (ONE-VIEW-SPEC §7.1 item 1), 40 px: `← Matrix` · `T26`
++ * One-line top bar at desktop widths (ONE-VIEW-SPEC §7.1 item 1), 40 px: `← Matrix` · `T26`
+  * · title · `⧉` (copy the task id) · `◎ Expected` (hover card) · `From session …
+  * ↗` · spacer · ActionBar: `Edit lanes ▾` · `Blind` · `Copy link` (icon) ·
+  * `Ask Falcon` (outlined). What does not fit folds into `More ▾`; every
+- * action is in ⌘K by its label. On phones the actions get their own row.
++ * action is in ⌘K by its label. At narrow widths the actions get their own row.
+  */
+ export default function TopBar({
+   row,
+@@ -47,11 +47,12 @@ export default function TopBar({
+   onBlind,
+   onOpenSource,
+   lanePicker,
++  lanesUnavailable,
+   shownRuns,
+   selectionCount,
+   onCards,
+ }) {
+-  const phone = useTheme().breakpoints.down("sm");
++  const narrow = useTheme().breakpoints.down(lanesUnavailable ? "md" : "sm");
+   const taskId = row?.id || rowId;
+   // IT-R1 G4: Blind moved into `Lanes ▾` and the steps `View ▾`; it stays
+   // in ⌘K.
+@@ -104,6 +105,21 @@ export default function TopBar({
+       run: onAskFalcon,
+     },
+   ];
++  const actionBar = (
++    <ActionBar
++      surface="taskCompare"
++      actions={actions.filter(Boolean)}
++      sx={
++        lanesUnavailable
++          ? { flex: "0 0 auto", minWidth: 160 }
++          : {
++              ml: "16px !important",
++              minWidth: 330,
++              [narrow]: { ml: "0 !important", minWidth: 0, flexBasis: "100%" },
++            }
++      }
++    />
++  );
+   return (
+     <Stack
+       component="header"
+@@ -118,7 +134,7 @@ export default function TopBar({
+         borderBottom: "1px solid",
+         borderColor: "divider",
+         bgcolor: "background.paper",
+-        [phone]: {
++        [narrow]: {
+           flexWrap: "wrap",
+           rowGap: 0.5,
+           columnGap: 1,
+@@ -151,7 +167,7 @@ export default function TopBar({
+             sx={{
+               flexShrink: 0,
+               fontVariantNumeric: "tabular-nums",
+-              [phone]: {
++              [narrow]: {
+                 maxWidth: "28%",
+                 overflow: "hidden",
+                 textOverflow: "ellipsis",
+@@ -165,7 +181,7 @@ export default function TopBar({
+             sx={{
+               minWidth: 60,
+               flex: "0 1 auto",
+-              [phone]: { minWidth: 0, flex: "1 1 60px" },
++              [narrow]: { minWidth: 0, flex: "1 1 60px" },
+             }}
+           >
+             <OneLine
+@@ -235,15 +251,30 @@ export default function TopBar({
+           ) : null}
+         </Typography>
+       ) : null}
+-      <ActionBar
+-        surface="taskCompare"
+-        actions={actions.filter(Boolean)}
+-        sx={{
+-          ml: "16px !important",
+-          minWidth: 330,
+-          [phone]: { ml: "0 !important", minWidth: 0, flexBasis: "100%" },
+-        }}
+-      />
++      {lanesUnavailable ? (
++        <Box
++          sx={{
++            display: "flex",
++            flex: 1,
++            minWidth: 0,
++            justifyContent: "flex-end",
++            alignItems: "center",
++            gap: 1,
++            [narrow]: { flexBasis: "100%" },
++          }}
++        >
++          <Typography
++            typography="s3"
++            color="text.secondary"
++            sx={{ minWidth: 0 }}
++          >
++            {"Lanes aren't available for classic experiments."}
++          </Typography>
++          {actionBar}
++        </Box>
++      ) : (
++        actionBar
++      )}
+     </Stack>
+   );
+ }
+@@ -260,6 +291,7 @@ TopBar.propTypes = {
+   onBlind: PropTypes.func,
+   onOpenSource: PropTypes.func,
+   lanePicker: PropTypes.node,
++  lanesUnavailable: PropTypes.bool,
+   shownRuns: PropTypes.number,
+   selectionCount: PropTypes.number,
+   onCards: PropTypes.func,
+diff --git a/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx b/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx
+index 041040282..872cbd2ec 100644
+--- a/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx
++++ b/frontend/src/sections/task-compare/__tests__/r5p-legacy-lane-picker.test.jsx
+@@ -1,15 +1,9 @@
+ import React from "react";
+ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+ import { ThemeProvider, createTheme } from "@mui/material/styles";
+-import {
+-  fireEvent,
+-  render,
+-  screen,
+-  waitFor,
+-  within,
+-} from "@testing-library/react";
++import { fireEvent, render, screen, within } from "@testing-library/react";
+ import { SnackbarProvider } from "notistack";
+-import { MemoryRouter, useLocation } from "react-router-dom";
++import { MemoryRouter } from "react-router-dom";
+ import { AuthContext } from "src/auth/context/jwt/auth-context";
+ import { palette } from "src/theme/palette";
+ import { afterEach, expect, it, vi } from "vitest";
+@@ -28,7 +22,6 @@ const RUNS = [
+   "legacy:241c0000-0000-4000-8000-000000000003",
+   "legacy:241c0000-0000-4000-8000-000000000004",
+ ];
+-const NATIVE = "241c0000-0000-4000-8000-000000000005";
+ const SOURCE_REF = "chat-1052";
+ const NOTE =
+   "Production comparison isn't available for classic experiments (they have no production traces).";
+@@ -36,20 +29,7 @@ const ANSWER = "Saved answer from experiment";
+ const theme = createTheme({ palette: palette("light") });
+ const reply = (result) => ({ data: { status: true, result } });
+ 
+-function LinkedRuns() {
+-  const { search } = useLocation();
+-  return (
+-    <span data-testid="linked-runs">
+-      {new URLSearchParams(search).get("runs")}
+-    </span>
+-  );
+-}
+-
+-async function mountLegacy({
+-  missingRow = false,
+-  sourceRef,
+-  runs = RUNS,
+-} = {}) {
++async function mountLegacyWithSource() {
+   vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+     media: query,
+     addListener: vi.fn(),
+@@ -58,30 +38,19 @@ async function mountLegacy({
+     removeEventListener: vi.fn(),
+     matches: /min-width:\s*1440px/.test(query),
+   }));
+-  get.mockImplementation(async (url, { params } = {}) => {
++  get.mockImplementation(async (url) => {
+     if (url.endsWith("/task-compare/review/")) return reply({ rows: {} });
+     if (url.endsWith("/task-compare/")) {
+-      if (missingRow) throw { statusCode: 404 };
+       return reply({
+         row: {
+           id: ROW,
+           label: "T1",
+           title: "Where is my parcel?",
+           checks: [],
+-          source: sourceRef ? { ref: sourceRef } : null,
++          source: { ref: SOURCE_REF },
+         },
+-        lanes: params.runs.split(",").map((id) => {
+-          const n = RUNS.indexOf(id) + 1;
+-          if (id === NATIVE)
+-            return {
+-              run_id: id,
+-              label: "#1A",
+-              name: "Native run",
+-              kind: "sdk",
+-              ran_row: true,
+-              selected_trial: 1,
+-              trials: [{ trial: 1, outcome: "pass", final_answer: "Native" }],
+-            };
++        lanes: RUNS.map((id, i) => {
++          const n = i + 1;
+           return {
+             run_id: id,
+             label: `Legacy ${n}`,
+@@ -97,17 +66,8 @@ async function mountLegacy({
+         }),
+       });
+     }
+-    if (url.endsWith("/runs/")) {
+-      const results = runs.includes(NATIVE)
+-        ? [{ run_id: NATIVE, label: "#1A", name: "Native run", kind: "sdk" }]
+-        : [];
+-      return reply({
+-        count: results.length,
+-        offset: 0,
+-        has_more: false,
+-        results,
+-      });
+-    }
++    if (url.endsWith("/runs/"))
++      return reply({ count: 0, offset: 0, has_more: false, results: [] });
+     if (url.endsWith("/results/"))
+       return reply({ rows: [], count: 0, offset: 0, has_more: false });
+     if (url.endsWith("/capabilities/")) return { data: { features: {} } };
+@@ -116,7 +76,7 @@ async function mountLegacy({
+   const client = new QueryClient({
+     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+   });
+-  const search = new URLSearchParams({ runs: runs.join(","), row: ROW });
++  const search = new URLSearchParams({ runs: RUNS.join(","), row: ROW });
+   render(
+     <ThemeProvider theme={theme}>
+       <QueryClientProvider client={client}>
+@@ -128,22 +88,13 @@ async function mountLegacy({
+               ]}
+             >
+               <TaskCompareWorkspace datasetId={DATASET} />
+-              <LinkedRuns />
+             </MemoryRouter>
+           </SnackbarProvider>
+         </AuthContext.Provider>
+       </QueryClientProvider>
+     </ThemeProvider>,
+   );
+-  if (runs !== RUNS) {
+-    await within(screen.getByRole("banner")).findByText("Where is my parcel?");
+-    return;
+-  }
+-  await screen.findByText(
+-    missingRow
+-      ? /legacy experiments can’t be lined up row by row here/i
+-      : `${ANSWER} 1`,
+-  );
++  await screen.findByText(`${ANSWER} 1`);
+ }
+ 
+ function openPicker() {
+@@ -166,66 +117,14 @@ afterEach(() => {
+   get.mockReset();
+ });
+ 
+-it("lists classic lanes and keeps a hidden lane available to show again", async () => {
+-  await mountLegacy();
+-  const picker = openPicker();
+-  expect(picker.queryAllByRole("checkbox", { name: /^Lane / })).toHaveLength(2);
+-  expectShown(picker, 2);
+-  expect(picker.getByText("Completed experiment 1")).toBeVisible();
+-  expect(picker.queryByLabelText("Sort lanes")).not.toBeInTheDocument();
+-  expect(
+-    picker.queryByRole("button", { name: /^Trials of/ }),
+-  ).not.toBeInTheDocument();
+-  expect(picker.queryByText("didn't run")).not.toBeInTheDocument();
+-  expect(picker.getByLabelText(/^Blind review/)).toBeEnabled();
+-
+-  const second = () => picker.getByRole("checkbox", { name: /Legacy 2/ });
+-  fireEvent.click(second());
+-  expect(screen.getByTestId("linked-runs")).toHaveTextContent(RUNS[0]);
+-  expect(screen.getByTestId("linked-runs")).not.toHaveTextContent(RUNS[1]);
+-  expectShown(picker, 1);
+-  expect(picker.getByRole("checkbox", { checked: true })).toBeDisabled();
+-  await waitFor(() =>
+-    expect(screen.queryByText(`${ANSWER} 2`)).not.toBeInTheDocument(),
+-  );
+-  expect(picker.getByText("Completed experiment 2")).toBeVisible();
+-  expect(second()).not.toBeChecked();
+-
+-  fireEvent.click(second());
+-  expect(screen.getByTestId("linked-runs")).toHaveTextContent(RUNS.join(","));
+-  expectShown(picker, 2);
+-});
+-
+-it("keeps the other runs when a classic lane is hidden on a mixed compare", async () => {
+-  await mountLegacy({ runs: [NATIVE, ...RUNS] });
+-  const picker = openPicker();
+-  expect(picker.queryAllByRole("checkbox", { name: /^Lane / })).toHaveLength(3);
+-  expectShown(picker, 3);
+-  fireEvent.click(picker.getByRole("checkbox", { name: /Legacy 2/ }));
+-  const linked = screen.getByTestId("linked-runs");
+-  expect(linked).toHaveTextContent(NATIVE);
+-  expect(linked).toHaveTextContent(RUNS[0]);
+-  expect(linked).not.toHaveTextContent(RUNS[1]);
+-  expectShown(picker, 2);
+-  expect(picker.queryAllByRole("checkbox", { name: /^Lane / })).toHaveLength(3);
+-});
+-
+-it("lists fallback lanes when the classic task is unavailable", async () => {
+-  await mountLegacy({ missingRow: true });
+-  const picker = openPicker();
+-  expect(picker.queryAllByRole("checkbox", { name: /^Lane / })).toHaveLength(2);
+-  expectShown(picker, 2);
+-  expect(picker.getAllByText(/^Classic experiment/)).toHaveLength(2);
+-  expect(picker.queryByText(NOTE)).not.toBeInTheDocument();
+-});
+-
+ it("explains why Production cannot be shown for a classic task with a source", async () => {
+-  await mountLegacy({ sourceRef: SOURCE_REF });
++  await mountLegacyWithSource();
+   expect(screen.getByText(NOTE)).toBeVisible();
+-  const picker = openPicker();
+-  expect(picker.queryByText(NOTE)).not.toBeInTheDocument();
+   expect(
+-    picker.queryByRole("checkbox", { name: /^Production/ }),
++    screen.queryByRole("button", { name: "Lanes" }),
++  ).not.toBeInTheDocument();
++  expect(
++    screen.queryByRole("checkbox", { name: /^Production/ }),
+   ).not.toBeInTheDocument();
+ });
+ 
+diff --git a/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx b/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
+index b6a315f23..42e4ed3ac 100644
+--- a/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
++++ b/frontend/src/sections/task-compare/__tests__/r5q-legacy-lanes-line.test.jsx
+@@ -5,6 +5,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
+ import { SnackbarProvider } from "notistack";
+ import { MemoryRouter } from "react-router-dom";
+ import { AuthContext } from "src/auth/context/jwt/auth-context";
++import { useCommandStore } from "src/sections/common/CommandPalette/commandRegistry";
+ import { palette } from "src/theme/palette";
+ import { afterEach, expect, it, vi } from "vitest";
+ import TaskCompareWorkspace from "../TaskCompareWorkspace";
+@@ -26,6 +27,7 @@ const SOURCE_REF = "chat-1052";
+ const PRODUCTION = `session:${SOURCE_REF}`;
+ const NOTE =
+   "Production comparison isn't available for classic experiments (they have no production traces).";
++const LANES_LINE = "Lanes aren't available for classic experiments.";
+ const SAVED_COPY = /side by side shows the saved answers/i;
+ const UNAVAILABLE_COPY =
+   /legacy experiments can’t be lined up row by row here/i;
+@@ -133,7 +135,7 @@ it.each([
+   {
+     state: "saved answers",
+     missingRow: false,
+-    sourceRef: SOURCE_REF,
++    sourceRef: null,
+     statusCopy: SAVED_COPY,
+   },
+   {
+@@ -154,10 +156,35 @@ it.each([
+   },
+ );
+ 
++it.each([
++  { state: "saved answers" },
++  { state: "no example", missingRow: true },
++  { state: "mixed runs", runs: [RUNS[0], CLASSIC_RUNS[1]] },
++])(
++  "replaces the Lanes picker with plain header text for classic compare with $state",
++  async ({ missingRow, runs }) => {
++    const header = await mountCompare({ missingRow, runs });
++    const line = within(header).getByText(LANES_LINE);
++    expect(screen.getAllByText(LANES_LINE)).toEqual([line]);
++    expect(line).toBeVisible();
++    expect(
++      line.closest("button, a, [role], [tabindex], [data-action-bar]"),
++    ).toBeNull();
++    expect(header.querySelector("[data-lane-picker-btn]")).toBeNull();
++    const labels = Object.values(useCommandStore.getState().sources)
++      .flat()
++      .map((command) => command.label);
++    expect(labels).not.toContain("Edit lanes");
++    expect(labels).not.toContain(LANES_LINE);
++    expect(labels).toContain("Blind review");
++  },
++);
++
+ it.each(["sdk", "exec"])(
+-  "keeps the Production checkbox for %s runs",
++  "keeps the picker and the Production checkbox in %s compare",
+   async (kind) => {
+     const header = await mountCompare({ runs: [...RUNS, PRODUCTION], kind });
++    expect(screen.queryByText(LANES_LINE)).not.toBeInTheDocument();
+     fireEvent.click(within(header).getByRole("button", { name: "Lanes" }));
+     const picker = within(document.querySelector("[data-lane-picker]"));
+     expect(
+-- 
+2.43.0
+
+
+From 14c7787e48006e0e6a51a3ec23ffb93af57be7fd Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 01:41:07 +0000
+Subject: [PATCH 3/6] Fit the open Expected card inside narrow screens and wrap
+ long text
+
+---
+ .../sections/task-compare/ExpectedCard.jsx    | 15 +++-
+ .../__tests__/r5q-expected-card-fit.test.jsx  | 74 +++++++++++++++++++
+ 2 files changed, 86 insertions(+), 3 deletions(-)
+ create mode 100644 frontend/src/sections/task-compare/__tests__/r5q-expected-card-fit.test.jsx
+
+diff --git a/frontend/src/sections/task-compare/ExpectedCard.jsx b/frontend/src/sections/task-compare/ExpectedCard.jsx
+index e095820d2..34a5eecd0 100644
+--- a/frontend/src/sections/task-compare/ExpectedCard.jsx
++++ b/frontend/src/sections/task-compare/ExpectedCard.jsx
+@@ -8,6 +8,8 @@ import CodeBlock from "src/sections/common/Values/CodeBlock";
+ import { HoverCard } from "src/sections/common/ux/oneview";
+ import CheckChips from "./CheckChips";
+ 
++const MAX_WIDTH = 420;
++
+ /**
+  * `◎ Expected` in the top bar (ONE-VIEW-SPEC A4-12): a hover card with
+  * what success looks like (the task's goal as a sentence), each check as a
+@@ -24,7 +26,14 @@ export default function ExpectedCard({ row, noExample }) {
+   return (
+     <HoverCard
+       title="Expected"
+-      maxWidth={420}
++      maxWidth={MAX_WIDTH}
++      cardProps={{
++        style: {
++          boxSizing: "border-box",
++          // Popper reserves 8 px on each side but does not resize the paper.
++          maxWidth: `min(${MAX_WIDTH}px, calc(100vw - 16px))`,
++        },
++      }}
+       trigger={
+         <Box
+           component="span"
+@@ -44,8 +53,8 @@ export default function ExpectedCard({ row, noExample }) {
+       triggerProps={{ "aria-label": "Expected: what should happen" }}
+       triggerSx={{ flexShrink: 0 }}
+     >
+-      <Stack spacing={1} sx={row ? { minWidth: 300 } : undefined}>
+-        <Typography typography="s2">
++      <Stack spacing={1} sx={{ minWidth: row ? { xs: 0, sm: 300 } : 0 }}>
++        <Typography typography="s2" sx={{ overflowWrap: "anywhere" }}>
+           {row
+             ? summary ?? "No expected outcome on this task."
+             : "This row has no example, so there is nothing expected to show."}
+diff --git a/frontend/src/sections/task-compare/__tests__/r5q-expected-card-fit.test.jsx b/frontend/src/sections/task-compare/__tests__/r5q-expected-card-fit.test.jsx
+new file mode 100644
+index 000000000..189dfe6d1
+--- /dev/null
++++ b/frontend/src/sections/task-compare/__tests__/r5q-expected-card-fit.test.jsx
+@@ -0,0 +1,74 @@
++import React from "react";
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import ExpectedCard from "../ExpectedCard";
++
++const NO_EXAMPLE =
++  "This row has no example, so there is nothing expected to show.";
++const LONG_TOKEN = "reference".repeat(60);
++const VIEWPORT_CAP = "min(420px, calc(100vw - 16px))";
++
++function openCard(props) {
++  render(<ExpectedCard {...props} />);
++  const trigger = screen.getByRole("button", { name: /^Expected:/ });
++  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(
++    new DOMRect(100, 50, 80, 20),
++  );
++  fireEvent.click(trigger);
++  const paper = document.getElementById(
++    trigger.getAttribute("aria-describedby"),
++  );
++  expect(paper).toHaveAttribute("role", "tooltip");
++  return paper;
++}
++
++// jsdom does not evaluate media queries. Read the Stack's generated rules at
++// the requested width, in source order, to account for the sm override.
++function minWidthAt(node, width) {
++  const selectors = new Set([...node.classList].map((name) => `.${name}`));
++  let value = "";
++  function visit(rules) {
++    for (const rule of rules) {
++      if (rule.media) {
++        const min = rule.media.mediaText.match(/^\(min-width:\s*(\d+)px\)$/);
++        if (min && width >= Number(min[1])) visit(rule.cssRules);
++      } else if (selectors.has(rule.selectorText)) {
++        value = rule.style.getPropertyValue("min-width") || value;
++      }
++    }
++  }
++  for (const sheet of document.styleSheets) visit(sheet.cssRules);
++  return value;
++}
++
++afterEach(() => vi.restoreAllMocks());
++
++it.each([360, 390])("fits the opened no-example card at %i px", (width) => {
++  const paper = openCard({ noExample: true });
++  const message = within(paper).getByText(NO_EXAMPLE);
++
++  expect.soft(getComputedStyle(paper).maxWidth).toBe(VIEWPORT_CAP);
++  expect.soft(getComputedStyle(paper).boxSizing).toBe("border-box");
++  expect(minWidthAt(message.parentElement, width)).toMatch(/^0(px)?$/);
++});
++
++it.each([360, 390])(
++  "lets normal Expected text shrink and wrap at %i px",
++  (width) => {
++    const paper = openCard({ row: { expected_summary: LONG_TOKEN } });
++    const summary = within(paper).getByText(LONG_TOKEN);
++
++    expect.soft(minWidthAt(summary.parentElement, width)).toMatch(/^0(px)?$/);
++    expect(getComputedStyle(summary).overflowWrap).toBe("anywhere");
++  },
++);
++
++it("keeps the normal row's desktop sizing from sm up", () => {
++  const paper = openCard({ row: { expected_summary: LONG_TOKEN } });
++  const body = within(paper).getByText(LONG_TOKEN).parentElement;
++
++  expect(minWidthAt(body, 600)).toBe("300px");
++  expect(minWidthAt(body, 1440)).toBe("300px");
++  // At desktop width the viewport term is larger than the 420 px ceiling.
++  expect(["420px", VIEWPORT_CAP]).toContain(getComputedStyle(paper).maxWidth);
++});
+-- 
+2.43.0
+
+
+From f2cb5991e601d4ef20224fa17b8e64c72a23d1cf Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 01:42:35 +0000
+Subject: [PATCH 4/6] Show the execution compare analysis conflict inline
+ instead of as a toast
+
+---
+ .../experiment-detail/matrix/useMatrixData.js |  38 +++-
+ .../task-compare/TaskCompareWorkspace.jsx     |  16 +-
+ .../__tests__/r5q-exec-analysis-409.test.jsx  | 187 ++++++++++++++++++
+ 3 files changed, 234 insertions(+), 7 deletions(-)
+ create mode 100644 frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx
+
+diff --git a/frontend/src/sections/experiment-detail/matrix/useMatrixData.js b/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
+index d40400b01..2f9d357c2 100644
+--- a/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
++++ b/frontend/src/sections/experiment-detail/matrix/useMatrixData.js
+@@ -4,7 +4,7 @@
+ // started from an earlier one, that experiment's matrix (the Pareto
+ // strip's second sentence).
+ import { useMemo } from "react";
+-import { useQuery } from "@tanstack/react-query";
++import { isServer, useQuery, useQueryClient } from "@tanstack/react-query";
+ import axios, { endpoints } from "src/utils/axios";
+ import { analysisKey, analysisParams } from "src/api/develop/analysis";
+ import {
+@@ -34,16 +34,44 @@ export function matrixRunsById(configRuns, matrix) {
+ }
+ 
+ /**
+- * R5 with `include=root_causes` (pattern + causes). `opts.errorHandled`: the
+- * caller treats a refused read as no pattern (no app toast).
++ * R5 with `include=root_causes` (pattern + causes). `opts.errorHandled: true`
++ * suppresses all app toasts; a predicate suppresses both toasts and retries
++ * for matching errors only.
+  */
+ export function useRootCauses({ datasetId, runIds, baselineId }, opts = {}) {
++  const queryClient = useQueryClient();
+   const params = {
+     ...analysisParams({ runIds, baselineId }),
+     include: "root_causes",
+   };
++  const queryKey = [...analysisKey(datasetId), "root_causes", params];
++  const { errorHandled } = opts;
++  let failureOptions = {};
++  if (typeof errorHandled === "function") {
++    const { retry: fallbackRetry } = queryClient.defaultQueryOptions({
++      queryKey,
++    });
++    failureOptions = {
++      meta: {
++        get errorHandled() {
++          // QueryCache calls the global handler after storing the error.
++          const error = queryClient.getQueryState(queryKey)?.error;
++          return error != null && errorHandled(error);
++        },
++      },
++      retry: (count, error) => {
++        if (errorHandled(error)) return false;
++        if (typeof fallbackRetry === "function")
++          return fallbackRetry(count, error);
++        if (typeof fallbackRetry === "boolean") return fallbackRetry;
++        return count < (fallbackRetry ?? (isServer ? 0 : 3));
++      },
++    };
++  } else if (errorHandled) {
++    failureOptions = { meta: { errorHandled: true } };
++  }
+   return useQuery({
+-    queryKey: [...analysisKey(datasetId), "root_causes", params],
++    queryKey,
+     queryFn: () =>
+       axios.get(endpoints.develop.datasetRuns.analysis(datasetId), { params }),
+     select: (res) => ({
+@@ -55,7 +83,7 @@ export function useRootCauses({ datasetId, runIds, baselineId }, opts = {}) {
+       (runIds ?? []).length > 1 &&
+       opts.enabled !== false,
+     staleTime: 30_000,
+-    ...(opts.errorHandled ? { meta: { errorHandled: true } } : {}),
++    ...failureOptions,
+   });
+ }
+ 
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index fc4bde372..0a9d06a2f 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -98,6 +98,7 @@ import { spanIdsByStep } from "src/sections/common/Trajectory/trajectoryMarkers"
+ // The call lens with its audio lanes and 3 transcript turns (IT-R2 G4 P6).
+ const CALL_LENS_MIN = 520;
+ const RAIL_KEY = "fa.taskCompare.railCollapsed";
++const isIncompleteAnalysisEvidence = (error) => error?.statusCode === 409;
+ const ls = {
+   get: (k) => {
+     try {
+@@ -631,13 +632,14 @@ function Workspace({ datasetId }) {
+   const causeRuns = lanes.filter(
+     (l) => l.kind !== "production" && !isOffMatrixId(l.id),
+   );
+-  const { data: rootCauses } = useRootCauses(
++  const rootCausesEnabled = !legacyCompare && causeRuns.length > 1 && !isViewer;
++  const { data: rootCauses, error: rootCausesError } = useRootCauses(
+     {
+       datasetId,
+       runIds: causeRuns.map((l) => l.id),
+       baselineId: d.baselineId ?? causeRuns[0]?.id ?? null,
+     },
+-    { enabled: !legacyCompare && causeRuns.length > 1 && !isViewer },
++    { enabled: rootCausesEnabled, errorHandled: isIncompleteAnalysisEvidence },
+   );
+   const location = useLocation();
+   const testFix = (lane, node) =>
+@@ -1648,6 +1650,16 @@ function Workspace({ datasetId }) {
+             }
+           </Typography>
+         </Stack>
++      ) : rootCausesEnabled && isIncompleteAnalysisEvidence(rootCausesError) ? (
++        <Typography
++          typography="s3"
++          color="text.secondary"
++          role="status"
++          sx={{ px: 1.5, py: 0.75, flexShrink: 0 }}
++        >
++          Analysis isn&apos;t available for these runs: their recorded evidence
++          is incomplete.
++        </Typography>
+       ) : null}
+       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
+         {legacyCompare && !d.matrix ? (
+diff --git a/frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx b/frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx
+new file mode 100644
+index 000000000..d0b522cab
+--- /dev/null
++++ b/frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx
+@@ -0,0 +1,187 @@
++import React from "react";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import {
++  QueryCache,
++  QueryClient,
++  QueryClientProvider,
++} from "@tanstack/react-query";
++import {
++  cleanup,
++  render,
++  screen,
++  waitFor,
++  within,
++} from "@testing-library/react";
++import { SnackbarProvider } from "notistack";
++import { MemoryRouter } from "react-router-dom";
++import { AuthContext } from "src/auth/context/jwt/auth-context";
++import { palette } from "src/theme/palette";
++import { handleError } from "src/utils/queryErrorHandler";
++import { afterEach, expect, it, vi } from "vitest";
++import TaskCompareWorkspace from "../TaskCompareWorkspace";
++
++const { get, enqueueSnackbar } = vi.hoisted(() => ({
++  get: vi.fn(),
++  enqueueSnackbar: vi.fn(),
++}));
++vi.mock("src/utils/axios", async (importOriginal) => ({
++  ...(await importOriginal()),
++  default: { get },
++}));
++vi.mock("notistack", async (importOriginal) => ({
++  ...(await importOriginal()),
++  enqueueSnackbar,
++}));
++
++const DATASET = "241c0000-0000-4000-8000-000000000001";
++const ROW = "241c0000-0000-4000-8000-000000000002";
++const RUNS = [
++  "241c0000-0000-4000-8000-000000000003",
++  "241c0000-0000-4000-8000-000000000004",
++];
++const ROW_TITLE = "Where is my parcel?";
++const ANALYSIS_URL = `/model-hub/datasets/${DATASET}/results/analysis/`;
++const SERVER_CONFLICT =
++  "Immutable run evidence is incomplete or incompatible with analysis.";
++const CONFLICT = {
++  statusCode: 409,
++  message: SERVER_CONFLICT,
++  result: SERVER_CONFLICT,
++};
++const NOTE =
++  "Analysis isn't available for these runs: their recorded evidence is incomplete.";
++const theme = createTheme({ palette: palette("light") });
++const reply = (result) => ({ data: { status: true, result } });
++
++let client;
++
++async function mount({ kind = "execution", error, width = 390 } = {}) {
++  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
++    media: query,
++    addListener: vi.fn(),
++    removeListener: vi.fn(),
++    addEventListener: vi.fn(),
++    removeEventListener: vi.fn(),
++    matches: [...query.matchAll(/\((min|max)-width:\s*([\d.]+)px\)/g)].every(
++      ([, bound, px]) => (bound === "min" ? width >= +px : width <= +px),
++    ),
++  }));
++  const runs = RUNS.map((id, i) => ({
++    run_id: id,
++    label: `#1${i === 0 ? "A" : "B"}`,
++    name: `Run ${i + 1}`,
++    kind,
++  }));
++  get.mockImplementation(async (url, { params } = {}) => {
++    if (url === ANALYSIS_URL && params.include === "root_causes") {
++      if (error) throw error;
++      return reply({ root_causes: [] });
++    }
++    if (url.endsWith("/task-compare/review/")) return reply({ rows: {} });
++    if (url.endsWith("/task-compare/"))
++      return reply({
++        row: { id: ROW, label: "T1", title: ROW_TITLE, checks: [] },
++        lanes: runs.map((run) => ({
++          ...run,
++          ran_row: true,
++          selected_trial: 1,
++          trials: [{ trial: 1, outcome: "pass", final_answer: "In transit" }],
++        })),
++      });
++    if (url.endsWith("/runs/"))
++      return reply({
++        results: runs,
++        count: runs.length,
++        offset: 0,
++        has_more: false,
++      });
++    if (url.endsWith("/results/"))
++      return reply({
++        rows: [],
++        total: 0,
++        pagination: { page: 0, has_more: false },
++        scope: { complete: true },
++      });
++    if (url.endsWith("/capabilities/")) return { data: { features: {} } };
++    throw new Error(`Unexpected request: ${url}`);
++  });
++  client = new QueryClient({
++    queryCache: new QueryCache({ onError: handleError }),
++    defaultOptions: { queries: { retry: 1, retryDelay: 0, gcTime: Infinity } },
++  });
++  const search = new URLSearchParams({ runs: RUNS.join(","), row: ROW });
++  const path = `/dashboard/develop/${DATASET}/compare/tasks?${search}`;
++  render(
++    <ThemeProvider theme={theme}>
++      <QueryClientProvider client={client}>
++        <AuthContext.Provider value={{ user: { name: "Reviewer" } }}>
++          <SnackbarProvider>
++            <MemoryRouter initialEntries={[path]}>
++              <TaskCompareWorkspace datasetId={DATASET} />
++            </MemoryRouter>
++          </SnackbarProvider>
++        </AuthContext.Provider>
++      </QueryClientProvider>
++    </ThemeProvider>,
++  );
++  await within(screen.getByRole("banner")).findByText(ROW_TITLE);
++  await waitFor(() => {
++    const query = client.getQueryCache().find({
++      predicate: (q) => q.isActive() && q.queryKey.includes("root_causes"),
++    });
++    expect(query?.state.status).toBe(error ? "error" : "success");
++    expect(query.state.error).toBe(error ?? null);
++  });
++}
++
++const analysisAttempts = () =>
++  get.mock.calls.filter(([url]) => url === ANALYSIS_URL).length;
++
++afterEach(() => {
++  cleanup();
++  client?.clear();
++  vi.restoreAllMocks();
++  get.mockReset();
++  enqueueSnackbar.mockReset();
++});
++
++it.each([360, 390])(
++  "shows the execution analysis conflict directly under the header at %i px",
++  async (width) => {
++    await mount({ error: CONFLICT, width });
++    const note = await screen.findByText(NOTE);
++    expect(note).toBeVisible();
++    expect(note).toHaveAttribute("role", "status");
++    expect(note.previousElementSibling).toBe(screen.getByRole("banner"));
++    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
++  },
++);
++
++it("does not send an execution analysis conflict to the toast", async () => {
++  await mount({ error: CONFLICT });
++  expect(enqueueSnackbar).not.toHaveBeenCalled();
++});
++
++it("does not retry an execution analysis conflict", async () => {
++  await mount({ error: CONFLICT });
++  expect(analysisAttempts()).toBe(1);
++});
++
++it("still retries and toasts a server failure from the analysis read", async () => {
++  await mount({ error: { statusCode: 500, result: "Analysis failed" } });
++  expect(analysisAttempts()).toBe(2);
++  expect(enqueueSnackbar).toHaveBeenCalledExactlyOnceWith(
++    "Something went wrong",
++    {
++      variant: "error",
++    },
++  );
++  expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
++});
++
++it("shows no notice when SDK analysis succeeds", async () => {
++  await mount({ kind: "sdk" });
++  expect(analysisAttempts()).toBe(1);
++  expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
++  expect(enqueueSnackbar).not.toHaveBeenCalled();
++});
+-- 
+2.43.0
+
+
+From e411ccb3958fc1e9261a3cc5605995d207432909 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 01:44:08 +0000
+Subject: [PATCH 5/6] Keep toasting other analysis conflicts; only incomplete
+ run evidence shows inline
+
+---
+ .../sections/task-compare/TaskCompareWorkspace.jsx    | 11 ++++++++++-
+ .../__tests__/r5q-exec-analysis-409.test.jsx          |  7 +++++++
+ 2 files changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+index 0a9d06a2f..3f7e5b61a 100644
+--- a/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
++++ b/frontend/src/sections/task-compare/TaskCompareWorkspace.jsx
+@@ -98,7 +98,16 @@ import { spanIdsByStep } from "src/sections/common/Trajectory/trajectoryMarkers"
+ // The call lens with its audio lanes and 3 transcript turns (IT-R2 G4 P6).
+ const CALL_LENS_MIN = 520;
+ const RAIL_KEY = "fa.taskCompare.railCollapsed";
+-const isIncompleteAnalysisEvidence = (error) => error?.statusCode === 409;
++// Only the immutable-evidence refusal is shown inline; any other 409 from the
++// analysis read (for example runs with no evaluator in common) still toasts.
++const INCOMPLETE_EVIDENCE = /immutable run evidence is incomplete/i;
++const isIncompleteAnalysisEvidence = (error) =>
++  error?.statusCode === 409 &&
++  INCOMPLETE_EVIDENCE.test(
++    [error?.message, error?.result, error?.detail]
++      .filter((x) => typeof x === "string")
++      .join(" "),
++  );
+ const ls = {
+   get: (k) => {
+     try {
+diff --git a/frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx b/frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx
+index d0b522cab..618cdca50 100644
+--- a/frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx
++++ b/frontend/src/sections/task-compare/__tests__/r5q-exec-analysis-409.test.jsx
+@@ -179,6 +179,13 @@ it("still retries and toasts a server failure from the analysis read", async ()
+   expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+ });
+ 
++it("still toasts a different analysis conflict and shows no inline line", async () => {
++  const other = "These runs share no evaluator.";
++  await mount({ error: { statusCode: 409, message: other, result: other } });
++  expect(enqueueSnackbar).toHaveBeenCalled();
++  expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
++});
++
+ it("shows no notice when SDK analysis succeeds", async () => {
+   await mount({ kind: "sdk" });
+   expect(analysisAttempts()).toBe(1);
+-- 
+2.43.0
+
+
+From 323b8b3e076ff8c91d18878b41e2e3eb5fdacf9a Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 01:45:13 +0000
+Subject: [PATCH 6/6] Keep the classic lanes line whole beside a long task
+ title on desktop
+
+---
+ frontend/src/sections/task-compare/TopBar.jsx | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/frontend/src/sections/task-compare/TopBar.jsx b/frontend/src/sections/task-compare/TopBar.jsx
+index a9ea85a00..e1b454663 100644
+--- a/frontend/src/sections/task-compare/TopBar.jsx
++++ b/frontend/src/sections/task-compare/TopBar.jsx
+@@ -255,18 +255,27 @@ export default function TopBar({
+         <Box
+           sx={{
+             display: "flex",
+-            flex: 1,
+-            minWidth: 0,
++            // Desktop: the line keeps its width and the task title
++            // ellipsizes first. Narrow: its own row, where it wraps.
++            flex: "0 0 auto",
++            ml: "auto !important",
+             justifyContent: "flex-end",
+             alignItems: "center",
+             gap: 1,
+-            [narrow]: { flexBasis: "100%" },
++            [narrow]: {
++              flex: "1 1 100%",
++              minWidth: 0,
++              ml: "0 !important",
++            },
+           }}
+         >
+           <Typography
+             typography="s3"
+             color="text.secondary"
+-            sx={{ minWidth: 0 }}
++            sx={{
++              whiteSpace: "nowrap",
++              [narrow]: { whiteSpace: "normal", minWidth: 0 },
++            }}
+           >
+             {"Lanes aren't available for classic experiments."}
+           </Typography>
+-- 
+2.43.0
+

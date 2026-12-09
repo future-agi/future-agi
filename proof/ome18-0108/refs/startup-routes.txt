@@ -1,0 +1,1132 @@
+
++ git -C /srv/fleet/work/w1 show a2f1e67e81ab805a81f8b7300a19fb318756fac2:futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py | nl -ba | sed -n 1\,66p  # credential-bearing lines removed
+     1	import django.db.models.deletion
+     2	from django.db import migrations, models
+     3	
+     4	
+     5	class Migration(migrations.Migration):
+     6	    dependencies = [
+     7	        ("accounts", "0025_gcpmarketplaceprocessedevent_gcpmarketplaceaccount_and_more"),
+     8	        ("prism", "0107_mcp_registration_host"),
+     9	    ]
+    10	
+    11	    operations = [
+    12	        migrations.RemoveConstraint(
+    13	            model_name="agentccmcpupstreamclient",
+    14	            name="agentcc_mcp_upstream_client_one_per_issuer",
+    15	        ),
+    16	        migrations.AddField(
+    17	            model_name="agentccmcpupstreamclient",
+    18	            name="app_organization",
+    19	            field=models.ForeignKey(
+    20	                blank=True,
+    21	                null=True,
+    22	                on_delete=django.db.models.deletion.CASCADE,
+    23	                related_name="+",
+    24	                to="accounts.organization",
+    25	            ),
+    26	        ),
+    27	        migrations.AddField(
+    28	            model_name="agentccmcpupstreamclient",
+    29	            name="metadata_digest",
+    30	            field=models.CharField(
+    31	                blank=True, db_default="", default="", max_length=64
+    32	            ),
+    33	        ),
+    34	        migrations.AddConstraint(
+    35	            model_name="agentccmcpupstreamclient",
+    36	            constraint=models.UniqueConstraint(
+    37	                condition=models.Q(("app_organization__isnull", True)),
+    38	                fields=("issuer", "redirect_uri"),
+    39	                name="agentcc_mcp_upstream_client_one_per_issuer",
+    40	            ),
+    41	        ),
+    42	        migrations.AddConstraint(
+    43	            model_name="agentccmcpupstreamclient",
+    44	            constraint=models.UniqueConstraint(
+    45	                condition=models.Q(("app_organization__isnull", False)),
+    46	                fields=("issuer", "redirect_uri", "app_organization"),
+    47	                name="agentcc_mcp_upstream_client_one_per_app",
+    48	            ),
+    49	        ),
+    50	    ]
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py | nl -ba | sed -n 1\,112p  # credential-bearing lines removed
+     1	import django.db.models.deletion
+     2	from django.db import migrations, models
+     3	
+     4	# Django creates app_organization's foreign key with no ON DELETE in the
+     5	# database (NO ACTION, DEFERRABLE INITIALLY DEFERRED); its collector cascades.
+     6	# After a rollback, the previous image's Organization hard erase does not know
+     7	# this field, so its deferred check would refuse the commit for any organization
+     8	# that owns per-app clients. The database cascades instead, still deferred.
+     9	# The constraint keeps Django's own (hashed) name, looked up here, and Django's
+    10	# migration state is unchanged: the model already says CASCADE.
+    11	_REPLACE_APP_ORGANIZATION_FK = """
+    12	DO $$
+    13	DECLARE
+    14	    fk_name text;
+    15	    fk_count integer := 0;
+    16	BEGIN
+    17	    FOR fk_name IN
+    18	        SELECT c.conname
+    19	          FROM pg_constraint c
+    20	          JOIN pg_attribute a
+    21	            ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+    22	         WHERE c.conrelid = 'agentcc_mcp_upstream_client'::regclass
+    23	           AND c.contype = 'f'
+    24	           AND a.attname = 'app_organization_id'
+    25	    LOOP
+    26	        fk_count := fk_count + 1;
+    27	        EXECUTE format(
+    28	            'ALTER TABLE agentcc_mcp_upstream_client DROP CONSTRAINT %%I', fk_name
+    29	        );
+    30	        EXECUTE format(
+    31	            'ALTER TABLE agentcc_mcp_upstream_client ADD CONSTRAINT %%I '
+    32	            'FOREIGN KEY (app_organization_id) REFERENCES accounts_organization(id) '
+    33	            '%s DEFERRABLE INITIALLY DEFERRED',
+    34	            fk_name
+    35	        );
+    36	    END LOOP;
+    37	    IF fk_count <> 1 THEN
+    38	        RAISE EXCEPTION
+    39	            'expected one foreign key on agentcc_mcp_upstream_client.app_organization_id, found %%', fk_count;
+    40	    END IF;
+    41	END
+    42	$$;
+    43	"""
+    44	
+    45	
+    46	class Migration(migrations.Migration):
+    47	    dependencies = [
+    48	        ("accounts", "0025_gcpmarketplaceprocessedevent_gcpmarketplaceaccount_and_more"),
+    49	        ("prism", "0107_mcp_registration_host"),
+    50	    ]
+    51	
+    52	    operations = [
+    53	        migrations.RemoveConstraint(
+    54	            model_name="agentccmcpupstreamclient",
+    55	            name="agentcc_mcp_upstream_client_one_per_issuer",
+    56	        ),
+    57	        migrations.AddField(
+    58	            model_name="agentccmcpupstreamclient",
+    59	            name="app_organization",
+    60	            field=models.ForeignKey(
+    61	                blank=True,
+    62	                null=True,
+    63	                on_delete=django.db.models.deletion.CASCADE,
+    64	                related_name="+",
+    65	                to="accounts.organization",
+    66	            ),
+    67	        ),
+    68	        migrations.RunSQL(
+    69	            sql=_REPLACE_APP_ORGANIZATION_FK % "ON DELETE CASCADE",
+    70	            reverse_sql=_REPLACE_APP_ORGANIZATION_FK % "ON DELETE NO ACTION",
+    71	        ),
+    72	        migrations.AddField(
+    73	            model_name="agentccmcpupstreamclient",
+    74	            name="metadata_digest",
+    75	            field=models.CharField(
+    76	                blank=True, db_default="", default="", max_length=64
+    77	            ),
+    78	        ),
+    79	        migrations.AddConstraint(
+    80	            model_name="agentccmcpupstreamclient",
+    81	            constraint=models.UniqueConstraint(
+    82	                condition=models.Q(("app_organization__isnull", True)),
+    83	                fields=("issuer", "redirect_uri"),
+    84	                name="agentcc_mcp_upstream_client_one_per_issuer",
+    85	            ),
+    86	        ),
+    87	        migrations.AddConstraint(
+    88	            model_name="agentccmcpupstreamclient",
+    89	            constraint=models.UniqueConstraint(
+    90	                condition=models.Q(("app_organization__isnull", False)),
+    91	                fields=("issuer", "redirect_uri", "app_organization"),
+    92	                name="agentcc_mcp_upstream_client_one_per_app",
+    93	            ),
+    94	        ),
+    95	    ]
+
++ git -C /srv/fleet/work/w1 show a2f1e67e81ab805a81f8b7300a19fb318756fac2:futureagi/agentcc/hosted_migrations.py | nl -ba | sed -n 33\,83p  # credential-bearing lines removed
+    33	SCHEMA_BOUNDARY = ("prism", "0046_org_config_db_defaults")
+    34	# The single prism leaf this image installs: the hosted phases refuse an
+    35	# image whose prism graph ends anywhere else. A new prism migration moves it.
+    36	RELEASE_BOUNDARY = ("prism", "0107_mcp_registration_host")
+    37	PHASES = ("schema", "backfill", "check")
+    38	
+    39	
+    40	def phase_targets(loader, phase):
+    41	    if phase not in PHASES:
+    42	        raise CommandError("Unknown hosted migration phase")
+    43	    leaves = loader.graph.leaf_nodes()
+    44	    prism_leaves = [node for node in leaves if node[0] == "prism"]
+    45	    if prism_leaves != [RELEASE_BOUNDARY]:
+    46	        raise CommandError(
+    47	            "Hosted phase contract does not match this image's prism graph: "
+    48	            f"RELEASE_BOUNDARY in agentcc/hosted_migrations.py is {RELEASE_BOUNDARY[1]}, "
+    49	            f"the image's prism leaf is {', '.join(name for _, name in prism_leaves) or 'none'}. "
+    50	            "A prism migration was added or removed without moving RELEASE_BOUNDARY."
+    51	        )
+    52	    if phase == "schema":
+    53	        # Re-running the phase after backfill must not plan a reverse migration
+    54	        # to the earlier boundary. Its dependencies have already been applied.
+    55	        return [] if SCHEMA_BOUNDARY in loader.applied_migrations else [SCHEMA_BOUNDARY]
+    56	    return leaves
+    57	
+    58	
+    59	def validate_plan(loader, plan, phase):
+    60	    if any(backwards for _, backwards in plan):
+    61	        raise CommandError("Hosted phases never reverse applied migrations")
+    62	    known = set(loader.disk_migrations) | set(LEGACY_APPLIED_NAMES.values())
+    63	    if any(
+    64	        node[0] == "prism" and node not in known for node in loader.applied_migrations
+    65	    ):
+    66	        raise CommandError(
+    67	            "Unknown applied prism migration; applied-state review required"
+    68	        )
+    69	    before = set(loader.graph.forwards_plan(SCHEMA_BOUNDARY))
+    70	    if phase == "schema" and any(
+    71	        migration.app_label == "prism"
+    72	        and (migration.app_label, migration.name) not in before
+    73	        for migration, _ in plan
+    74	    ):
+    75	        raise CommandError("Schema phase would cross the encryption boundary")
+    76	    if phase == "backfill" and SCHEMA_BOUNDARY not in loader.applied_migrations:
+    77	        raise CommandError("Schema phase must complete before the backfill")
+    78	    if phase == "check" and plan:
+    79	        raise CommandError("Installed migration graph is not fully applied")
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/agentcc/hosted_migrations.py | nl -ba | sed -n 33\,83p  # credential-bearing lines removed
+    33	SCHEMA_BOUNDARY = ("prism", "0046_org_config_db_defaults")
+    34	# The single prism leaf this image installs: the hosted phases refuse an
+    35	# image whose prism graph ends anywhere else. A new prism migration moves it.
+    36	RELEASE_BOUNDARY = ("prism", "0108_mcp_upstream_client_per_app")
+    37	PHASES = ("schema", "backfill", "check")
+    38	
+    39	
+    40	def phase_targets(loader, phase):
+    41	    if phase not in PHASES:
+    42	        raise CommandError("Unknown hosted migration phase")
+    43	    leaves = loader.graph.leaf_nodes()
+    44	    prism_leaves = [node for node in leaves if node[0] == "prism"]
+    45	    if prism_leaves != [RELEASE_BOUNDARY]:
+    46	        raise CommandError(
+    47	            "Hosted phase contract does not match this image's prism graph: "
+    48	            f"RELEASE_BOUNDARY in agentcc/hosted_migrations.py is {RELEASE_BOUNDARY[1]}, "
+    49	            f"the image's prism leaf is {', '.join(name for _, name in prism_leaves) or 'none'}. "
+    50	            "A prism migration was added or removed without moving RELEASE_BOUNDARY."
+    51	        )
+    52	    if phase == "schema":
+    53	        # Re-running the phase after backfill must not plan a reverse migration
+    54	        # to the earlier boundary. Its dependencies have already been applied.
+    55	        return [] if SCHEMA_BOUNDARY in loader.applied_migrations else [SCHEMA_BOUNDARY]
+    56	    return leaves
+    57	
+    58	
+    59	def validate_plan(loader, plan, phase):
+    60	    if any(backwards for _, backwards in plan):
+    61	        raise CommandError("Hosted phases never reverse applied migrations")
+    62	    known = set(loader.disk_migrations) | set(LEGACY_APPLIED_NAMES.values())
+    63	    if any(
+    64	        node[0] == "prism" and node not in known for node in loader.applied_migrations
+    65	    ):
+    66	        raise CommandError(
+    67	            "Unknown applied prism migration; applied-state review required"
+    68	        )
+    69	    before = set(loader.graph.forwards_plan(SCHEMA_BOUNDARY))
+    70	    if phase == "schema" and any(
+    71	        migration.app_label == "prism"
+    72	        and (migration.app_label, migration.name) not in before
+    73	        for migration, _ in plan
+    74	    ):
+    75	        raise CommandError("Schema phase would cross the encryption boundary")
+    76	    if phase == "backfill" and SCHEMA_BOUNDARY not in loader.applied_migrations:
+    77	        raise CommandError("Schema phase must complete before the backfill")
+    78	    if phase == "check" and plan:
+    79	        raise CommandError("Installed migration graph is not fully applied")
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/agentcc/management/commands/hosted_gateway_migrate.py | nl -ba | sed -n 131\,164p\;179\,231p\;260\,291p  # credential-bearing lines removed
+   131	            schema_seconds = schema_deadline_seconds(options["schema_deadline_seconds"])
+   132	        except argparse.ArgumentTypeError as error:
+   133	            raise CommandError(str(error)) from None
+   134	        key_op = key_operation(options) if phase in KEY_PHASES else None
+   135	        if options["apply"] and phase in ("check", VERIFY_INDEXES):
+   136	            raise CommandError(f"The {phase} phase is read-only")
+   137	        if options["apply"]:
+   138	            if not options["quiesced"]:
+   139	                if phase == "backfill":
+   140	                    # An old-image process writing between two backfill
+   141	                    # migrations can make the later one refuse; recovery is a
+   142	                    # restore. Backfill starts only with that image at zero.
+   143	                    raise CommandError(
+   144	                        "Backfill needs every web and worker process of the previous "
+   145	                        "backend image stopped first; confirm the count of running "
+   146	                        "old-image processes is 0, then pass --quiesced"
+   147	                    )
+   148	                raise CommandError(
+   149	                    "Assert approved write/worker/schedule quiescence with --quiesced"
+   150	                )
+   151	            revision = os.environ.get("AGENTCC_HOSTED_RELEASE_REVISION", "")
+   152	            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+   153	                raise CommandError(
+   154	                    "AGENTCC_HOSTED_RELEASE_REVISION must bind the reviewed image"
+   155	                )
+   156	            if (
+   157	                phase == "backfill"
+   158	                and options["compatible_runtime_revision"] != revision
+   159	            ):
+   160	                raise CommandError(
+   161	                    "Backfill requires the approved compatible runtime revision"
+   162	                )
+   163	        if "default_direct" not in connections.databases or not os.getenv(
+   164	            "PG_DIRECT_HOST"
+   179	        )
+   180	        connection.settings_dict["OPTIONS"] = {
+   181	            **prior_options,
+   182	            "connect_timeout": 2,
+   183	            "options": (
+   184	                f"-c lock_timeout={lock_timeout} "
+   185	                f"-c statement_timeout={statement_timeout}{read_only}"
+   186	            ),
+   187	        }
+   188	        started = time.monotonic()
+   189	        try:
+   190	            with schema_phase_deadline(schema_seconds if phase == "schema" else None):
+   191	                if phase == "schema":
+   192	                    self.stdout.write(f"schema-phase deadline_seconds={schema_seconds}")
+   193	                    self.stdout.flush()
+   194	                self.run_phase(connection, phase, key_op, options)
+   195	        except CommandError:
+   196	            raise
+   197	        except Exception:
+   198	            raise CommandError(
+   199	                "Hosted phase failed; preserve applied-state metadata and rehearse recovery"
+   200	            ) from None
+   201	        finally:
+   202	            # Session-level advisory lock is released even on partial backfill failure.
+   203	            connection.close()
+   204	            connection.settings_dict["OPTIONS"] = prior_options
+   205	            if phase == "schema":
+   206	                self.stdout.write(
+   207	                    f"schema-phase elapsed_seconds={time.monotonic() - started:.3f}"
+   208	                )
+   209	                self.stdout.flush()
+   210	
+   211	    def run_phase(self, connection, phase, key_op, options):
+   212	        with connection.cursor() as cursor:
+   213	            cursor.execute(
+   214	                "SELECT pg_try_advisory_lock(hashtext('futureagi-hosted-phases'))"
+   215	            )
+   216	            if not cursor.fetchone()[0]:
+   217	                raise CommandError("Another hosted migration operator holds the lock")
+   218	        if phase == VERIFY_INDEXES:
+   219	            # Under the operator lock, so it never reads an index a running
+   220	            # schema phase is still building.
+   221	            check_request_log_indexes(connection, self.stdout.write)
+   222	            return
+   223	        executor = MigrationExecutor(
+   224	            connection,
+   225	            progress_callback=MigrationProgress(
+   226	                self.stdout, limits=lambda: session_limits_text(connection)
+   227	            ),
+   228	        )
+   229	        executor.loader.check_consistent_history(connection)
+   230	        if key_op:
+   231	            # Key transitions are not schema/backfill phases and never migrate.
+   260	                "Gateway-only inventory; shared key retirement and runtime resumption NOT authorized"
+   261	            )
+   262	            return
+   263	        targets = phase_targets(executor.loader, phase)
+   264	        plan = executor.migration_plan(targets)
+   265	        validate_plan(executor.loader, plan, phase)
+   266	        self.stdout.write(f"phase={phase} pending={len(plan)} apply={options['apply']}")
+   267	        if options["apply"]:
+   268	            post_migrate_state = executor.migrate(targets, plan=plan)
+   269	            # The original loader's applied set predates this run.
+   270	            refreshed = MigrationExecutor(connection)
+   271	            if refreshed.migration_plan(targets):
+   272	                raise CommandError("Phase did not reach its target")
+   273	            if phase == "backfill":
+   274	                # Backfill is the final schema-changing phase (all app leaves).
+   275	                # Match Django's migrate, including no-op apply for recovery:
+   276	                # receivers remain responsible for their idempotent seed data.
+   277	                post_migrate_state.clear_delayed_apps_cache()
+   278	                emit_post_migrate_signal(
+   279	                    options.get("verbosity", 1),
+   280	                    False,
+   281	                    connection.alias,
+   282	                    stdout=self.stdout,
+   283	                    apps=post_migrate_state.apps,
+   284	                    plan=plan,
+   285	                )
+   286	                verify_seed_state(post_migrate_state.apps, connection.alias)
+   287	        elif phase == "check":
+   288	            verify_seed_state(executor.loader.project_state().apps, connection.alias)
+   289	        result = (
+   290	            "Phase applied"
+   291	            if options["apply"]
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/manage.py | nl -ba | sed -n 8\,24p  # credential-bearing lines removed
+     8	def main():
+     9	    """Run administrative tasks."""
+    10	    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+    11	    if os.getenv("ENV_TYPE") == "prod":
+    12	        pass
+    13	    try:
+    14	        from django.core.management import execute_from_command_line
+    15	    except ImportError as exc:
+    16	        raise ImportError(
+    17	            "Couldn't import Django. Are you sure it's installed and "
+    18	            "available on your PYTHONPATH environment variable? Did you "
+    19	            "forget to activate a virtual environment?"
+    20	        ) from exc
+    21	    execute_from_command_line(sys.argv)
+    22	
+    23	
+    24	if __name__ == "__main__":
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/model_hub/apps.py | nl -ba | sed -n 58\,77p\;213\,266p\;378\,406p  # credential-bearing lines removed
+    58	OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
+    59	    {
+    62	        # only) is admitted anywhere by guarded_management_command.
+    64	        # Reversible retirement is a dedicated bootstrap/operator action.
+    65	        "retire_org_keys_733",
+    66	        # Gateway (agentcc) repair and report commands. The deploy runs
+    67	        # agentcc_check_key_org (a dry-run report; --fix repairs the keys it
+    68	        # lists). The managed-credit operations run the ledger, upstream-key
+    69	        # and ledger-export commands; agentcc_managed_upstream_keys reaches the
+    70	        # live OpenRouter API only with its own three switches (--live among
+    73	        # to rotate; --apply masks the stored rows).
+    74	        "agentcc_check_key_org",
+    75	        "hosted_gateway_migrate",
+    76	        "agentcc_export_ledger",
+    77	        # Read-only inventory; only --repair --apply repairs policy scope.
+   213	    The two explicit environment values keep ordinary backend/worker pods and
+   214	    ad-hoc ``manage.py shell`` sessions out of the mutation path. The entrypoint
+   215	    also enforces this contract before executing any bootstrap command.
+   216	    """
+   217	
+   218	    mode = os.getenv("STARTUP_DB_MUTATION_MODE", "disabled")
+   219	    if mode not in {"disabled", OPERATOR_STARTUP_MUTATION_MODE}:
+   220	        raise RuntimeError(
+   221	            "STARTUP_DB_MUTATION_MODE must be exactly 'disabled' or 'operator'"
+   222	        )
+   223	    return (
+   224	        mode == OPERATOR_STARTUP_MUTATION_MODE
+   225	        and os.getenv("SERVICE_TYPE") == OPERATOR_STARTUP_SERVICE_TYPE
+   226	        and _management_command(argv) in OPERATOR_STARTUP_MUTATION_COMMANDS
+   227	    )
+   228	
+   229	
+   230	def schedule_registration_authorized(argv: list[str]) -> bool:
+   231	    """Authorize the one-shot schedule registrar's closed command line."""
+   232	
+   233	    command = _management_command(argv)
+   234	    return (
+   235	        os.getenv("SERVICE_TYPE") == SCHEDULE_REGISTRAR_SERVICE_TYPE
+   236	        and command == SCHEDULE_REGISTRATION_COMMAND
+   237	        and not argv[argv.index(command) + 1 :]
+   238	    )
+   239	
+   240	
+   241	def explicit_management_mutation_authorized(argv: list[str]) -> bool:
+   242	    """Authorize one allowlisted explicit command, never an AppConfig hook.
+   243	
+   244	    Hosted deployments require the dedicated operator/bootstrap pair, except
+   245	    the schedule registrar's bare registration. Local and self-hosted
+   246	    entrypoints preserve their documented migration workflow only when they
+   247	    explicitly export ``NO_STARTUP_DB_MUTATIONS=false``; that explicit local
+   248	    mode also runs the ``LOCAL_DEVELOPER_COMMANDS``.
+   249	    """
+   250	
+   251	    command = _management_command(argv)
+   252	    if command == "retire_org_keys_733":
+   253	        # Unlike developer commands, retirement never uses the local-mode bypass.
+   254	        return operator_startup_mutation_authorized(argv)
+   255	    explicit_local_mode = (
+   256	        os.getenv("NO_STARTUP_DB_MUTATIONS") == "false"
+   257	        and not hosted_startup_environment()
+   258	    )
+   259	    if command in LOCAL_DEVELOPER_COMMANDS:
+   260	        return explicit_local_mode
+   261	    if command not in OPERATOR_STARTUP_MUTATION_COMMANDS:
+   262	        return False
+   263	    if operator_startup_mutation_authorized(argv) or schedule_registration_authorized(
+   264	        argv
+   265	    ):
+   266	        return True
+   378	class ModelHubConfig(AppConfig):
+   379	    default_auto_field = "django.db.models.BigAutoField"
+   380	    name = "model_hub"
+   381	
+   382	    def ready(self):
+   383	        # Import signal handlers, then enforce the mutation-free startup
+   384	        # contract before any application process can serve work.
+   385	        # Never mutate a database while the application registry initializes.
+   386	        import sys
+   387	
+   388	        import model_hub.signals  # noqa: F401
+   389	
+   390	        startup_db_mutations_disabled()
+   391	        if command := guarded_management_command(sys.argv):
+   392	            if not explicit_management_mutation_authorized(sys.argv):
+   393	                raise RuntimeError(
+   394	                    f"{command} is disabled during mutation-free startup. "
+   395	                    f"Only {sorted(OPERATOR_STARTUP_MUTATION_COMMANDS)} may run "
+   396	                    "in a one-shot SERVICE_TYPE=bootstrap process with "
+   397	                    "STARTUP_DB_MUTATION_MODE=operator, or via the explicit "
+   398	                    "local migration mode (NO_STARTUP_DB_MUTATIONS=false outside "
+   399	                    "a hosted deployment, as ./bin/dev manage runs), which also "
+   400	                    f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}"
+   401	                )
+   402	            if command == "migrate":
+   403	                post_migrate.connect(
+   404	                    _seed_prompt_labels_after_migrate,
+   405	                    sender=self,
+   406	                    dispatch_uid="model_hub_seed_default_prompt_labels",
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/entrypoint.sh | nl -ba | sed -n 15\,90p\;221\,234p\;299\,339p  # credential-bearing lines removed
+    15	# SERVICE_TYPE=bootstrap and STARTUP_DB_MUTATION_MODE=operator. Development and
+    16	# self-hosted compose retain the existing default startup behavior.
+    17	# Temporal schedules are not database state: SERVICE_TYPE=temporal-schedules is
+    18	# the one-shot job a deploy runs to create or update this release's schedules,
+    19	# with database mutations still disabled.
+    20	CLOUD_STARTUP=false
+    21	case "$ENV_TYPE" in
+    22	    "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING") CLOUD_STARTUP=true ;;
+    23	esac
+    24	case "$CLOUD_DEPLOYMENT" in
+    25	    "US"|"EU"|"DEV"|"us"|"eu"|"dev") CLOUD_STARTUP=true ;;
+    26	esac
+    27	
+    28	# Runtime mode is derived from ENV_TYPE, independently of cloud mutation policy.
+    29	PRODUCTION_RUNTIME=false
+    30	case "$ENV_TYPE" in
+    31	    [pP][rR][oO][dD]|[pP][rR][oO][dD][uU][cC][tT][iI][oO][nN]|[sS][tT][aA][gG][iI][nN][gG]) PRODUCTION_RUNTIME=true ;;
+    32	esac
+    33	
+    34	STARTUP_DB_MUTATION_MODE=${STARTUP_DB_MUTATION_MODE:-disabled}
+    35	case "$STARTUP_DB_MUTATION_MODE" in
+    36	    "disabled"|"operator") ;;
+    37	    *)
+    38	        echo "ERROR: STARTUP_DB_MUTATION_MODE must be exactly 'disabled' or 'operator'"
+    39	        exit 64
+    40	        ;;
+    41	esac
+    42	
+    43	OPERATOR_BOOTSTRAP=false
+    44	if [ "$CLOUD_STARTUP" = "true" ] && [ "$SERVICE_TYPE" = "bootstrap" ] && [ "$STARTUP_DB_MUTATION_MODE" = "operator" ]; then
+    45	    OPERATOR_BOOTSTRAP=true
+    46	fi
+    47	
+    48	if [ "${NO_STARTUP_DB_MUTATIONS+x}" != "x" ]; then
+    49	    if [ "$OPERATOR_BOOTSTRAP" = "true" ]; then
+    50	        NO_STARTUP_DB_MUTATIONS=false
+    51	    elif [ "$CLOUD_STARTUP" = "true" ]; then
+    52	        NO_STARTUP_DB_MUTATIONS=true
+    53	    else
+    54	        NO_STARTUP_DB_MUTATIONS=false
+    55	    fi
+    56	fi
+    57	case "$NO_STARTUP_DB_MUTATIONS" in
+    58	    "true"|"false") ;;
+    59	    *)
+    60	        echo "ERROR: NO_STARTUP_DB_MUTATIONS must be exactly 'true' or 'false'"
+    61	        exit 64
+    62	        ;;
+    63	esac
+    64	
+    65	if [ "$OPERATOR_BOOTSTRAP" = "true" ] && [ "$NO_STARTUP_DB_MUTATIONS" != "false" ]; then
+    66	    echo "ERROR: operator bootstrap requires NO_STARTUP_DB_MUTATIONS=false"
+    67	    exit 64
+    68	fi
+    69	
+    70	if [ "$CLOUD_STARTUP" = "true" ] && [ "$NO_STARTUP_DB_MUTATIONS" = "false" ]; then
+    71	    if [ "$OPERATOR_BOOTSTRAP" != "true" ]; then
+    72	        echo "ERROR: hosted database mutations require SERVICE_TYPE=bootstrap and STARTUP_DB_MUTATION_MODE=operator"
+    73	        exit 64
+    74	    fi
+    75	fi
+    76	
+    77	if [ "$CLOUD_STARTUP" = "true" ] && [ "$SERVICE_TYPE" = "bootstrap" ] && [ "$OPERATOR_BOOTSTRAP" != "true" ]; then
+    78	    echo "ERROR: hosted bootstrap requires STARTUP_DB_MUTATION_MODE=operator"
+    79	    exit 64
+    80	fi
+    81	
+    82	# Operator bootstrap must execute the complete one-shot path even if an
+    83	# inherited workload environment set FAST_STARTUP=true. Ordinary services keep
+    84	# their configured FAST_STARTUP value; mutation permission is enforced below as
+    85	# a separate boundary.
+    86	if [ "$OPERATOR_BOOTSTRAP" = "true" ]; then
+    87	    FAST_STARTUP=false
+    88	fi
+    89	export NO_STARTUP_DB_MUTATIONS
+    90	export STARTUP_DB_MUTATION_MODE
+   221	}
+   222	
+   223	# Function to run migrations with error handling
+   224	run_migrations() {
+   225	    echo "Running database migrations..."
+   226	    if ! python manage.py migrate --noinput; then
+   227	        echo "ERROR: Database migrations failed"
+   228	        exit 1
+   229	    fi
+   230	    echo "Migrations completed successfully"
+   231	}
+   232	
+   233	# Function to create cache table if it doesn't exist
+   234	create_cache_table() {
+   299	
+   300	# Run startup checks for services that need them (skip in FAST_STARTUP mode).
+   301	# FAST_STARTUP controls validation latency only. Database mutation permission
+   302	# is independently controlled by NO_STARTUP_DB_MUTATIONS.
+   303	if [ "$FAST_STARTUP" != "true" ]; then
+   304	    case "$SERVICE_TYPE" in
+   305	        "backend"|"worker"|"beat"|"grpc"|"bootstrap")
+   306	            wait_for_db
+   307	            ;;
+   308	    esac
+   309	
+   310	    if [ "$NO_STARTUP_DB_MUTATIONS" = "true" ]; then
+   311	        echo "NO_STARTUP_DB_MUTATIONS=true: skipping cache-table, migration, and seed writes"
+   312	        if [ "$SERVICE_TYPE" = "backend" ]; then
+   313	            collect_static
+   314	            if [ "$PRODUCTION_RUNTIME" = "true" ]; then
+   315	                validate_django
+   316	            fi
+   317	        fi
+   318	    else
+   319	        case "$SERVICE_TYPE" in
+   320	            "backend"|"worker"|"bootstrap")
+   321	                create_cache_table
+   322	                ;;
+   323	        esac
+   324	
+   325	        if [ "$SERVICE_TYPE" = "backend" ] || [ "$SERVICE_TYPE" = "bootstrap" ]; then
+   326	            run_migrations
+   327	            if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+   328	                python manage.py seed_system_evals
+   329	            fi
+   330	            collect_static
+   331	            if [ "$PRODUCTION_RUNTIME" = "true" ]; then
+   332	                validate_django
+   333	            fi
+   334	        fi
+   335	    fi
+   336	else
+   337	    echo "FAST_STARTUP mode: skipping DB checks, migrations, and static collection"
+   338	fi
+   339	
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/README.md | nl -ba | sed -n 94\,127p  # credential-bearing lines removed
+    94	The prohibition above is on using the mutating root stack as a _workaround_ — on
+    95	letting `up` apply schema implicitly. It is not a prohibition on initializing at
+    96	all. A first install has to run these jobs once, deliberately, one at a time,
+    97	reviewing each before the next.
+    98	
+    99	Run them against the production env file, overriding only the command so each job
+   100	applies instead of checking. `run --rm` starts the named job and any required
+   101	dependencies that are not already satisfied; it does not bring up the application.
+   102	
+   103	```bash
+   104	cd <repo root>
+   105	COMPOSE="docker compose --env-file deploy/.env.production \
+   106	  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+   107	# With the Omega Hub on (COMPOSE_PROFILES lists hub), add
+   108	# -f deploy/docker-compose.production.hub.yml at the end of COMPOSE.
+   109	
+   110	# 1. PostgreSQL schema, system evals and Temporal schedules.
+   111	#    Run the image's own entrypoint with SERVICE_TYPE=bootstrap rather than a
+   112	#    hand-written `manage.py migrate`: the bootstrap path is what also seeds
+   113	#    system evals and registers Temporal schedules, and ordinary startup now
+   114	#    deliberately does neither. All three overrides are required; together
+   115	#    they are the explicit operator authorization -- the overlay pins this job to
+   116	#    `migrate --check` with NO_STARTUP_DB_MUTATIONS=true, and both the
+   117	#    entrypoint and Django's own startup guard refuse a bare `migrate` without
+   118	#    them.
+   119	$COMPOSE run --rm \
+   120	  -e SERVICE_TYPE=bootstrap \
+   121	  -e STARTUP_DB_MUTATION_MODE=operator \
+   122	  -e NO_STARTUP_DB_MUTATIONS=false \
+   123	  --entrypoint bash postgres-schema-bootstrap ./entrypoint.sh
+   124	
+   125	# 2. Native ClickHouse objects.
+   126	$COMPOSE run --rm clickhouse-native-bootstrap --phase native --apply
+   127	
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:docker-compose.distributed.yml | nl -ba | sed -n 304\,333p  # credential-bearing lines removed
+   304	    dockerfile: Dockerfile
+   305	    args:
+   306	      REVISION: ${FUTURE_AGI_REVISION:-}
+   307	    labels:
+   308	      org.opencontainers.image.revision: ${FUTURE_AGI_REVISION:-}
+   309	
+   310	services:
+   311	  # One dependency graph for cold installs and restarts. Failed jobs retain
+   312	  # their state and block dependants; they are never automatically restarted.
+   313	  postgres-schema-bootstrap:
+   314	    <<: &backend-bootstrap
+   315	      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+   316	      working_dir: /app/backend
+   317	      restart: "no"
+   318	    environment:
+   319	      <<: *backend-env
+   320	      SERVICE_TYPE: bootstrap
+   321	      FAST_STARTUP: "false"
+   322	      NO_STARTUP_DB_MUTATIONS: "false"
+   323	      # Preserve the existing application schedules; workers only start after
+   324	      # CDC readiness. This is not a catalog refresh/backfill scheduler.
+   325	      REGISTER_TEMPORAL_SCHEDULES: "true"
+   326	    depends_on:
+   327	      postgres:
+   328	        condition: service_healthy
+   329	      redis:
+   330	        condition: service_healthy
+   331	      temporal:
+   332	        condition: service_healthy
+   333	
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/docker-compose.production.yml | nl -ba | sed -n 1\,14p\;55\,68p  # credential-bearing lines removed
+     1	# Production overlay for the distributed topology. Layered on top of
+     2	# docker-compose.distributed.yml:
+     3	#   docker compose --env-file deploy/.env.production \
+     4	#     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d
+     5	# Re-binds required env vars with ${VAR:?error} so compose refuses to boot
+     6	# if any are still unset. Pair with deploy/.env.production.
+     7	
+     8	x-production-backend-env: &production-backend-env
+     9	  ENV_TYPE: production
+    10	  NO_STARTUP_DB_MUTATIONS: "true"
+    11	  FI_SKIP_CH25_MIGRATION: "1"
+    55	  postgres-schema-bootstrap:
+    56	    image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    57	    environment:
+    58	      <<: *production-backend-env
+    59	    entrypoint: ["python"]
+    60	    command: ["manage.py", "migrate", "--check", "--noinput"]
+    61	
+    62	  clickhouse-native-bootstrap:
+    63	    image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    64	    environment:
+    65	      <<: *production-backend-env
+    66	    command: ["--phase", "native"]
+    67	
+    68	  peerdb-init:
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/docker-compose.hosted.yml | nl -ba | sed -n 1\,51p\;88\,115p  # credential-bearing lines removed
+     1	# Standalone preparation manifest, NOT an overlay on the local/bootstrap
+     2	# stack. Use external datastores and an independently qualified ingress.
+     3	# No ports are published: admin/control-plane surfaces remain internal.
+     4	# Worker resumption is explicit, after the migration/sync receipts.
+     5	x-backend-env: &backend-env
+     6	  AGENTCC_DEPLOYMENT_PROFILE: hosted
+     7	  ENV_TYPE: production
+     8	  NO_STARTUP_DB_MUTATIONS: "true"
+     9	  STARTUP_DB_MUTATION_MODE: disabled
+    10	  REGISTER_TEMPORAL_SCHEDULES: "false"
+    11	  FI_SKIP_CH25_MIGRATION: "1"
+    12	  BASE_URL: ${BASE_URL:?required operator API URL}
+    13	  FRONTEND_URL: ${FRONTEND_URL:?required operator frontend URL}
+    19	  AGENTCC_GATEWAY_INTERNAL_URL: http://agentcc-gateway:8080
+    20	  AGENTCC_INTERNAL_URL: http://agentcc-gateway:8080
+    21	  AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: "false"
+    22	  # The settlement drain reads the gateway billing outbox, not the cache DB.
+    23	  # REDIS_URL must use the SAME Redis instance and database 4 as the mounted
+    24	  # config.hosted.example.yaml. A db-0 URL otherwise silently drains nothing.
+    25	  # The shared DB assertion makes a mismatched backend/worker fail at startup.
+    26	  REDIS_URL: ${REDIS_URL:?required gateway billing Redis URL using database 4}
+    27	  AGENTCC_REDIS_DB: "4"
+    28	  PGBOUNCER_HOST: ${PG_HOST:?required PostgreSQL host}
+    29	  PGBOUNCER_PORT: ${PG_PORT:?required PostgreSQL port}
+    30	  PG_HOST: ${PG_HOST:?required PostgreSQL host}
+    31	  PG_PORT: ${PG_PORT:?required PostgreSQL port}
+    32	  PG_DB: ${PG_DB:?required database name}
+    33	  PG_USER: ${PG_USER:?required database user}
+    35	  CH_HOST: ${CH_HOST:?required ClickHouse host}
+    36	  CH_PORT: ${CH_PORT:?required ClickHouse native port}
+    37	  CH_USER: ${CH_USER:?required ClickHouse user}
+    39	  TEMPORAL_HOST: ${TEMPORAL_HOST:?required Temporal endpoint}
+    40	
+    41	services:
+    42	  backend:
+    43	    image: ${BACKEND_IMAGE:?required repository}@${BACKEND_DIGEST:?required sha256 digest}
+    44	    entrypoint: ["granian"]
+    45	    command:
+    46	      [
+    47	        "--interface",
+    48	        "asgi",
+    49	        "tfc.asgi:application",
+    50	        "--host",
+    51	        "0.0.0.0",
+    88	      # Exact operator backend only: saved evaluation callbacks use this dialer
+    89	      # too. MCP remains disabled; no subnet or K2 exception is admitted.
+    90	      AGENTCC_MCP_EGRESS_PRIVATE_ALLOW: backend:8000
+    91	      AGENTCC_SYNC_ON_STARTUP: "true"
+    92	      AGENTCC_SYNC_INTERVAL: 60s
+    93	      AGENTCC_REDIS_ADDRESS: ${AGENTCC_REDIS_ADDRESS:?required shared Redis address}
+    94	      AGENTCC_REDIS_DB: "4"
+    96	      AGENTCC_TRUSTED_PROXY_CIDR: ${AGENTCC_TRUSTED_PROXY_CIDR:?required exact proxy address or CIDR}
+    97	    volumes:
+    98	      - ../agentcc-gateway/config.hosted.example.yaml:/etc/agentcc/config.yaml:ro
+    99	    expose: ["8080"]
+   100	    healthcheck:
+   101	      test:
+   102	        ["CMD", "/usr/local/bin/healthcheck", "http://127.0.0.1:8080/readyz"]
+   103	      timeout: 4s
+   104	      interval: 10s
+   105	      start_period: 60s
+   106	    stop_grace_period: 45s
+   107	
+   108	  worker:
+   109	    image: ${BACKEND_IMAGE:?required repository}@${BACKEND_DIGEST:?required sha256 digest}
+   110	    profiles: ["resume-workers-after-acceptance"]
+   111	    entrypoint: ["python"]
+   112	    command: ["manage.py", "start_temporal_worker"]
+   113	    environment:
+   114	      <<: *backend-env
+   115	      SERVICE_TYPE: worker
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/helm/futureagi/templates/hosted-migration-job.yaml | nl -ba | sed -n 1\,92p  # credential-bearing lines removed
+     1	{{- if and .Values.hosted.enabled .Values.hosted.migration.phase -}}
+     2	{{- $op := .Values.hosted.migration -}}
+     3	{{- $b := .Values.backend -}}
+     4	{{- $component := dict "SERVICE_TYPE" "bootstrap" "STARTUP_DB_MUTATION_MODE" "operator" "NO_STARTUP_DB_MUTATIONS" "false" "REGISTER_TEMPORAL_SCHEDULES" "false" -}}
+     5	# Intentionally NO Helm/Argo hook: selecting a profile never mutates a database.
+     6	# Render/apply this Job separately for each approved phase. No arbitrary command.
+     7	apiVersion: batch/v1
+     8	kind: Job
+     9	metadata:
+    10	  name: {{ include "futureagi.fullname" . }}-hosted-{{ $op.phase }}
+    11	  namespace: {{ .Release.Namespace }}
+    12	  labels:
+    13	    {{- include "futureagi.componentLabels" (dict "root" . "component" "bootstrap") | nindent 4 }}
+    14	spec:
+    15	  backoffLimit: 0
+    16	  activeDeadlineSeconds: {{ $op.activeDeadlineSeconds | int }}
+    17	  template:
+    18	    metadata:
+    19	      labels:
+    20	        {{- include "futureagi.componentLabels" (dict "root" . "component" "bootstrap") | nindent 8 }}
+    21	    spec:
+    22	      restartPolicy: Never
+    24	      securityContext:
+    25	        {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $b.podSecurityContext) | nindent 8 }}
+    27	      containers:
+    28	        - name: hosted-migration
+    29	          image: {{ include "futureagi.image" (dict "root" . "image" $b.image "digestKey" "backend") }}
+    30	          command: ["python", "manage.py", "hosted_gateway_migrate"]
+    31	          args:
+    32	            - {{ $op.phase | quote }}
+    33	            {{- if $op.apply }}
+    34	            - --apply
+    35	            - --quiesced
+    36	            {{- if eq $op.phase "backfill" }}
+    37	            - --compatible-runtime-revision
+    38	            - {{ $op.compatibleRuntimeRevision | quote }}
+    39	            {{- end }}
+    40	            {{- end }}
+    41	          env:
+    42	            {{- include "futureagi.env.python" (dict "root" . "component" $component "direct" true) | trim | nindent 12 }}
+    43	          resources:
+    44	            {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+    45	          securityContext:
+    46	            {{- include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $b.containerSecurityContext) | nindent 12 }}
+    47	          volumeMounts:
+    48	            {{- include "futureagi.python.volumeMounts" . | trim | nindent 12 }}
+    49	      volumes:
+    50	        {{- include "futureagi.python.volumes" . | trim | nindent 8 }}
+    51	{{- end -}}
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/helm/futureagi/templates/bootstrap/job.yaml | nl -ba | sed -n 1\,17p\;38\,46p\;85\,99p  # credential-bearing lines removed
+     1	{{- if not .Values.hosted.enabled -}}
+     2	{{- /*
+     3	`python manage.py bootstrap_install`: migrations, seeds, ClickHouse schema,
+     4	observed-attribute index, change data capture and Temporal schedules. The
+     5	same steps as the Standalone install's deploy/standalone/bin/bootstrap.py; all
+     6	idempotent, so the job runs on every install and upgrade.
+     7	
+     8	On upgrade it runs before the new pods roll out (pre-upgrade). On install it
+     9	runs before any other resource exists (pre-install) when every datastore is
+    10	external, and after the release's resources (post-install) when a datastore
+    11	is bundled, since the job must reach it. Helm waits for the job either way:
+    12	give `helm install/upgrade` a --timeout above bootstrap.activeDeadlineSeconds,
+    13	so Helm sees how the job ended instead of leaving it running.
+    14	
+    15	Argo CD cannot tell an install from an upgrade: by the Helm hooks alone it
+    16	would run a post-install job in PreSync and PostSync on every sync, the
+    17	PreSync run before any bundled datastore exists. Its own hook takes their
+    38	{{- $component := merge (dict
+    39	      "SERVICE_TYPE" "bootstrap"
+    40	      "STARTUP_DB_MUTATION_MODE" "operator"
+    41	      "NO_STARTUP_DB_MUTATIONS" "false"
+    42	      "REGISTER_TEMPORAL_SCHEDULES" "true") (include "futureagi.omega.scheduleEnv" . | fromYaml) (include "futureagi.omega.envFromPins" . | fromYaml) -}}
+    43	apiVersion: batch/v1
+    44	kind: Job
+    45	metadata:
+    46	  name: {{ include "futureagi.component" $ctx }}
+    85	        - name: bootstrap
+    86	          image: {{ include "futureagi.image" (dict "root" . "image" $b.image "digestKey" "backend") }}
+    87	          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $b.image) }}
+    88	          # The first admin (bootstrap.admin) is a step of bootstrap_install,
+    89	          # fed by FAGI_ADMIN_* below: created once, never changed afterwards.
+    90	          command: ["python", "manage.py", "bootstrap_install"]
+    91	          args:
+    92	            {{- toYaml $args | nindent 12 }}
+    93	          env:
+    94	            {{- include "futureagi.env.python" (dict "root" . "component" $component "catalogWriter" true "direct" true) | trim | nindent 12 }}
+    98	            {{- end }}
+    99	            {{- end }}
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/standalone/supervisord.conf | nl -ba | sed -n 84\,98p  # credential-bearing lines removed
+    84	; Schema, seeds and schedules in one Django process. Runs on every start; a
+    85	; failure is retried after a 30 s back-off. Meanwhile it answers the API port
+    86	; with a JSON 503. When done it frees the port for the API, re-executes itself
+    87	; as a small waiter that switches the UI to the app once /health/ answers, and
+    88	; exits (see bin/bootstrap.py).
+    89	[program:bootstrap]
+    90	command=python /opt/futureagi/bin/bootstrap.py
+    91	directory=/app/backend
+    92	priority=20
+    93	autorestart=unexpected
+    94	exitcodes=0
+    95	startsecs=0
+    96	stdout_logfile=/dev/stdout
+    97	stdout_logfile_maxbytes=0
+    98	redirect_stderr=true
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:deploy/standalone/bin/bootstrap.py | nl -ba | sed -n 587\,602p\;690\,719p\;747\,790p  # credential-bearing lines removed
+   587	
+   588	def configure_django() -> None:
+   589	    """This process alone may mutate the databases. The backend is importable
+   590	    from here on; main() sets Django up once the datastores answer."""
+   591	    os.environ["NO_STARTUP_DB_MUTATIONS"] = "false"
+   592	    os.environ["SERVICE_TYPE"] = "bootstrap"
+   593	    # Django's historical 0078 migration must never replay the ClickHouse SQL glob.
+   594	    os.environ.setdefault("FI_SKIP_CH25_MIGRATION", "1")
+   595	    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+   596	    sys.path.insert(0, str(PROJECT_ROOT))
+   597	    os.chdir(PROJECT_ROOT)
+   598	
+   599	
+   600	def refuse_foreign_database() -> bool:
+   601	    """Stop before adopting a Postgres database this install did not create.
+   602	
+   690	def unapplied_migrations(migrations: list[str]) -> set[str]:
+   691	    """On-disk migrations the database has not recorded (all when it is new)."""
+   692	    from django.db import connection
+   693	
+   694	    if "django_migrations" not in connection.introspection.table_names():
+   695	        return set(migrations)
+   696	    with connection.cursor() as cursor:
+   697	        cursor.execute("SELECT app, name FROM django_migrations")
+   698	        applied = {f"{app}/{name}" for app, name in cursor.fetchall()}
+   699	    return set(migrations) - applied
+   700	
+   701	
+   702	def migrate_and_seed() -> str:
+   703	    """bootstrap_install's migrate and seeds, skipped while the image and the
+   704	    applied migrations are unchanged since the last successful boot."""
+   705	    import tfc.management.commands.bootstrap_install as steps
+   706	
+   707	    fingerprint, migrations = schema_fingerprint()
+   708	    stored = FINGERPRINT.read_text().strip() if FINGERPRINT.exists() else None
+   709	    if stored == fingerprint and not unapplied_migrations(migrations):
+   710	        log(
+   711	            "image and migrations unchanged since the last boot; skipping migrate and seeds"
+   712	        )
+   713	        return fingerprint
+   714	    set_phase("migrating")
+   715	    steps.migrate_and_seed(log)
+   716	    return fingerprint
+   717	
+   718	
+   719	def collect_static() -> None:
+   747	        if exc.name != BOOTSTRAP_INSTALL:
+   748	            raise
+   749	        raise BootstrapError(
+   750	            "this backend image predates the Standalone setup: it has no "
+   751	            "`manage.py bootstrap_install`, whose steps this bootstrap runs. Build "
+   752	            "the image on a backend from the same checkout (./bin/install "
+   753	            "--from-source does) or on a release that ships it."
+   754	        ) from None
+   755	
+   756	    for name, host, port in steps.datastore_endpoints():
+   757	        steps.wait_tcp(name, host, port, 300, log)
+   758	
+   759	    import django
+   760	
+   761	    django.setup()
+   762	    adopting = refuse_foreign_database()
+   763	    fingerprint = migrate_and_seed()
+   764	    set_phase("clickhouse")
+   765	    steps.clickhouse_native_schema(log, 600)
+   766	    steps.property_catalog(log)
+   767	    set_phase("schedules")
+   768	    steps.with_retries(
+   769	        "Temporal search attributes",
+   770	        lambda: steps.register_search_attributes(log),
+   771	        log,
+   772	    )
+   773	    set_phase("cdc")
+   774	    steps.change_data_capture(log, attempts=12, delay=5)
+   775	    set_phase("schedules")
+   776	    steps.with_retries(
+   777	        "Temporal schedules",
+   778	        lambda: steps.call("register_temporal_schedules", log),
+   779	        log,
+   780	    )
+   781	    collect_static()
+   782	
+   783	    FINGERPRINT.write_text(fingerprint + "\n")
+   784	    if adopting:
+   785	        ADOPTED.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
+   786	    # The API binds the port the moment READY lets it start.
+   787	    stop_placeholder()
+   788	    set_phase("api")
+   789	    READY.touch()
+   790	    log(
+
++ git -C /srv/fleet/work/w1 show 397e9f15c4a7c52e8c637480298abe20333cc248:futureagi/tfc/management/commands/bootstrap_install.py | nl -ba | sed -n 184\,249p\;373\,455p  # credential-bearing lines removed
+   184	def mutations_authorized(command: str = "migrate") -> bool:
+   185	    from model_hub.apps import explicit_management_mutation_authorized
+   186	
+   187	    return explicit_management_mutation_authorized(["manage.py", command])
+   188	
+   189	
+   190	def authorization_hint() -> str:
+   191	    env_type = os.environ.get("ENV_TYPE", "")
+   192	    hint = "Set NO_STARTUP_DB_MUTATIONS=false for the bootstrap"
+   193	    if env_type.strip().lower() in HOSTED_ENV_TYPES:
+   194	        hint += (
+   195	            f"; with ENV_TYPE={env_type} also SERVICE_TYPE=bootstrap and "
+   196	            "STARTUP_DB_MUTATION_MODE=operator"
+   197	        )
+   198	    return hint + (
+   199	        ". The Helm chart sets these on its bootstrap job only; the Standalone "
+   200	        "bootstrap sets all but STARTUP_DB_MUTATION_MODE (set that on the app "
+   201	        "service)."
+   202	    )
+   203	
+   204	
+   205	def call(command: str, log: Callable[[str], None], **options) -> None:
+   206	    """call_command under the same authorization as ``manage.py <command>``."""
+   207	    from django.apps import apps
+   208	    from django.core.management import call_command
+   209	    from django.db.models.signals import post_migrate
+   210	
+   211	    from model_hub.apps import (
+   212	        OPERATOR_STARTUP_MUTATION_COMMANDS,
+   213	        _seed_prompt_labels_after_migrate,
+   214	    )
+   215	
+   216	    if command in OPERATOR_STARTUP_MUTATION_COMMANDS and not mutations_authorized(
+   217	        command
+   218	    ):
+   219	        raise BootstrapError(
+   220	            f"{command} is not authorized here. {authorization_hint()}"
+   221	        )
+   222	    if command == "migrate":
+   223	        # ModelHubConfig.ready() connects this only when argv is `migrate`.
+   224	        post_migrate.connect(
+   225	            _seed_prompt_labels_after_migrate,
+   226	            sender=apps.get_app_config("model_hub"),
+   227	            dispatch_uid="model_hub_seed_default_prompt_labels",
+   228	        )
+   229	    started = time.monotonic()
+   230	    log(f"{command} ...")
+   231	    call_command(command, **options)
+   232	    log(f"{command} done in {time.monotonic() - started:.1f}s")
+   233	
+   234	
+   235	def migrate_and_seed(log: Callable[[str], None]) -> None:
+   236	    try:
+   237	        call("createcachetable", log, database="default")
+   238	    except BootstrapError:
+   239	        raise
+   240	    except Exception as exc:  # non-fatal, as in entrypoint.sh
+   241	        log(f"createcachetable failed (continuing): {exc}")
+   242	    call("migrate", log, interactive=False, verbosity=1)
+   243	    call("seed_system_evals", log)
+   244	
+   245	
+   246	def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
+   247	    from tracer.services.clickhouse import oss_cdc_install
+   248	
+   249	    log("ClickHouse native schema ...")
+   373	            raise
+   374	        log("this image has no outbox CDC installer; skipping change data capture")
+   375	        return
+   376	    try:
+   377	        mode = oss_outbox_cdc.cdc_mode()
+   378	    except ValueError as exc:
+   379	        raise BootstrapError(str(exc)) from None
+   380	
+   381	    def ensure() -> None:
+   382	        try:
+   383	            result = oss_outbox_cdc.ensure_installed()
+   384	        except ValueError as exc:
+   385	            # The installer's own errors say what to do; retrying cannot help.
+   386	            raise BootstrapError(
+   387	                f"change data capture (FI_CDC_MODE={mode}): {exc}"
+   388	            ) from None
+   389	        except Exception as exc:
+   391	            raise RuntimeError(f"{type(exc).__name__} from the CDC installer") from None
+   392	        log(f"change data capture: {json.dumps(result, default=str)}")
+   393	
+   394	    log(f"change data capture (FI_CDC_MODE={mode}) ...")
+   395	    with_retries("change data capture", ensure, log, attempts=attempts, delay=delay)
+   396	
+   397	
+   398	def first_admin(log: Callable[[str], None], env=None) -> None:
+   399	    """The first admin from FAGI_ADMIN_EMAIL, FAGI_ADMIN_NAME and
+   401	    names ./bin/install reads). Created once; an existing account with that
+   403	    env = os.environ if env is None else env
+   404	    email = (env.get("FAGI_ADMIN_EMAIL") or "").strip()
+   405	    if not email:
+   406	        return
+   407	    from django.contrib.auth import get_user_model
+   408	
+   409	    if get_user_model().objects.filter(email__iexact=email).exists():
+   410	        log(f"first admin {email} already exists: left unchanged")
+   411	        return
+   412	    from django.core.exceptions import ValidationError
+   413	
+   414	    from accounts.utils import create_owner_account
+   415	
+   416	    try:
+   417	        create_owner_account(
+   418	            email,
+   419	            (env.get("FAGI_ADMIN_NAME") or "").strip(),
+   421	            telemetry_source="helm",
+   422	        )
+   423	    except ValidationError as exc:
+   424	        raise BootstrapError(
+   425	            f"the first admin {email}: {' '.join(exc.messages)} Check "
+   428	        ) from None
+   429	    log(f"first admin {email} created")
+   430	
+   431	
+   432	def summary(env=None) -> list[str]:
+   434	    env = os.environ if env is None else env
+   435	    database = settings.DATABASES["default"]
+   436	    lines = [
+   437	        f"Future AGI {env.get('FUTURE_AGI_VERSION') or 'unknown version'} "
+   438	        f"(ENV_TYPE={env.get('ENV_TYPE', 'local')}, FI_CDC_MODE="
+   439	        f"{env.get('FI_CDC_MODE', 'peerdb')})",
+   440	        f"Postgres   {database.get('HOST')}:{database.get('PORT')}/{database.get('NAME')}"
+   441	        f" as {database.get('USER')}",
+   442	        f"ClickHouse {env.get('CH_HOST', 'clickhouse')}:{env.get('CH_HTTP_PORT', '8123')}"
+   443	        f"/{env.get('CH_DATABASE', 'default')}",
+   444	        f"Temporal   {env.get('TEMPORAL_HOST', 'localhost:7233')} namespace "
+   445	        f"{env.get('TEMPORAL_NAMESPACE', 'default')}",
+   446	    ]
+   447	    redis = url_endpoint(getattr(settings, "REDIS_URL", "") or "", 6379)
+   448	    if redis:
+   449	        lines.append(f"Redis      {redis[0]}:{redis[1]}")
+   450	    return lines
+   451	
+   452	
+   453	class Command(BaseCommand):
+   454	    help = (
+   455	        "Install or upgrade the database schema, seeds, ClickHouse schema, "

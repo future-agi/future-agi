@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://sketchfab.com/developers/data-api/v3",
+    "sha256": "cee15b2c31dfbcfc9b87ffcd3d5c6812d1c0aab841400fc9018b89f6cf686a50"
+  },
+  "tools": [
+    {
+      "name": "list_models_3d",
+      "title": "List Sketchfab models 3d",
+      "description": "Retrieve a paginated list of models 3d from Sketchfab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum models 3d per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_model_3d",
+      "title": "Get Sketchfab model 3d",
+      "description": "Fetch full details for one Sketchfab model 3d by uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/{uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model 3d identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_models_3d",
+      "title": "Search Sketchfab models 3d",
+      "description": "Search and filter Sketchfab models 3d by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for models 3d"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_model_3d",
+      "title": "Create Sketchfab model 3d",
+      "description": "Create a new model 3d record in Sketchfab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "3D model title"
+          },
+          "is_downloadable": {
+            "type": "boolean",
+            "description": "Permit glTF download"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_model_3d",
+      "title": "Update Sketchfab model 3d",
+      "description": "Update fields on an existing Sketchfab model 3d.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/models/{uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model 3d identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "3D model title"
+          },
+          "is_downloadable": {
+            "type": "boolean",
+            "description": "Permit glTF download"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_model_3d",
+      "title": "Delete Sketchfab model 3d",
+      "description": "Permanently delete a model 3d from Sketchfab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/models/{uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model 3d identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_model_collections",
+      "title": "List Sketchfab model collections",
+      "description": "Retrieve a paginated list of model collections from Sketchfab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum model collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_model_collection",
+      "title": "Get Sketchfab model collection",
+      "description": "Fetch full details for one Sketchfab model collection by collection_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/collections/{collection_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_uid": {
+            "type": "string",
+            "description": "Sketchfab model collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "collection_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_model_collection",
+      "title": "Create Sketchfab model collection",
+      "description": "Create a new model collection record in Sketchfab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Curated 3D model collection name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_model_collection",
+      "title": "Update Sketchfab model collection",
+      "description": "Update fields on an existing Sketchfab model collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/collections/{collection_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_uid": {
+            "type": "string",
+            "description": "Sketchfab model collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Curated 3D model collection name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "collection_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_model_collection",
+      "title": "Delete Sketchfab model collection",
+      "description": "Permanently delete a model collection from Sketchfab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/collections/{collection_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_uid": {
+            "type": "string",
+            "description": "Sketchfab model collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "collection_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_model_annotations",
+      "title": "List Sketchfab model annotations",
+      "description": "Retrieve a paginated list of model annotations from Sketchfab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/{uid}/annotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum model annotations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_model_annotation",
+      "title": "Get Sketchfab model annotation",
+      "description": "Fetch full details for one Sketchfab model annotation by annotation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/{uid}/annotations/{annotation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          },
+          "annotation_id": {
+            "type": "string",
+            "description": "Sketchfab model annotation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid",
+          "annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_model_annotation",
+      "title": "Create Sketchfab model annotation",
+      "description": "Create a new model annotation record in Sketchfab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/models/{uid}/annotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          },
+          "name": {
+            "type": "string",
+            "description": "3D hotspot callout title"
+          },
+          "position": {
+            "type": "array",
+            "description": "XYZ 3D world coordinates",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid",
+          "name",
+          "position"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_model_annotation",
+      "title": "Delete Sketchfab model annotation",
+      "description": "Permanently delete a model annotation from Sketchfab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/models/{uid}/annotations/{annotation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          },
+          "annotation_id": {
+            "type": "string",
+            "description": "Sketchfab model annotation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid",
+          "annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_texture_maps",
+      "title": "List Sketchfab texture maps",
+      "description": "Retrieve a paginated list of texture maps from Sketchfab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/{uid}/textures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum texture maps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_texture_map",
+      "title": "Get Sketchfab texture map",
+      "description": "Fetch full details for one Sketchfab texture map by texture_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/{uid}/textures/{texture_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          },
+          "texture_uid": {
+            "type": "string",
+            "description": "Sketchfab texture map identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid",
+          "texture_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_gltf_download",
+      "title": "Request Sketchfab glTF download",
+      "description": "Generate a temporary signed archive link for a downloadable 3D model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/{uid}/download"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_sketchfab_model",
+      "title": "Publish uploaded 3D model",
+      "description": "Make a processed private Sketchfab 3D model live for embedding.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/models/{uid}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Sketchfab model UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketchfab.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

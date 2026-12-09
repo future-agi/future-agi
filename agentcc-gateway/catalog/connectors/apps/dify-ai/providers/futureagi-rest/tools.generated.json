@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dify.ai",
+    "sha256": "c36723a7cfa404108c06e034f77b44cc9650df0877d4ff345319bd2a275e135d"
+  },
+  "tools": [
+    {
+      "name": "list_dify_datasets",
+      "title": "List Dify dify datasets",
+      "description": "Retrieve a paginated list of dify datasets from Dify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dify datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dify_dataset",
+      "title": "Get Dify dify dataset",
+      "description": "Fetch full details for one Dify dify dataset by dify_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets/{dify_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dify_dataset_id": {
+            "type": "string",
+            "description": "Dify dify dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dify_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dify_dataset",
+      "title": "Create Dify dify dataset",
+      "description": "Create a new dify dataset record in Dify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Knowledge base name"
+          },
+          "indexing_technique": {
+            "type": "string",
+            "description": "high_quality or economy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dify_dataset",
+      "title": "Update Dify dify dataset",
+      "description": "Update fields on an existing Dify dify dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/datasets/{dify_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dify_dataset_id": {
+            "type": "string",
+            "description": "Dify dify dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Knowledge base name"
+          },
+          "indexing_technique": {
+            "type": "string",
+            "description": "high_quality or economy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dify_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dify_dataset",
+      "title": "Delete Dify dify dataset",
+      "description": "Permanently delete a dify dataset from Dify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/datasets/{dify_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dify_dataset_id": {
+            "type": "string",
+            "description": "Dify dify dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dify_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dify_documents",
+      "title": "List Dify dify documents",
+      "description": "Retrieve a paginated list of dify documents from Dify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets/{dataset_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dify documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dify_document",
+      "title": "Get Dify dify document",
+      "description": "Fetch full details for one Dify dify document by dify_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets/{dataset_id}/documents/{dify_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "dify_document_id": {
+            "type": "string",
+            "description": "Dify dify document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dataset_id",
+          "dify_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dify_document",
+      "title": "Create Dify dify document",
+      "description": "Create a new dify document record in Dify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets/{dataset_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "text": {
+            "type": "string",
+            "description": "Document text body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dataset_id",
+          "name",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dify_document",
+      "title": "Update Dify dify document",
+      "description": "Update fields on an existing Dify dify document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/datasets/{dataset_id}/documents/{dify_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "dify_document_id": {
+            "type": "string",
+            "description": "Dify dify document identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "text": {
+            "type": "string",
+            "description": "Document text body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dataset_id",
+          "dify_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dify_document",
+      "title": "Delete Dify dify document",
+      "description": "Permanently delete a dify document from Dify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/datasets/{dataset_id}/documents/{dify_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "dify_document_id": {
+            "type": "string",
+            "description": "Dify dify document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dataset_id",
+          "dify_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dify_conversations",
+      "title": "List Dify dify conversations",
+      "description": "Retrieve a paginated list of dify conversations from Dify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dify conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dify_conversation",
+      "title": "Get Dify dify conversation",
+      "description": "Fetch full details for one Dify dify conversation by dify_conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations/{dify_conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dify_conversation_id": {
+            "type": "string",
+            "description": "Dify dify conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dify_conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dify_conversation",
+      "title": "Create Dify dify conversation",
+      "description": "Create a new dify conversation record in Dify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "End-user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "user"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dify_conversation",
+      "title": "Delete Dify dify conversation",
+      "description": "Permanently delete a dify conversation from Dify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/conversations/{dify_conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dify_conversation_id": {
+            "type": "string",
+            "description": "Dify dify conversation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "dify_conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_workflow_logs",
+      "title": "List Dify workflow logs",
+      "description": "Retrieve a paginated list of workflow logs from Dify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "succeeded or failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum workflow logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_workflow_log",
+      "title": "Get Dify workflow log",
+      "description": "Fetch full details for one Dify workflow log by workflow_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/logs/{workflow_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "succeeded or failed"
+          },
+          "workflow_log_id": {
+            "type": "string",
+            "description": "Dify workflow log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "workflow_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_workflow_logs",
+      "title": "Search Dify workflow logs",
+      "description": "Search and filter Dify workflow logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "succeeded or failed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for workflow logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_dify_workflow",
+      "title": "Run Dify AI workflow",
+      "description": "Execute a published Dify multi-node LLM workflow with inputs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "type": "object",
+            "description": "Workflow input variables"
+          },
+          "user": {
+            "type": "string",
+            "description": "Caller user ID"
+          },
+          "response_mode": {
+            "type": "string",
+            "description": "blocking or streaming"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "inputs",
+          "user",
+          "response_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_dify_chat",
+      "title": "Send Dify chat message",
+      "description": "Send a conversational turn to a Dify chatflow or agent app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chat-messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "User message"
+          },
+          "user": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "conversation_id": {
+            "type": "string",
+            "description": "Existing conversation UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dify.ai",
+        "required": [
+          "query",
+          "user"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

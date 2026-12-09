@@ -16,10 +16,8 @@ class DeactivateUserInput(PydanticBaseModel):
 class DeactivateUserTool(BaseTool):
     name = "deactivate_user"
     description = (
-        "Deactivates a user in this organization (soft disable): their "
-        "memberships here go inactive and their data is preserved. The account "
-        "itself is turned off, so the user can no longer log in, only when they "
-        "have no other active organization. Requires admin permissions."
+        "Deactivates a membership in the acting organization. The user will no longer "
+        "have access to this organization; other organizations are unchanged. Requires admin permissions."
     )
     category = "users"
     input_model = DeactivateUserInput
@@ -29,19 +27,24 @@ class DeactivateUserTool(BaseTool):
 
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
-        from accounts.models.workspace import WorkspaceMembership
-        from accounts.services.organization_access import (
-            is_organization_admin,
-            membership_level,
+        from accounts.models.workspace import OrganizationRoles
+        from accounts.services.offboarding import (
+            actor_outranks,
+            offboard_organization_member,
         )
-        from accounts.views.workspace_management import clear_user_redis_cache
-        from sockets.membership import close_sockets_for_membership
-        from tfc.constants.levels import Level
+        from accounts.utils import resolve_org_role
+        from tfc.permissions.rbac import CanManageTargetUser
+        from tfc.utils.tenant_scope import counts_as_member
 
         org = context.organization
         actor = context.user
 
-        if not is_organization_admin(actor, org):
+        # Permission check
+        actor_role = resolve_org_role(actor, org)
+        if actor_role not in [
+            OrganizationRoles.OWNER,
+            OrganizationRoles.ADMIN,
+        ]:
             return ToolResult.error(
                 "You do not have permission to deactivate users. "
                 "Only Owner or Admin roles can deactivate users.",
@@ -49,7 +52,9 @@ class DeactivateUserTool(BaseTool):
             )
 
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            target_user = User.objects.get(id=params.user_id)
+            if not counts_as_member(target_user, org):
+                return ToolResult.not_found("User", str(params.user_id))
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
@@ -61,40 +66,24 @@ class DeactivateUserTool(BaseTool):
             )
 
         if (
-            membership_level(target_user, org) >= Level.OWNER
-            and membership_level(actor, org) < Level.OWNER
+            resolve_org_role(target_user, org) == OrganizationRoles.OWNER
+            and actor_role != OrganizationRoles.OWNER
         ):
             return ToolResult.error(
                 "Only Owners can deactivate another Owner.",
                 error_code="PERMISSION_DENIED",
             )
 
-        if not target_user.is_active:
+        # The same rank rule as member removal: an Admin acts only below Admin.
+        if not actor_outranks(actor_role, target_user, org):
             return ToolResult.error(
-                f"User {target_user.email} is already deactivated.",
-                error_code="VALIDATION_ERROR",
+                CanManageTargetUser.message, error_code="PERMISSION_DENIED"
             )
 
-        # As DeactivateUserAPIView does: the memberships in this organization
-        # go inactive, and the account goes off only when no other
-        # organization membership is active. Lock order: the account row,
-        # then its membership rows.
-        clear_user_redis_cache(target_user.id)
-        with transaction.atomic():
-            target_user.lock_row()
-            OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, organization=org
-            ).update(is_active=False)
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=target_user, workspace__organization=org
-            ).update(is_active=False)
-            has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, is_active=True
-            ).exists()
-            if not has_other_orgs:
-                # Recorded as this organization's, so only it can turn the
-                # account back on.
-                target_user.deactivate_account(org.id)
+        try:
+            offboard_organization_member(target_user, org, actor=actor)
+        except ValueError as exc:
+            return ToolResult.error(str(exc), error_code="VALIDATION_ERROR")
 
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)
@@ -113,8 +102,11 @@ class DeactivateUserTool(BaseTool):
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
                 ("User ID", f"`{target_user.id}`"),
-                ("Status", status),
-                ("Action", action),
+                ("Status", "Deactivated"),
+                (
+                    "Action",
+                    "Access to this organization is disabled. Other organizations are unchanged.",
+                ),
             ]
         )
         content = section("User Deactivated", info)

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "scylladb-cloud"
+version: "1.0.0"
+name: "ScyllaDB Cloud"
+description: "Operate ScyllaDB Cloud ultra-low-latency NoSQL clusters, VPC peerings, backups, and CQL allowlists."
+vendor:
+  name: "ScyllaDB"
+  domains:
+    - "scylladb.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "nosql"
+  - "wide-column"
+  - "databases"
+tags:
+  - "scylladb"
+  - "cassandra"
+  - "low-latency"
+  - "cql"
+docsUrl: "https://cloud.docs.scylladb.com/stable/cloud-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.docs.scylladb.com/stable/cloud-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

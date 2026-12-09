@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "forgerock"
+version: "1.0.0"
+name: "ForgeRock Identity Cloud"
+description: "Enterprise identity cloud featuring orchestration trees, managed objects, and autonomous governance."
+vendor:
+  name: "Ping Identity"
+  domains:
+    - "forgerock.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iam"
+  - "ciam"
+  - "identity"
+tags:
+  - "forgerock"
+  - "openam"
+  - "openidm"
+  - "auth-trees"
+docsUrl: "https://backstage.forgerock.com/docs/idcloud/latest/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://backstage.forgerock.com/docs/idcloud/latest/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

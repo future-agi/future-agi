@@ -1,0 +1,169 @@
+[
+  {
+    "app": "shippo",
+    "oauthModel": "dcr",
+    "appType": "hosted MCP, DCR-only",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "*"
+    ],
+    "sources": [
+      "https://docs.goshippo.com/guides/mcp-server",
+      "https://docs.goshippo.com/guides/mcp-server-setup",
+      "https://mcp.shippo.com/.well-known/oauth-protected-resource",
+      "https://goshippo.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.shippo.com"
+  },
+  {
+    "app": "gumroad",
+    "oauthModel": "dcr",
+    "appConsoleUrl": "none (no pre-registration needed; users revoke access at https://gumroad.com/settings/authorized_applications)",
+    "appType": "hosted MCP, streamable HTTP, OAuth 2.0 with PKCE and dynamic client registration",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "view_public",
+      "view_profile",
+      "view_sales",
+      "edit_products",
+      "view_payouts",
+      "view_library"
+    ],
+    "sources": [
+      "https://gumroad.com/claude",
+      "https://gumroad.com/mcp",
+      "https://gumroad.com/.well-known/mcp.json",
+      "https://gumroad.com/.well-known/oauth-protected-resource/claude/v1/mcp",
+      "https://gumroad.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://gumroad.com/claude/v1/mcp"
+  },
+  {
+    "app": "mollie",
+    "oauthModel": "cimd",
+    "appType": "hosted MCP, streamable HTTP, OAuth (CIMD, DCR fallback)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [],
+    "sources": [
+      "https://docs.mollie.com/docs/mollie-mcp-server",
+      "https://mcp.mollie.com/.well-known/oauth-protected-resource",
+      "https://my.mollie.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.mollie.com/mcp"
+  },
+  {
+    "app": "pendo",
+    "oauthModel": "dcr",
+    "appType": "hosted MCP, OAuth (CIMD and DCR), regional host",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "mcp:tools",
+      "mcp:resources"
+    ],
+    "sources": [
+      "https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server",
+      "https://app.pendo.io/.well-known/oauth-authorization-server",
+      "https://app.pendo.io/.well-known/oauth-protected-resource/mcp/v0/shttp"
+    ],
+    "mcpUrl": "https://{host}/mcp/v0/shttp (hosts: app.pendo.io, us1.app.pendo.io, app.eu.pendo.io, app.jpn.pendo.io, app.au.pendo.io)"
+  },
+  {
+    "app": "productboard",
+    "oauthModel": "dcr",
+    "appType": "none (DCR, no console app)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "identity:read",
+      "documents:read",
+      "documents:write",
+      "entities:read",
+      "entities:write",
+      "fields:write",
+      "notes:read",
+      "notes:write",
+      "members:read",
+      "members:pii:read",
+      "teams:read",
+      "users:read",
+      "users:pii:read",
+      "companies:read"
+    ],
+    "sources": [
+      "https://developer.productboard.com/reference/mcp-install",
+      "https://developer.productboard.com/reference/oauth-public-client",
+      "https://mcp.productboard.com/.well-known/oauth-authorization-server",
+      "https://mcp.productboard.com/.well-known/oauth-protected-resource"
+    ],
+    "mcpUrl": "https://mcp.productboard.com"
+  },
+  {
+    "app": "coinbase",
+    "oauthModel": "cimd",
+    "appType": "hosted MCP, OAuth (CIMD + DCR), vendor client allowlist",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "mcp:portfolios:read",
+      "mcp:portfolios:update",
+      "mcp:accounts:read",
+      "mcp:orders:read",
+      "mcp:orders:create",
+      "mcp:orders:delete",
+      "mcp:trades:read",
+      "mcp:trades:create",
+      "mcp:transfers:create",
+      "mcp:products:read"
+    ],
+    "sources": [
+      "https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp",
+      "https://agents.coinbase.com/.well-known/oauth-protected-resource",
+      "https://login.coinbase.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://agents.coinbase.com/mcp"
+  },
+  {
+    "app": "customer-io",
+    "oauthModel": "dcr",
+    "appType": "vendor_mcp hosted, http transport, oauth2 (DCR, PKCE S256)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "read",
+      "read:sensitive",
+      "write",
+      "write:live",
+      "configure"
+    ],
+    "sources": [
+      "https://docs.customer.io/ai/mcp-server",
+      "https://mcp.customer.io/.well-known/oauth-protected-resource",
+      "https://mcp.customer.io/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.customer.io/mcp"
+  },
+  {
+    "app": "livechat-text",
+    "oauthModel": "dcr",
+    "appType": "none (DCR; no pre-registration console)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "accounts--all:ro",
+      "agents--all:ro",
+      "agents-bot--all:ro",
+      "chats--access:ro",
+      "chats--access:rw",
+      "chats--all:ro",
+      "customers.ban:rw",
+      "customers:ro",
+      "customers:rw",
+      "groups--all:ro",
+      "reports_read",
+      "routing_read",
+      "tags--all:ro"
+    ],
+    "sources": [
+      "https://www.text.com/docs/getting-started/mcp",
+      "https://mcp.text.com/v2/.well-known/oauth-protected-resource",
+      "https://mcp.text.com/v2/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.text.com/v2/"
+  }
+]

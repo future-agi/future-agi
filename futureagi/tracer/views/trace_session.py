@@ -149,6 +149,11 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.eval_quality import (
+    ch_eval_rows_source,
+    is_not_assessed,
+    not_assessed_marker,
+)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.filter_attestation import (
     applied_filter_attestation,
@@ -1399,14 +1404,23 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             eval_rows = analytics.get_trace_eval_scores_ch(
                 trace_ids,
                 config_ids,
+                project_id=str(project_id),
                 timeout_ms=read_deadline.remaining_ms(5_000),
             )
             for row in eval_rows:
                 key = (row["trace_id"], row["config_id"])
+                # Late-span evals are left out of the scores by the projection
+                # and only counted here: never a silent zero.
+                not_assessed = int(row.get("not_assessed_count") or 0)
                 if row.get("float_count", 0) > 0:
                     eval_map[key] = {"score": row["float_score"], "type": "float"}
                 elif row.get("bool_count", 0) > 0:
                     eval_map[key] = {"score": row["bool_score"], "type": "bool"}
+                elif not_assessed and not (row.get("error_count", 0) or 0):
+                    eval_map[key] = {
+                        "type": "status",
+                        **not_assessed_marker(not_assessed),
+                    }
                 elif (row.get("error_count", 0) or 0) > 0:
                     # No completed score but the eval errored — surface an error
                     # marker (errored wins over the non-terminal states).
@@ -1418,6 +1432,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     marker = non_terminal_eval_marker(row)
                     if marker is not None:
                         eval_map[key] = {"type": "status", **marker}
+                if not_assessed and key in eval_map:
+                    eval_map[key]["not_assessed_count"] = not_assessed
 
         response = []
         for trace_row in traces_data:
@@ -1427,6 +1443,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 "input": trace_row.get("input"),
                 "output": trace_row.get("output"),
                 "system_metrics": {
+                    "project_id": str(project_id),
                     "total_latency_ms": trace_row.get("root_latency_ms", 0),
                     "user_id": user_id_label,
                     "total_cost": trace_row.get("total_cost", 0),
@@ -1444,14 +1461,15 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 config_id_str = str(config.id)
                 key = (trace_id_str, config_id_str)
                 data = eval_map.get(key)
+                entry = None
                 if data and data["type"] in ("float", "bool"):
-                    eval_metrics[config_id_str] = {
+                    entry = {
                         "score": data["score"],
                         "name": config.name,
                         "explanation": None,
                     }
                 elif data and data["type"] == "error":
-                    eval_metrics[config_id_str] = {
+                    entry = {
                         "score": None,
                         "name": config.name,
                         "explanation": None,
@@ -1466,6 +1484,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                     if data.get("skipped_reason"):
                         entry["skipped_reason"] = data["skipped_reason"]
+                if entry is not None:
+                    if data.get("not_assessed_count"):
+                        entry["not_assessed_count"] = data["not_assessed_count"]
                     eval_metrics[config_id_str] = entry
 
             result["evals_metrics"] = eval_metrics
@@ -4008,6 +4029,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 rows=result.get("table"),
                 metadata=result.get("metadata"),
                 filename=f"{project.name or 'project'}_sessions.csv",
+                project=project,
             )
 
         except Exception as exc:
@@ -4110,6 +4132,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             items = []
             if total > 0:
                 start = page * page_size
+                # Same rows on every eval table; v2 synthesizes the lifecycle.
+                el_logs_source = ch_eval_rows_source(el_table, "eval_scan")
                 logs_q = f"""
                     SELECT
                         toString(id) AS id,
@@ -4122,6 +4146,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         eval_explanation,
                         results_explanation,
                         target_type,
+                        lifecycle_status,
+                        lifecycle_skipped_reason,
                         created_at
                     FROM (
                         SELECT
@@ -4135,9 +4161,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             eval_scan.eval_explanation,
                             eval_scan.results_explanation,
                             eval_scan.target_type,
+                            eval_scan.status AS lifecycle_status,
+                            eval_scan.skipped_reason AS lifecycle_skipped_reason,
                             eval_scan.created_at,
                             {live_projection}
-                        FROM {el_table} AS eval_scan
+                        FROM {el_logs_source}
                         WHERE eval_scan.trace_session_id = %(sid)s
                           AND eval_scan.target_type = 'session'
                         ORDER BY eval_scan.{el_version} DESC
@@ -4177,7 +4205,19 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     output_bool = log.get("output_bool")
                     output_float = log.get("output_float")
                     output_str = log.get("output_str")
-                    if error:
+                    # Session targets carry no span, so only a persisted
+                    # late-input skip can be not assessed here: no score.
+                    not_assessed = is_not_assessed(
+                        {
+                            "status": log.get("lifecycle_status"),
+                            "skipped_reason": log.get("lifecycle_skipped_reason"),
+                        }
+                    )
+                    if not_assessed:
+                        result_label = "Not assessed"
+                        score_val = None
+                        status = "not_assessed"
+                    elif error:
                         result_label = "Error"
                         score_val = None
                         status = "error"

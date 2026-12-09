@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "mews-pms"
+version: "1.0.0"
+name: "Mews Hospitality"
+description: "Automate hotel reservations, guest folios, keycard encoders, and room status in Mews PMS."
+vendor:
+  name: "Mews Systems"
+  domains:
+    - "mews.com"
+    - "gitbook.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hospitality"
+  - "hotel-pms"
+  - "travel"
+tags:
+  - "mews"
+  - "pms"
+  - "keycards"
+  - "folios"
+docsUrl: "https://mews-systems.gitbook.io/connector-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://mews-systems.gitbook.io/connector-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

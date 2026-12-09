@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-efs"
+version: "1.0.0"
+name: "Amazon EFS"
+description: "Manage Amazon Elastic File System NFS shares, mount targets, POSIX access points, and replication."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "file-storage"
+  - "nfs"
+  - "aws"
+tags:
+  - "aws"
+  - "efs"
+  - "nfs"
+  - "access-points"
+docsUrl: "https://docs.aws.amazon.com/efs/latest/ug/API_Reference.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/efs/latest/ug/API_Reference.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

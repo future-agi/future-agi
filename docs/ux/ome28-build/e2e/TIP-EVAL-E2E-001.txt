@@ -1,0 +1,26 @@
+command: E2E_STACK=standalone DOCKER_CONTEXT=default E2E_WALK_MOCKS=1 E2E_WALK_MOCK_SERVICES="mcp-mock k2-mock otlp-sink siem-sink" bin/e2e test flows/evals/eval-task.spec.ts --project=parallel 
+checkout head: a439f7fd602c8114986bcb840f05e793fc35d527
+spec sha256: 3ef4e58364162bd94fb1b717c7de79c8c741191550fbce3d71afa5a29d39118d
+product image: sha256:d1741dffd7de32884a0ef0b748d6ac63c1b6d11eb221f1d6b52e8e215192326b
+started: Sat Nov 28 17:45:28 UTC 2026
+exit: 0  finished: Sat Nov 28 17:45:53 UTC 2026
+--- first 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/evals/eval-task.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/evals/eval-task.spec.ts:47:1 › EVAL-E2E-001: eval task runs over ingested spans via the mock LLM @flow (20.7s)
+
+  1 passed (23.6s)
+Done in 24.64s.
+--- last 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/evals/eval-task.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/evals/eval-task.spec.ts:47:1 › EVAL-E2E-001: eval task runs over ingested spans via the mock LLM @flow (20.7s)
+
+  1 passed (23.6s)
+Done in 24.64s.

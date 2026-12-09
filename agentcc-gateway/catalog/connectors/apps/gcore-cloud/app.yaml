@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gcore-cloud"
+version: "1.0.0"
+name: "Gcore Cloud"
+description: "Manage Gcore global edge cloud VMs, CDN resources, Kubernetes clusters, and load balancers."
+vendor:
+  name: "Gcore"
+  domains:
+    - "gcore.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "edge-compute"
+  - "cdn"
+  - "cloud-compute"
+tags:
+  - "gcore"
+  - "edge"
+  - "gpu"
+  - "cdn"
+docsUrl: "https://api.gcore.com/docs/cloud"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.gcore.com/docs/cloud"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

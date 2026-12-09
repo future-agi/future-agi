@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
@@ -22,9 +23,11 @@ from tracer.services.clickhouse.v2.eval_loader import EvalTelemetryReadError
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.entries import (
     mark_terminal,
+    persist_eval_result,
     running_entry_epoch,
     writing_onto_entry,
 )
+from tracer.services.eval_tasks.webhook import notify_eval_task_result
 
 if TYPE_CHECKING:
     pass
@@ -39,16 +42,27 @@ logger = logging.getLogger(__name__)
 RECLAIMED = "reclaimed"
 
 
-def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
+class EvalUsageRefused(Exception):
+    """The organization's usage check refused the evaluation. The message is
+    the sentence the refusal gives, which the entry records."""
+
+
+def run_entry(
+    entry: EvalLogger,
+    *,
+    upstream_attempt: int = 1,
+    feedback_id: str | None = None,
+) -> str:
     """Run the eval for one entry and record its terminal status; returns it.
 
     No-op (returns ``"deleted"``) if the entry was soft-deleted mid-run — a
     Delete & rerun landing while it ran, or ``"reclaimed"`` if the row is no
     longer under the claim this run took: refused before the eval when the row
     has left RUNNING, and after it when the terminal write is fenced out by a
-    claim taken in the meantime. Eval/data failures converge to a terminal
-    state; infrastructure read failures propagate to the activity's bounded
-    retry policy.
+    claim taken in the meantime. An organization the usage check refuses is
+    recorded errored with the check's sentence before anything is charged.
+    Eval/data failures converge to a terminal state; infrastructure read
+    failures propagate to the activity's bounded retry policy.
 
     ``feedback_id`` is set when a user's feedback asked for the recompute
     (Recalculate on a task result): the eval is then billed and logged as a
@@ -102,10 +116,35 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     # Infrastructure reads happen before the terminalizing evaluator boundary:
     # a transient PG failure loading task ownership must be retried by Temporal,
     # not recorded as a permanent eval-entry error on its first attempt.
-    task_project = (
-        EvalTask.objects.select_related("project").get(id=fresh.eval_task_id).project
+    task = (
+        EvalTask.objects.using("default")
+        .select_related("project")
+        .get(id=fresh.eval_task_id)
     )
+    task_project = task.project
     config_hash = resolved_config_hash(config)
+
+    from tracer.services.eval_tasks.gates import (
+        UPSTREAM_IN_FLIGHT,
+        spend_gate,
+        upstream_gate,
+    )
+
+    reason = upstream_gate(task, fresh, attempt=upstream_attempt, wait_in_flight=True)
+    if reason == UPSTREAM_IN_FLIGHT:
+        return _wait_for_upstream(fresh, run_epoch, config_hash)
+    if reason is None:
+        reason = spend_gate(task)
+    if reason:
+        landed = mark_terminal(
+            fresh,
+            EvalEntryStatus.SKIPPED,
+            config_hash=config_hash,
+            error=False,
+            skipped_reason=reason,
+            epoch=run_epoch,
+        )
+        return EvalEntryStatus.SKIPPED if landed else RECLAIMED
 
     # Nothing here bounds how long the evaluation itself may take. The only
     # bound on one entry is the run-entry activity's start-to-close ceiling,
@@ -115,13 +154,30 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     with running_entry_epoch(run_epoch):
         try:
             _run_for_target(
-                fresh, config, task_project=task_project, feedback_id=feedback_id
+                fresh,
+                config,
+                task_project=task_project,
+                config_hash=config_hash,
+                feedback_id=feedback_id,
             )
         except EvalTelemetryReadError:
             # CH transport/query pressure is infrastructure, not an eval result.
             # Bubble it to the activity so its bounded retry policy can retry the
             # same still-RUNNING entry instead of freezing a transient miss.
             raise
+        except EvalUsageRefused as refusal:
+            # Refused before anything was read, evaluated or charged: the
+            # entry ends errored with the refusal's sentence, as a refused
+            # dataset run marks its cells.
+            landed = mark_terminal(
+                fresh,
+                EvalEntryStatus.ERRORED,
+                config_hash=config_hash,
+                error=True,
+                error_message=str(refusal),
+                epoch=run_epoch,
+            )
+            return EvalEntryStatus.ERRORED if landed else RECLAIMED
         except Exception as e:  # Every failure becomes a terminal state.
             skipped_reason = getattr(e, "skipped_reason", None)
             if skipped_reason:
@@ -135,12 +191,15 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
                 )
                 return EvalEntryStatus.SKIPPED if landed else RECLAIMED
             logger.warning("run_entry failed for %s: %s", fresh.id, e, exc_info=True)
+            # The code sandbox could not run the eval: store its own sentence,
+            # not the error that carried it here.
+            sandbox_cause = code_sandbox_cause(e)
             landed = mark_terminal(
                 fresh,
                 EvalEntryStatus.ERRORED,
                 config_hash=config_hash,
                 error=True,
-                error_message=str(e),
+                error_message=sandbox_cause["reason"] if sandbox_cause else str(e),
                 epoch=run_epoch,
             )
             return EvalEntryStatus.ERRORED if landed else RECLAIMED
@@ -159,12 +218,130 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         # another claim's result.
         return RECLAIMED
     if status == EvalEntryStatus.COMPLETED:
+        # mark_terminal updates the database, not this instance. Only notify
+        # after its ownership-fenced write succeeds, never for a reclaimed run.
+        fresh.status = status
         # The clustering gate reads the entry's config: hand it the one loaded
         # above from the primary, not a lazy load from a replica that may not
         # have a config created moments ago.
         fresh.custom_eval_config = config
+        notify_eval_task_result(task, fresh, config)
         _reseed_eval_clustering(fresh, config.project_id)
     return status
+
+
+def _wait_for_upstream(fresh: EvalLogger, run_epoch, config_hash: str) -> str:
+    """Hand a chained entry whose upstream entry is still in flight back to
+    PENDING until its next attempt, charging nothing; past the bounded wait,
+    skip it with the upstream code.
+
+    The wait is kept on the entry (``upstream_wait``) for its current
+    execution generation, so a source or config requeue (a new generation)
+    starts a fresh wait. The bound counts only the backoff each wait asked
+    for: time past it -- a pause, a reaper requeue after a lost worker, a
+    backlog -- is not time spent waiting on the upstream, so it cannot skip
+    an entry on resume.
+    """
+    from datetime import datetime, timedelta
+
+    from tracer.services.eval_tasks.gates import (
+        UPSTREAM_MAX_WAIT,
+        UPSTREAM_MISSING,
+        upstream_backoff,
+    )
+
+    generation = (fresh.output_metadata or {}).get("_execution_generation")
+    wait = getattr(fresh, "upstream_wait", None)
+    waits, waited, late, last_chance = 0, timedelta(0), False, False
+    if isinstance(wait, dict) and wait.get("generation") == generation:
+        try:
+            waits = int(wait["waits"])
+            waited = timedelta(seconds=float(wait["waited"]))
+            elapsed = run_epoch - datetime.fromisoformat(wait["requeued_at"])
+            asked = timedelta(seconds=float(wait["backoff"]))
+            waited += min(max(elapsed, timedelta(0)), asked)
+            late = elapsed > asked
+            last_chance = wait.get("last_chance") is True
+        except (KeyError, TypeError, ValueError, OverflowError):
+            waits, waited, late, last_chance = 0, timedelta(0), False, False
+
+    # A claim that comes late may follow a pause inside the last backoff:
+    # rather than skip on resume, wait once more, then end the wait.
+    final_wait = waited >= UPSTREAM_MAX_WAIT and late and not last_chance
+    if waited >= UPSTREAM_MAX_WAIT and not final_wait:
+        landed = mark_terminal(
+            fresh,
+            EvalEntryStatus.SKIPPED,
+            config_hash=config_hash,
+            error=False,
+            skipped_reason=UPSTREAM_MISSING,
+            epoch=run_epoch,
+        )
+        return EvalEntryStatus.SKIPPED if landed else RECLAIMED
+
+    backoff = upstream_backoff(waits)
+    # Fenced on this run's claim, like every write the run makes. Leaves
+    # output_metadata alone, so writers of it are never overwritten.
+    requeued = EvalLogger.objects.filter(
+        id=fresh.id, status=EvalEntryStatus.RUNNING, updated_at=run_epoch
+    ).update(
+        status=EvalEntryStatus.PENDING,
+        next_attempt_at=run_epoch + backoff,
+        upstream_wait={
+            "generation": generation,
+            "waits": waits + 1,
+            "waited": waited.total_seconds(),
+            "requeued_at": run_epoch.isoformat(),
+            "backoff": backoff.total_seconds(),
+            "last_chance": final_wait or last_chance,
+        },
+        updated_at=timezone.now(),
+    )
+    return EvalEntryStatus.PENDING if requeued else RECLAIMED
+
+
+def _usage_refusal(config: CustomEvalConfig, project) -> str | None:
+    """The sentence an organization the usage check refuses is shown, or None
+    when the evaluation may run.
+
+    The same check a dataset run makes before its first row
+    (``EvaluationRunner.run_prompt``): ``check_usage`` for the organization
+    the evaluation is charged to, which is the organization of ``project``,
+    the project whose span, trace or session is evaluated, under the call
+    type the eval cores log and charge it under, imported the same guarded
+    way. The span evaluations that run outside a task (the scheduled span
+    runner, a project version's run and a feedback re-calculation) make this
+    same check before they retire any earlier result. Evaluators that call no
+    model are checked too, as dataset runs check them, because they are
+    charged too. Without the billing module there is nothing to check and the
+    evaluation runs as it always has. An error raised while answering the
+    check propagates, and ``run_entry`` records it errored with its text, as a
+    dataset run records a check that fails: nothing runs unchecked.
+
+    A composite is left to its children: each child's run makes this check
+    under its own call type before its own call and charge
+    (``model_hub.views.utils.evals.run_eval_func``), and the parent itself is
+    logged at no cost.
+    """
+    template = config.eval_template
+    if template.template_type == "composite":
+        return None
+    try:
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return None
+
+    from sdk.utils.helpers import _get_api_call_type
+
+    api_call_type = _get_api_call_type(
+        config.model,
+        template=template,
+        runtime_config=config.config,
+    )
+    usage_check = check_usage(str(project.organization_id), api_call_type)
+    if usage_check.allowed:
+        return None
+    return usage_check.reason or "Usage limit exceeded"
 
 
 def _reseed_eval_clustering(entry: EvalLogger, project_id) -> None:
@@ -213,10 +390,20 @@ def _run_for_target(
     config: CustomEvalConfig,
     *,
     task_project,
+    config_hash: str | None = None,
     feedback_id: str | None = None,
 ) -> None:
     """Dispatch to the per-target_type evaluation core (reused from eval.py),
-    forcing eval input to load from ClickHouse for the duration."""
+    forcing eval input to load from ClickHouse for the duration. The usage
+    event of the evaluation is keyed to the entry and ``config_hash``."""
+    # Check usage before anything that costs money, as a dataset run does
+    # before its first row: an organization paused by its own budget, unpaid
+    # or out of balance gets no evaluator call, no cost log and no charge on
+    # any target type, and its entry says why.
+    refusal = _usage_refusal(config, task_project)
+    if refusal is not None:
+        raise EvalUsageRefused(refusal)
+
     from tracer.services.clickhouse.v2.eval_loader import (
         eval_read_source,
         get_observation_span,
@@ -242,7 +429,9 @@ def _run_for_target(
         eval_read_source("clickhouse"),
         writing_onto_entry(
             entry.id,
+            task_id=task_id,
             output_metadata=entry.output_metadata,
+            config_hash=config_hash,
         ),
     ):
         if entry.target_type == EvalTargetType.SPAN:
@@ -309,15 +498,31 @@ def _run_for_target(
             )
         elif entry.target_type == EvalTargetType.SESSION:
             session = get_trace_session(entry.trace_session_id, project=task_project)
+            source_metadata = (
+                dict(entry.output_metadata)
+                if isinstance(entry.output_metadata, dict)
+                else {}
+            )
             run_params = resolve_session_mapping_lean_first(
-                config.mapping, session, template_id
+                config.mapping, session, template_id, source_metadata=source_metadata
             )
-            _execute_evaluation_for_session(
-                trace_session=session,
-                custom_eval_config=config,
-                eval_task_id=task_id,
-                run_params=run_params,
-                feedback_id=feedback_id,
-            )
+            with writing_onto_entry(
+                entry.id,
+                task_id=task_id,
+                output_metadata=source_metadata,
+                config_hash=config_hash,
+            ):
+                # Persist the exact mapped snapshot before the external call so
+                # exceptions retain its identity too. This uses the same claim
+                # fence as the result; a reclaimed worker does not call a model.
+                if persist_eval_result({"output_metadata": source_metadata}) is None:
+                    return
+                _execute_evaluation_for_session(
+                    trace_session=session,
+                    custom_eval_config=config,
+                    eval_task_id=task_id,
+                    run_params=run_params,
+                    feedback_id=feedback_id,
+                )
         else:
             raise ValueError(f"Unsupported target_type: {entry.target_type!r}")

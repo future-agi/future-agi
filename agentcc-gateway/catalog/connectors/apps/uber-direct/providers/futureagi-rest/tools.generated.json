@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.uber.com/docs/deliveries/overview",
+    "sha256": "f003f50be1802e294e820e0a2f3beae861f5af7a8005dfc8a7a505777f428d04"
+  },
+  "tools": [
+    {
+      "name": "list_delivery_quotes",
+      "title": "List Uber Direct delivery quotes",
+      "description": "Retrieve a paginated list of delivery quotes from Uber Direct.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/delivery_quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delivery quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delivery_quote",
+      "title": "Get Uber Direct delivery quote",
+      "description": "Fetch full details for one Uber Direct delivery quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/delivery_quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Uber Direct delivery quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_delivery_quote",
+      "title": "Create Uber Direct delivery quote",
+      "description": "Create a new delivery quote record in Uber Direct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/delivery_quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "pickup_address": {
+            "type": "string",
+            "description": "JSON pickup store address"
+          },
+          "dropoff_address": {
+            "type": "string",
+            "description": "JSON customer delivery address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "pickup_address",
+          "dropoff_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_direct_deliveries",
+      "title": "List Uber Direct direct deliveries",
+      "description": "Retrieve a paginated list of direct deliveries from Uber Direct.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/deliveries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum direct deliveries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_direct_delivery",
+      "title": "Get Uber Direct direct delivery",
+      "description": "Fetch full details for one Uber Direct direct delivery by delivery_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "Uber Direct direct delivery identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_direct_delivery",
+      "title": "Create Uber Direct direct delivery",
+      "description": "Create a new direct delivery record in Uber Direct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/deliveries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Accepted Uber Direct quote ID"
+          },
+          "pickup_name": {
+            "type": "string",
+            "description": "Merchant store name"
+          },
+          "dropoff_name": {
+            "type": "string",
+            "description": "Recipient name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "quote_id",
+          "pickup_name",
+          "dropoff_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_direct_delivery",
+      "title": "Update Uber Direct direct delivery",
+      "description": "Update fields on an existing Uber Direct direct delivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "Uber Direct direct delivery identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Accepted Uber Direct quote ID"
+          },
+          "pickup_name": {
+            "type": "string",
+            "description": "Merchant store name"
+          },
+          "dropoff_name": {
+            "type": "string",
+            "description": "Recipient name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_direct_delivery",
+      "title": "Delete Uber Direct direct delivery",
+      "description": "Permanently delete a direct delivery from Uber Direct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customers/{customer_id}/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "Uber Direct direct delivery identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_store_locations",
+      "title": "List Uber Direct store locations",
+      "description": "Retrieve a paginated list of store locations from Uber Direct.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum store locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_store_location",
+      "title": "Get Uber Direct store location",
+      "description": "Fetch full details for one Uber Direct store location by store_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/stores/{store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "store_id": {
+            "type": "string",
+            "description": "Uber Direct store location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_store_location",
+      "title": "Create Uber Direct store location",
+      "description": "Create a new store location record in Uber Direct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retail store pickup name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Store street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "name",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_store_location",
+      "title": "Update Uber Direct store location",
+      "description": "Update fields on an existing Uber Direct store location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}/stores/{store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "store_id": {
+            "type": "string",
+            "description": "Uber Direct store location identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retail store pickup name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Store street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pod_verifications",
+      "title": "List Uber Direct pod verifications",
+      "description": "Retrieve a paginated list of pod verifications from Uber Direct.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/deliveries/{delivery_id}/proof-of-delivery"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "Delivery UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pod verifications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pod_verification",
+      "title": "Get Uber Direct pod verification",
+      "description": "Fetch full details for one Uber Direct pod verification by pod_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/deliveries/{delivery_id}/proof-of-delivery/{pod_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "Delivery UUID"
+          },
+          "pod_id": {
+            "type": "string",
+            "description": "Uber Direct pod verification identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "delivery_id",
+          "pod_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_direct_delivery",
+      "title": "Cancel Uber Direct courier",
+      "description": "Abort an active courier dispatch prior to pickup completion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/deliveries/{delivery_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Uber Direct customer UUID"
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "Delivery UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_courier_tip",
+      "title": "Add post-delivery courier tip",
+      "description": "Update courier tip amount in cents after a completed delivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/deliveries/{delivery_id}/tip"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "Delivery UUID"
+          },
+          "tip_by_customer": {
+            "type": "integer",
+            "description": "Tip amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uber.com",
+        "required": [
+          "customer_id",
+          "delivery_id",
+          "tip_by_customer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

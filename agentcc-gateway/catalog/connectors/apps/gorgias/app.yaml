@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: gorgias
+version: 1.0.0
+name: Gorgias
+description: "Tickets, customers, macros and rules in a Gorgias helpdesk."
+vendor:
+  name: Gorgias
+  domains: [gorgias.com]
+eeCategory: communication
+group: other
+categories: [communication, support]
+tags: [support, helpdesk]
+docsUrl: https://docs.gorgias.com/en-US/connect-your-ai-assistant-to-the-gorgias-mcp-6310546
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.gorgias.com/en-US/connect-your-ai-assistant-to-the-gorgias-mcp-6310546
+    fetchedAt: 2026-11-19

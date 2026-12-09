@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "outplay"
+version: "1.0.0"
+name: "Outplay"
+description: "Multichannel sales engagement platform for outbound email, SMS, LinkedIn, and voice sequences."
+vendor:
+  name: "Outplay"
+  domains:
+    - "outplayhq.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-engagement"
+  - "outbound"
+  - "sequences"
+tags:
+  - "outbound"
+  - "sequences"
+  - "dialer"
+  - "sdr"
+docsUrl: "https://developers.outplayhq.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.outplayhq.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,1437 @@
+{
+  "base": "d4c44e2677cbc28ec1eff8ff5d6bb50ee1c0c1ec",
+  "counts": {
+    "FIXED": 12,
+    "OPEN": 55,
+    "REGRESSED": 0,
+    "total": 67,
+    "must_fix": 7
+  },
+  "guards": [
+    "(a) P2F. src/launch/__tests__/results-owner-wiring.test.js fails, because the IterateDock guard is no longer multi-line. src/launch/__tests__/registry-705-wiring.test.js byte-hash checks fail for IterateDock.jsx, IterateResultBanner.jsx and ResultDrawer.jsx.",
+    "(b) Compare Matrix. ResultDrawer treats every compare host as Data, so on the Matrix page the drawer's 409 stops toasting.",
+    "(c) Swallowed errors. RunResultsView's unchanged usePagePair call reapplies `errorHandled: true` to the shared candidate query, so a non-matching error can be swallowed with no toast and no inline line.",
+    "(d) Task compare refresh. The shared failure options block a fresh request when Task compare regains focus or remounts."
+  ],
+  "findings": [
+    {
+      "id": "L-01",
+      "area": "a",
+      "step": "24",
+      "width": "360, 390, 1440 light",
+      "text": "Compare runs → Data toasts “Immutable run evidence is incomplete or incompatible with analysis.” and shows no inline explanation. At 360 it obscures Back and the title and shortens the text behind Show more; at 390 it obscures navigation and the header; at 1440 it sits bottom-right without covering the header. Only 390 was recorded as a known presentation limit, not a pass for the other widths.",
+      "shots": [
+        "r8-G2g/03b-compare-data-toast-360-light.png",
+        "r8-G2g/03b-compare-data-toast-390-light.png",
+        "r8-G2g/03b-compare-data-toast-1440-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 1:33",
+        "walk G2-g:222–224,240",
+        "walk G2-f:142–143,152",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-24-01"],
+      "status": "OPEN",
+      "status_evidence": "RunResultsView still mounts SeeWhyButton for eligible Data verdicts, and useWhyFails attaches the ordinary root-causes reader without the matching inline treatment: frontend/src/sections/experiment-detail/results/RunResultsView.jsx:1838–1883; frontend/src/sections/experiment-detail/results/WhyFailsStrip.jsx:62–125. Item 1 did not ship; the physical evidence limit is tracked separately in L-40. | r9 F1 F1-24-15 (W303) confirms OPEN at d4c44e26: the 409 toasts once per width; at 360 the \"Show more\" toast covers Back/Compare runs; 0 inline notices.",
+      "known_issue": "OME-984",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-02",
+      "area": "a",
+      "step": "24",
+      "width": "360, 390, 1440 light",
+      "text": "Preserve the quiet incomplete-evidence treatment on the sibling surfaces: Side by side shows one inline explanation without toast or Retry; Summary shows an inline error panel with Retry and no toast. The complete pair still loads Data and Summary normally. The earlier Side by side toast is no longer the Data-tab finding.",
+      "shots": [
+        "r8-G2e/05-24guard-exec-lanes-390-light.png",
+        "r8-G2g/03b-sidebyside-360-light.png",
+        "r8-G2g/03b-sidebyside-390-light.png",
+        "r8-G2g/03b-sidebyside-1440-light.png",
+        "r8-G2g/03b-summary-360-light.png",
+        "r8-G2g/03b-summary-390-light.png",
+        "r8-G2g/03b-summary-1440-light.png",
+        "r8-G2g/03a-compare-data-390-light.png",
+        "r8-G2g/03a-summary-1440-light.png"
+      ],
+      "sources": [
+        "walk G2-g:218–224",
+        "walk G2-e:148–156",
+        "walk G2-f:142–143,158–160"
+      ],
+      "merged_ids": ["G-24-02"],
+      "status": "FIXED",
+      "status_evidence": "TaskCompareWorkspace uses the strict evidence matcher and an inline status; ExperimentAnalysisView uses a distinct useRunAnalysis key with errorHandled:true and returns an inline error panel with Retry. Both are unchanged by r6: frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:101–110,635–652,1707–1717; frontend/src/sections/experiment-detail/ExperimentSummary/Analysis/ExperimentAnalysisView.jsx:614–626,925–1004.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-03",
+      "area": "a",
+      "step": "24",
+      "width": "all (target 360, 390, 1440; no review viewport recorded)",
+      "text": "RED: a warm-cache production re-test strip visible on the first Data render, with the row drawer closed and no other legitimate demand, must still yield 0 analysis GETs and 0 toasts. The r6 notice reader mounted when Why was replaced, causing 2 GETs and an unrelated “These runs share no evaluator.” toast versus BASE 0/0.",
+      "shots": [],
+      "sources": [
+        "r6 review item 1 (first), RESULT.md:43–50",
+        "R6-RESULT-18686.txt:5–10",
+        "side branch 0f9fed4d, r6-compare-analysis-409.test.jsx:312–318"
+      ],
+      "merged_ids": ["R6-1-1"],
+      "status": "FIXED",
+      "status_evidence": "This specific regression never landed; the existing Why gate is still !retest && !fixBannerShown, and the closed drawer reader is disabled. This is a regression guard, not proof that the inline feature exists: frontend/src/sections/experiment-detail/results/RunResultsView.jsx:1854–1883; frontend/src/sections/experiment-detail/results/ResultDrawer.jsx:309–312.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-04",
+      "area": "a",
+      "step": "24",
+      "width": "all (no review viewport recorded)",
+      "text": "RED: with the Data row drawer open and exactly equal dataset, ordered runs and baseline, the one owner must not duplicate the fetch chain. For a nonmatching 409, preserve BASE’s 2 requests and 1 unhandled terminal settlement, not the scoped-key attempt’s 4 and 2. Settlement counts are not counts of visible toasts. The matching path must produce one Data inline status without a duplicate drawer toast.",
+      "shots": [],
+      "sources": [
+        "r6 review item 1 (first), RESULT.md:43–50",
+        "side branch 0f9fed4d, r6-compare-analysis-409.test.jsx:287–310,356–377",
+        "r5S RESULT.md at 91442b03:21–36,57–74"
+      ],
+      "merged_ids": ["R6-1-2"],
+      "status": "OPEN",
+      "status_evidence": "There is no shipped scoped-key doubling: useRootCauses still shares the original key when parameters agree. But RunResultsView and the open ResultDrawer still subscribe independently, and the matching failure lacks the shared-owner quiet Data disposition. frontend/src/sections/experiment-detail/matrix/useMatrixData.js:41–86; frontend/src/sections/experiment-detail/results/ResultDrawer.jsx:309–312; docs/ux/ome146-r6/RESULT.md:47–50.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-05",
+      "area": "a",
+      "step": "24",
+      "width": "all (no review viewport recorded)",
+      "text": "RED/proof gap: when a Matrix row drawer joins the same pending Data root-causes request, prove the original Matrix retry AND toast disposition. A recovering retry gives 2 total attempts and 0 toasts; a terminal refusal gives 2 attempts and exactly 1 legacy Matrix toast. The r6 standalone terminal and overlapping recovery tests do not prove the overlapping terminal case on one shared key.",
+      "shots": [],
+      "sources": [
+        "r6 review item 1 (first), RESULT.md:43–50",
+        "side branch 0f9fed4d, r6-compare-analysis-409.test.jsx:379–459",
+        "r5S RESULT.md at 91442b03:26–36,63–70"
+      ],
+      "merged_ids": ["R6-1-3"],
+      "status": "OPEN",
+      "status_evidence": "No shared owner with explicit Data/Matrix roles shipped; the same ResultDrawer is still used in Matrix and Data, and useRootCauses still takes per-observer failure options. This is a missing integration proof, not a measured d4c44e26 failure. frontend/src/sections/experiment-detail/matrix/MatrixView.jsx:2344–2355; frontend/src/sections/experiment-detail/results/ResultDrawer.jsx:309–312; frontend/src/sections/experiment-detail/matrix/useMatrixData.js:41–86.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-06",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "Side by side Steps truncates “Find in steps” and “No differences” on phones. Keep both readable through empty/focused/filled search and zero/nonzero differences, with the actions still reachable.",
+      "shots": [
+        "r8-G2g/03a-sidebyside-call-390-light.png",
+        "r8-G2g/03a-sidebyside-390-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 2:34–35",
+        "walk G2-g:216–217",
+        "r6 review item 2 (re-review, passing side-branch case), RESULT.md:61",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-24-03"],
+      "status": "OPEN",
+      "status_evidence": "StepsView still has the fixed 34px clipped toolbar, shrinkable search and nonwrapping difference label; the 390 shot named call actually rendered Steps fallback. The wrapping patch is unshipped. frontend/src/sections/task-compare/StepsView.jsx:172–267. | r9 F1 F1-24-1/11/14: \"Find in ste\", \"No differen\" and \"View options\" off-screen / missing hit test at 390/360.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-07",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "Steps lane status lines truncate in the phone lane header. Keep the full execution/Production/no-trace/not-run status readable; distinguish intentionally compact verdict badges from clipped explanatory copy.",
+      "shots": [
+        "r8-G2g/03a-sidebyside-call-390-light.png",
+        "r8-G2g/03a-sidebyside-390-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 2:34–35",
+        "walk G2-g:217",
+        "side branch a98124e5, phone-compare-status.test.jsx:46–81"
+      ],
+      "merged_ids": ["G-24-03"],
+      "status": "OPEN",
+      "status_evidence": "LaneHeader still puts explanatory text in a short noWrap row and moves the compact verdict into that row on narrow lanes. The phone status rules are on the unshipped item-2 branch. frontend/src/sections/task-compare/LaneHeader.jsx:373–415,499–513,872–971.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-08",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "Only one lane fits in Side by side and “Showing 1 of 2 lanes · scroll sideways” reports a count, not the active lane. Provide usable keyboard/tap/swipe navigation and an active “Lane n of m” indicator that follows scrolling, without requiring two lanes on screen or moving the document sideways.",
+      "shots": [
+        "r8-G2g/03a-sidebyside-390-light.png",
+        "r8-G2g/03a-sidebyside-call-390-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 2:34–35",
+        "walk G2-g:216–217,229–230",
+        "r6 review item 2 (re-review, passing side-branch case), RESULT.md:61",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-24-03"],
+      "status": "OPEN",
+      "status_evidence": "LanesGrid still computes a visible count and uses a 240px track floor in its local scroller; no shipped active index follows a swipe. frontend/src/sections/task-compare/LanesGrid.jsx:11–25,36–65,83–147. | r9 F1 F1-24-1: lane 2 peeks 82/52 px next to \"Showing 1 of 2 lanes · scroll sideways\" with no snap.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-09",
+      "area": "b",
+      "step": "24",
+      "width": "360",
+      "text": "Compare runs shows only “Summa” in the visible tab strip; the hidden internal scrollbar gives no cue that more of Summary exists. Verify the entire visible label and tap target, not just the tab’s accessible name.",
+      "shots": [
+        "r8-G2g/03b-compare-data-360-light.png",
+        "r8-G2f/05-sdk-compare-360-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 2:36",
+        "walk G2-f:178",
+        "r6 review item 2 (re-review, passing side-branch case), RESULT.md:61",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-24-04"],
+      "status": "OPEN",
+      "status_evidence": "CompareWrapperView still renders the default ExperimentBar tab sizing; the shared strip is scrollable without scroll buttons and has no shipped Compare-local narrow override. frontend/src/sections/experiment-detail/CompareWrapperView.jsx:388–394; frontend/src/sections/experiment-detail/ExperimentBar.jsx:251–345. | r9 F1 F1-24-3/6/9/12/15/18: \"Summa\" at 360 on every Data variant (328 px scroller, 352 px content).",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-10",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "The native SDK/exec Lanes popover clips Sort lanes and row labels at 360 (“Sort lanes: Matrix ord”, “didn't r”); the 390 walk also records a clipped Sort chevron. The document can fit while the popover clips. Test the header, chevron, long labels and last row, not only that a picker opens.",
+      "shots": [
+        "r8-G2f/05-sdk-lanes-360-light.png",
+        "r8-G2f/04-sdk-lanes-390-light.png",
+        "r8-G2e/05-24guard-exec-lanes-390-light.png",
+        "r8-G2g/04-sdk-guard-lanes-open-390-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 2:38",
+        "walk G2-f:141,145–147,165",
+        "walk G2-g:227–228",
+        "r6 review item 2 (re-review, passing side-branch case), RESULT.md:61",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-24-06"],
+      "status": "OPEN",
+      "status_evidence": "LanePicker still has a fixed 380px child and nonwrapping sort header. G2-g’s 390 sample establishes picker presence and a visible Sort lanes control, not that every long value and trailing control fits. frontend/src/sections/task-compare/LanePicker.jsx:105–155,208–220. | r9 F1 F1-24-2: also at 390 (358 px paper / 388 px content); \"Trials of #1/#2\" buttons miss hit tests at 390 and 360.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-11",
+      "area": "b",
+      "step": "24",
+      "width": "390 observed; 360 and 1440 guards",
+      "text": "Mixed compare stacks three notices with inconsistent Classic/Legacy terminology: the correct lane-exclusion line, the saved-answers/row fallback line, and the Classic Production line. Show one cause-specific notice with “Classic” consistently; do not remove native comparison evidence or invent Classic results.",
+      "shots": [
+        "r8-G2g/01m-mixed-compare-390-light.png",
+        "r8-G2g/01m-mixed-compare-1440-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 2:37",
+        "walk G2-g:211–212,235",
+        "r6 review item 2 (re-review, passing side-branch case), RESULT.md:61",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-24-05"],
+      "status": "OPEN",
+      "status_evidence": "TopBar and the two Workspace body notices still render from separate branches. G2-g’s PASS establishes that the lane-exclusion copy is whole and actions safe, not that only one notice renders. frontend/src/sections/task-compare/TopBar.jsx:38–44,267–299; frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1684–1705. | r9 F1 F1-24-8 (W296): three limitation lines plus the summary line, with Legacy/Classic/classic experiments mixed.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-12",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "RED: a story over 600 characters with four execution lanes must be readable without pushing Steps, search, view switching or lane navigation out of reach; the first r6 phone layout removed the clamp and let the story consume the usable height.",
+      "shots": [],
+      "sources": [
+        "r6 review item 2 (first), RESULT.md:53–57",
+        "r6 review item 2 (re-review, first blocker cleared on side branch), RESULT.md:58–61",
+        "side branch 981a2a3c; a98124e5:r5r-mixed-compare-lanes.test.jsx:268–293"
+      ],
+      "merged_ids": ["R6-2-1"],
+      "status": "OPEN",
+      "status_evidence": "Head still clamps SummaryCard to one line by default or six expanded in a height-constrained Workspace. The exact r6 collapse did not land, but a full readable story with reachable comparison is not established; the phone scroller/minimum height fix is unshipped. frontend/src/sections/task-compare/SummaryCard.jsx:42–85,131–154; frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1098–1155,1217–1225,1612–1623.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-13",
+      "area": "b",
+      "step": "24",
+      "width": "360 observed; 390 companion guard",
+      "text": "RED: opening the phone task list must not collapse lane width. Search/select a task, dismiss via Escape, restore focus and resume lane navigation without squeezing Steps. Hiding inactive background controls from assistive technology while a modal is open is not the width defect.",
+      "shots": [],
+      "sources": [
+        "r6 review item 2 (first), RESULT.md:53–57",
+        "side branch 3852df14; a98124e5:phone-task-list.test.jsx:47–80"
+      ],
+      "merged_ids": ["R6-2-2"],
+      "status": "OPEN",
+      "status_evidence": "The inherited expanded TaskRail is still a fixed-width nonshrinking sibling; a 232px rail leaves at most 128px at 360 before other insets. The temporary phone Drawer did not ship. frontend/src/sections/task-compare/TaskRail.jsx:526–557,834–873; frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1718–1778.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-14",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390 target; 1440 guard",
+      "text": "RED: keep the Call lens “First difference” line readable for long labels while retaining jump and Play controls. The first review saw clipping; its exact viewport is not retained. Side-branch tests used text-only calls, not recordings.",
+      "shots": [],
+      "sources": [
+        "r6 review item 2 (first), RESULT.md:53–57",
+        "side branch a98124e5:phone-call-difference.test.jsx:15–24,51–79"
+      ],
+      "merged_ids": ["R6-2-3"],
+      "status": "OPEN",
+      "status_evidence": "CallLens still lays out the jump label as one ellipsized line between the icon and nonshrinking Play button. frontend/src/sections/common/Lenses/CallLens.jsx:530–599.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-15",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "RED: opening a recorded span must keep Steps usable and preserve lane navigation and the selected step on close. The r6 re-review broke Steps at both widths; no review geometry was retained. A Steps fallback screenshot or a long-story test that never opens a span is not proof.",
+      "shots": [],
+      "sources": [
+        "r6 review item 2 (re-review), RESULT.md:57–61",
+        "R6-RESULT-18686.txt:11–14",
+        "side branch a98124e5:phone-steps-toolbar.test.jsx:13–56"
+      ],
+      "merged_ids": ["R6-2-4"],
+      "status": "OPEN",
+      "status_evidence": "Head already has the underlying split: SpanDetailPane is a horizontal sibling with minWidth:340 while Steps may shrink to zero, before the rail is considered. This is not a shipped r6 regression. frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1439–1517.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-16",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "RED: with real Call audio lanes open, keep each lane’s verdict and recording status readable at both phone widths, including ended/duration, text-only and missing-recording states. The re-review reported disappearing Call lane statuses; separate that from intentional folding and from the Steps LaneHeader test.",
+      "shots": [],
+      "sources": [
+        "r6 review item 2 (re-review), RESULT.md:57–61",
+        "r5R RESULT.md:82–85",
+        "side branch a98124e5:phone-compare-status.test.jsx:46–81"
+      ],
+      "merged_ids": ["R6-2-5"],
+      "status": "OPEN",
+      "status_evidence": "Head retains the separate r5R VerdictChip row, so disappearance of all verdicts at d4c44e26 is not asserted. AudioLanes still squeezes nonwrapping recording statuses beside fixed labels; CallLens also has a distinct deliberate folded state. frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1182–1216,1331–1367; frontend/src/sections/common/Lenses/AudioLanes.jsx:223–262,305–380; frontend/src/sections/common/Lenses/CallLens.jsx:820–899.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-17",
+      "area": "b",
+      "step": "24",
+      "width": "360 confirmed on r6; 390 guard",
+      "text": "RED: recorded Call waveforms must have usable measured local width and seek/playback at 360 and 390. The r6 re-review measured 0px at 360; no 390 measurement or BASE measurement was retained. Use real recordings, not the text-only First difference fixture.",
+      "shots": [],
+      "sources": [
+        "r6 review item 2 (re-review), RESULT.md:57–61",
+        "R6-RESULT-18686.txt:11–14",
+        "side branch a98124e5:phone-call-difference.test.jsx:15–24"
+      ],
+      "merged_ids": ["R6-2-5"],
+      "status": "OPEN",
+      "status_evidence": "A fixed 220px label, fixed 40px track gutter, gaps, workspace padding and rail can exhaust the flex waveform slot. FitZoom ignores widths under 40px rather than creating space. This is an unchanged source constraint, not a fresh browser measurement. frontend/src/sections/common/Lenses/AudioLanes.jsx:46–71,81–155,287–380; frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1296–1369.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-18",
+      "area": "b",
+      "step": "24",
+      "width": "390, 1440 light",
+      "text": "The mixed header now explains why Classic lanes are excluded, and the lone native lane cannot be hidden irrecoverably. Preserve no Hide lane via menu, right-click, keyboard or palette on the mixed route and keep Hide/restoration on native-only compare. This does not fix the three notices.",
+      "shots": [
+        "r8-G2f/01m-lane-menu-390-light.png",
+        "r8-G2g/01m-mixed-compare-390-light.png",
+        "r8-G2g/01m-mixed-compare-1440-light.png",
+        "r8-G2g/04-sdk-guard-lanes-open-390-light.png"
+      ],
+      "sources": [
+        "walk G2-f:132–133,151,174",
+        "walk G2-g:211–212,227–228",
+        "r5R RESULT.md:30–45"
+      ],
+      "merged_ids": ["G-24-08"],
+      "status": "FIXED",
+      "status_evidence": "The r5R copy and Classic-bearing picker gate remain in TopBar and Workspace, and r6 did not change compare code. frontend/src/sections/task-compare/TopBar.jsx:38–44; frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1653–1682; docs/ux/ome146-r5r/RESULT.md:30–45.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-19",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390, 1440 light",
+      "text": "Retain Copy task ID and the fully readable Expected card on a Classic row with no example. The expected 404 is not a new product defect; the earlier missing controls and clipping at 360 are fixed in the walked states.",
+      "shots": [
+        "r8-G2e/03-24cxc-expected-360-light.png",
+        "r8-G2f/02-noexample-expected-1440-light.png",
+        "r8-G2g/02-no-example-row-360-light.png",
+        "r8-G2g/02-no-example-row-390-light.png"
+      ],
+      "sources": [
+        "walk G2-d:90,100",
+        "walk G2-f:137–139",
+        "walk G2-g:206,225–226"
+      ],
+      "merged_ids": ["G-24-12"],
+      "status": "FIXED",
+      "status_evidence": "G2-g confirms copy and whole Expected card, with right edges x352/x382 on phones; the same guard and fallback remain in frontend/src/sections/task-compare/__tests__/r5q-expected-card-fit.test.jsx:7–74 and frontend/src/sections/task-compare/ExpectedCard.jsx:35–75.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-20",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390, 1440 light",
+      "text": "Classic does not have Production traces. Preserve the explanation without visually clipping it or offering a dead Production switch. The older missing/clipped note is fixed; in mixed compare this information must not take the form of an extra stacked notice.",
+      "shots": [
+        "r8-G2e/01-24cxa-production-note-360-light.png",
+        "r8-G2g/01-legacy-compare-360-light.png",
+        "r8-G2g/01-legacy-compare-390-light.png",
+        "r8-G2g/01-legacy-compare-1440-light.png"
+      ],
+      "sources": [
+        "walk G2-d:87,98,163",
+        "walk G2-e:138–140,153",
+        "walk G2-g:213–215"
+      ],
+      "merged_ids": ["G-24-10"],
+      "status": "FIXED",
+      "status_evidence": "Plain wrapped explanatory text is in the Workspace and was whole in the final walk; underlying lack of Classic Production evidence is by design and not a promise to restore lanes. frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1684–1705.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-21",
+      "area": "b",
+      "step": "24",
+      "width": "390, 1440 light",
+      "text": "Classic compare formerly offered a Lanes picker whose counts, indistinguishable entries or toggles did not correspond to lanes in the body. The misleading Classic picker is removed; do not reintroduce it or confuse this with the native SDK overflow.",
+      "shots": [
+        "r8-G2d/24f-legacy-lanes-picker-390x844-light.png",
+        "r8-G2e/02-24cxb-hidden-count-390-light.png",
+        "r8-G2g/01-legacy-compare-390-light.png",
+        "r8-G2g/01-legacy-compare-1440-light.png"
+      ],
+      "sources": [
+        "walk G2-d:85–88,97–99,134–149",
+        "walk G2-e:141–142,154,167,169–170",
+        "walk G2-g:213–215"
+      ],
+      "merged_ids": ["G-24-11", "G-24-26"],
+      "status": "FIXED",
+      "status_evidence": "Workspace passes no LanePicker when Classic IDs are present. This resolves the Classic picker-specific observations; it does not establish native-picker focus geometry or restore missing Classic row evidence. frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1653–1682.",
+      "known_issue": "OME-983",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-22",
+      "area": "b",
+      "step": "24",
+      "width": "390, 1440 light",
+      "text": "Completed exec trials for which every check is unscored now read “Ran · not scored” in Steps, Graph and the rail, not “Didn't run · not counted.” Preserve genuinely not-run states, scored native results and all-unknown completed trials as distinct outcomes. This does not close the partial-scoring issue.",
+      "shots": [
+        "r8-G2f/03a-exec-complete-sbs-390-light.png",
+        "r8-G2g/03a-sidebyside-390-light.png",
+        "r8-G2g/03a-sidebyside-graph-390-light.png",
+        "r8-G2g/03a-sidebyside-1440-light.png",
+        "r8-G2g/03a-sidebyside-graph-1440-light.png"
+      ],
+      "sources": [
+        "walk G2-f:156,170–173",
+        "walk G2-g:42,48–86,216–217,233–234",
+        "r5R RESULT.md:72–85"
+      ],
+      "merged_ids": ["G-24-14"],
+      "status": "FIXED",
+      "status_evidence": "laneVerdict distinguishes completed unscored trials from infra/no-trial states. G2-g rechecked six all-unknown rows; its fixture did not directly replay the older scored “Passed 1/1” versus “not run” contradiction. frontend/src/sections/task-compare/workspaceModel.js:96–135; docs/ux/ome146-r5r/RESULT.md:72–85.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-23",
+      "area": "b",
+      "step": "24",
+      "width": "390, 1440 light",
+      "text": "Record-only discovery limitation on the graded mixed route: the documented fixture is entered by URL, not by combining one Classic and one native tick selection. The two sections have separate selection state and the mixed workspace exposes no add-lane control. Do not count a URL replay as proof of a click path; building a new selector was not graded or required by the layout brief.",
+      "shots": [
+        "r8-G2f/01m-attempt-390-light.png",
+        "r8-G2f/01m-attempt-1440-light.png",
+        "r8-G2g/01m-mixed-compare-390-light.png"
+      ],
+      "sources": [
+        "walk G2-f:132–133,151",
+        "walk G2-g:211–212; board walk brief #18528"
+      ],
+      "merged_ids": ["G-24-07"],
+      "status": "OPEN",
+      "status_evidence": "Separate selection ownership remains: frontend/src/sections/develop-detail/ExperimentTab/ExperimentTab.jsx:74–80; frontend/src/sections/develop-detail/ExperimentTabClassic/OtherExperimentsGroup.jsx:109,145–187; Classic-bearing LanePicker still hidden in frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1653–1682.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-24",
+      "area": "b",
+      "step": "24",
+      "width": "360, 390",
+      "text": "The old Classic task-compare header overflow hid Back-adjacent controls off screen. Preserve the folded header and no document-wide horizontal pan at rest; this guard does not prove recorded-span, Call, or Matrix-hover geometry.",
+      "shots": [
+        "r8-G2c/24c-summary-390x844-light-legacy.png",
+        "r8-G2d/24c-legacy-compare-plus5s-390x844-light.png",
+        "r8-G2g/01-legacy-compare-360-light.png",
+        "r8-G2g/01m-mixed-compare-390-light.png"
+      ],
+      "sources": [
+        "walk G2-c:120,122,158",
+        "walk G2-d:83–84,121–132",
+        "walk G2-g:211–215,229–230"
+      ],
+      "merged_ids": ["G-24-21", "G-24-29"],
+      "status": "FIXED",
+      "status_evidence": "The resting wrap/no-page-overflow correction is shown on the graded pin in G2-g and TopBar did not change after the grade. G-24-29’s earlier Data toolbar overflow/Classic validation toast is superseded for the later exercised routes, not a separate final pin failure. frontend/src/sections/task-compare/TopBar.jsx:153–299; frontend diff 2f70d732..d4c44e26.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-25",
+      "area": "c",
+      "step": "38",
+      "width": "390×844; 1440×900 guard",
+      "text": "The original All evaluations drawer header under the app bar is fixed; preserve title, Close, Add and Run access independently of the no-baseline toast. Do not address the toast by undoing the drawer’s layering fix.",
+      "shots": [
+        "r8-G2b/38a-03-drawer-390x844-light.png",
+        "r8-G2b/38a-03-drawer-1440x900-light.png"
+      ],
+      "sources": [
+        "grade r10 step table:26 and note 2:30",
+        "walk G2-b:299–316",
+        "walk G2-c:318–325"
+      ],
+      "merged_ids": ["G-38-01"],
+      "status": "FIXED",
+      "status_evidence": "EvaluationDrawer’s fixed right paper uses rightDrawerLayer(theme, 10); G2-b proved the drawer won phone hit tests without toast. Drawer code did not change after grading. frontend/src/sections/common/EvaluationDrawer/EvaluationDrawer.jsx:398–436,1220–1248.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-26",
+      "area": "c",
+      "step": "38",
+      "width": "390×844 affected; 1440×900 countercheck",
+      "text": "“No baseline run is pinned for this dataset.” can appear before the drawer opens, intercept Back, and hide the All evaluations title and Close at 390. At 1440 the toast did not cover Close. Make this refusal non-obstructive before and during open; preserve unrelated error reporting and distinguish dataset pinned baseline from the run label chosen in the comparison.",
+      "shots": [
+        "r8-G2c/38a-q-before-390x844-light.png",
+        "r8-G2c/38a-q-drawer-390x844-light.png",
+        "r8-G2c/38a-q-after-390x844-light.png",
+        "r8-G2c/38a-q-drawer-1440x900-light.png"
+      ],
+      "sources": [
+        "grade r10 note 2:30 and Top 3:39–40",
+        "walk G2-c:112–113,130,318–327,345",
+        "r6 item 3 writer only, RESULT.md:62; no adversarial review",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-38-02"],
+      "status": "OPEN",
+      "status_evidence": "EvalBaselineChips still calls the CI-summary read, which has retry:false and no no-pin-specific handling; the global phone toast is top-anchored above the drawer. The inline-status implementation at b884c943 was built, not reviewed, and not shipped. frontend/src/sections/experiment-detail/results/RunResultsView.jsx:2009–2018; frontend/src/api/develop/eval-movement.js:8–44; frontend/src/components/snackbar/toastPlacement.js:23–49,167–200. | r9 F1 F1-38a-1/3: toast ~3 s after open hides title and Close at 390x844 and 360x800 (2034/576 px²); 1440 0 px².",
+      "known_issue": "OME-965",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-27",
+      "area": "d",
+      "step": "35",
+      "width": "390×600 affected; 390×844 guard",
+      "text": "Step 2 opens with the drawer already partway down: lower date presets are cut by the sticky header and chart-height controls by the sticky footer. Tab can reveal them, but Step 2 must start at the top on entry and re-entry after scrolling Step 1; Create must remain reachable.",
+      "shots": [
+        "r8-G2d/35k-10-step2-config-390x600.png",
+        "r8-G2d/35k-92-12m-focused-390x600.png",
+        "r8-G2d/35k-24-create-focused-390x600.png"
+      ],
+      "sources": [
+        "grade r10 Top 3:41",
+        "walk G2-d:92,101,190–195",
+        "side branch e347c0b; r6 item 4 RESULT.md:63",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-35-01"],
+      "status": "OPEN",
+      "status_evidence": "CreateAlertsDrawer still uses the shared scrollable paper for both steps, with sticky chrome and keyboard-only focus correction, not a step-entry reset. Item 4 did not ship. frontend/src/sections/projects/Alerts/components/CreateAlertsDrawer.jsx:62–141,201–248,318–362. | r9 F1 F1-35k-1/2: Step 2 opens at scrollTop=229; presets hidden behind the header at 390x600.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-28",
+      "area": "d",
+      "step": "35",
+      "width": "390×600",
+      "text": "RED: keep both Chart height (grip) and Toggle chart height reachable after growing the plot by keyboard End/repeated ArrowUp, touch drag, and mouse drag. The first r6 review found both controls hide after keyboard resize; the side-branch reveal addressed that path, but the re-review still found both hidden after touch or mouse. Verify height change, retained input/scroll ownership and footer access, not just that controls exist.",
+      "shots": [],
+      "sources": [
+        "r6 review item 4 (first and re-review), RESULT.md:63",
+        "R6-RESULT-18686.txt:16",
+        "side branch 3acf333d:alert-create-flow-390-footer.test.jsx:178–241; AlertsChart.jsx:44–60,89–129",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["R6-4-1", "R6-4-2"],
+      "status": "OPEN",
+      "status_evidence": "AlertsChart still positions both controls at the bottom of a growing plot. Pointer capture updates height but does not guarantee visibility, and the shared paper’s focus correction skips pointer interaction. Neither r6 fix shipped; the r6 keyboard proof used mocked geometry rather than a browser rect capture. frontend/src/sections/projects/Alerts/components/AlertsChart.jsx:44–108,224–288; frontend/src/sections/projects/Alerts/components/CreateAlertsDrawer.jsx:103–141. | r9 F1 F1-35k-5: at rest (no resize) both controls are whole above the footer at 390x600 on d4c44e26; the RED is after touch/mouse/keyboard resize.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-29",
+      "area": "d",
+      "step": "35",
+      "width": "390×844",
+      "text": "After successful create the Alerts list shows the Healthy row, but the initially visible Alert Type header/value are cut to “Alert…”/“Span” instead of “Alert Type”/“Span response time.” It is the internal table viewport, not page overflow.",
+      "shots": [
+        "r8-G2d/35k-85-after-create-390x844.png",
+        "r8-G2d/35k-86-alert-in-list-390x844.png"
+      ],
+      "sources": [
+        "grade r10 Top 3:41",
+        "walk G2-d:94,103,193,197,438",
+        "side branch f7bc615; r6 item 4 RESULT.md:63",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-35-02"],
+      "status": "OPEN",
+      "status_evidence": "AlertsListView still orders selection, Issues (168px phone minimum), Status (100px), then Alert Type (130px floor, noWrap). Item 4’s reorder/wrap did not ship; this was not the resize re-review blocker. frontend/src/sections/projects/Alerts/components/AlertsListView/AlertsListView.jsx:177–185,224–318. | r9 F1 F1-35k-3 and guard G-2: \"Alert T\"/\"Span\" cut at 390x844.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-30",
+      "area": "d",
+      "step": "35",
+      "width": "1440×900 light",
+      "text": "Record-only desktop Alerts guard from the grading walk: in Step 2 the round chart-height grip paints over part of the first x-axis date (“26 Nov”). This is separate from the short-phone resize block and from a clipped focus halo.",
+      "shots": ["r8-G2d/35k-91-chart-height-focused-1440.png"],
+      "sources": ["walk G2-d:93,102,192,196", "grade brief #18615 known lines"],
+      "merged_ids": ["G-35-03"],
+      "status": "OPEN",
+      "status_evidence": "Desktop grip remains absolutely positioned over the plot and the Alerts source is identical since the grade. No fresh desktop geometry was measured. frontend/src/sections/projects/Alerts/components/AlertsChart.jsx:224–288.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-31",
+      "area": "d",
+      "step": "35",
+      "width": "1440×900 confirmed; 768 known only; 390×600/844 guards",
+      "text": "Record-only date-preset focus-halo clipping on desktop: 12M and other preset rings are clipped at the strip boundary; 768 was named as known but not measured in this walk. Both 390 heights show a whole 12M ring once focused, which does not make Step 2’s initial scroll position a pass.",
+      "shots": [
+        "r8-G2c/35k-33-config-12m-known-1440.png",
+        "r8-G2d/35k-18-focus-fail-button-12m--1440.png",
+        "r8-G2d/35k-92-12m-focused-390x600.png",
+        "r8-G2d/35k-92-12m-focused-390x844.png"
+      ],
+      "sources": [
+        "grade r10 step table:23",
+        "walk G2-c:334",
+        "walk G2-d:429–431,446"
+      ],
+      "merged_ids": ["G-35-04"],
+      "status": "OPEN",
+      "status_evidence": "The focus-ring padding/wrap in AlertDateRangeStrip is phone-only; Alerts source did not change after the walk. Retain as desktop known evidence, not a fresh 768 failure. frontend/src/sections/projects/Alerts/components/AlertDateRangeStrip.jsx:10–40; frontend/src/sections/projects/Alerts/components/AlertConfiguration.jsx:305–311.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-32",
+      "area": "e",
+      "step": "32",
+      "width": "360, 390",
+      "text": "The former Observe phone Next/launcher overlap is fixed. Retain phone wrapping, including Next on a possible third line on page 2 at 360, with all of Next hittable and no page/pane horizontal scroll.",
+      "shots": [
+        "r8-X/32-next-under-fab-390-light.png",
+        "r8-G1b/32e-traces-end-390-light.png",
+        "r8-G1b/32e-traces-end-360-light.png",
+        "r8-G1b/32e-traces-p2-360-light.png"
+      ],
+      "sources": [
+        "grade r10 step table:19 and note 1:29",
+        "walk G1-b:126–133,164–165",
+        "r6 review item 5 (PASS), RESULT.md:30–39"
+      ],
+      "merged_ids": ["G-32-01"],
+      "status": "FIXED",
+      "status_evidence": "ObservePage retains the below-sm control row and end inset; r6 phone Traces before/after shots were byte-identical. frontend/src/sections/projects/ObservePage.jsx:362–388; docs/ux/ome146-r6/RESULT.md:30–38.",
+      "known_issue": "OME-953",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-33",
+      "area": "e",
+      "step": "32",
+      "width": "768×1024",
+      "text": "At actual Observe list end, the launcher covered the right 17px of Next including its chevron, even though center clicks worked. Item 5 shipped: 17×24px overlap became a 23px gap and the chevron receives the click. Preserve on Traces, Spans and Sessions, both pages, with Back and launcher working.",
+      "shots": [
+        "r8-G1b/32e-traces-end-768-light.png",
+        "r8-G1b/32e-traces-p2-768-light.png",
+        "r6-item5/r6-item5-traces-before-768.png",
+        "r6-item5/r6-item5-traces-768.png",
+        "r6-item5/r6-item5-spans-768.png",
+        "r6-item5/r6-item5-sessions-768.png"
+      ],
+      "sources": [
+        "grade r10 note 1:29",
+        "walk G1-b:130,165",
+        "r6 review item 5 (PASS), RESULT.md:30–41",
+        "r6 item5-facts.json",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-32-02", "R6-5-1"],
+      "status": "FIXED",
+      "status_evidence": "de940298 adds a list-route-scoped pager end inset using FAB_GUTTER_PB and preserves the phone wrap. Three 768 REDs at BASE; 6/6 at tip, 18 reported browser combinations with at least 23px clearance. frontend/src/sections/projects/ObservePage.jsx:362–388; frontend/src/sections/projects/__tests__/ObservePage.pagerWidth.test.jsx:105–133; docs/ux/ome146-r6/RESULT.md:30–41. | r9 F1 F1-32-1: at 768 Next ends 23 px before the launcher on d4c44e26.",
+      "known_issue": "OME-953",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-34",
+      "area": "e",
+      "step": "32",
+      "width": "1440×900 light; historical 1440 dark",
+      "text": "The Observe pager guard also applies at desktop widths: a BASE r6 Traces sample at 1440 had the same 17×24px overlap although the grade walk’s 1440 scroll position did not reproduce it. Preserve the shipped clearance; this is not evidence of a separate post-grade regression. Dark overlap evidence is historical, not a fresh r6 dark replay.",
+      "shots": [
+        "r8-X/32-next-under-fab-1440-light.png",
+        "r8-X/32-next-under-fab-1440-dark.png",
+        "r8-G1b/32e-traces-end-1440-light.png",
+        "r6-item5/r6-item5-traces-before-1440.png",
+        "r6-item5/r6-item5-traces-1440.png"
+      ],
+      "sources": [
+        "walk X:120–124",
+        "walk G1-b:131,165",
+        "r6 review item 5 (PASS), RESULT.md:34–38",
+        "r6 item5-facts.json:before/after"
+      ],
+      "merged_ids": ["G-32-01", "R6-5-1"],
+      "status": "FIXED",
+      "status_evidence": "de940298 reserves the launcher inset at wide widths as well as at 768. Supplied r6 browser sweep includes 1024, 1280 and 1440; no page/queries changed. frontend/src/sections/projects/ObservePage.jsx:362–388; docs/ux/ome146-r6/item5-facts.json.",
+      "known_issue": "OME-953",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-35",
+      "area": "f",
+      "step": "28",
+      "width": "390, 1440 light",
+      "text": "Organization → API keys opens Build → Keys without the Settings sidebar; MCP server remains inside Settings. Preserve create/copy and the Build and legacy owner-only deep links while keeping the Organization entry in Settings.",
+      "shots": [
+        "r7-28/28a-settings-org-nav-390-light.png",
+        "r7-28/28a-settings-org-nav-1440-light.png",
+        "r7-28/28b-api-keys-page-390-light.png",
+        "r7-28/28b-api-keys-page-1440-light.png"
+      ],
+      "sources": [
+        "grade r10 Also seen:46",
+        "walk r7-28:43–57,61–62",
+        "r6 item 6d side branch f7e9e52d; no review finding recorded"
+      ],
+      "merged_ids": ["G-28-01"],
+      "status": "OPEN",
+      "status_evidence": "Organization and Build still link to paths.dashboard.keys, whose DevKeysPage route sits outside SettingsLayout. Item 6d did not ship. frontend/src/layouts/dashboard/config-navigation.jsx:252,660–667; frontend/src/routes/sections/dashboard.jsx:806–813,1984–1988,2094–2099.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-36",
+      "area": "f",
+      "step": "32",
+      "width": "1440×900 affected; 390 phone wrap guard",
+      "text": "Long Raw Input lines are cut at the desktop trace card edge with no visible horizontal-scroll cue (walk PRE 1224px content / 434px viewport). Phone Raw already wraps. Preserve copy/content search and cover the shared Output card as a guard.",
+      "shots": [
+        "r8-X/32-root-raw-input-1440-light.png",
+        "r8-X/32-root-raw-input-390-light.png",
+        "r7/32-span-input-raw-1440-light.png"
+      ],
+      "sources": [
+        "grade r10 Also seen:45",
+        "walk X:30–31,102–116",
+        "r6 item 6c side branch 35098cb; no review finding recorded"
+      ],
+      "merged_ids": ["G-32-03"],
+      "status": "OPEN",
+      "status_evidence": "ContentCard still renders the Prism Raw PRE inside a capped scroller without a desktop overflow cue; the explicit code wrap is phone-only. Item 6c did not ship. frontend/src/components/traceDetail/SpanDetailPane.jsx:513–581.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-37",
+      "area": "f",
+      "step": "36",
+      "width": "390×844 affected; 1440×900 countercheck",
+      "text": "Connector Status displays “Connector…” instead of “Connectors off” at 390, without a tooltip. This is status text, not a blocked control. Verify the rendered label, not only column visibility.",
+      "shots": [
+        "r6-D/36a-connectors-landing-390-light.png",
+        "r6-D/36a-connectors-landing-1440-light.png"
+      ],
+      "sources": [
+        "grade r10 Also seen:43",
+        "walk r6-D:101–102",
+        "r6 item 6a side branch 5c236e3; no review finding recorded"
+      ],
+      "merged_ids": ["G-36-01"],
+      "status": "OPEN",
+      "status_evidence": "IntegrationsGrid still centers the badge in the narrow 120px Status allocation beside a 200px App minimum; item 6a did not ship. The direct candidate file is under Gateway, so the build's no-Gateway-file guard must not be bypassed. frontend/src/sections/gateway/connectors/components/IntegrationsGrid.jsx:181–219,226–274.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-38",
+      "area": "f",
+      "step": "38e",
+      "width": "390, 1440 light",
+      "text": "Long selected tracing mapping paths are visually truncated in their fields at both widths. Phone wrapping of the variable chip/row does not reveal the full path. Keep select and clear usable, without page-wide scroll.",
+      "shots": [
+        "r7/38e-mapping-rows-390-light.png",
+        "r7/38e-mapping-rows-1440-light.png"
+      ],
+      "sources": [
+        "grade r10 Also seen:44",
+        "walk r7:60–63",
+        "r6 item 6b side branch bb6c5277"
+      ],
+      "merged_ids": ["G-38-03"],
+      "status": "OPEN",
+      "status_evidence": "MappingRow uses a single-line 28px autocomplete; phone stacking and option-tail rendering do not expose the full selected value. No item-6 patch landed. frontend/src/sections/evals/components/TracingTestMode.jsx:112–141,343–550.",
+      "known_issue": "",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-39",
+      "area": "f",
+      "step": "38e",
+      "width": "390, 1440 target; exact review viewport not retained",
+      "text": "RED: revealing a clipped mapping path on focus/hover/edit must not cover or block the simultaneously open autocomplete suggestions. Check both search-only and custom-path modes, and keyboard option selection with the full path readable. The tooltip collision mechanism is inferred from the blocked patch; the original review wording and overlap pixels are unavailable.",
+      "shots": [],
+      "sources": [
+        "r6 review item 6b (BLOCK recorded), RESULT.md:19,26",
+        "R6-RESULT-18686.txt:21–28",
+        "side branch f7e9e52d:TracingTestMode.jsx:380–471; bb6c5277:TracingTestMode.jsx:383–397,432–499"
+      ],
+      "merged_ids": ["R6-6-1"],
+      "status": "OPEN",
+      "status_evidence": "Head has openOnFocus but no full-path reveal; the colliding bottom-start tooltip was never shipped. The latest follow-up bb6c5277 uses an inline wrapping preview with popper anchored to the entire input/preview block, but was not reviewed and is not shipping evidence. frontend/src/sections/evals/components/TracingTestMode.jsx:343–550; /srv/fleet/inputs/o146dspec/R6-RESULT-18686.txt:21–28.",
+      "known_issue": "",
+      "raised_against_r6_attempt": true,
+      "must_fix": false
+    },
+    {
+      "id": "L-40",
+      "area": "g",
+      "step": "24",
+      "width": "360, 390, 1440 light",
+      "text": "OME-984 stays as a product limit: incomplete/incompatible recorded evidence cannot be analyzed. Retire the Data toast known-issue caption (named at 390 only) after area a is verified; do not turn an expected 409 into fabricated analysis or remove the clear explanation.",
+      "shots": [
+        "r8-G2g/03b-compare-data-toast-390-light.png",
+        "r8-G2g/03b-sidebyside-360-light.png",
+        "r8-G2g/03b-summary-1440-light.png"
+      ],
+      "sources": [
+        "grade r10 Top 1:33; board #18615 known lines",
+        "walk G2-g:207,220–224",
+        "design brief:25,31"
+      ],
+      "merged_ids": ["G-24-01"],
+      "status": "OPEN",
+      "status_evidence": "The endpoint refusal is seen on the graded pin and the current Workspace still explains the exact match rather than generating analysis. Separate from L-01’s fixable presentation. frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:101–110,635–652,1707–1717; /srv/fleet/inputs/o146dspec/TASK-OME146-DESIGN-SPEC.md:25,31.",
+      "known_issue": "OME-984",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-41",
+      "area": "g",
+      "step": "24",
+      "width": "390, 1440 light",
+      "text": "OME-990 stays: a completed SDK lane with a true pass/fail check plus a null percentage check reads “Ran · not scored” because its overall trial is unknown. This is partial scoring, not the fully unscored execution pair. Keep any eventual coverage/outcome change separate.",
+      "shots": [
+        "r8-G2g/04-sdk-guard-390-light.png",
+        "r8-G2g/04-sdk-guard-1440-light.png"
+      ],
+      "sources": [
+        "walk G2-g:78–82,227–228,234",
+        "design brief:31",
+        "side branch patch:ome-990/partial-scoring (separate)"
+      ],
+      "merged_ids": ["G-24-15"],
+      "status": "OPEN",
+      "status_evidence": "laneVerdict counts scored effective trial outcomes, not the mix of boolean and null checks, so a completed unknown outcome stays unscored. The partial-scoring patch is not in the grade-to-head frontend diff. frontend/src/sections/task-compare/workspaceModel.js:37–39,96–135.",
+      "known_issue": "OME-990",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-42",
+      "area": "g",
+      "step": "24",
+      "width": "360, 390, 1440 light",
+      "text": "Record-only from final G2-g: Classic/Classic may show only the “can’t be lined up row by row” fallback and no task rows; mixed shows the native lane and its task rail. Consolidating wording does not add Classic row evidence. The separate snapshot-reader patch is not shipping evidence.",
+      "shots": [
+        "r8-G2g/01-legacy-compare-360-light.png",
+        "r8-G2g/01-legacy-compare-390-light.png",
+        "r8-G2g/01-legacy-compare-1440-light.png",
+        "r8-G2g/01m-mixed-compare-390-light.png"
+      ],
+      "sources": [
+        "walk G2-g:211–215,235",
+        "grade brief #18615 known lines",
+        "side branch patch:ome-983/legacy-lanes (separate)",
+        "walk r9 F1 on d4c44e26 (eb17e845)"
+      ],
+      "merged_ids": ["G-24-09"],
+      "status": "OPEN",
+      "status_evidence": "useWorkspaceData still builds lanes from available task evidence and Workspace has the missing-Classic-row fallback. Don’t generalize the absence of rows in this fixture to all saved-answer cases. frontend/src/sections/task-compare/useWorkspaceData.js:325–381; frontend/src/sections/task-compare/TaskCompareWorkspace.jsx:1684–1705. | r9 F1 F1-24-17/20 (OME-983): no-example Side by side shows no row (task-compare 404) and three Legacy/classic notices.",
+      "known_issue": "OME-983",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-43",
+      "area": "g",
+      "step": "24",
+      "width": "360, 390",
+      "text": "Record-only OME-953 on Compare Data/Experiments: the launcher overlaps the bottom-right grid/footer; at 390 the earlier hit test intercepted Copy input and partly covered Open row. This is not the Observe pager defect shipped in item 5.",
+      "shots": [
+        "r8-G2g/03b-compare-data-360-light.png",
+        "r8-G2g/03b-compare-data-390-light.png",
+        "r8-G2f/05-sdk-compare-360-light.png",
+        "r8-G2c/24c-opened-390x844-light-sdk.png"
+      ],
+      "sources": ["walk G2-g:237", "walk G2-f:166", "walk G2-c:338–344"],
+      "merged_ids": ["G-24-23"],
+      "status": "OPEN",
+      "status_evidence": "The only shipped launcher geometry change is scoped to list routes inside ObservePage; it does not inset Compare or Experiments grids. frontend/src/sections/projects/ObservePage.jsx:362–388; docs/ux/ome146-r6/RESULT.md:30–41; frontend diff 2f70d732..d4c44e26.",
+      "known_issue": "OME-953",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-44",
+      "area": "g",
+      "step": "38",
+      "width": "390×844 light",
+      "text": "Record-only OME-953 on the experiment Data host: the launcher covers trailing shortcut-hint text (“keys”) at the lower grid edge around the All evaluations flow. The walked More action and header remain reachable. Do not conflate this with the no-baseline toast or the Observe pager.",
+      "shots": [
+        "r8-G2b/38a-01-header-before-390x844-light.png",
+        "r8-G2b/38a-02-more-add-evaluations-390x844-light.png",
+        "r8-G2b/38a-07-header-after-390x844-light.png"
+      ],
+      "sources": [
+        "walk G2-b:299–309,314,330",
+        "walk G2-c:344",
+        "r6 review item 5 (scope), RESULT.md:30–41"
+      ],
+      "merged_ids": ["G-38-04"],
+      "status": "OPEN",
+      "status_evidence": "The shipped end inset is Observe-list-only and the experiment surface code remained unchanged. frontend/src/sections/projects/ObservePage.jsx:362–388; frontend diff 2f70d732..d4c44e26.",
+      "known_issue": "OME-953",
+      "raised_against_r6_attempt": false,
+      "must_fix": false
+    },
+    {
+      "id": "L-45",
+      "area": "h",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "MUST-FIX. Classic pair, Compare runs Data: the page sends legacy: ids to GET /model-hub/datasets/<id>/results/ (400 x3-4) and /results/analysis/ (400 x2) per width, shows \"Couldn't load these rows.\" / \"Retry\" / \"Baseline Run not found\" and two raw validator toasts (\"runs: Expected a UUID.; baseline: Expected a UUID.\", \"runs: runs must contain UUIDs.; baseline: Ensure this field has no more than 36 characters.\") that cover Back, Compare runs, the run name and the baseline selector at 390/360.",
+      "shots": [
+        "r9-F1/24-classic-data-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 Classic pair - Compare runs Data, W294, W375-384",
+        "release-lead ruling 2026-11-28 (operator, MUST-FIX)"
+      ],
+      "merged_ids": ["F1-24-6"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": true
+    },
+    {
+      "id": "L-46",
+      "area": "h",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "MUST-FIX. Classic pair, Compare runs Summary: GET /results/analysis/ 400 x3-4 per width for legacy: ids; error screen \"Link not supported\" / \"The baseline, candidate, metric or filters in this link are not supported. Check the link.\" / \"Error 400\" / \"Retry\"; header \"Baseline Run not found\".",
+      "shots": [
+        "r9-F1/24-classic-summary-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 Classic pair - Compare runs Summary, W295, W385-388",
+        "release-lead ruling 2026-11-28 (operator, MUST-FIX)"
+      ],
+      "merged_ids": ["F1-24-7"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": true
+    },
+    {
+      "id": "L-47",
+      "area": "h",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "MUST-FIX. MIXED (legacy: + native), Compare runs Data: same 400s and the two raw UUID/validator toasts; \"Couldn't load these rows.\", \"Baseline Run not found\", \"Candidate #1\"; at 390/360 the toasts cover Back, Compare runs, the run name and both selectors.",
+      "shots": [
+        "r9-F1/24-mixed-data-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 MIXED - Compare runs Data, W297, W399-406",
+        "release-lead ruling 2026-11-28 (operator, MUST-FIX)"
+      ],
+      "merged_ids": ["F1-24-9"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": true
+    },
+    {
+      "id": "L-48",
+      "area": "h",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "MUST-FIX. MIXED, Compare runs Summary: analysis 400 x3-4 per width; \"Link not supported ... Error 400\" / \"Retry\"; header \"Baseline Run not found\", \"Candidate #1\".",
+      "shots": [
+        "r9-F1/24-mixed-summary-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 MIXED - Compare runs Summary, W298, W407-410",
+        "release-lead ruling 2026-11-28 (operator, MUST-FIX)"
+      ],
+      "merged_ids": ["F1-24-10"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": true
+    },
+    {
+      "id": "L-49",
+      "area": "h",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "MUST-FIX. No-example classic link, Compare runs Data (forced URL; no route offers it): same 400s (5-6 failures) and both raw validator toasts; at 390/360 they cover Back, Compare runs and Baseline.",
+      "shots": [
+        "r9-F1/24-noexample-data-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 NO-EXAMPLE - Compare runs Data, W306, W493-500",
+        "release-lead ruling 2026-11-28 (operator, MUST-FIX)"
+      ],
+      "merged_ids": ["F1-24-18"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": true
+    },
+    {
+      "id": "L-50",
+      "area": "h",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "MUST-FIX. No-example classic link, Compare runs Summary (forced URL): analysis 400 x2; \"Link not supported\" ... \"Error 400\" / \"Retry\"; \"Baseline Run not found\".",
+      "shots": [
+        "r9-F1/24-noexample-summary-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 NO-EXAMPLE - Summary, W307, W501-504",
+        "release-lead ruling 2026-11-28 (operator, MUST-FIX)"
+      ],
+      "merged_ids": ["F1-24-19"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": true
+    },
+    {
+      "id": "L-51",
+      "area": "h",
+      "step": "24 (global)",
+      "width": "all",
+      "text": "MUST-FIX (release-lead rule b). A raw id (UUID or legacy: token) or raw field-validator text must never appear in a user toast; show a plain message that says what failed and what to do. Today handleError -> getSafeActionErrorMessage passes short HTTP 400 validator text through (frontend/src/utils/queryErrorHandler.js handleError; frontend/src/utils/errorUtils.js getSafeActionErrorMessage).",
+      "shots": [
+        "r9-F1/24-classic-data-390x844-light.png",
+        "r9-F1/24-mixed-data-360x800-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md W375-384, W399-406",
+        "release-lead ruling 2026-11-28 (operator, MUST-FIX)"
+      ],
+      "merged_ids": ["F1-24-6", "F1-24-9", "F1-24-18"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": true
+    },
+    {
+      "id": "L-52",
+      "area": "b",
+      "step": "24",
+      "width": "360",
+      "text": "Compare runs Summary at 360: the Data tab is clipped at the left edge of the tab strip (x=-8, its icon hidden) on SDK, Classic, MIXED, INCOMPLETE and no-example Summary (the Summary-side twin of L-09's \"Summa\").",
+      "shots": [
+        "r9-F1/24-sdk-summary-360x800-light.png",
+        "r9-F1/24-incomplete-summary-360x800-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md rows 24 SDK/Classic/MIXED/INCOMPLETE/NO-EXAMPLE Summary, W292, W295, W298, W304, W307"
+      ],
+      "merged_ids": ["F1-24-4", "F1-24-16"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-53",
+      "area": "b",
+      "step": "24",
+      "width": "1440 light (guard 1440)",
+      "text": "Classic Side by side at 1440: lane #2 runs over lane #1's status pill (\"Saved result · not\"), and the header reads \"Legacy Clas… · Invoice instructions\" (same as r5R; not a fold regression).",
+      "shots": [
+        "r9-F1/24-classic-side-1440x900-light.png",
+        "r9-F1/guard-legacy-1440x900-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md rows 24 Classic Side by side and guard G, W293, W327"
+      ],
+      "merged_ids": ["F1-24-5", "F1-G-1"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-54",
+      "area": "b",
+      "step": "24",
+      "width": "768",
+      "text": "Side by side at 768: lane titles cut mid-glyph (\"e6f4bc2l\", \"e6f4bc2b-25…\", COMPLETE names lose \"(#1)\"/\"(#2)\"), \"No t…\" cut, and \"Showing 1 of 2 lanes · scroll sideways\" shows while both lanes fit (scrollWidth = clientWidth = 768).",
+      "shots": [
+        "r9-F1/24-classic-side-768x1024-light.png",
+        "r9-F1/24-complete-side-768x1024-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md rows 24 Classic/COMPLETE Side by side, W293, W299"
+      ],
+      "merged_ids": ["F1-24-5", "F1-24-11"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-55",
+      "area": "b",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "MIXED Side by side contradicts itself: the notice says \"Classic experiments can't be shown as lanes, so they're left out of this comparison.\" while a \"Legacy Classic\" lane (\"Saved result · not scored\", \"trial 1 of 2\") is rendered beside \"#1 Native\"; the header task reads \"1 1\". (L-18's guard was graded on the G2-g fixture; the r9 F1 fixture uses a classic experiment with two variants.)",
+      "shots": [
+        "r9-F1/24-mixed-side-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 MIXED - Side by side, W296, W389-398"
+      ],
+      "merged_ids": ["F1-24-8"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-56",
+      "area": "b",
+      "step": "24",
+      "width": "390, 360",
+      "text": "Compare runs headers and pickers hard-clip run names on phones: Data header run name \"…aed72ee71…\"/\"…aed7…\"; Summary baseline/candidate pickers lose \"(#1)\" (\"…-903-model\", \"…-903-mode\" at 390, \"…-903-m\" at 360).",
+      "shots": [
+        "r9-F1/24-sdk-data-390x844-light.png",
+        "r9-F1/24-complete-summary-360x800-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md rows 24 SDK Data, COMPLETE Summary, W291, W301"
+      ],
+      "merged_ids": ["F1-24-3", "F1-24-13"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-57",
+      "area": "g",
+      "step": "24",
+      "width": "1440, 360",
+      "text": "Record-only OME-953: on Compare runs the floating launcher covers the candidate Tokens/row value \"14\" on Summary at 1440 and sits over the grid's right edge on Data at 360 (outside r6 item 5's Observe-only fix).",
+      "shots": [
+        "r9-F1/24-complete-summary-1440x900-light.png",
+        "r9-F1/24-complete-data-360x800-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md rows 24 COMPLETE Data/Summary, INCOMPLETE Data, W300-303"
+      ],
+      "merged_ids": ["F1-24-12", "F1-24-13", "F1-24-15"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "OME-953",
+      "must_fix": false
+    },
+    {
+      "id": "L-58",
+      "area": "a",
+      "step": "24",
+      "width": "1440, 768, 390, 360",
+      "text": "INCOMPLETE Data shows a contradictory verdict \"Too close to call … ±0.0 pts success (within noise)\" next to the incomplete-evidence refusal (the verdict reads the Matrix separately, ResultsVerdict).",
+      "shots": [
+        "r9-F1/24-incomplete-data-{1440x900,768x1024,390x844,360x800}-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 24 INCOMPLETE Data, W303, W473-480"
+      ],
+      "merged_ids": ["F1-24-15"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-59",
+      "area": "c",
+      "step": "38",
+      "width": "390x844",
+      "text": "After keyboard-closing the All evaluations drawer, the \"No baseline run is pinned for this dataset.\" toast covers Back and the experiment selector at the top of the page.",
+      "shots": ["r9-F1/38a-drawer-closed-390x844-light.png"],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 38a keyboard close, W310"
+      ],
+      "merged_ids": ["F1-38a-2"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "OME-965",
+      "must_fix": false
+    },
+    {
+      "id": "L-60",
+      "area": "c",
+      "step": "38",
+      "width": "1440, 390",
+      "text": "Copy: \"No baseline run is pinned for this dataset.\" reads as contradictory next to \"Baseline\" and \"vs baseline #2\" (the URL supplies the view baseline; the dataset's pinned baseline is null).",
+      "shots": ["r9-F1/38a-drawer-open-390x844-light.png"],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md row 38a limits, W552, W580"
+      ],
+      "merged_ids": ["F1-38a-4"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "OME-965",
+      "must_fix": false
+    },
+    {
+      "id": "L-61",
+      "area": "d",
+      "step": "35",
+      "width": "360x800",
+      "text": "Alerts list at 360: only Issues and Status are visible; Alert Type and later columns are entirely off-screen inside the grid with no scroll cue (the page itself does not scroll sideways).",
+      "shots": [
+        "r9-F1/35k-list-360x800-light.png",
+        "r9-F1/guard-sweep-alerts-360x800-light.png"
+      ],
+      "sources": [
+        "walk r9 F1 on d4c44e26 (origin/walk/walk-lead/ome146-r9-F1 @ eb17e845, walk-lead record 95dd06aa), docs/qa/ome146-walk-r9f1/walk.md rows 35k list 360, guard G-3, W319, W331"
+      ],
+      "merged_ids": ["F1-35k-4", "F1-G-3"],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 with the frontend served from d4c44e26 (W233); unchanged from the e518329d dry run (W414/W446/W519).",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-62",
+      "area": "b",
+      "step": "24",
+      "width": "390, 360",
+      "text": "Phone Side by side: the SDK task title, the no-steps sentence and the Rate affordance are clipped; Classic saved-answer phone titles, trial count and Rate are clipped; the story is clamped even on short fixtures.",
+      "shots": [],
+      "sources": [
+        "adversarial spec review (wf_aec315eb-073) re-reading walk r9 F1 eb17e845 W289, W293, W296, W299, W302, W370"
+      ],
+      "merged_ids": [],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 on d4c44e26; added to the ledger by the adversarial review.",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-63",
+      "area": "b",
+      "step": "24",
+      "width": "768",
+      "text": "COMPLETE Compare runs Summary: run names in its table truncate at 768. Native Complete Side by side has no Compare runs shortcut (Back = Results); guard the existing entry and return paths without inventing a shortcut.",
+      "shots": [],
+      "sources": [
+        "adversarial spec review (wf_aec315eb-073) re-reading walk r9 F1 eb17e845 W300, W424, W522, W639"
+      ],
+      "merged_ids": [],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 on d4c44e26; added to the ledger by the adversarial review.",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-64",
+      "area": "g",
+      "step": "24",
+      "width": "1440, 390",
+      "text": "Record-only display limits: the OME-983 no-example state has no per-run summary or task title; mapped Classic's Current task preview is a raw JSON map; SDK task 9 shows '2/2 passed' in the picker and '1 of 1 trial passed' in the popover next to unscored/no-trace lanes; MIXED's native 'passed: has nothing to compare here' grammar.",
+      "shots": [],
+      "sources": [
+        "adversarial spec review (wf_aec315eb-073) re-reading walk r9 F1 eb17e845 W305, W425-427, W448, W527, W625"
+      ],
+      "merged_ids": [],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 on d4c44e26; added to the ledger by the adversarial review.",
+      "raised_against_r6_attempt": false,
+      "known_issue": "OME-983",
+      "must_fix": false
+    },
+    {
+      "id": "L-65",
+      "area": "c",
+      "step": "38",
+      "width": "390, 360",
+      "text": "Record-only: on the experiment Data host the evaluator name ellipsizes at 360 and 390, 'Higher is better' ellipsizes at 360, and the experiment page's Summary tab and What changed chip clip (pinned ExperimentBar consumer; outside B4's Compare-only fix).",
+      "shots": [],
+      "sources": [
+        "adversarial spec review (wf_aec315eb-073) re-reading walk r9 F1 eb17e845 W318, W564-571"
+      ],
+      "merged_ids": [],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 on d4c44e26; added to the ledger by the adversarial review.",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-66",
+      "area": "d",
+      "step": "35",
+      "width": "390x600",
+      "text": "Alerts Step 2: the Emails guidance placeholder is clipped ('Separate emails by commas. can add upto 5 e…'). Preservation: 23 body tab stops, both footer actions and real create success must survive the scroller change.",
+      "shots": [],
+      "sources": [
+        "adversarial spec review (wf_aec315eb-073) re-reading walk r9 F1 eb17e845 W315-316, W574-577"
+      ],
+      "merged_ids": [],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 on d4c44e26; added to the ledger by the adversarial review.",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    },
+    {
+      "id": "L-67",
+      "area": "g",
+      "step": "32",
+      "width": "390, 360",
+      "text": "Record-only, intentional or out of scope: Observe phone legend and project name cropped, Score analytics behind the tab arrow, Input/Output off-screen inside the grid. Not failures of the shipped pager; L-32..L-34 do not cover them. The fixed 32b property picker is a preservation guard only.",
+      "shots": [],
+      "sources": [
+        "adversarial spec review (wf_aec315eb-073) re-reading walk r9 F1 eb17e845 W615-625, W638"
+      ],
+      "merged_ids": [],
+      "status": "OPEN",
+      "status_evidence": "Observed by walk r9 F1 on d4c44e26; added to the ledger by the adversarial review.",
+      "raised_against_r6_attempt": false,
+      "known_issue": "",
+      "must_fix": false
+    }
+  ],
+  "reconciler_notes": "44 rows: 11 FIXED, 33 OPEN, 0 REGRESSED. Read-only reconciliation; no fresh browser or test runs. Graded 2f70d732, NO-SHIP 3.69 (48/13); current d4c44e2677cbc28ec1eff8ff5d6bb50ee1c0c1ec. The only frontend delta from grade is the two registry hash strings re-pinned in e518329d and ObservePage plus its pager test in de940298; neither makes a graded defect worse in the supplied evidence. FIXED includes preservation guards already satisfied at head (L-03 was never introduced on head); OPEN on attempted-only rows means a requirement or integration proof still needs closing, not that the measured wip failure shipped. L-28 folds the two modalities into one same-step/same-size reachability defect; test all three input methods. G-24-03 and R6-2-5 are composite extractor IDs split into independently testable rows; G-24-01 contributes separately to fixable presentation and the accepted evidence limit. No review finding is documented for item 3 (writer only), item 5 (review PASS), or 6a/6c/6d; item 6b’s follow-up was unreviewed.\n\nCanonical inputs: /srv/fleet/inputs/o146dspec/GRADE-R10-2f70d732.md, /srv/fleet/inputs/o146dspec/R6-RESULT-18686.txt, docs/ux/ome146-r6/RESULT.md and /srv/fleet/inputs/o146dspec/TASK-OME146-DESIGN-SPEC.md. Walk line references are to walk.md on the named ref; r8-G2g/file resolves to 24ed8e19:docs/qa/ome146-walk-r8g2g/file, and r8-G2f/e/d/c/b and G1b/X use the corresponding origin/walk/walk-lead/ome146-<walk> ref and lowercased suffix without the internal hyphen (e.g. ome146-walk-r8g2d). Exceptions: r7 → docs/qa/walk-lead-ome146-r7; r7-28 → docs/qa/ome146-r7-28; r6-D → docs/qa/ome146-r6-D, on their respective walk refs; r6-item5 → docs/ux/ome146-r6 at head, indexed by STEPS.md. Blank shots means no finding-specific PNG was retained in the supplied record. Phone widths refer to the documented light walk size unless stated. Use 1440 dark as a build guard where relevant, not as a claim of graded dark reproduction.\n\nScope reconciliation: G2-g's “← Matrix” direct-URL Back observation (G-24-24) is the intentional fallback without an explicit from parameter, not a wrong Back result demonstrated from normal navigation (frontend/src/sections/task-compare/useWorkspaceActions.js:69–90). Its two no-example 404 calls (part of G-24-13) are the expected refusal plus the existing retry policy (frontend/src/api/develop/r3.js:50–69; frontend/src/app.jsx:68), not the r6 root-causes scoped-key doubling. G2-g’s no-horizontal-page-overflow sweep covered resting states, not Matrix hover, recorded spans or Call audio. G-35-10 logs launcher presence but no covered sampled Alerts control; no extra OME-953 closure is inferred. G-24-30/OME-971 was not reproduced or defined. The additional earlier-walk-only observations (G-24-13 copy feedback/guidance; G-24-16–20,22,25,27–28; G-28-02–03; G-32-04–06; G-35-05–10; G-38-05–08) are not additional open findings adjudicated by r10/G2-g or by r6; they include historical passes, alternate fixtures, measured-but-record-only DSX issues and observations outside the walked task. In particular, preserve the already-fixed 32b property picker, later Alerts Project/menu keyboard behavior and Compare datasets 38c keyboard/rail behavior rather than reopening those findings. G-24-20’s old verdict/data inconsistencies are not evidence that an r6 owner change regressed scoring, and the final G2-g all-unknown seed did not replay every older scored contradiction.\n\nGuard acceptance wording in the r6 brief: “(a) launch P2F and registry hashes; (b) the Matrix drawer toast and retry; (c) swallowed non-matching errors; (d) refetch on Task compare.” The four guard strings above are the original r5R review wording from 91442b03:docs/ux/ome146-r5r/RESULT.md:47–54. Preserve both wiring suites, Matrix retry plus toast on the same pending key, exact nonmatching behavior, and Task compare remount/focus refetch. docs/ux/ome146-r5s/RESULT.md:16–38,57–78 supplies shared-key/observer evidence, not a shipped change. Only a reviewed OME-146 change may alter pinned ResultDrawer, with an exact narrow provenance re-pin; do not weaken the registry or move scope into Gateway, backend or contract files."
+}

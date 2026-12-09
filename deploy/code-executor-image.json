@@ -1,0 +1,10 @@
+{
+  "image": "futureagi/code-executor",
+  "version": "v1.59.1",
+  "digest": "sha256:cde9948a7684501de6f68bc1726232696703403ffd53a7f8f35841cd9b85f257",
+  "revision": "1cca6b23710ca1a2b7aeae1fe974556173c4a71c",
+  "platforms": {
+    "linux/amd64": "sha256:3e0300f551bbb86153afdf8148d4c9b623e19efc01fab5c4766e4be3187fcaa7",
+    "linux/arm64": "sha256:6c48f7201054bfaecd8e8eec17c449fc94e5317dd29b6f1d5dca65bef9295358"
+  }
+}

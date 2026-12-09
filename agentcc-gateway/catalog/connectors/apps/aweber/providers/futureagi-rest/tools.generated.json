@@ -1,0 +1,905 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.aweber.com/",
+    "sha256": "dd1406880a41695ac83fee5348d3e707da3d6ff3c13decbf4806c39666818d1f"
+  },
+  "tools": [
+    {
+      "name": "list_aweber_lists",
+      "title": "List AWeber aweber lists",
+      "description": "Retrieve a paginated list of aweber lists from AWeber.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aweber lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aweber_list",
+      "title": "Get AWeber aweber list",
+      "description": "Fetch full details for one AWeber aweber list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "AWeber aweber list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "account_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_aweber_lists",
+      "title": "Search AWeber aweber lists",
+      "description": "Search and filter AWeber aweber lists by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for aweber lists"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aweber_list",
+      "title": "Update AWeber aweber list",
+      "description": "Update fields on an existing AWeber aweber list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "AWeber aweber list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mailing list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "account_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aweber_subscribers",
+      "title": "List AWeber aweber subscribers",
+      "description": "Retrieve a paginated list of aweber subscribers from AWeber.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aweber subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aweber_subscriber",
+      "title": "Get AWeber aweber subscriber",
+      "description": "Fetch full details for one AWeber aweber subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "AWeber aweber subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aweber_subscriber",
+      "title": "Create AWeber aweber subscriber",
+      "description": "Create a new aweber subscriber record in AWeber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Subscriber tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aweber_subscriber",
+      "title": "Update AWeber aweber subscriber",
+      "description": "Update fields on an existing AWeber aweber subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "AWeber aweber subscriber identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Subscriber tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aweber_subscriber",
+      "title": "Delete AWeber aweber subscriber",
+      "description": "Permanently delete a aweber subscriber from AWeber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "AWeber aweber subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aweber_broadcasts",
+      "title": "List AWeber aweber broadcasts",
+      "description": "Retrieve a paginated list of aweber broadcasts from AWeber.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aweber broadcasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aweber_broadcast",
+      "title": "Get AWeber aweber broadcast",
+      "description": "Fetch full details for one AWeber aweber broadcast by broadcast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "broadcast_id": {
+            "type": "string",
+            "description": "AWeber aweber broadcast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aweber_broadcast",
+      "title": "Create AWeber aweber broadcast",
+      "description": "Create a new aweber broadcast record in AWeber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Broadcast subject line"
+          },
+          "body_html": {
+            "type": "string",
+            "description": "HTML body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "subject",
+          "body_html"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aweber_broadcast",
+      "title": "Update AWeber aweber broadcast",
+      "description": "Update fields on an existing AWeber aweber broadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "broadcast_id": {
+            "type": "string",
+            "description": "AWeber aweber broadcast identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Broadcast subject line"
+          },
+          "body_html": {
+            "type": "string",
+            "description": "HTML body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aweber_broadcast",
+      "title": "Delete AWeber aweber broadcast",
+      "description": "Permanently delete a aweber broadcast from AWeber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "broadcast_id": {
+            "type": "string",
+            "description": "AWeber aweber broadcast identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_landing_pages",
+      "title": "List AWeber landing pages",
+      "description": "Retrieve a paginated list of landing pages from AWeber.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/landing_pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum landing pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_landing_page",
+      "title": "Get AWeber landing page",
+      "description": "Fetch full details for one AWeber landing page by page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/landing_pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "page_id": {
+            "type": "string",
+            "description": "AWeber landing page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_landing_page",
+      "title": "Create AWeber landing page",
+      "description": "Create a new landing page record in AWeber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/landing_pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Signup landing page name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_landing_page",
+      "title": "Update AWeber landing page",
+      "description": "Update fields on an existing AWeber landing page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/landing_pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "AWeber list id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "page_id": {
+            "type": "string",
+            "description": "AWeber landing page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Signup landing page name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "list_id",
+          "account_id",
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "schedule_aweber_broadcast",
+      "title": "Schedule AWeber broadcast email",
+      "description": "Schedule a drafted AWeber broadcast email to send to a mailing list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/broadcasts/{broadcast_id}/schedule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "list_id": {
+            "type": "integer",
+            "description": "List ID"
+          },
+          "broadcast_id": {
+            "type": "integer",
+            "description": "Broadcast ID"
+          },
+          "scheduled_for": {
+            "type": "string",
+            "description": "ISO8601 dispatch timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "account_id",
+          "list_id",
+          "broadcast_id",
+          "scheduled_for"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aweber_broadcast_clicks",
+      "title": "Get AWeber broadcast click stats",
+      "description": "Retrieve link click breakdown for a sent AWeber newsletter broadcast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/accounts/{account_id}/lists/{list_id}/broadcasts/{broadcast_id}/clicks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "AWeber account id parameter"
+          },
+          "list_id": {
+            "type": "integer",
+            "description": "List ID"
+          },
+          "broadcast_id": {
+            "type": "integer",
+            "description": "Broadcast ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aweber.com",
+        "required": [
+          "account_id",
+          "list_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

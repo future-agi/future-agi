@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ecovadis-mcp"
+version: "1.0.0"
+name: "EcoVadis Supply Chain MCP"
+description: "Retrieve supplier ESG ratings, Scope 3 carbon scorecards, and risk alerts via EcoVadis MCP."
+vendor:
+  name: "EcoVadis"
+  domains:
+    - "ecovadis.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "esg-supply-chain"
+  - "procurement"
+  - "mcp"
+tags:
+  - "ecovadis"
+  - "sustainability"
+  - "supplier-risk"
+  - "mcp"
+docsUrl: "https://developers.ecovadis.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.ecovadis.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

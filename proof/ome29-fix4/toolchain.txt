@@ -1,0 +1,2 @@
+go version go1.26.10 linux/amd64
+/home/fleet/tc/bin/gcc

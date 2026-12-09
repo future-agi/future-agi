@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mage.ai",
+    "sha256": "9936e35842c2bfd18da6f21e26215de31cb5b1ff264e1f3e5fa5a1ceda63cf23"
+  },
+  "tools": [
+    {
+      "name": "list_mage_pipelines",
+      "title": "List Mage Pro mage pipelines",
+      "description": "Retrieve a paginated list of mage pipelines from Mage Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mage pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mage_pipeline",
+      "title": "Get Mage Pro mage pipeline",
+      "description": "Fetch full details for one Mage Pro mage pipeline by mage_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pipelines/{mage_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mage_pipeline_id": {
+            "type": "string",
+            "description": "Mage Pro mage pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "mage_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mage_pipeline",
+      "title": "Create Mage Pro mage pipeline",
+      "description": "Create a new mage pipeline record in Mage Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "pipeline_type": {
+            "type": "string",
+            "description": "python, streaming, or integration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "name",
+          "pipeline_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mage_pipeline",
+      "title": "Update Mage Pro mage pipeline",
+      "description": "Update fields on an existing Mage Pro mage pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/pipelines/{mage_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mage_pipeline_id": {
+            "type": "string",
+            "description": "Mage Pro mage pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "pipeline_type": {
+            "type": "string",
+            "description": "python, streaming, or integration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "mage_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mage_pipeline",
+      "title": "Delete Mage Pro mage pipeline",
+      "description": "Permanently delete a mage pipeline from Mage Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/pipelines/{mage_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mage_pipeline_id": {
+            "type": "string",
+            "description": "Mage Pro mage pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "mage_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_blocks",
+      "title": "List Mage Pro pipeline blocks",
+      "description": "Retrieve a paginated list of pipeline blocks from Mage Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_block",
+      "title": "Get Mage Pro pipeline block",
+      "description": "Fetch full details for one Mage Pro pipeline block by pipeline_block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/blocks/{pipeline_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_block_id": {
+            "type": "string",
+            "description": "Mage Pro pipeline block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "pipeline_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipeline_block",
+      "title": "Create Mage Pro pipeline block",
+      "description": "Create a new pipeline block record in Mage Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Block name"
+          },
+          "block_type": {
+            "type": "string",
+            "description": "data_loader, transformer, or data_exporter"
+          },
+          "language": {
+            "type": "string",
+            "description": "python, sql, or r"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "name",
+          "block_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pipeline_block",
+      "title": "Update Mage Pro pipeline block",
+      "description": "Update fields on an existing Mage Pro pipeline block.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/blocks/{pipeline_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_block_id": {
+            "type": "string",
+            "description": "Mage Pro pipeline block identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Block name"
+          },
+          "block_type": {
+            "type": "string",
+            "description": "data_loader, transformer, or data_exporter"
+          },
+          "language": {
+            "type": "string",
+            "description": "python, sql, or r"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "pipeline_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_triggers",
+      "title": "List Mage Pro pipeline triggers",
+      "description": "Retrieve a paginated list of pipeline triggers from Mage Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pipeline_schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_trigger",
+      "title": "Get Mage Pro pipeline trigger",
+      "description": "Fetch full details for one Mage Pro pipeline trigger by pipeline_trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pipeline_schedules/{pipeline_trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_trigger_id": {
+            "type": "string",
+            "description": "Mage Pro pipeline trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "pipeline_trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipeline_trigger",
+      "title": "Create Mage Pro pipeline trigger",
+      "description": "Create a new pipeline trigger record in Mage Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/pipeline_schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Trigger name"
+          },
+          "schedule_type": {
+            "type": "string",
+            "description": "time, api, or event"
+          },
+          "schedule_interval": {
+            "type": "string",
+            "description": "Interval expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "name",
+          "schedule_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pipeline_trigger",
+      "title": "Update Mage Pro pipeline trigger",
+      "description": "Update fields on an existing Mage Pro pipeline trigger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/pipeline_schedules/{pipeline_trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_trigger_id": {
+            "type": "string",
+            "description": "Mage Pro pipeline trigger identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Trigger name"
+          },
+          "schedule_type": {
+            "type": "string",
+            "description": "time, api, or event"
+          },
+          "schedule_interval": {
+            "type": "string",
+            "description": "Interval expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "pipeline_trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_block_runs",
+      "title": "List Mage Pro block runs",
+      "description": "Retrieve a paginated list of block runs from Mage Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/block_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uuid": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum block runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_block_run",
+      "title": "Get Mage Pro block run",
+      "description": "Fetch full details for one Mage Pro block run by block_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/block_runs/{block_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uuid": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          },
+          "block_run_id": {
+            "type": "string",
+            "description": "Mage Pro block run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "block_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_block_runs",
+      "title": "Search Mage Pro block runs",
+      "description": "Search and filter Mage Pro block runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/block_runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uuid": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for block runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_mage_pipeline",
+      "title": "Execute Mage pipeline",
+      "description": "Run a Mage pipeline synchronously or asynchronously with variables.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/pipelines/{pipeline_uuid}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uuid": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Runtime variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "pipeline_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "preview_block_output",
+      "title": "Preview Mage block output",
+      "description": "Inspect sample rows produced by a Mage pipeline block.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pipelines/{pipeline_uuid}/blocks/{block_uuid}/outputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uuid": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          },
+          "block_uuid": {
+            "type": "string",
+            "description": "Block UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mage.ai",
+        "required": [
+          "pipeline_uuid",
+          "block_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

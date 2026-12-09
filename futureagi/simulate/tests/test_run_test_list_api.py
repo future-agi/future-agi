@@ -169,6 +169,15 @@ def char_count_eval_template(db, organization, workspace):
     )
 
 
+@pytest.fixture
+def signed_in_user_bound(monkeypatch, user):
+    # Sign-in binds the person to the request before the view runs
+    # (APIKeyAuthentication); the test client clears that binding, so the
+    # tenant scope that decides which evaluation templates are visible is
+    # told who is asking, as it is for a signed-in person.
+    monkeypatch.setattr("tfc.utils.tenant_scope.get_current_user", lambda: user)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestRunTestListPromptVersionRegression:
@@ -308,6 +317,7 @@ class TestRunTestListRegradableLookup:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("signed_in_user_bound")
 class TestRunTestRuntimeContracts:
     def test_list_rejects_unknown_query_param(self, auth_client):
         response = auth_client.get("/simulate/run-tests/?page=1&legacyPageSize=25")

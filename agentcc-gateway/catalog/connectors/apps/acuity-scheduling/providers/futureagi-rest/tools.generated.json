@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.acuityscheduling.com",
+    "sha256": "3b311162e809c3d12e037c3f2d616124a00c0140684f036c613d7737721623d2"
+  },
+  "tools": [
+    {
+      "name": "list_acuity_appointments",
+      "title": "List Acuity Scheduling acuity appointments",
+      "description": "Retrieve a paginated list of acuity appointments from Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acuity appointments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acuity_appointment",
+      "title": "Get Acuity Scheduling acuity appointment",
+      "description": "Fetch full details for one Acuity Scheduling acuity appointment by acuity_appointment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/appointments/{acuity_appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acuity_appointment_id": {
+            "type": "string",
+            "description": "Acuity Scheduling acuity appointment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "acuity_appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acuity_appointment",
+      "title": "Create Acuity Scheduling acuity appointment",
+      "description": "Create a new acuity appointment record in Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datetime": {
+            "type": "string",
+            "description": "ISO appointment start time"
+          },
+          "appointment_type_id": {
+            "type": "integer",
+            "description": "Service type ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Client first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Client last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Client email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "datetime",
+          "appointment_type_id",
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acuity_appointment",
+      "title": "Update Acuity Scheduling acuity appointment",
+      "description": "Update fields on an existing Acuity Scheduling acuity appointment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/appointments/{acuity_appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acuity_appointment_id": {
+            "type": "string",
+            "description": "Acuity Scheduling acuity appointment identifier"
+          },
+          "datetime": {
+            "type": "string",
+            "description": "ISO appointment start time"
+          },
+          "appointment_type_id": {
+            "type": "integer",
+            "description": "Service type ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Client first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Client last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Client email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "acuity_appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acuity_appointment",
+      "title": "Delete Acuity Scheduling acuity appointment",
+      "description": "Permanently delete a acuity appointment from Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/appointments/{acuity_appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acuity_appointment_id": {
+            "type": "string",
+            "description": "Acuity Scheduling acuity appointment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "acuity_appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appointment_types",
+      "title": "List Acuity Scheduling appointment types",
+      "description": "Retrieve a paginated list of appointment types from Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/appointment-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appointment types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appointment_type",
+      "title": "Get Acuity Scheduling appointment type",
+      "description": "Fetch full details for one Acuity Scheduling appointment type by appointment_type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/appointment-types/{appointment_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appointment_type_id": {
+            "type": "string",
+            "description": "Acuity Scheduling appointment type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "appointment_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_appointment_types",
+      "title": "Search Acuity Scheduling appointment types",
+      "description": "Search and filter Acuity Scheduling appointment types by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/appointment-types/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for appointment types"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acuity_calendars",
+      "title": "List Acuity Scheduling acuity calendars",
+      "description": "Retrieve a paginated list of acuity calendars from Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calendars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acuity calendars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acuity_calendar",
+      "title": "Get Acuity Scheduling acuity calendar",
+      "description": "Fetch full details for one Acuity Scheduling acuity calendar by acuity_calendar_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calendars/{acuity_calendar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acuity_calendar_id": {
+            "type": "string",
+            "description": "Acuity Scheduling acuity calendar identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "acuity_calendar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_acuity_calendars",
+      "title": "Search Acuity Scheduling acuity calendars",
+      "description": "Search and filter Acuity Scheduling acuity calendars by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calendars/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for acuity calendars"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_calendar_blocks",
+      "title": "List Acuity Scheduling calendar blocks",
+      "description": "Retrieve a paginated list of calendar blocks from Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum calendar blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_calendar_block",
+      "title": "Get Acuity Scheduling calendar block",
+      "description": "Fetch full details for one Acuity Scheduling calendar block by calendar_block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/blocks/{calendar_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_block_id": {
+            "type": "string",
+            "description": "Acuity Scheduling calendar block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "calendar_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_calendar_block",
+      "title": "Create Acuity Scheduling calendar block",
+      "description": "Create a new calendar block record in Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "integer",
+            "description": "Calendar ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "Block start ISO time"
+          },
+          "end": {
+            "type": "string",
+            "description": "Block end ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "calendar_id",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_calendar_block",
+      "title": "Delete Acuity Scheduling calendar block",
+      "description": "Permanently delete a calendar block from Acuity Scheduling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/blocks/{calendar_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_block_id": {
+            "type": "string",
+            "description": "Acuity Scheduling calendar block identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "calendar_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_acuity_slots",
+      "title": "Find available Acuity slots",
+      "description": "Query open booking time slots for an appointment type and date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/availability/times"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appointment_type_id": {
+            "type": "integer",
+            "description": "Appointment type ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "calendar_id": {
+            "type": "integer",
+            "description": "Optional calendar ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "appointment_type_id",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reschedule_acuity_appt",
+      "title": "Reschedule Acuity appointment",
+      "description": "Move an existing booked appointment to a new time slot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/appointments/{appointment_id}/reschedule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appointment_id": {
+            "type": "integer",
+            "description": "Appointment ID"
+          },
+          "datetime": {
+            "type": "string",
+            "description": "New ISO datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://acuityscheduling.com",
+        "required": [
+          "appointment_id",
+          "datetime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

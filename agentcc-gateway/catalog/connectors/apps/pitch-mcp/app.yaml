@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pitch-mcp"
+version: "1.0.0"
+name: "Pitch MCP"
+description: "Create branded slide decks, update metrics tables, and track viewer analytics via Pitch MCP."
+vendor:
+  name: "Pitch"
+  domains:
+    - "pitch.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "presentations"
+  - "design"
+  - "mcp"
+tags:
+  - "pitch"
+  - "decks"
+  - "slides"
+  - "mcp"
+docsUrl: "https://pitch.com/use-cases/integrations"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://pitch.com/use-cases/integrations"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.gooddata.com/docs",
+    "sha256": "501ef3b8401bca0799db5d84234225e7807ae348781c7e90e44969883c223bb3"
+  },
+  "tools": [
+    {
+      "name": "list_gd_workspaces",
+      "title": "List GoodData gd workspaces",
+      "description": "Retrieve a paginated list of gd workspaces from GoodData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gd workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gd_workspace",
+      "title": "Get GoodData gd workspace",
+      "description": "Fetch full details for one GoodData gd workspace by gd_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces/{gd_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gd_workspace_id": {
+            "type": "string",
+            "description": "GoodData gd workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "gd_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gd_workspace",
+      "title": "Create GoodData gd workspace",
+      "description": "Create a new gd workspace record in GoodData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/entities/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tenant workspace name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent template workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gd_workspace",
+      "title": "Update GoodData gd workspace",
+      "description": "Update fields on an existing GoodData gd workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/entities/workspaces/{gd_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gd_workspace_id": {
+            "type": "string",
+            "description": "GoodData gd workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant workspace name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent template workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "gd_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gd_workspace",
+      "title": "Delete GoodData gd workspace",
+      "description": "Permanently delete a gd workspace from GoodData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/entities/workspaces/{gd_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gd_workspace_id": {
+            "type": "string",
+            "description": "GoodData gd workspace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "gd_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_maql_metrics",
+      "title": "List GoodData maql metrics",
+      "description": "Retrieve a paginated list of maql metrics from GoodData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maql metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maql_metric",
+      "title": "Get GoodData maql metric",
+      "description": "Fetch full details for one GoodData maql metric by maql_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/metrics/{maql_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "maql_metric_id": {
+            "type": "string",
+            "description": "GoodData maql metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "maql_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maql_metric",
+      "title": "Create GoodData maql metric",
+      "description": "Create a new maql metric record in GoodData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Metric title"
+          },
+          "maql": {
+            "type": "string",
+            "description": "MAQL metric expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "title",
+          "maql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_maql_metric",
+      "title": "Update GoodData maql metric",
+      "description": "Update fields on an existing GoodData maql metric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/metrics/{maql_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "maql_metric_id": {
+            "type": "string",
+            "description": "GoodData maql metric identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Metric title"
+          },
+          "maql": {
+            "type": "string",
+            "description": "MAQL metric expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "maql_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_analytical_dashboards",
+      "title": "List GoodData analytical dashboards",
+      "description": "Retrieve a paginated list of analytical dashboards from GoodData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/analyticalDashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum analytical dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_analytical_dashboard",
+      "title": "Get GoodData analytical dashboard",
+      "description": "Fetch full details for one GoodData analytical dashboard by analytical_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/analyticalDashboards/{analytical_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "analytical_dashboard_id": {
+            "type": "string",
+            "description": "GoodData analytical dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "analytical_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_analytical_dashboard",
+      "title": "Create GoodData analytical dashboard",
+      "description": "Create a new analytical dashboard record in GoodData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/analyticalDashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_analytical_dashboard",
+      "title": "Update GoodData analytical dashboard",
+      "description": "Update fields on an existing GoodData analytical dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/analyticalDashboards/{analytical_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "analytical_dashboard_id": {
+            "type": "string",
+            "description": "GoodData analytical dashboard identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "analytical_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_visualization_objects",
+      "title": "List GoodData visualization objects",
+      "description": "Retrieve a paginated list of visualization objects from GoodData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/visualizationObjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visualization objects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visualization_object",
+      "title": "Get GoodData visualization object",
+      "description": "Fetch full details for one GoodData visualization object by visualization_object_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/visualizationObjects/{visualization_object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "visualization_object_id": {
+            "type": "string",
+            "description": "GoodData visualization object identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "visualization_object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visualization_object",
+      "title": "Create GoodData visualization object",
+      "description": "Create a new visualization object record in GoodData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/entities/workspaces/{workspace_id}/visualizationObjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Insight title"
+          },
+          "buckets": {
+            "type": "array",
+            "description": "Measure and attribute buckets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "title",
+          "buckets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_afm_report",
+      "title": "Execute GoodData AFM query",
+      "description": "Compute an analytical execution result from MAQL metrics and filters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/actions/workspaces/{workspace_id}/execution/afm/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "execution": {
+            "type": "object",
+            "description": "AFM execution spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "workspace_id",
+          "execution"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invalidate_gd_caches",
+      "title": "Invalidate GoodData data caches",
+      "description": "Clear cached analytical query results for a data source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/actions/dataSources/{data_source_id}/uploadNotification"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_source_id": {
+            "type": "string",
+            "description": "Data source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gooddata.com",
+        "required": [
+          "data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

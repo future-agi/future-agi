@@ -1,5 +1,35 @@
 #!/usr/bin/env bash
 # Block until this boot's bootstrap (bin/bootstrap.py) has finished, then exec
 # the given command.
-while [ ! -f /data/.bootstrap-ok ]; do sleep 2; done
+#
+# AFTER_BOOTSTRAP_DATA_DIR (default /data) is where .bootstrap-ok lives.
+# AFTER_BOOTSTRAP_WAIT_API_URL, when set (the gateway's supervisord program
+# does), also holds the command until that URL answers 2xx, for at most
+# AFTER_BOOTSTRAP_WAIT_API_SECONDS (default 120), polling about once a second.
+# The gateway seeds its budgets from the API at start and fails closed when it
+# cannot. After the bound the command starts anyway: the API may be down for
+# good, and the gateway retries its sync on its own.
+while [ ! -f "${AFTER_BOOTSTRAP_DATA_DIR:-/data}/.bootstrap-ok" ]; do sleep 2; done
+# The gateway's Redis answers LOADING while it replays its append-only file,
+# and a gateway that cannot reach its store at start keeps budgets in memory
+# for its whole life. Wait (up to 2 minutes) until that Redis answers.
+if [ -n "${AGENTCC_REDIS_ADDRESS:-}" ]; then
+  for _ in $(seq 1 120); do
+    REDISCLI_AUTH="${AGENTCC_REDIS_PASSWORD:-}" redis-cli --no-auth-warning \
+      -h "${AGENTCC_REDIS_ADDRESS%:*}" -p "${AGENTCC_REDIS_ADDRESS##*:}" ping 2>/dev/null \
+      | grep -qx PONG && break
+    sleep 1
+  done
+fi
+if [ -n "${AFTER_BOOTSTRAP_WAIT_API_URL:-}" ]; then
+  for _ in $(seq 1 "${AFTER_BOOTSTRAP_WAIT_API_SECONDS:-120}"); do
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsS -o /dev/null --max-time 3 "$AFTER_BOOTSTRAP_WAIT_API_URL" 2>/dev/null && break
+    else
+      python -I -S -c 'import sys, urllib.request as u; u.build_opener(u.ProxyHandler({})).open(sys.argv[1], timeout=3).close()' \
+        "$AFTER_BOOTSTRAP_WAIT_API_URL" 2>/dev/null && break
+    fi
+    sleep 1
+  done
+fi
 exec "$@"

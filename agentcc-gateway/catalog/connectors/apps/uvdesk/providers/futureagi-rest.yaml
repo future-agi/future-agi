@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "uvdesk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/uvdesk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "UVdesk API key"
+      help: "API credential from your UVdesk developer settings."
+      helpUrl: "https://www.uvdesk.com/en/api/"
+  verify:
+    tool: "list_uv_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.uvdesk.com/en/api/"
+    format: "openapi-3"
+    sha256: "7c05a7535d2e0fd7f4e8f2fa6f8bec6df170b520316e22bed09917feea2adc87"
+    licence: "Vendor API specification at uvdesk.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.uvdesk.com/en/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

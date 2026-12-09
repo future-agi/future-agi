@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pika-art"
+version: "1.0.0"
+name: "Pika"
+description: "Generate stylized AI videos, Pikaffects VFX animations, and scene swaps using Pika."
+vendor:
+  name: "Pika Labs"
+  domains:
+    - "pika.art"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-video"
+  - "vfx"
+  - "creative"
+tags:
+  - "pika"
+  - "pikaffects"
+  - "lip-sync"
+  - "animation"
+docsUrl: "https://docs.pika.art/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pika.art/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

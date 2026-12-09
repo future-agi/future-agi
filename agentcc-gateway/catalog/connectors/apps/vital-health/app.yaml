@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vital-health"
+version: "1.0.0"
+name: "Vital"
+description: "Ingest wearable biometric streams and order nationwide phlebotomy and at-home lab tests with Vital."
+vendor:
+  name: "Junction Vital"
+  domains:
+    - "tryvital.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "wearables"
+  - "lab-testing"
+tags:
+  - "vital"
+  - "biomarkers"
+  - "cgm"
+  - "at-home-labs"
+docsUrl: "https://docs.tryvital.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tryvital.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

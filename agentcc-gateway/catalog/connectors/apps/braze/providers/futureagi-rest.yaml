@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "braze"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/braze/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Braze API credential"
+      help: "Credential from your Braze developer dashboard."
+      helpUrl: "https://www.braze.com/docs/api/basics/"
+  verify:
+    tool: "export_users_by_ids"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.braze.com/docs/api/basics/"
+    format: "openapi-3"
+    sha256: "2ad2343cbf84ba348501af872516cdd526fd57d7552c8cee8ccf9d0d77c6f650"
+    licence: "Vendor API specification at braze.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.braze.com/docs/api/basics/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

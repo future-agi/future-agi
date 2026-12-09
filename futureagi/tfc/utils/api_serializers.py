@@ -72,6 +72,10 @@ class ApiErrorObjectSerializer(serializers.Serializer):
 class ApiErrorResponseSerializer(serializers.Serializer):
     """Common GeneralMethods error response envelope."""
 
+    create_url = serializers.CharField(
+        required=False,
+        help_text="Personal-key issuer URL, only for a verified retired credential.",
+    )
     status = serializers.BooleanField(default=False)
     type = serializers.ChoiceField(
         choices=API_ERROR_TYPE_CHOICES,
@@ -95,6 +99,10 @@ class ApiErrorResponseSerializer(serializers.Serializer):
 class ApiTextErrorResponseSerializer(serializers.Serializer):
     """GeneralMethods error envelope for string-only failures."""
 
+    create_url = serializers.CharField(
+        required=False,
+        help_text="Personal-key issuer URL, only for a verified retired credential.",
+    )
     status = serializers.BooleanField(default=False)
     type = serializers.ChoiceField(
         choices=API_ERROR_TYPE_CHOICES,
@@ -232,7 +240,19 @@ class HealthCheckResponseSerializer(serializers.Serializer):
 
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
-    host_update_status = serializers.BooleanField()
+    total_spend_budgets_enforced = serializers.BooleanField(
+        help_text=(
+            "Whether the installed billing package pauses usage when a "
+            "total-spend budget is reached."
+        )
+    )
+    budget_notices_delivered = serializers.BooleanField(
+        help_text=(
+            "Whether the installed billing package sends a budget's e-mail "
+            "notices to the organization's Owners and Admins when the budget "
+            "names no recipients."
+        )
+    )
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):
@@ -301,42 +321,14 @@ class RelayMessageField(serializers.DictField):
 
 
 class CallWebsocketRequestSerializer(serializers.Serializer):
-    # Notification and streaming producers have different, open message shapes.
-    message = RelayMessageField(child=JsonValueField(allow_null=True))
+    organization_id = serializers.UUIDField()
+    message = serializers.DictField()
     send_to_uuid = serializers.BooleanField(required=False, default=False)
-    uuid = serializers.RegexField(
-        TARGET_PATTERN,
-        required=False,
-        allow_null=True,
-        trim_whitespace=False,
-        help_text=(
-            "Target UUID, generate_<UUID> or improve_<UUID>. Required for targeted "
-            "delivery; omit or use null for broadcasts."
-        ),
-    )
-
-    def validate_uuid(self, value):
-        return normalize_socket_target(value) if value is not None else None
-
-    class Meta:
-        swagger_schema_fields = {
-            "x-required-when": {"send_to_uuid": {"value": True, "fields": ["uuid"]}}
-        }
+    uuid = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
     def validate(self, attrs):
-        if attrs.get("send_to_uuid"):
-            target = attrs.get("uuid")
-            if target is None:
-                raise serializers.ValidationError(
-                    {"uuid": "A UUID is required for targeted delivery."}
-                )
-            # RelayMessageField also wraps legacy strings in a dict. Check the
-            # wire value so prompt jobs retain the original CharField contract.
-            if target.startswith(PROMPT_JOB_PREFIXES) and isinstance(
-                self.initial_data["message"], dict
-            ):
-                invalid = serializers.CharField.default_error_messages["invalid"]
-                raise serializers.ValidationError({"message": invalid}, code="invalid")
+        if attrs.get("send_to_uuid") and not attrs.get("uuid"):
+            raise serializers.ValidationError({"uuid": "A stream UUID is required."})
         return attrs
 
 

@@ -51,8 +51,9 @@ function Show-Summary {
   Say "  3. Send your first trace (on this machine; paste with your keys from step 2)"
   Say ""
   # Flush left, so the here-string and the Python indentation survive a copy-paste.
-  Say "pip install -U `"fi-instrumentation-otel>=1.5.0`""
-  Say "`$env:FI_API_KEY = `"<your API key>`"; `$env:FI_SECRET_KEY = `"<your secret key>`"; `$env:FI_BASE_URL = `"$apiUrl`"; `$env:FI_TRACES_URL = `"$collectorUrl`""
+  Say "pip install fi-instrumentation-otel"
+  Say "# FI_BASE_URL is the API address; FI_TRACES_URL is the trace collector. Older traceAI reads only FI_BASE_URL: set it to the FI_TRACES_URL address there."
+  Say "`$env:FI_API_KEY = `"<your API key>`"; `$env:FI_SECRET_KEY = `"<your secret key>`"; `$env:FI_BASE_URL = `"http://localhost:$BackendPort`"; `$env:FI_TRACES_URL = `"$collectorUrl`""
   Say "@'"
   Say "from fi_instrumentation import register"
   Say "from fi_instrumentation.fi_types import ProjectType"
@@ -78,7 +79,11 @@ function Show-Summary {
     if ($profiles -contains 'all' -or $profiles -contains 'full' -or $profiles -contains 'peerdb') {
       $peerdbUiPort = Get-EnvValue 'PEERDB_UI_PORT'
       if (-not $peerdbUiPort) { $peerdbUiPort = 3001 }
-      Say "     PeerDB UI    http://localhost:$peerdbUiPort  (peerdb / peerdb)"
+      if (Get-EnvValue 'PEERDB_UI_PASSWORD') {
+        Say "     PeerDB UI    http://localhost:$peerdbUiPort  (password: PEERDB_UI_PASSWORD in .env)"
+      } else {
+        Say "     PeerDB UI    http://localhost:$peerdbUiPort"
+      }
     }
   }
   Say ""
@@ -90,6 +95,9 @@ function Show-Summary {
   Say "     Uninstall    $DcText down -v  (deletes all data)"
   Say "     Settings     .env  (every variable: https://docs.futureagi.com/docs/self-hosting/configuration/reference)"
   Say "     Install log  $LogFile"
+  Say ""
+  Say "  The integration encryption key is kept in .env; back it up with the database,"
+  Say "  because a database backup cannot be read without its key."
   if ($IsDistributed) {
     Say ""
     Say "  Existing-data catalog backfill: restarts do not scan historical data."

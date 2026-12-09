@@ -1,13 +1,22 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/httppath"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// originalRawQueryKey preserves caller input before path parameters overwrite
+// query keys. Delegated handlers must distinguish it from router-only params.
+type originalRawQueryKey struct{}
+
+// originalEscapedRouteURLKey holds the parsed URL before protecting an opaque
+// parameter from path cleaning by middleware.
+type originalEscapedRouteURLKey struct{}
 
 // Route represents a registered route (kept for external access).
 type Route struct {
@@ -24,19 +33,10 @@ type routePart struct {
 
 // paramRoute is a parametric route with pre-parsed parts.
 type paramRoute struct {
-	method  string
-	parts   []routePart
-	handler http.HandlerFunc
-}
-
-type remainderRoute struct {
-	method, prefix, name string
-	handler              http.HandlerFunc
-}
-
-func (rr remainderRoute) match(path string) (string, bool) {
-	value, ok := strings.CutPrefix("/"+strings.TrimLeft(path, "/"), rr.prefix)
-	return value, ok && value != ""
+	method       string
+	parts        []routePart
+	handler      http.HandlerFunc
+	escapedParam string
 }
 
 // paramKey indexes parametric routes by segment count and HTTP method.
@@ -53,90 +53,51 @@ type Router struct {
 	// Parametric routes indexed by (segment count, method) for fast narrowing.
 	paramIndex map[paramKey][]paramRoute
 
-	// Terminal remainder parameters under literal prefixes, tried after exact routes.
-	remainders []remainderRoute
+	// Routes that opt in to escaped segments are never matched on URL.Path.
+	escapedRoutes []paramRoute
 
 	// Track which paths exist (for 405 detection).
 	// Key is the normalized path pattern.
 	knownPaths map[string]bool
 
-	// Registration, not a second path allowlist, is the coverage boundary.
-	// Even Handle callers that omit inspection metadata pass through dispatch.
-	registrations map[string]RouteInspection
-	dispatch      func(http.ResponseWriter, *http.Request, RouteInspection, http.HandlerFunc)
+	// Every registration, in order, so callers (and tests) can enumerate the
+	// route table instead of keeping a hand list in sync with it.
+	routes []Route
 }
 
 // NewRouter creates a new router.
 func NewRouter() *Router {
 	return &Router{
-		static:        make(map[string]http.HandlerFunc, 64),
-		paramIndex:    make(map[paramKey][]paramRoute, 32),
-		knownPaths:    make(map[string]bool, 64),
-		registrations: make(map[string]RouteInspection, 64),
+		static:     make(map[string]http.HandlerFunc, 64),
+		paramIndex: make(map[paramKey][]paramRoute, 32),
+		knownPaths: make(map[string]bool, 64),
 	}
 }
 
 // Handle registers a route.
 func (rt *Router) Handle(method, pattern string, handler http.HandlerFunc) {
-	rt.handleInspected(method, pattern, handler, RouteInspection{})
+	rt.handle(method, pattern, "", handler)
 }
 
-// HandleInspected declares stage capability, never a completed inspection. The
-// handler must still produce complete projections and policy decisions.
-func (rt *Router) HandleInspected(method, pattern string, handler http.HandlerFunc, contract models.InspectionContract) {
-	rt.handleInspected(method, pattern, handler, RouteInspection{Contract: contract})
+// handleEscapedParam lets one parameter contain escaped slashes or dot
+// segments without relaxing canonical-path checks for other routes. Use only
+// for routes whose handlers authenticate and validate the decoded value.
+func (rt *Router) handleEscapedParam(method, pattern, param string, handler http.HandlerFunc) {
+	rt.handle(method, pattern, param, handler)
 }
 
-// InspectionInventory returns a stable, registration-derived coverage inventory.
-// A forgotten registration is present with Unknown stages, not silently omitted.
-func (rt *Router) InspectionInventory() []RouteInspection {
-	out := make([]RouteInspection, 0, len(rt.registrations))
-	for _, registration := range rt.registrations {
-		registration.Variants = append([]models.InspectionContract(nil), registration.Variants...)
-		out = append(out, registration)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Pattern != out[j].Pattern {
-			return out[i].Pattern < out[j].Pattern
-		}
-		return out[i].Method < out[j].Method
-	})
-	return out
-}
-
-func (rt *Router) handleInspected(method, pattern string, handler http.HandlerFunc, registration RouteInspection) {
-	method = strings.ToUpper(method)
-	registration.Method, registration.Pattern = method, pattern
-	if registration.Contract.Operation == "" {
-		registration.Contract.Operation = method + " " + pattern
-	}
-	if registration.Auth == "" {
-		registration.Auth = defaultInspectionAuth(pattern)
-	}
-	if registration.Contract.Input == models.InspectionUnknown && registration.Contract.Output == models.InspectionUnknown && registration.Contract.Reason == "" {
-		registration.Contract.Reason = "no complete inspection contract registered"
-	}
-	rt.registrations[method+" "+pattern] = registration
-	original := handler
-	handler = func(w http.ResponseWriter, r *http.Request) {
-		if rt.dispatch == nil {
-			original(w, r)
-			return
-		}
-		rt.dispatch(w, r, registration, original)
-	}
+func (rt *Router) handle(method, pattern, escapedParam string, handler http.HandlerFunc) {
+	// ServeHTTP serves only canonical paths, so a non-canonical pattern (an
+	// operator-configured "/mcp/", say) would register a dead route.
+	pattern = httppath.Canonical(pattern)
 	rt.knownPaths[pattern] = true
+	rt.routes = append(rt.routes, Route{Method: method, Pattern: pattern, Handler: handler})
 
 	// Check if the pattern contains any parameters.
 	if !strings.Contains(pattern, "{") {
 		// Static route — O(1) lookup.
 		key := method + " " + pattern
 		rt.static[key] = handler
-		return
-	}
-
-	if prefix, param, ok := strings.Cut(pattern, "{"); ok && strings.HasSuffix(param, "...}") {
-		rt.remainders = append(rt.remainders, remainderRoute{method, prefix, strings.TrimSuffix(param, "...}"), handler})
 		return
 	}
 
@@ -152,18 +113,55 @@ func (rt *Router) handleInspected(method, pattern string, handler http.HandlerFu
 		}
 	}
 
+	route := paramRoute{method: method, parts: parts, handler: handler, escapedParam: escapedParam}
+	if escapedParam != "" {
+		rt.escapedRoutes = append(rt.escapedRoutes, route)
+		return
+	}
 	pk := paramKey{segments: len(parts), method: method}
-	rt.paramIndex[pk] = append(rt.paramIndex[pk], paramRoute{
-		method:  method,
-		parts:   parts,
-		handler: handler,
-	})
+	rt.paramIndex[pk] = append(rt.paramIndex[pk], route)
+}
+
+// Routes returns every registered route in registration order. The slice is a
+// copy; changing it does not change the router.
+func (rt *Router) Routes() []Route {
+	out := make([]Route, len(rt.routes))
+	copy(out, rt.routes)
+	return out
 }
 
 // ServeHTTP dispatches the request to the matching route.
+//
+// Ordinary routes reject noncanonical paths ("//v1/x", "/v1/x/", "/./v1/x",
+// "/a/../v1/x") so their paths agree with middleware. Opt-in routes match a
+// canonical escaped path and decode data only inside their registered params.
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	method := r.Method
+
+	matchURL := r.URL
+	if original, ok := r.Context().Value(originalEscapedRouteURLKey{}).(*url.URL); ok {
+		matchURL = original
+	}
+	if route, params, known := rt.matchEscapedRoute(matchURL, method); known {
+		if route == nil {
+			writeMethodNotAllowed(w)
+		} else {
+			if matchURL != r.URL {
+				original := *matchURL
+				original.RawQuery = r.URL.RawQuery
+				r.URL = &original
+			}
+			dispatchParamRoute(route, w, r, params)
+		}
+		return
+	}
+
+	if !httppath.IsCanonical(path) {
+		models.WriteError(w, models.ErrNotFound("non_canonical_path",
+			"Unknown endpoint: "+path+" is not a canonical path; use "+httppath.Canonical(path)))
+		return
+	}
 
 	// Phase 1: Try static O(1) lookup.
 	if handler, ok := rt.static[method+" "+path]; ok {
@@ -185,50 +183,106 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			// Store path params in query string (matches existing handler expectations).
-			if len(params) > 0 {
-				setPathParams(r, params)
-			}
-
-			route.handler(w, r)
+			dispatchParamRoute(route, w, r, params)
 			return
 		}
 	}
 
-	otherMethod := false
-	for _, route := range rt.remainders {
-		if value, ok := route.match(path); ok {
-			if route.method == method {
-				setPathParams(r, map[string]string{route.name: value})
-				route.handler(w, r)
-				return
-			}
-			otherMethod = true
-		}
-	}
-
 	// Phase 3: Check for method-not-allowed (path matches but different method).
-	if otherMethod || rt.isMethodNotAllowed(path, method, pathParts, segCount) {
-		models.WriteError(w, &models.APIError{
-			Status:  http.StatusMethodNotAllowed,
-			Type:    models.ErrTypeInvalidRequest,
-			Code:    "method_not_allowed",
-			Message: "Method not allowed for this endpoint",
-		})
+	if rt.isMethodNotAllowed(path, method, pathParts, segCount) {
+		writeMethodNotAllowed(w)
 		return
 	}
 
-	models.WriteError(w, models.ErrNotFound("not_found", "Unknown endpoint: "+path))
+	models.WriteError(w, models.ErrNotFound("not_found", rt.unknownEndpointMessage(method, path)))
+}
+
+func writeMethodNotAllowed(w http.ResponseWriter) {
+	models.WriteError(w, &models.APIError{
+		Status:  http.StatusMethodNotAllowed,
+		Type:    models.ErrTypeInvalidRequest,
+		Code:    "method_not_allowed",
+		Message: "Method not allowed for this endpoint",
+	})
+}
+
+func dispatchParamRoute(route *paramRoute, w http.ResponseWriter, r *http.Request, params map[string]string) {
+	if len(params) > 0 {
+		// Preserve caller query input for handlers that distinguish it from params.
+		r = r.WithContext(context.WithValue(r.Context(), originalRawQueryKey{}, r.URL.RawQuery))
+		setPathParams(r, params)
+	}
+	route.handler(w, r)
+}
+
+// matchEscapedRoute recognizes only the opted-in org admin routes. In
+// particular, escaped separators or dots in the org segment never turn into
+// structure, and encoded literals never match. Only the run ID can decode to
+// a noncanonical segment, and the admin handler validates it as data.
+func (rt *Router) matchEscapedRoute(u *url.URL, method string) (*paramRoute, map[string]string, bool) {
+	if len(rt.escapedRoutes) == 0 || !strings.HasPrefix(u.Path, "/-/orgs/") {
+		return nil, nil, false
+	}
+	escaped := u.EscapedPath()
+	if !httppath.IsCanonical(escaped) {
+		return nil, nil, false
+	}
+	parts := strings.Split(escaped[1:], "/")
+	known := false
+	for i := range rt.escapedRoutes {
+		route := &rt.escapedRoutes[i]
+		if len(parts) != len(route.parts) {
+			continue
+		}
+		params, ok := matchParts(route.parts, parts)
+		if !ok {
+			continue
+		}
+		for name, value := range params {
+			decoded, err := url.PathUnescape(value)
+			if err != nil || (name != route.escapedParam &&
+				(strings.Contains(decoded, "/") || decoded == "." || decoded == "..")) {
+				ok = false
+				break
+			}
+			params[name] = decoded
+		}
+		if ok {
+			if route.method == method {
+				return route, params, true
+			}
+			known = true
+		}
+	}
+	return nil, nil, known
+}
+
+// preserveEscapedRoutePath keeps a matched opaque parameter in one segment
+// for the path-based middleware too. Otherwise a run ID containing escaped
+// dot segments could make those gates mistake the route for e.g. a /v1 path.
+// Only a known, structurally matched admin route gets this projection; this
+// cannot redirect an unrecognized request into any handler.
+func (rt *Router) preserveEscapedRoutePath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawPath != "" {
+			if _, _, known := rt.matchEscapedRoute(r.URL, ""); known {
+				original := r.URL
+				projected := *original
+				projected.Path, projected.RawPath = original.EscapedPath(), ""
+				r = r.WithContext(context.WithValue(r.Context(), originalEscapedRouteURLKey{}, original))
+				r.URL = &projected
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ServesPath reports whether a registered route matches path under any
 // method. It matches the way ServeHTTP does, so ServeHTTP answers a path it
 // rejects with 404 and runs no handler.
 func (rt *Router) ServesPath(path string) bool {
-	for _, route := range rt.remainders {
-		if _, ok := route.match(path); ok {
-			return true
-		}
+	if _, _, ok := rt.matchEscapedRoute(&url.URL{Path: path}, ""); ok {
+		return true
 	}
 	if rt.knownPaths[path] {
 		return true
@@ -255,8 +309,10 @@ func requireKeyForServedPaths(rt *Router, keyAuth func(http.Handler) http.Handle
 	authenticated := keyAuth(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/v1/") && !rt.ServesPath(r.URL.Path) {
-			next.ServeHTTP(w, r)
-			return
+			if _, _, ok := rt.matchEscapedRoute(r.URL, ""); !ok {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		authenticated.ServeHTTP(w, r)
 	})

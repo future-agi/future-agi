@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "safetyculture"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/safetyculture/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SafetyCulture API key"
+      help: "API credential from your SafetyCulture developer settings."
+      helpUrl: "https://developer.safetyculture.com/"
+  verify:
+    tool: "list_safety_inspections"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.safetyculture.com/"
+    format: "openapi-3"
+    sha256: "a06600e2fcfd6be0d1d7f9e127a688741cac4d2c108f113b31e47eb740821edc"
+    licence: "Vendor API specification at safetyculture.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.safetyculture.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

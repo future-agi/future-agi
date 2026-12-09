@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "slash-banking"
+version: "1.0.0"
+name: "Slash"
+description: "Programmable business banking with unlimited virtual sub-accounts, custom virtual cards, and ACH."
+vendor:
+  name: "Slash Financial"
+  domains:
+    - "slash.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "banking"
+  - "corporate-cards"
+  - "fintech"
+tags:
+  - "slash"
+  - "virtual-accounts"
+  - "virtual-cards"
+  - "ach"
+docsUrl: "https://docs.slash.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.slash.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mend-io"
+version: "1.0.0"
+name: "Mend.io AppSec"
+description: "Enterprise SCA, SAST, and open-source license governance platform with automated remediation."
+vendor:
+  name: "Mend.io"
+  domains:
+    - "mend.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "appsec"
+  - "sca"
+  - "security"
+tags:
+  - "mend"
+  - "whitesource"
+  - "sast"
+  - "license-compliance"
+docsUrl: "https://docs.mend.io/bundle/mend-api-2-0/page/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mend.io/bundle/mend-api-2-0/page/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

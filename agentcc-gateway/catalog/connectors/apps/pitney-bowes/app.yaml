@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pitney-bowes"
+version: "1.0.0"
+name: "Pitney Bowes"
+description: "Manage enterprise parcel shipping, returns, address cleansing, and postage via Pitney Bowes."
+vendor:
+  name: "Pitney Bowes"
+  domains:
+    - "pitneybowes.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "mailroom"
+  - "cross-border"
+tags:
+  - "pitney-bowes"
+  - "presort"
+  - "returns"
+  - "postage"
+docsUrl: "https://docs.shippingapi.pitneybowes.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.shippingapi.pitneybowes.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

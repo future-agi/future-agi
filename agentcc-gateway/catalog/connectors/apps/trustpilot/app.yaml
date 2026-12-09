@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trustpilot"
+version: "1.0.0"
+name: "Trustpilot"
+description: "Consumer review platform managing TrustScore reputation, product reviews, and invitation links."
+vendor:
+  name: "Trustpilot"
+  domains:
+    - "trustpilot.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "consumer-reviews"
+  - "reputation"
+  - "ecommerce"
+tags:
+  - "trustscore"
+  - "service-reviews"
+  - "product-reviews"
+  - "invitations"
+docsUrl: "https://developers.trustpilot.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.trustpilot.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

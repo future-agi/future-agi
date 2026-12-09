@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trieve"
+version: "1.0.0"
+name: "Trieve"
+description: "All-in-one search, chunking, recommendations, and RAG retrieval infrastructure."
+vendor:
+  name: "Trieve"
+  domains:
+    - "trieve.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "search-infrastructure"
+  - "rag"
+  - "recommendations"
+tags:
+  - "trieve"
+  - "chunks"
+  - "hybrid-search"
+  - "rag"
+docsUrl: "https://docs.trieve.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.trieve.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

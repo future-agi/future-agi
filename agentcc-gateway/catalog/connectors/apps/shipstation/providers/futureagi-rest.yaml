@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "shipstation"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/shipstation/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "ShipStation API key"
+      help: "API credential from your ShipStation developer settings."
+      helpUrl: "https://www.shipstation.com/docs/api/"
+  verify:
+    tool: "list_ss_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.shipstation.com/docs/api/"
+    format: "openapi-3"
+    sha256: "5fa7c79346c87d744c0ce723933926c697a1b9ab7db16e1931ef8b173b5a5081"
+    licence: "Vendor API specification at shipstation.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.shipstation.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

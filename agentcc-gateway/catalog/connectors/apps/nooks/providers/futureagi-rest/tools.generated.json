@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.nooks.ai/",
+    "sha256": "2266d13694ecd908358790c0e12685f26ca92fa3f254f1f523dceae9bba3cbb1"
+  },
+  "tools": [
+    {
+      "name": "list_nooks_call_tasks",
+      "title": "List Nooks nooks call tasks",
+      "description": "Retrieve a paginated list of nooks call tasks from Nooks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/call-tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nooks call tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nooks_call_task",
+      "title": "Get Nooks nooks call task",
+      "description": "Fetch full details for one Nooks nooks call task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/call-tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Nooks nooks call task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nooks_call_task",
+      "title": "Create Nooks nooks call task",
+      "description": "Create a new nooks call task record in Nooks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/call-tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_name": {
+            "type": "string",
+            "description": "Prospect name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Phone number"
+          },
+          "sequence_name": {
+            "type": "string",
+            "description": "Source sequence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "prospect_name",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nooks_call_task",
+      "title": "Update Nooks nooks call task",
+      "description": "Update fields on an existing Nooks nooks call task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/call-tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Nooks nooks call task identifier"
+          },
+          "prospect_name": {
+            "type": "string",
+            "description": "Prospect name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Phone number"
+          },
+          "sequence_name": {
+            "type": "string",
+            "description": "Source sequence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nooks_call_task",
+      "title": "Delete Nooks nooks call task",
+      "description": "Permanently delete a nooks call task from Nooks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/call-tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Nooks nooks call task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_roleplay_bots",
+      "title": "List Nooks roleplay bots",
+      "description": "Retrieve a paginated list of roleplay bots from Nooks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/personas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roleplay bots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roleplay_bot",
+      "title": "Get Nooks roleplay bot",
+      "description": "Fetch full details for one Nooks roleplay bot by persona_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/personas/{persona_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "persona_id": {
+            "type": "string",
+            "description": "Nooks roleplay bot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "persona_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_roleplay_bot",
+      "title": "Create Nooks roleplay bot",
+      "description": "Create a new roleplay bot record in Nooks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/training/personas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Buyer persona name"
+          },
+          "objections": {
+            "type": "array",
+            "description": "Practice objections",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "name",
+          "objections"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_roleplay_bot",
+      "title": "Update Nooks roleplay bot",
+      "description": "Update fields on an existing Nooks roleplay bot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/training/personas/{persona_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "persona_id": {
+            "type": "string",
+            "description": "Nooks roleplay bot identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Buyer persona name"
+          },
+          "objections": {
+            "type": "array",
+            "description": "Practice objections",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "persona_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dial_dispositions",
+      "title": "List Nooks dial dispositions",
+      "description": "Retrieve a paginated list of dial dispositions from Nooks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dispositions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dial dispositions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dial_disposition",
+      "title": "Get Nooks dial disposition",
+      "description": "Fetch full details for one Nooks dial disposition by disposition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dispositions/{disposition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disposition_id": {
+            "type": "string",
+            "description": "Nooks dial disposition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "disposition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dial_disposition",
+      "title": "Create Nooks dial disposition",
+      "description": "Create a new dial disposition record in Nooks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dispositions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Disposition label"
+          },
+          "is_connect": {
+            "type": "boolean",
+            "description": "Counts as live connect"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dial_disposition",
+      "title": "Delete Nooks dial disposition",
+      "description": "Permanently delete a dial disposition from Nooks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dispositions/{disposition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disposition_id": {
+            "type": "string",
+            "description": "Nooks dial disposition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "disposition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_battlecards",
+      "title": "List Nooks battlecards",
+      "description": "Retrieve a paginated list of battlecards from Nooks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/battlecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum battlecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_battlecard",
+      "title": "Get Nooks battlecard",
+      "description": "Fetch full details for one Nooks battlecard by battlecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/battlecards/{battlecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "battlecard_id": {
+            "type": "string",
+            "description": "Nooks battlecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "battlecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_battlecard",
+      "title": "Create Nooks battlecard",
+      "description": "Create a new battlecard record in Nooks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/battlecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Competitor or objection title"
+          },
+          "talking_points": {
+            "type": "array",
+            "description": "Live talk tracks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "title",
+          "talking_points"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_battlecard",
+      "title": "Update Nooks battlecard",
+      "description": "Update fields on an existing Nooks battlecard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/battlecards/{battlecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "battlecard_id": {
+            "type": "string",
+            "description": "Nooks battlecard identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Competitor or objection title"
+          },
+          "talking_points": {
+            "type": "array",
+            "description": "Live talk tracks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "battlecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nooks_rep_scoreboard",
+      "title": "Get Nooks rep scoreboard",
+      "description": "Fetch dials, connects, meetings booked, and talk-ratio stats per SDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/scoreboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "range_days": {
+            "type": "integer",
+            "description": "Lookback window in days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_nooks_sequence_queue",
+      "title": "Sync Nooks dial queue",
+      "description": "Trigger a fresh sync of due call tasks from the connected SEP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/call-tasks/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "SEP provider name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nooks.ai",
+        "required": [
+          "provider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

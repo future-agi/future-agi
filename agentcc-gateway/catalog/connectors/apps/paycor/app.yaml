@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "paycor"
+version: "1.0.0"
+name: "Paycor"
+description: "Mid-market HCM managing legal entities, employee pay rates, and timecards."
+vendor:
+  name: "Paycor"
+  domains:
+    - "paycor.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hcm"
+  - "payroll"
+  - "time-attendance"
+tags:
+  - "paycor"
+  - "payroll"
+  - "hris"
+  - "timecards"
+docsUrl: "https://developers.paycor.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.paycor.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

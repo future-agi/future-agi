@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "maestroqa"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/maestroqa/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "MaestroQA API key"
+      help: "API credential from your MaestroQA developer settings."
+      helpUrl: "https://developers.maestroqa.com/"
+  verify:
+    tool: "list_qa_gradings"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.maestroqa.com/"
+    format: "openapi-3"
+    sha256: "e4a30cb63833037539d77309e8c9125ebd5e124e525c93c458381b650944a4be"
+    licence: "Vendor API specification at maestroqa.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.maestroqa.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

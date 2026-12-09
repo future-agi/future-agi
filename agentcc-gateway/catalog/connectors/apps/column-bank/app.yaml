@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "column-bank"
+version: "1.0.0"
+name: "Column"
+description: "Nationally chartered developer bank with direct Fed access for ACH, Fedwire, and FedNow."
+vendor:
+  name: "Column N.A."
+  domains:
+    - "column.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "banking"
+  - "payments"
+  - "fedwire"
+tags:
+  - "column"
+  - "nationally-chartered"
+  - "ach"
+  - "fednow"
+  - "wires"
+docsUrl: "https://column.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://column.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

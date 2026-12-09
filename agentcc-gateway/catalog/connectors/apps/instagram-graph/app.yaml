@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "instagram-graph"
+version: "1.0.0"
+name: "Instagram Graph"
+description: "Meta Instagram Graph API for publishing Reels, carousels, moderating comments, and insights."
+vendor:
+  name: "Meta"
+  domains:
+    - "instagram.com"
+    - "facebook.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-network"
+  - "visual-social"
+  - "publishing"
+tags:
+  - "instagram"
+  - "reels"
+  - "stories"
+  - "creator-publishing"
+docsUrl: "https://developers.facebook.com/docs/instagram-platform/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.facebook.com/docs/instagram-platform/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

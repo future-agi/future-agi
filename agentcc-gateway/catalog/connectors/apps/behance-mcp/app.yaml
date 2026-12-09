@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "behance-mcp"
+version: "1.0.0"
+name: "Behance MCP"
+description: "Search curated creative portfolios, case studies, and visual moodboards on Behance MCP."
+vendor:
+  name: "Adobe Behance"
+  domains:
+    - "behance.net"
+eeCategory: "research"
+group: "other"
+categories:
+  - "design-portfolio"
+  - "inspiration"
+  - "mcp"
+tags:
+  - "behance"
+  - "portfolios"
+  - "moodboards"
+  - "mcp"
+docsUrl: "https://www.behance.net/dev"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.behance.net/dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

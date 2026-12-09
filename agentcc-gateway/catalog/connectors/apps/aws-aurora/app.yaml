@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-aurora"
+version: "1.0.0"
+name: "Amazon Aurora"
+description: "Orchestrate Amazon Aurora Serverless v2 DB clusters, global databases, custom endpoints, and clones."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "relational-db"
+  - "aws"
+  - "serverless-db"
+tags:
+  - "aws"
+  - "aurora"
+  - "serverless-v2"
+  - "global-db"
+docsUrl: "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cognito-forms"
+version: "1.0.0"
+name: "Cognito Forms"
+description: "Conditional online forms, repeating sections, calculated entries, and workflows."
+vendor:
+  name: "Cognito"
+  domains:
+    - "cognitoforms.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "forms"
+  - "workflows"
+  - "data-collection"
+tags:
+  - "cognito-forms"
+  - "entries"
+  - "forms"
+  - "documents"
+docsUrl: "https://www.cognitoforms.com/support/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.cognitoforms.com/support/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

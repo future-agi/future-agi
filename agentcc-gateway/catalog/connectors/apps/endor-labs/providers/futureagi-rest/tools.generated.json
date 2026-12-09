@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.endorlabs.com/rest-api/",
+    "sha256": "8591655972133504a88a26b8fcef00abff885884b44b6624dc70f022a5af4e97"
+  },
+  "tools": [
+    {
+      "name": "list_endor_namespaces",
+      "title": "List Endor Labs endor namespaces",
+      "description": "Retrieve a paginated list of endor namespaces from Endor Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "description": "Parent namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum endor namespaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_endor_namespace",
+      "title": "Get Endor Labs endor namespace",
+      "description": "Fetch full details for one Endor Labs endor namespace by endor_namespace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{endor_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "description": "Parent namespace"
+          },
+          "endor_namespace_id": {
+            "type": "string",
+            "description": "Endor Labs endor namespace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "endor_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_endor_namespace",
+      "title": "Create Endor Labs endor namespace",
+      "description": "Create a new endor namespace record in Endor Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "description": "Parent namespace"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant namespace name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Namespace purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_endor_namespace",
+      "title": "Update Endor Labs endor namespace",
+      "description": "Update fields on an existing Endor Labs endor namespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/namespaces/{endor_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "description": "Parent namespace"
+          },
+          "endor_namespace_id": {
+            "type": "string",
+            "description": "Endor Labs endor namespace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant namespace name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Namespace purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "endor_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_endor_findings",
+      "title": "List Endor Labs endor findings",
+      "description": "Retrieve a paginated list of endor findings from Endor Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/findings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "description": "Filter function-reachable CVEs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum endor findings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_endor_finding",
+      "title": "Get Endor Labs endor finding",
+      "description": "Fetch full details for one Endor Labs endor finding by endor_finding_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/findings/{endor_finding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "description": "Filter function-reachable CVEs"
+          },
+          "endor_finding_id": {
+            "type": "string",
+            "description": "Endor Labs endor finding identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "endor_finding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_endor_findings",
+      "title": "Search Endor Labs endor findings",
+      "description": "Search and filter Endor Labs endor findings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/findings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "description": "Filter function-reachable CVEs"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for endor findings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_endor_action_pols",
+      "title": "List Endor Labs endor action pols",
+      "description": "Retrieve a paginated list of endor action pols from Endor Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum endor action pols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_endor_action_pol",
+      "title": "Get Endor Labs endor action pol",
+      "description": "Fetch full details for one Endor Labs endor action pol by endor_action_pol_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/{endor_action_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "endor_action_pol_id": {
+            "type": "string",
+            "description": "Endor Labs endor action pol identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "endor_action_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_endor_action_pol",
+      "title": "Create Endor Labs endor action pol",
+      "description": "Create a new endor action pol record in Endor Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "name": {
+            "type": "string",
+            "description": "Enforcement policy name"
+          },
+          "action": {
+            "type": "string",
+            "description": "WARN or BREAK_BUILD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "name",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_endor_action_pol",
+      "title": "Delete Endor Labs endor action pol",
+      "description": "Permanently delete a endor action pol from Endor Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/policies/{endor_action_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "endor_action_pol_id": {
+            "type": "string",
+            "description": "Endor Labs endor action pol identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "endor_action_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_endor_pkg_versions",
+      "title": "List Endor Labs endor pkg versions",
+      "description": "Retrieve a paginated list of endor pkg versions from Endor Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/package-versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Filter by project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum endor pkg versions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_endor_pkg_version",
+      "title": "Get Endor Labs endor pkg version",
+      "description": "Fetch full details for one Endor Labs endor pkg version by endor_pkg_version_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/package-versions/{endor_pkg_version_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Filter by project UUID"
+          },
+          "endor_pkg_version_id": {
+            "type": "string",
+            "description": "Endor Labs endor pkg version identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "endor_pkg_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_endor_pkg_versions",
+      "title": "Search Endor Labs endor pkg versions",
+      "description": "Search and filter Endor Labs endor pkg versions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/package-versions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Filter by project UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for endor pkg versions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_endor_policy",
+      "title": "Evaluate Endor Security Policy",
+      "description": "Check a package version against Endor Labs supply chain policies.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package_name": {
+            "type": "string",
+            "description": "Dependency package name"
+          },
+          "version": {
+            "type": "string",
+            "description": "Semver version"
+          },
+          "ecosystem": {
+            "type": "string",
+            "description": "Package ecosystem"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "package_name",
+          "version",
+          "ecosystem"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_endor_exception",
+      "title": "Create Endor Finding Exception",
+      "description": "Waive a specific dependency finding with expiration and audit note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/exceptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finding_uuid": {
+            "type": "string",
+            "description": "Finding UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Exception reason"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "RFC3339 expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "finding_uuid",
+          "reason",
+          "expires_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_endor_api_key",
+      "title": "Revoke Endor API Key",
+      "description": "Immediately revoke a compromised Endor Labs API key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api-keys/{key_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_uuid": {
+            "type": "string",
+            "description": "API key UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.endorlabs.com",
+        "required": [
+          "key_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

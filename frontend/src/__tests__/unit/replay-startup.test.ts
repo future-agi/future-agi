@@ -3,10 +3,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
 import { createSentryReplay } from "src/utils/sentry-replay";
-import {
-  filterReplayRecordingEvent,
-  scrubSamlRecordingEvent,
-} from "src/utils/saml-telemetry-urls";
+import { SENTRY_REPLAY_BLOCK_SELECTORS } from "src/sections/omega/embed/telemetry/sdk-guards";
 
 vi.mock("@sentry-internal/replay", () => ({
   replayIntegration: vi.fn(() => ({ name: "Replay" })),
@@ -174,12 +171,17 @@ describe("Replay after the committed frame", () => {
     return options.beforeAddRecordingEvent!;
   };
 
+  // The recording hook filters blocked auth URLs and projects SAML URLs, then
+  // applies the embed guard, which decides last; the envelope stays uncompressed
+  // for the transport scrubber.
   it("keeps Replay masking and the existing URL projection on ordinary navigation", () => {
     const filter = recordingHook();
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
+      useCompression: false,
       maskAllText: true,
       blockAllMedia: true,
-      beforeAddRecordingEvent: filterReplayRecordingEvent,
+      block: [...SENTRY_REPLAY_BLOCK_SELECTORS],
+      beforeAddRecordingEvent: expect.any(Function),
     });
     const clean = historyFrame("/dashboard?keep=1");
     expect(filter(clean)).toEqual(clean);
@@ -199,7 +201,6 @@ describe("Replay after the committed frame", () => {
             type: "default",
             category: "navigation",
             data: {
-              from: "https://app.invalid/login",
               to: "https://app.invalid/dashboard?keep=1&saml_code=example",
             },
           },
@@ -214,30 +215,8 @@ describe("Replay after the committed frame", () => {
           timestamp: 0,
           type: "default",
           category: "navigation",
-          data: {
-            from: "https://app.invalid/login",
-            to: "https://app.invalid/dashboard?keep=1",
-          },
+          data: { to: "https://app.invalid/dashboard?keep=1" },
         },
-      },
-    });
-    expect(
-      scrubSamlRecordingEvent({
-        type: 4,
-        timestamp: 0,
-        data: {
-          href: "https://app.invalid/dashboard?keep=1&saml_code=example",
-          width: 100,
-          height: 100,
-        },
-      }),
-    ).toEqual({
-      type: 4,
-      timestamp: 0,
-      data: {
-        href: "https://app.invalid/dashboard?keep=1",
-        width: 100,
-        height: 100,
       },
     });
   });

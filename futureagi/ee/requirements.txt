@@ -38,7 +38,7 @@ anthropic==0.76.0
     # via
     #   core-backend
     #   traceai-anthropic
-anyio==4.16.0
+anyio==4.15.1
     # via
     #   anthropic
     #   claude-agent-sdk
@@ -80,7 +80,7 @@ audioop-lts==0.2.2 ; python_full_version >= '3.13'
     #   standard-sunau
 audioread==3.1.0
     # via librosa
-authlib==1.6.6
+authlib==1.9.5
     # via weaviate-client
 av==14.2.0
     # via core-backend
@@ -127,7 +127,7 @@ celery==5.6.2
     #   django-celery-beat
     #   django-celery-results
     #   flower
-certifi==2026.10.23
+certifi==2026.10.19
     # via
     #   clickhouse-connect
     #   httpcore
@@ -211,6 +211,7 @@ cron-descriptor==2.0.6
 cryptography==46.0.5
     # via
     #   authlib
+    #   joserfc
     #   pdfminer-six
     #   presidio-anonymizer
     #   pyjwt
@@ -326,6 +327,8 @@ durationpy==0.10
     # via kubernetes
 e2b==2.37.1
     # via core-backend
+ecdsa==0.19.1
+    # via python-jose
 elementpath==4.8.0
     # via xmlschema
 elevenlabs==2.30.0
@@ -423,6 +426,8 @@ google-genai==1.58.0
     #   core-backend
     #   google-cloud-aiplatform
     #   traceai-google-genai
+google-re2==1.1.20251105
+    # via core-backend
 google-resumable-media==2.8.0
     # via
     #   google-cloud-bigquery
@@ -565,7 +570,9 @@ joblib==1.5.3
     #   librosa
     #   nltk
     #   scikit-learn
-json-repair==0.64.9
+joserfc==1.8.0
+    # via authlib
+json-repair==0.55.0
     # via core-backend
 jsonpatch==1.33
     # via langchain-core
@@ -683,7 +690,7 @@ mypy-extensions==1.1.0
     # via typing-inspect
 networkx==3.6.1
     # via torch
-nexus-rpc==1.5.0
+nexus-rpc==1.4.0
     # via temporalio
 nltk==3.10.4
     # via
@@ -1071,6 +1078,7 @@ pyarrow==23.0.1
 pyasn1==0.6.5
     # via
     #   pyasn1-modules
+    #   python-jose
     #   rsa
 pyasn1-modules==0.4.2
     # via google-auth
@@ -1186,6 +1194,8 @@ python-engineio==4.14.0
     # via python-socketio
 python-ipware==3.0.0
     # via django-ipware
+python-jose==3.5.0
+    # via core-backend
 python-levenshtein==0.27.3
     # via core-backend
 python-multipart==0.0.32
@@ -1294,8 +1304,10 @@ rpds-py==0.30.0
     #   jsonschema
     #   referencing
 rsa==4.9.1
-    # via google-auth
-s3transfer==0.19.3
+    # via
+    #   google-auth
+    #   python-jose
+s3transfer==0.16.0
     # via boto3
 safetensors==0.7.0
     # via transformers
@@ -1324,6 +1336,7 @@ simple-websocket==1.1.0
     # via python-engineio
 six==1.17.0
     # via
+    #   ecdsa
     #   kubernetes
     #   posthog
     #   python-dateutil
@@ -1398,7 +1411,7 @@ sympy==1.14.0
     # via
     #   onnxruntime
     #   torch
-temporalio==1.36.1
+temporalio==1.35.0
     # via core-backend
 tenacity==9.1.2
     # via
@@ -1414,7 +1427,9 @@ threadpoolctl==3.6.0
 tiktoken==0.12.0
     # via litellm
 tldextract==5.3.1
-    # via presidio-analyzer
+    # via
+    #   core-backend
+    #   presidio-analyzer
 tokenizers==0.22.2
     # via
     #   chromadb

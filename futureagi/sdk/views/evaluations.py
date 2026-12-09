@@ -2,6 +2,7 @@ import uuid
 from typing import Any
 
 import structlog
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from drf_yasg import openapi
@@ -12,9 +13,13 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import (
+    APIKeyAuthentication,
+    ServiceEnvelopeEvalAuthentication,
+)
 from accounts.models import User, Workspace
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalInternalServiceError
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -26,16 +31,16 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.ran_on import ran_on_label
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
+    SDKAdmissionErrorResponseSerializer,
     SDKConfigureEvaluationsResponseSerializer,
     SDKErrorResponseSerializer,
     SDKEvalTemplateResponseSerializer,
-    SDKEvaluationDenialResponseSerializer,
-    SDKEvaluationFailedResponseSerializer,
     SDKGetEvalsResponseSerializer,
     SDKStandaloneEvalRequestSerializer,
     SDKStandaloneEvalResponseSerializer,
@@ -43,8 +48,16 @@ from sdk.serializers.contracts import (
     SDKStandaloneEvalV2RequestSerializer,
     SDKStandaloneEvalV2ResponseSerializer,
 )
-from sdk.serializers.evaluations import ConfigureEvaluationsSerializer
-from sdk.utils.api_errors import sdk_validation_error_response
+from sdk.serializers.evaluations import (
+    ConfigureEvaluationsSerializer,
+    StandaloneEvaluationsSerializer,
+)
+from sdk.utils.api_errors import (
+    SDKAdmissionError,
+    code_eval_setup_error,
+    code_eval_setup_error_response,
+    sdk_validation_error_response,
+)
 from sdk.utils.async_evaluations import _handle_async_eval
 from sdk.utils.eval_idempotency import (
     IDEMPOTENCY_HEADER_PARAMETER,
@@ -64,7 +77,9 @@ from sdk.utils.evaluations import (
     _run_batched_standalone_eval,
     _run_protect,
     _run_standalone_eval,
+    stored_ran_on_model,
 )
+from sdk.utils.template_lookup import find_sdk_template, sdk_templates_q
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
@@ -211,9 +226,56 @@ class GetEvalStructureEvalIdView(APIView):
             return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
 
+def _protect_check_hint(request):
+    hint = request.headers.get("X-Guardrail-Check-Id")
+    if hint is None:
+        return None
+    if len(hint) > 36:
+        logger.info("protect_usage_hint_ignored", reason="hint_too_long")
+        return None
+    if len(hint) == 36:
+        try:
+            if str(uuid.UUID(hint)) == hint:
+                return hint
+        except ValueError:
+            pass
+    logger.info("protect_usage_hint_ignored", reason="hint_malformed")
+    return None
+
+
+def _protect_usage_principal(request):
+    provenance = getattr(request, "credential_provenance", None)
+    api_key = getattr(request, "org_api_key", None)
+    identity = ""
+    workspace_claim = ""
+    if provenance == "service_envelope":
+        claims = request.service_envelope
+        identity = claims["via"]
+        workspace_claim = claims["workspace"]
+    elif api_key is not None:
+        provenance = "api_key"
+        identity = str(api_key.pk)
+        # A pinned key already names its scope. For unpinned keys, use the
+        # authorized workspace only when the request explicitly selected it;
+        # the saved default can change between attempts of the same check.
+        if api_key.workspace_id is None and (
+            request.headers.get("X-Workspace-Id") or request.GET.get("workspace_id")
+        ):
+            workspace_claim = str(request.workspace.pk)
+    elif provenance == "interactive_session":
+        workspace_claim = str(request.workspace.pk)
+    return (
+        provenance or "authenticated",
+        str(request.user.organization.id),
+        str(request.user.id),
+        identity,
+        workspace_claim,
+    )
+
+
 class StandaloneEvalView(APIView):
     _gm = GeneralMethods()
-    authentication_classes = [APIKeyAuthentication]
+    authentication_classes = [ServiceEnvelopeEvalAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
     parser_classes = (JSONParser,)
 
@@ -225,17 +287,15 @@ class StandaloneEvalView(APIView):
             402: openapi.Response(
                 "Billing or usage limit. For a partial batch, resume at failed_index; "
                 "completed_results have already executed and may be charged.",
-                SDKEvaluationDenialResponseSerializer,
+                SDKAdmissionErrorResponseSerializer,
             ),
             429: openapi.Response(
-                "Evaluation rate limit. The response includes the blocking window, "
-                "limit and reset_at when known. Retry-After is sent only for a "
-                "verified wait of at most 60 seconds on a minute or hour limit, "
-                "without completed batch items. "
-                "For partial batches, retry only from failed_index.",
-                SDKEvaluationDenialResponseSerializer,
+                "Evaluation rate limit. No Retry-After is returned without a known "
+                "reset time. For partial batches, retry only from failed_index.",
+                SDKAdmissionErrorResponseSerializer,
             ),
             500: SDKErrorResponseSerializer,
+            503: SDKAdmissionErrorResponseSerializer,
         },
         reject_unknown_fields=True,
         validation_error_response=sdk_validation_error_response,
@@ -271,6 +331,10 @@ class StandaloneEvalView(APIView):
                     )
                 new_config = value
 
+            workspace = request.workspace
+            check_hint = _protect_check_hint(request)
+            usage_principal = _protect_usage_principal(request) if check_hint else None
+
             output_entries = [{"evaluations": []}]
             properties = get_mixpanel_properties(
                 user=request.user,
@@ -288,7 +352,9 @@ class StandaloneEvalView(APIView):
                 eval_id,
                 request.user,
                 sdk_uuid,
-                workspace=request.workspace,
+                workspace=workspace,
+                usage_principal=usage_principal,
+                check_hint=check_hint,
             )
             output_entries[0]["evaluations"].append(response)
             properties = get_mixpanel_properties(
@@ -305,8 +371,27 @@ class StandaloneEvalView(APIView):
             return self._gm.success_response(output_entries)
 
         except EvaluationDenied as denial:
+            # A usage refusal (sdk.utils.evaluations.SDKUsageDenied answers with
+            # the typed admission envelope), with completed_results and
+            # failed_index when a batch was refused part way.
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
+
+        except SDKAdmissionError as exc:
+            return exc.to_response()
+
+        except StandaloneEvaluationError as e:
+            setup_error = code_eval_setup_error(e)
+            if setup_error is not None:
+                return code_eval_setup_error_response(setup_error)
+            cause = e.args[0] if e.args else None
+            if isinstance(cause, CodeEvalInternalServiceError):
+                # Code that calls an internal service is the caller's to change.
+                return self._gm.bad_request(str(cause))
+            logger.exception(f"Error in running standalone eval: {str(e)}")
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
+            )
         except Exception as e:
             logger.exception(f"Error in running standalone eval: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -390,8 +475,9 @@ class StandaloneEvalView_v2(APIView):
                     "name": evaluation.eval_template.name,
                     "input_data": evaluation.input_data,
                     "reason": evaluation.reason,
-                    # Older failed/denied rows have no runtime. The shipped
-                    # Python SDK accepts zero, but cannot parse explicit null.
+                    # A run that failed before the engine returned, or an older
+                    # failed/denied row, stored no runtime. Send 0: the shipped
+                    # Python SDK reads runtime as an integer and cannot parse null.
                     "runtime": (
                         evaluation.runtime if evaluation.runtime is not None else 0
                     ),
@@ -419,6 +505,22 @@ class StandaloneEvalView_v2(APIView):
                     "denial"
                 ):
                     response_data["result"]["denial"] = evaluation.metadata["denial"]
+
+            if getattr(settings, "EVAL_RAN_ON_LABEL_ENABLED", True) is True:
+                ran_on_model = stored_ran_on_model(evaluation.metadata)
+                chosen_model = evaluation.model_name
+                if ran_on_model is not None:
+                    # Only an agent evaluation records a ran-on model, and its
+                    # model is the one the agent evaluator was given. The sync
+                    # path never records model_name.
+                    chosen_model = chosen_model or evaluation.model
+                response_data["result"]["model"] = chosen_model
+                # The label compares with the model the agent evaluator was
+                # given: a run_config model in the request can replace the
+                # requested one, which the result still names.
+                response_data["result"]["ran_on_label"] = ran_on_label(
+                    ran_on_model, evaluation.model or chosen_model
+                )
 
             return self._gm.success_response(response_data)
 
@@ -457,15 +559,12 @@ class StandaloneEvalView_v2(APIView):
             402: openapi.Response(
                 "Billing or usage limit. For a partial batch, resume at failed_index; "
                 "completed_results have already executed and may be charged.",
-                SDKEvaluationDenialResponseSerializer,
+                SDKAdmissionErrorResponseSerializer,
             ),
             429: openapi.Response(
-                "Evaluation rate limit. The response includes the blocking window, "
-                "limit and reset_at when known. Retry-After is sent only for a "
-                "verified wait of at most 60 seconds on a minute or hour limit, "
-                "without completed batch items. "
-                "For partial batches, retry only from failed_index.",
-                SDKEvaluationDenialResponseSerializer,
+                "Evaluation rate limit. No Retry-After is returned without a known "
+                "reset time. For partial batches, retry only from failed_index.",
+                SDKAdmissionErrorResponseSerializer,
             ),
             409: openapi.Response(
                 "Idempotency-Key conflict: idempotency_in_progress (the first "
@@ -479,12 +578,7 @@ class StandaloneEvalView_v2(APIView):
                 SDKErrorResponseSerializer,
             ),
             500: SDKErrorResponseSerializer,
-            503: openapi.Response(
-                "idempotency_unavailable: the Idempotency-Key could not be "
-                "checked, so nothing ran. Retry later with the same key; if "
-                "that reports in progress or stale, a new key will work.",
-                SDKErrorResponseSerializer,
-            ),
+            503: SDKAdmissionErrorResponseSerializer,
         },
         reject_unknown_fields=True,
         validation_error_response=sdk_validation_error_response,
@@ -556,7 +650,6 @@ class StandaloneEvalView_v2(APIView):
         try:
             eval_name = request.validated_data["eval_name"]
             inputs = request.validated_data.get("inputs", {})
-            model = request.validated_data.get("model", None)
             span_id = request.validated_data.get("span_id", None)
             custom_eval_name = request.validated_data.get("custom_eval_name", None)
             trace_eval = request.validated_data.get("trace_eval", False)
@@ -571,27 +664,25 @@ class StandaloneEvalView_v2(APIView):
             eval_config = {
                 "eval_templates": eval_name,
                 "inputs": inputs,
-                "model_name": model,
+                "model_name": request.validated_data.get("model", None),
                 "config": request.validated_data.get("config", {}),
             }
 
-            serializer = ConfigureEvaluationsSerializer(
+            serializer = StandaloneEvaluationsSerializer(
                 data=eval_config, context={"request": request}
             )
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
+            # The model the request names, or the one the serializer resolved
+            # for an LLM judge sent without one.
+            model = serializer.validated_data.get("model_name")
 
-            eval_template = EvalTemplate.no_workspace_objects.get(
-                Q(name=eval_name)
-                & (
-                    Q(organization=organization, workspace=request.workspace)
-                    | Q(organization__isnull=True)
-                )
+            eval_template = find_sdk_template(
+                eval_name, organization, request.workspace
             )
 
-            is_batched = False
-            if inputs and isinstance(list(inputs.values())[0], list):
-                is_batched = True
+            is_batched = serializer.validated_data["is_batched"]
+            if is_batched:
                 properties = get_mixpanel_properties(
                     user=request.user,
                     type=MixpanelTypes.OBSERVE.value,
@@ -628,6 +719,7 @@ class StandaloneEvalView_v2(APIView):
                     model=model,
                     user=request.user,
                     workspace=request.workspace,
+                    organization=organization,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
                     trace_eval=trace_eval,
@@ -655,6 +747,7 @@ class StandaloneEvalView_v2(APIView):
                     model=model,
                     user=request.user,
                     workspace=request.workspace,
+                    organization=organization,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
                     trace_eval=trace_eval,
@@ -679,11 +772,28 @@ class StandaloneEvalView_v2(APIView):
             return self._gm.success_response(output_entries)
 
         except StandaloneEvaluationError as e:
-            return _standalone_error_response(self._gm, e)
+            from model_hub.utils.jev_templates import jev_error_response
+
+            # A failed Jev run carries its typed code (JEV_MODEL_UNKNOWN,
+            # JEV_KEY_INVALID, ...) and fixed text, not the generic "invalid".
+            jev_error = jev_error_response(e)
+            if jev_error is not None:
+                return jev_error
+            setup_error = code_eval_setup_error(e)
+            if setup_error is not None:
+                return code_eval_setup_error_response(setup_error)
+            return self._gm.bad_request(str(e))
 
         except EvaluationDenied as denial:
+            # A usage refusal (sdk.utils.evaluations.SDKUsageDenied answers with
+            # the typed admission envelope), with completed_results and
+            # failed_index when a batch was refused part way.
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
+
+        except SDKAdmissionError as exc:
+            return exc.to_response()
+
         except Exception as e:
             logger.exception(f"Error in running standalone eval: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -710,8 +820,7 @@ class GetEvalsView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             evals = EvalTemplate.no_workspace_objects.filter(
-                Q(organization=organization, workspace=request.workspace)
-                | Q(organization__isnull=True)
+                sdk_templates_q(organization, request.workspace)
             ).values(
                 "id",
                 "name",
@@ -761,6 +870,7 @@ class ConfigureEvaluationsView(APIView):
             200: SDKConfigureEvaluationsResponseSerializer,
             400: SDKErrorResponseSerializer,
             500: SDKErrorResponseSerializer,
+            503: SDKAdmissionErrorResponseSerializer,
         },
         validation_error_response=sdk_validation_error_response,
         serializer_context=lambda request: {"request": request},
@@ -785,9 +895,16 @@ class ConfigureEvaluationsView(APIView):
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.objects.get(
-                name=serializer.validated_data.get("eval_templates")
-            )
+            # The template the request check accepted, by the same lookup.
+            eval_templates = serializer.validated_data.get("eval_templates")
+            try:
+                eval_template = find_sdk_template(
+                    eval_templates, user_organization, request.workspace
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.bad_request(
+                    f"Evaluation template with name :{eval_templates} not found."
+                )
             from model_hub.utils.jev_templates import validate_jev_binding
 
             # Rejected here, as the dataset run path does, rather than
@@ -799,6 +916,20 @@ class ConfigureEvaluationsView(APIView):
             )
             if jev_error is not None:
                 return jev_error
+
+            # An evaluation this deployment will not run is refused here, with its
+            # sentence, rather than accepted and then failed by the background run.
+            from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+                refuse_paused_custom_code_template,
+            )
+            from agentic_eval.core_evals.fi_utils.exceptions import (
+                CodeEvalSetupError,
+            )
+
+            try:
+                refuse_paused_custom_code_template(eval_template)
+            except CodeEvalSetupError as refused:
+                return code_eval_setup_error_response(refused)
 
             ExternalEvalConfig.objects.create(
                 organization=user_organization,

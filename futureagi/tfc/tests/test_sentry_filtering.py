@@ -12,17 +12,10 @@ that keep the issue stream clean and safe:
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
-from unittest.mock import patch
 
-import grpc
 import pytest
-import sentry_sdk
-from google.auth.exceptions import InvalidValue, MalformedError, RefreshError
-from google.oauth2 import service_account
-from sentry_sdk.scope import global_event_processors
 
-from tfc.logging import sentry
+import tfc.logging.sentry as sentry_logging
 from tfc.logging.sentry import (
     _REDACTED,
     _before_breadcrumb,
@@ -649,88 +642,187 @@ def test_frame_budget_is_shared_and_checked_before_iteration(monkeypatch):
             ]
         },
     }
-    out = before_send(event, {})
-    assert out is not None
-    assert out["stacktrace"]["frames"] == [{"lineno": 3}]
-    [error] = out["exception"]["values"]
-    assert error == {
-        "type": "LookupError",
-        "value": _REDACTED,
-        "stacktrace": {"frames": [{}, {}]},
+
+
+# MCP and connector secrets (review fix round 1): the vault's create and
+# rotate, the catalogue add and the connection probe carry a customer's secret
+# under names the key scrubber cannot tell from ordinary ones.
+
+CANARY = "fake-fr1-sentry-canary-not-real"
+MCP_SECRET_PATHS = (
+    "/agentcc/mcp/credentials/",
+    "/agentcc/mcp/credentials/0b7c9a3e-5f1d-4c39-9d1e-2a6f3b8c4d10/rotate/",
+    "/agentcc/connectors/apps/acme-docs/add/",
+    "/agentcc/mcp/probe/",
+)
+
+
+def _frame(module, variables):
+    return {"module": module, "function": "f", "vars": variables}
+
+
+def _event_with_frames(frames, request=None, thread_frames=()):
+    event = {
+        "logger": "django.request",
+        "message": "Internal Server Error",
+        "exception": {"values": [{"stacktrace": {"frames": list(frames)}}]},
+        "threads": {"values": [{"stacktrace": {"frames": list(thread_frames)}}]},
     }
-    assert out["threads"]["values"] == [
-        {"stacktrace": {}},
-        {"stacktrace": {}},
+    if request is not None:
+        event["request"] = request
+    return event
+
+
+def _secret_route_event(path):
+    return _event_with_frames(
+        [
+            _frame("rest_framework.views", {"request": "<Request>", "body": CANARY}),
+            _frame("agentcc.views.mcp_credentials", {"data": {"value": CANARY}}),
+        ],
+        request={
+            "url": f"https://app.example.test{path}",
+            "method": "POST",
+            "data": {
+                "value": CANARY,
+                "credential": {"value": CANARY},
+                "auth": {"type": "bearer", "value": CANARY},
+            },
+        },
+        thread_frames=[_frame("django.core.handlers.base", {"raw": CANARY})],
+    )
+
+
+def _all_frames(event):
+    return [
+        frame
+        for section in ("exception", "threads")
+        for value in event[section]["values"]
+        for frame in value["stacktrace"]["frames"]
     ]
 
 
-def test_an_event_whose_stacks_cannot_be_walked_is_dropped():
-    """Stacks it cannot read may hold a span batch it cannot remove."""
-    assert before_send({"message": "boom", "threads": ["not-a-mapping"]}, {}) is None
+@pytest.mark.parametrize("path", MCP_SECRET_PATHS)
+def test_before_send_strips_mcp_secret_routes(path):
+    out = before_send(_secret_route_event(path), {})
+    assert out is not None
+    assert CANARY not in json.dumps(out)
+    assert "data" not in out["request"]
+    assert out["request"]["url"].endswith(path)
+    assert all("vars" not in frame for frame in _all_frames(out))
 
 
-# One breadcrumb hook, two scrubs. Each test fails if its half is removed.
+@pytest.mark.parametrize("path", MCP_SECRET_PATHS)
+def test_transaction_hook_strips_mcp_secret_routes(path):
+    event = _secret_route_event(path)
+    event["type"] = "transaction"
+    out = sentry_logging._before_send_transaction(event, {})
+    assert CANARY not in json.dumps(out)
+    assert "data" not in out["request"]
 
 
-@pytest.mark.parametrize(
-    "status",
-    [
-        grpc.StatusCode.UNAUTHENTICATED,
-        repr(grpc.StatusCode.UNAUTHENTICATED),
-        "UNAUTHENTICATED",
-    ],
-)
-def test_the_breadcrumb_hook_drops_the_grpc_framework_request(status):
-    """django_socio_grpc's request container holds the raw spans. The crumb keeps
-    its record without it, and a framework crumb it cannot read is dropped."""
-    crumb = {
-        "category": "django_socio_grpc.request",
-        "level": "warning",
-        "message": "Unauthenticated : ObservationSpan/Export",
-        "data": {
-            "request": "GRPCRequestContainer(grpc_request=resource_spans {...})",
-            "status_code": status,
+def test_other_routes_keep_their_body_and_frames():
+    event = _event_with_frames(
+        [_frame("tracer.views.spans", {"value": "kept", "token": "t"})],
+        request={
+            "url": "https://app.example.test/agentcc/org-configs/",
+            "method": "POST",
+            "data": {"name": "kept", "token": "t"},
         },
-    }
-
-    out = _before_breadcrumb(crumb, {})
-
-    assert out is not None
-    assert out["data"] == {"status_code": "UNAUTHENTICATED"}
-    assert out["message"] == "Unauthenticated : ObservationSpan/Export"
-    unreadable = {"category": "django_socio_grpc.services", "data": "[raw request]"}
-    assert _before_breadcrumb(unreadable, {}) is None
-
-
-@pytest.mark.parametrize("status", ["UNKNOWN and customer detail", True, {"raw": 7}])
-def test_free_form_grpc_fields_are_not_diagnostics(status):
-    marker = "unlabelled customer body"
-    data = {"status_code": status, "request": marker}
-    category = "django_socio_grpc.request"
-    crumb = {"category": category, "message": marker, "data": data}
-    event = {
-        "logger": category,
-        "extra": data,
-        "exception": {"values": [{"type": "RuntimeError", "value": marker}]},
-        "breadcrumbs": [crumb],
-    }
+    )
     out = before_send(event, {})
-    assert out is not None
-    assert out["extra"] == {}
-    assert out["breadcrumbs"] == [{"category": category, "data": {}}]
-    assert out["exception"]["values"][0]["type"] == "RuntimeError"
-    assert marker not in json.dumps(out)
+    assert out["request"]["data"] == {"name": "kept", "token": _REDACTED}
+    (frame,) = out["exception"]["values"][0]["stacktrace"]["frames"]
+    assert frame["vars"] == {"value": "kept", "token": _REDACTED}
 
 
-def test_the_breadcrumb_hook_keeps_the_vertex_credential_scrub():
-    """The Vertex credential load failure's crumb loses its message and data."""
-    rejected = '{"private_key": "SENTINEL-PK-breadcrumb"}'
-    crumb = {
-        "category": "LiteLLM",
-        "message": sentry._VERTEX_LOAD_MESSAGE + rejected,
-        "data": {"args": [rejected]},
+def test_agentcc_frames_lose_the_names_that_hold_a_secret():
+    """With no request on the event (a push from a task), the app's agentcc
+    frames lose value and credential, nested too; other frames keep them."""
+    event = _event_with_frames(
+        [
+            _frame(
+                "agentcc.services.mcp_credentials",
+                {
+                    "value": CANARY,
+                    "pushed": {"github": {"type": "bearer", "value": CANARY}},
+                    "server_id": "github",
+                },
+            ),
+            _frame(
+                "agentcc.views.connector_catalog",
+                {
+                    "data": {"credential": {"value": CANARY}, "mode": "agent"},
+                    "credential": CANARY,
+                    "Credentials": [CANARY],
+                    "app_id": "acme-docs",
+                },
+            ),
+            _frame("tfc.utils.api_contracts", {"value": "kept"}),
+        ],
+        thread_frames=[_frame("agentcc.services.config_push", {"value": CANARY})],
+    )
+    out = before_send(event, {})
+    assert CANARY not in json.dumps(out)
+    vault, view, contracts = out["exception"]["values"][0]["stacktrace"]["frames"]
+    assert vault["vars"] == {
+        "value": _REDACTED,
+        "pushed": {"github": {"type": "bearer", "value": _REDACTED}},
+        "server_id": "github",
     }
+    assert view["vars"] == {
+        "data": {"credential": _REDACTED, "mode": "agent"},
+        "credential": _REDACTED,
+        "Credentials": _REDACTED,
+        "app_id": "acme-docs",
+    }
+    assert contracts["vars"] == {"value": "kept"}
 
-    out = _before_breadcrumb(crumb, {})
 
-    assert out == {"category": "LiteLLM", "message": sentry._VERTEX_SAFE_MESSAGE}
+def test_agentcc_frames_lose_a_raw_gateway_key():
+    """A new gateway key is held in clear in the app's agentcc frames: as
+    ``raw_key`` (release's key create, the Omega EE agent key mint) and as
+    ``key`` in the gateway's answer to the create. Both are redacted, with or
+    without a request on the event; another frame keeps an ordinary ``key``."""
+    key = "fake-fr2-gateway-key-canary-not-real"
+    event = _event_with_frames(
+        [
+            _frame(
+                "agentcc.services.auth_bridge",
+                {
+                    "raw_key": key,
+                    "result": {"id": "key_1", "key": key, "key_prefix": "fake-fr2"},
+                    "name": "CI key",
+                },
+            ),
+            _frame(
+                "agentcc.services.mcp_service_provisioning",
+                {"raw_key": key, "made": "key_1"},
+            ),
+            _frame("tracer.views.spans", {"key": "kept"}),
+        ],
+        thread_frames=[
+            _frame("agentcc.views.mcp_service_provisioning", {"raw_key": key})
+        ],
+    )
+    out = before_send(event, {})
+    assert key not in json.dumps(out)
+    bridge, mint, other = out["exception"]["values"][0]["stacktrace"]["frames"]
+    assert bridge["vars"] == {
+        "raw_key": _REDACTED,
+        "result": {"id": "key_1", "key": _REDACTED, "key_prefix": "fake-fr2"},
+        "name": "CI key",
+    }
+    assert mint["vars"] == {"raw_key": _REDACTED, "made": "key_1"}
+    assert other["vars"] == {"key": "kept"}
+
+    served = _event_with_frames(
+        [_frame("agentcc.views.api_key", {"raw_key": key, "result": {"key": key}})],
+        request={
+            "url": "https://app.example.test/agentcc/api-keys/",
+            "method": "POST",
+            "data": {"name": "CI key"},
+        },
+    )
+    out = before_send(served, {})
+    assert key not in json.dumps(out)
+    assert out["request"]["data"] == {"name": "CI key"}

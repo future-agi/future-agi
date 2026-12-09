@@ -17,7 +17,8 @@ the Temporal sandbox; all DB work and logging live in the activities.
 """
 
 import asyncio
-from datetime import datetime, timedelta
+import math
+from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -111,10 +112,14 @@ RECONCILE_RETRY_POLICY = RetryPolicy(
     maximum_attempts=5,
     backoff_coefficient=2.0,
 )
+# Pure gate policy module: no Django imports at module load. The final
+# dependency attempt records a missing-result skip rather than failing the row.
+from tracer.services.eval_tasks.gates import MAX_UPSTREAM_ATTEMPTS
+
 RUN_ENTRY_RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=5),
     maximum_interval=timedelta(minutes=2),
-    maximum_attempts=3,
+    maximum_attempts=MAX_UPSTREAM_ATTEMPTS,
     backoff_coefficient=2.0,
 )
 
@@ -178,6 +183,10 @@ _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH = (
 _FINALIZE_WAIT = timedelta(seconds=ReapInput.older_than_seconds)
 _MAX_IDLE_FINALIZE_WAITS = 12
 _HISTORICAL_FINALIZE_WAIT_PATCH = "historical-eval-finalize-wait-v1"
+# A drain whose only undrained entries wait on an in-flight upstream sleeps
+# until the first is due, rather than the finalize wait, and does not count
+# that as an idle wait.
+_WAITING_ENTRY_SLEEP_PATCH = "historical-eval-waiting-entry-sleep-v1"
 # A continuous run reaps once before its first claim. Claims a stopped
 # execution took shortly before are too young for that reap, and the loop
 # never reaped again until its next continue-as-new — while the sweep, seeing
@@ -423,14 +432,13 @@ async def _claim(task_id: str, n: int) -> dict:
     return claimed
 
 
-async def _finalize(task_id: str) -> bool:
-    result = await workflow.execute_activity(
+async def _finalize_outcome(task_id: str) -> dict:
+    return await workflow.execute_activity(
         "finalize_eval_task_activity",
         FinalizeInput(task_id=task_id),
         start_to_close_timeout=_CONTROL_TIMEOUT,
         retry_policy=CONTROL_RETRY_POLICY,
     )
-    return result["finalized"]
 
 
 def _worker_lost(exc: BaseException) -> bool:
@@ -443,6 +451,22 @@ def _worker_lost(exc: BaseException) -> bool:
     )
 
 
+# Statuses ``run_eval_entry_activity`` reports for an entry its run did not
+# finish: handed back to pending (waiting on an in-flight upstream, or a pause
+# it found), or reclaimed (its claim was gone, e.g. a retried attempt whose
+# first attempt had already handed the entry back).
+_HANDED_BACK = frozenset({STATUS_PENDING, "paused", "reclaimed"})
+
+
+def _handed_back(result) -> bool:
+    status = (
+        result.get("status")
+        if isinstance(result, dict)
+        else getattr(result, "status", None)
+    )
+    return status in _HANDED_BACK
+
+
 async def _drain_batch(
     entry_ids: list[str],
     max_concurrent: int,
@@ -450,6 +474,7 @@ async def _drain_batch(
     *,
     heartbeat: timedelta | None = None,
     lost: set | None = None,
+    unfinished: list[str] | None = None,
 ) -> list[str]:
     """Run a claimed batch, capping concurrent eval activities at the per-task
     bound. run_entry self-converges to a terminal state, so retries
@@ -464,6 +489,10 @@ async def _drain_batch(
     in-flight evals finish but starts no new ones; the unstarted entries are
     returned for the caller to requeue. Lost-worker recovery persists its retry
     before returning an entry here; ``lost`` also caches IDs for legacy hops.
+
+    ``unfinished`` collects the entries whose run did not finish them (see
+    ``_HANDED_BACK``), so the caller counts an entry as processed once, when a
+    run finishes it.
     """
     semaphore = asyncio.Semaphore(max_concurrent)
     skipped: list[str] = []
@@ -479,13 +508,15 @@ async def _drain_batch(
                 skipped.append(entry_id)
                 return
             try:
-                await workflow.execute_activity(
+                result = await workflow.execute_activity(
                     "run_eval_entry_activity",
                     RunEntryInput(entry_id=entry_id),
                     start_to_close_timeout=_RUN_ENTRY_TIMEOUT,
                     heartbeat_timeout=heartbeat or _HEARTBEAT,
                     retry_policy=RUN_ENTRY_RETRY_POLICY,
                 )
+                if unfinished is not None and _handed_back(result):
+                    unfinished.append(entry_id)
             except Exception as exc:
                 if (
                     lost is not None
@@ -703,10 +734,23 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                 unknown_claims = 0
                 entry_ids = batch["entry_ids"]
             if not entry_ids:
-                if await _finalize(input.task_id):
+                outcome = await _finalize_outcome(input.task_id)
+                if outcome["finalized"]:
                     break
-                # The drain loop only ends on an empty *pending* claim, so a
-                # task that still won't finalize has entries RUNNING. Histories
+                wait_seconds = outcome.get("wait_seconds")
+                if wait_seconds and workflow.patched(_WAITING_ENTRY_SLEEP_PATCH):
+                    self._phase = PHASE_SLEEPING
+                    await self._sleep_or_recheck(
+                        min(
+                            math.ceil(wait_seconds),
+                            int(_FINALIZE_WAIT.total_seconds()),
+                        )
+                    )
+                    self._phase = PHASE_DRAINING
+                    continue
+                # The drain loop only ends on an empty claim, so a task that
+                # still won't finalize has entries RUNNING (or pending entries
+                # waiting alongside them). Histories
                 # recorded before the wait existed failed here, and replay must
                 # keep doing so. A lost claim reply has its own cap above and
                 # does not count as an idle wait.
@@ -731,6 +775,7 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                 reap_before_claim = True
                 continue
 
+            unfinished: list[str] = []
             skipped = await _drain_batch(
                 entry_ids,
                 input.max_concurrent,
@@ -739,12 +784,13 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                     timedelta(seconds=input.heartbeat_s) if input.heartbeat_s else None
                 ),
                 lost=self._lost,
+                unfinished=unfinished,
             )
             if skipped:
                 # Pause landed mid-batch: return the unstarted entries to pending
                 # and loop back so the DB status check exits the run.
                 await _requeue(input.task_id, skipped)
-            processed += len(entry_ids) - len(skipped)
+            processed += len(entry_ids) - len(skipped) - len(unfinished)
             batches += 1
             self._recheck = False
 
@@ -853,13 +899,17 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                         entry_ids = batch["entry_ids"]
                         if entry_ids:
                             self._phase = PHASE_DRAINING
+                            unfinished: list[str] = []
                             skipped = await _drain_batch(
                                 entry_ids,
                                 state.max_concurrent,
                                 lambda: self._paused,
                                 lost=self._lost,
+                                unfinished=unfinished,
                             )
-                            state.processed += len(entry_ids) - len(skipped)
+                            state.processed += (
+                                len(entry_ids) - len(skipped) - len(unfinished)
+                            )
                             state.batches += 1
                             state.pending_requeue_ids = skipped
                         else:
@@ -949,13 +999,15 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
             entry_ids = batch["entry_ids"]
             if entry_ids:
                 self._phase = PHASE_DRAINING
+                unfinished: list[str] = []
                 skipped = await _drain_batch(
                     entry_ids,
                     state.max_concurrent,
                     lambda: self._paused,
                     lost=self._lost,
+                    unfinished=unfinished,
                 )
-                state.processed += len(entry_ids) - len(skipped)
+                state.processed += len(entry_ids) - len(skipped) - len(unfinished)
                 state.batches += 1
                 if skipped:
                     # In-memory bookkeeping only: preserve the exact legacy

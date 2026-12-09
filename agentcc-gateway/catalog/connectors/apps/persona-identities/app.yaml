@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "persona-identities"
+version: "1.0.0"
+name: "Persona"
+description: "Configurable identity verification platform for KYC, KYB, government ID checks, and AML screening."
+vendor:
+  name: "Persona"
+  domains:
+    - "withpersona.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "kyb"
+  - "identity-verification"
+tags:
+  - "persona"
+  - "inquiries"
+  - "gov-id"
+  - "aml"
+  - "liveness"
+docsUrl: "https://docs.withpersona.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.withpersona.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

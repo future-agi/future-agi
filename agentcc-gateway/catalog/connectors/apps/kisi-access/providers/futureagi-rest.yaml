@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "kisi-access"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kisi-access/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Kisi API key"
+      help: "API credential from your Kisi developer settings."
+      helpUrl: "https://api.kisi.io/docs"
+  verify:
+    tool: "list_kisi_places"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.kisi.io/docs"
+    format: "openapi-3"
+    sha256: "ea9b1a7bcc7385ba71484ec02b01a73ed6538c24f36bbb157db795f6d2b5c48c"
+    licence: "Vendor API specification at kisi.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.kisi.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

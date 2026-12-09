@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "kaleyra"
+version: "1.0.0"
+name: "Kaleyra"
+description: "Enterprise CPaaS messaging API by Tata Communications for banking-grade SMS, WhatsApp, and Voice."
+vendor:
+  name: "Tata Communications"
+  domains:
+    - "kaleyra.com"
+    - "kaleyra.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cpaas"
+  - "enterprise-messaging"
+  - "voice"
+tags:
+  - "sms"
+  - "whatsapp"
+  - "voice"
+  - "verify"
+docsUrl: "https://developers.kaleyra.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.kaleyra.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

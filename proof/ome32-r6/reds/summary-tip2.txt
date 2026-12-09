@@ -1,0 +1,15 @@
+Set	TIP-ce968666	TIP-ce968666-race
+first	LEAK 0/49	LEAK 0/49
+rewrite	LEAK 0/14	LEAK 0/14
+short	LEAK 0/18	LEAK 0/18
+chained	LEAK 0/24	LEAK 0/24
+total	LEAK 0/105	LEAK 0/105
+anchors	LEAK 0/16	LEAK 0/16
+anchor orders	LEAK 0/1416	LEAK 0/1416
+Memory test:
+chain	PASS	PASS
+prefixes	PASS	PASS
+plain	PASS	PASS
+leftward	PASS	PASS
+periodic	PASS	PASS
+Status differences vs f99133279: none

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "foxy-io"
+version: "1.0.0"
+name: "Foxy.io"
+description: "Hosted customizable ecommerce cart and checkout engine built for Jamstack and Webflow stores."
+vendor:
+  name: "Foxy.io"
+  domains:
+    - "foxy.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "headless-cart"
+  - "ecommerce"
+  - "checkout"
+tags:
+  - "hypermedia-cart"
+  - "webflow-ecommerce"
+  - "subscriptions"
+  - "cart"
+docsUrl: "https://api.foxy.io/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.foxy.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

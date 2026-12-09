@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "narvar"
+version: "1.0.0"
+name: "Narvar"
+description: "Power branded post-purchase order tracking, delivery promise dates, and retail returns via Narvar."
+vendor:
+  name: "Narvar"
+  domains:
+    - "narvar.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "post-purchase"
+  - "returns"
+  - "logistics"
+tags:
+  - "narvar"
+  - "order-tracking"
+  - "promise-date"
+  - "cx"
+docsUrl: "https://developer.narvar.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.narvar.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "obsidian-mcp"
+version: "1.0.0"
+name: "Obsidian Vault MCP"
+description: "Local stdio MCP server searching, reading, and editing Markdown notes in Obsidian."
+vendor:
+  name: "Obsidian"
+  domains:
+    - "obsidian.md"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "notes"
+  - "pkm"
+  - "markdown"
+tags:
+  - "obsidian"
+  - "vault"
+  - "markdown"
+  - "backlinks"
+docsUrl: "https://help.obsidian.md"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.obsidian.md"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

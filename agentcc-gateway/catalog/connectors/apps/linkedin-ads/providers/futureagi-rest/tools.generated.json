@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/linkedin/marketing/",
+    "sha256": "3be55e9e7bfde9b56fefb55c59b899ebf612464709e75d4b096be8ef7a9b77e2"
+  },
+  "tools": [
+    {
+      "name": "list_li_ad_accounts",
+      "title": "List LinkedIn Marketing Solutions li ad accounts",
+      "description": "Retrieve a paginated list of li ad accounts from LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/adAccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum li ad accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_li_ad_account",
+      "title": "Get LinkedIn Marketing Solutions li ad account",
+      "description": "Fetch full details for one LinkedIn Marketing Solutions li ad account by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/adAccounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions li ad account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_li_ad_account",
+      "title": "Create LinkedIn Marketing Solutions li ad account",
+      "description": "Create a new li ad account record in LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/adAccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ad account name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "name",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_li_ad_account",
+      "title": "Update LinkedIn Marketing Solutions li ad account",
+      "description": "Update fields on an existing LinkedIn Marketing Solutions li ad account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/adAccounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions li ad account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad account name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_li_campaigns",
+      "title": "List LinkedIn Marketing Solutions li campaigns",
+      "description": "Retrieve a paginated list of li campaigns from LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/adAccounts/{account_id}/adCampaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum li campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_li_campaign",
+      "title": "Get LinkedIn Marketing Solutions li campaign",
+      "description": "Fetch full details for one LinkedIn Marketing Solutions li campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/adAccounts/{account_id}/adCampaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions li campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_li_campaign",
+      "title": "Create LinkedIn Marketing Solutions li campaign",
+      "description": "Create a new li campaign record in LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/adAccounts/{account_id}/adCampaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "objective_type": {
+            "type": "string",
+            "description": "LEAD_GENERATION or WEBSITE_VISITS"
+          },
+          "daily_budget": {
+            "type": "object",
+            "description": "Daily budget amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "account_id",
+          "name",
+          "objective_type",
+          "daily_budget"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_li_campaign",
+      "title": "Update LinkedIn Marketing Solutions li campaign",
+      "description": "Update fields on an existing LinkedIn Marketing Solutions li campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/adAccounts/{account_id}/adCampaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions li campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "objective_type": {
+            "type": "string",
+            "description": "LEAD_GENERATION or WEBSITE_VISITS"
+          },
+          "daily_budget": {
+            "type": "object",
+            "description": "Daily budget amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_li_campaign",
+      "title": "Delete LinkedIn Marketing Solutions li campaign",
+      "description": "Permanently delete a li campaign from LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/adAccounts/{account_id}/adCampaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions li campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_matched_audiences",
+      "title": "List LinkedIn Marketing Solutions matched audiences",
+      "description": "Retrieve a paginated list of matched audiences from LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/dmpSegments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matched audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_matched_audience",
+      "title": "Get LinkedIn Marketing Solutions matched audience",
+      "description": "Fetch full details for one LinkedIn Marketing Solutions matched audience by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/dmpSegments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions matched audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_matched_audience",
+      "title": "Create LinkedIn Marketing Solutions matched audience",
+      "description": "Create a new matched audience record in LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/dmpSegments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Matched audience title"
+          },
+          "account": {
+            "type": "string",
+            "description": "Ad account URN"
+          },
+          "type": {
+            "type": "string",
+            "description": "COMPANY or USER"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "name",
+          "account",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_matched_audience",
+      "title": "Delete LinkedIn Marketing Solutions matched audience",
+      "description": "Permanently delete a matched audience from LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/dmpSegments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions matched audience identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lead_gen_forms",
+      "title": "List LinkedIn Marketing Solutions lead gen forms",
+      "description": "Retrieve a paginated list of lead gen forms from LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/leadForms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lead gen forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lead_gen_form",
+      "title": "Get LinkedIn Marketing Solutions lead gen form",
+      "description": "Fetch full details for one LinkedIn Marketing Solutions lead gen form by form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/leadForms/{form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions lead gen form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lead_gen_form",
+      "title": "Create LinkedIn Marketing Solutions lead gen form",
+      "description": "Create a new lead gen form record in LinkedIn Marketing Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/leadForms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lead Gen Form title"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Organization URN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "name",
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lead_gen_form",
+      "title": "Update LinkedIn Marketing Solutions lead gen form",
+      "description": "Update fields on an existing LinkedIn Marketing Solutions lead gen form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/leadForms/{form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "LinkedIn Marketing Solutions lead gen form identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lead Gen Form title"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Organization URN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_linkedin_ad_analytics",
+      "title": "Get LinkedIn Ads performance",
+      "description": "Fetch impressions, clicks, spend, and leads grouped by campaign or creative.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/adAnalytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "analytics"
+          },
+          "pivot": {
+            "type": "string",
+            "description": "CAMPAIGN or CREATIVE"
+          },
+          "date_range": {
+            "type": "object",
+            "description": "Start/end date object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "q",
+          "pivot",
+          "date_range"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pull_linkedin_lead_responses",
+      "title": "Fetch LinkedIn Lead Gen submissions",
+      "description": "Retrieve lead form responses submitted on LinkedIn Sponsored Content ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/leadFormResponses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Sponsor URN"
+          },
+          "lead_type": {
+            "type": "string",
+            "description": "SPONSORED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com",
+        "required": [
+          "owner",
+          "lead_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

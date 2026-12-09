@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.afterpay.com/afterpay-online/reference/introduction",
+    "sha256": "15744dcbe62cb2fac4e9c78c08a4a30980e8f11e8a83865352ba719d1a316207"
+  },
+  "tools": [
+    {
+      "name": "list_afterpay_checkouts",
+      "title": "List Afterpay afterpay checkouts",
+      "description": "Retrieve a paginated list of afterpay checkouts from Afterpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/checkouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "USD/AUD/GBP/CAD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum afterpay checkouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_afterpay_checkout",
+      "title": "Get Afterpay afterpay checkout",
+      "description": "Fetch full details for one Afterpay afterpay checkout by afterpay_checkout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/checkouts/{afterpay_checkout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "USD/AUD/GBP/CAD"
+          },
+          "afterpay_checkout_id": {
+            "type": "string",
+            "description": "Afterpay afterpay checkout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "afterpay_checkout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_afterpay_checkout",
+      "title": "Create Afterpay afterpay checkout",
+      "description": "Create a new afterpay checkout record in Afterpay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/checkouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "USD/AUD/GBP/CAD"
+          },
+          "amount": {
+            "type": "object",
+            "description": "Money amount and currency"
+          },
+          "consumer": {
+            "type": "object",
+            "description": "Shopper email and name"
+          },
+          "merchant": {
+            "type": "object",
+            "description": "Redirect URLs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "amount",
+          "consumer",
+          "merchant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_afterpay_checkout",
+      "title": "Update Afterpay afterpay checkout",
+      "description": "Update fields on an existing Afterpay afterpay checkout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/checkouts/{afterpay_checkout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "USD/AUD/GBP/CAD"
+          },
+          "afterpay_checkout_id": {
+            "type": "string",
+            "description": "Afterpay afterpay checkout identifier"
+          },
+          "amount": {
+            "type": "object",
+            "description": "Money amount and currency"
+          },
+          "consumer": {
+            "type": "object",
+            "description": "Shopper email and name"
+          },
+          "merchant": {
+            "type": "object",
+            "description": "Redirect URLs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "afterpay_checkout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_afterpay_payments",
+      "title": "List Afterpay afterpay payments",
+      "description": "Retrieve a paginated list of afterpay payments from Afterpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DECLINED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum afterpay payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_afterpay_payment",
+      "title": "Get Afterpay afterpay payment",
+      "description": "Fetch full details for one Afterpay afterpay payment by afterpay_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/payments/{afterpay_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DECLINED"
+          },
+          "afterpay_payment_id": {
+            "type": "string",
+            "description": "Afterpay afterpay payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "afterpay_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_afterpay_payment",
+      "title": "Create Afterpay afterpay payment",
+      "description": "Create a new afterpay payment record in Afterpay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DECLINED"
+          },
+          "token": {
+            "type": "string",
+            "description": "Checkout token"
+          },
+          "merchant_reference": {
+            "type": "string",
+            "description": "Order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_afterpay_payment",
+      "title": "Update Afterpay afterpay payment",
+      "description": "Update fields on an existing Afterpay afterpay payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/payments/{afterpay_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DECLINED"
+          },
+          "afterpay_payment_id": {
+            "type": "string",
+            "description": "Afterpay afterpay payment identifier"
+          },
+          "token": {
+            "type": "string",
+            "description": "Checkout token"
+          },
+          "merchant_reference": {
+            "type": "string",
+            "description": "Order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "afterpay_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_afterpay_refunds",
+      "title": "List Afterpay afterpay refunds",
+      "description": "Retrieve a paginated list of afterpay refunds from Afterpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_reference": {
+            "type": "string",
+            "description": "Filter by order ref"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum afterpay refunds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_afterpay_refund",
+      "title": "Get Afterpay afterpay refund",
+      "description": "Fetch full details for one Afterpay afterpay refund by afterpay_refund_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/refunds/{afterpay_refund_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_reference": {
+            "type": "string",
+            "description": "Filter by order ref"
+          },
+          "afterpay_refund_id": {
+            "type": "string",
+            "description": "Afterpay afterpay refund identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "afterpay_refund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_afterpay_refunds",
+      "title": "Search Afterpay afterpay refunds",
+      "description": "Search and filter Afterpay afterpay refunds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/refunds/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_reference": {
+            "type": "string",
+            "description": "Filter by order ref"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for afterpay refunds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_afterpay_configs",
+      "title": "List Afterpay afterpay configs",
+      "description": "Retrieve a paginated list of afterpay configs from Afterpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/configuration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Currency code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum afterpay configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_afterpay_config",
+      "title": "Get Afterpay afterpay config",
+      "description": "Fetch full details for one Afterpay afterpay config by afterpay_config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/configuration/{afterpay_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Currency code"
+          },
+          "afterpay_config_id": {
+            "type": "string",
+            "description": "Afterpay afterpay config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "afterpay_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_afterpay_configs",
+      "title": "Search Afterpay afterpay configs",
+      "description": "Search and filter Afterpay afterpay configs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/configuration/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Currency code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for afterpay configs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_afterpay_payment",
+      "title": "Capture Afterpay Payment",
+      "description": "Capture full or partial funds from an authorized Afterpay order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/payments/{order_id}/capture"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Afterpay order ID"
+          },
+          "amount": {
+            "type": "object",
+            "description": "Capture amount object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "order_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_afterpay_payment",
+      "title": "Void Afterpay Authorization",
+      "description": "Release remaining uncaptured funds on a deferred Afterpay order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/payments/{order_id}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Afterpay order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_afterpay_payment",
+      "title": "Refund Afterpay Order",
+      "description": "Process a partial or full refund against a captured Afterpay order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/payments/{order_id}/refund"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Afterpay order ID"
+          },
+          "amount": {
+            "type": "object",
+            "description": "Refund amount object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global-api.afterpay.com",
+        "required": [
+          "order_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

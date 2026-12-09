@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.landing.ai",
+    "sha256": "5e1bb8d710c927f28a744cac494309bf29fe28a9190a2a39cda6a3b61e12c4d6"
+  },
+  "tools": [
+    {
+      "name": "list_vision_projects",
+      "title": "List LandingAI vision projects",
+      "description": "Retrieve a paginated list of vision projects from LandingAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vision projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vision_project",
+      "title": "Get LandingAI vision project",
+      "description": "Fetch full details for one LandingAI vision project by vision_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{vision_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vision_project_id": {
+            "type": "string",
+            "description": "LandingAI vision project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "vision_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vision_project",
+      "title": "Create LandingAI vision project",
+      "description": "Create a new vision project record in LandingAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Vision project name"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "object_detection, segmentation, or classification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "name",
+          "task_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vision_project",
+      "title": "Update LandingAI vision project",
+      "description": "Update fields on an existing LandingAI vision project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{vision_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vision_project_id": {
+            "type": "string",
+            "description": "LandingAI vision project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vision project name"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "object_detection, segmentation, or classification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "vision_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vision_project",
+      "title": "Delete LandingAI vision project",
+      "description": "Permanently delete a vision project from LandingAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{vision_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vision_project_id": {
+            "type": "string",
+            "description": "LandingAI vision project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "vision_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vision_endpoints",
+      "title": "List LandingAI vision endpoints",
+      "description": "Retrieve a paginated list of vision endpoints from LandingAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vision endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vision_endpoint",
+      "title": "Get LandingAI vision endpoint",
+      "description": "Fetch full details for one LandingAI vision endpoint by vision_endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/endpoints/{vision_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vision_endpoint_id": {
+            "type": "string",
+            "description": "LandingAI vision endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "vision_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vision_endpoint",
+      "title": "Create LandingAI vision endpoint",
+      "description": "Create a new vision endpoint record in LandingAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Inference endpoint name"
+          },
+          "model_version_id": {
+            "type": "string",
+            "description": "Model version ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "name",
+          "model_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vision_endpoint",
+      "title": "Update LandingAI vision endpoint",
+      "description": "Update fields on an existing LandingAI vision endpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/endpoints/{vision_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vision_endpoint_id": {
+            "type": "string",
+            "description": "LandingAI vision endpoint identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Inference endpoint name"
+          },
+          "model_version_id": {
+            "type": "string",
+            "description": "Model version ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "vision_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_extraction_schemas",
+      "title": "List LandingAI extraction schemas",
+      "description": "Retrieve a paginated list of extraction schemas from LandingAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ade/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum extraction schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_extraction_schema",
+      "title": "Get LandingAI extraction schema",
+      "description": "Fetch full details for one LandingAI extraction schema by extraction_schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ade/schemas/{extraction_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extraction_schema_id": {
+            "type": "string",
+            "description": "LandingAI extraction schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "extraction_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_extraction_schema",
+      "title": "Create LandingAI extraction schema",
+      "description": "Create a new extraction schema record in LandingAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ade/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Structured schema name"
+          },
+          "json_schema": {
+            "type": "object",
+            "description": "JSON Schema fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "name",
+          "json_schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_extraction_schema",
+      "title": "Update LandingAI extraction schema",
+      "description": "Update fields on an existing LandingAI extraction schema.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ade/schemas/{extraction_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extraction_schema_id": {
+            "type": "string",
+            "description": "LandingAI extraction schema identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Structured schema name"
+          },
+          "json_schema": {
+            "type": "object",
+            "description": "JSON Schema fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "extraction_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_labeled_frames",
+      "title": "List LandingAI labeled frames",
+      "description": "Retrieve a paginated list of labeled frames from LandingAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/images"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum labeled frames per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_labeled_frame",
+      "title": "Get LandingAI labeled frame",
+      "description": "Fetch full details for one LandingAI labeled frame by labeled_frame_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/images/{labeled_frame_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "labeled_frame_id": {
+            "type": "string",
+            "description": "LandingAI labeled frame identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "project_id",
+          "labeled_frame_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_labeled_frame",
+      "title": "Create LandingAI labeled frame",
+      "description": "Create a new labeled frame record in LandingAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/images"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Image URL"
+          },
+          "split": {
+            "type": "string",
+            "description": "train, dev, or test"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "project_id",
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extract_agentic_doc",
+      "title": "Extract with LandingAI ADE",
+      "description": "Parse complex PDFs with visual layout grounding and bounding boxes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tools/agentic-document-analysis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pdf_url": {
+            "type": "string",
+            "description": "PDF or image URL"
+          },
+          "fields_schema": {
+            "type": "object",
+            "description": "Optional extraction schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "pdf_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_visual_inference",
+      "title": "Run LandingAI visual inspection",
+      "description": "Execute defect detection or segmentation on an image via endpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tools/text-to-object-detection"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Image URL"
+          },
+          "prompts": {
+            "type": "array",
+            "description": "Object text prompts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.va.landing.ai",
+        "required": [
+          "image_url",
+          "prompts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

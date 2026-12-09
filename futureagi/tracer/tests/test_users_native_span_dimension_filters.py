@@ -9,8 +9,9 @@ rows while the users graph answers the identical leaf.
 The list decides each native leaf with the users graph's own membership SQL:
 a user matches when ANY of their latest live spans in the window satisfies the
 span compiler's predicate (``''`` is null on these non-nullable columns,
-negations mean "some span differs", comparisons are case-insensitive). The
-live proof is ``test_users_native_span_dimension_parity_real_schema_ch25.py``.
+negations mean "some span differs", comparisons are case-insensitive except on
+``environment``/``release``, which match exactly). The live proof is
+``test_users_native_span_dimension_parity_real_schema_ch25.py``.
 """
 
 from datetime import UTC, datetime
@@ -71,10 +72,24 @@ def first_witness(builder, family):
     )
 
 
+# ``environment``/``release`` are hot span columns matched exactly: the Observe
+# environment picker narrows by "an exact system-column filter"
+# (frontend/src/sections/projects/observeEnvironment.js), and the trace and
+# session lists pin "an exact equality on the hot column itself"
+# (test_environment_release_dimensions.py::test_trace_list_filters_on_hot_column,
+# ::test_session_list_filters_on_hot_column). The Users list keeps the same
+# contract; every other native dimension compares case-insensitively.
+EXACT_NATIVE_COLUMNS = frozenset({"environment", "release"})
+
+
 def test_native_dimensions_are_the_span_compilers_own_columns():
+    assert EXACT_NATIVE_COLUMNS <= set(USER_NATIVE_SPAN_DIMENSIONS.values())
     for column_id, column in USER_NATIVE_SPAN_DIMENSIONS.items():
         assert column_id not in UserListQueryBuilderV2.OUTPUT_FILTER_MAP
-        assert column in ClickHouseFilterBuilder._CASE_INSENSITIVE_COLUMNS
+        if column in EXACT_NATIVE_COLUMNS:
+            assert column not in ClickHouseFilterBuilder._CASE_INSENSITIVE_COLUMNS
+        else:
+            assert column in ClickHouseFilterBuilder._CASE_INSENSITIVE_COLUMNS
 
 
 @pytest.mark.parametrize("column_id", sorted(USER_NATIVE_SPAN_DIMENSIONS))
@@ -177,7 +192,10 @@ def test_every_operator_is_one_any_span_condition(column_id, operation, value):
     if operation == "is_not_null":
         assert f"{column} != ''" in flags[0]
     if operation not in {"is_null", "is_not_null"}:
-        assert f"lowerUTF8(toString({column}))" in flags[0]
+        if column in EXACT_NATIVE_COLUMNS:
+            assert "lowerUTF8" not in flags[0]
+        else:
+            assert f"lowerUTF8(toString({column}))" in flags[0]
 
 
 def test_each_native_leaf_is_decided_on_its_own_filter_index():

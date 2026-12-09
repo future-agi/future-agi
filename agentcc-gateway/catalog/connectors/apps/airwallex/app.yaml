@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "airwallex"
+version: "1.0.0"
+name: "Airwallex"
+description: "Check multi-currency treasury balances, international payouts, beneficiaries, and payment."
+vendor:
+  name: "Airwallex"
+  domains:
+    - "airwallex.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payments"
+  - "finance"
+tags:
+  - "finance"
+  - "payments"
+docsUrl: "https://www.airwallex.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.airwallex.com/docs/api"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.airwallex.com/docs/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

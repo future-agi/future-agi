@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.aikido.dev/",
+    "sha256": "e6f64c8502976a241102d8641bd3a87e17ac3e4e53c8607dd43b0c481f220ed2"
+  },
+  "tools": [
+    {
+      "name": "list_aikido_repos",
+      "title": "List Aikido Security aikido repos",
+      "description": "Retrieve a paginated list of aikido repos from Aikido Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/repositories/code"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter monitored repos"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aikido repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aikido_repo",
+      "title": "Get Aikido Security aikido repo",
+      "description": "Fetch full details for one Aikido Security aikido repo by aikido_repo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/repositories/code/{aikido_repo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter monitored repos"
+          },
+          "aikido_repo_id": {
+            "type": "string",
+            "description": "Aikido Security aikido repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "aikido_repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_aikido_repos",
+      "title": "Search Aikido Security aikido repos",
+      "description": "Search and filter Aikido Security aikido repos by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/repositories/code/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter monitored repos"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for aikido repos"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aikido_issue_groups",
+      "title": "List Aikido Security aikido issue groups",
+      "description": "Retrieve a paginated list of aikido issue groups from Aikido Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/open-issue-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aikido issue groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aikido_issue_group",
+      "title": "Get Aikido Security aikido issue group",
+      "description": "Fetch full details for one Aikido Security aikido issue group by aikido_issue_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/open-issue-groups/{aikido_issue_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "aikido_issue_group_id": {
+            "type": "string",
+            "description": "Aikido Security aikido issue group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "aikido_issue_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aikido_issue_group",
+      "title": "Create Aikido Security aikido issue group",
+      "description": "Create a new aikido issue group record in Aikido Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/open-issue-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/snoozed/ignored"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Triage rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aikido_issue_group",
+      "title": "Update Aikido Security aikido issue group",
+      "description": "Update fields on an existing Aikido Security aikido issue group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/open-issue-groups/{aikido_issue_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium/low"
+          },
+          "aikido_issue_group_id": {
+            "type": "string",
+            "description": "Aikido Security aikido issue group identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/snoozed/ignored"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Triage rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "aikido_issue_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aikido_containers",
+      "title": "List Aikido Security aikido containers",
+      "description": "Retrieve a paginated list of aikido containers from Aikido Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/repositories/containers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distro": {
+            "type": "string",
+            "description": "Filter by base distro"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aikido containers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aikido_container",
+      "title": "Get Aikido Security aikido container",
+      "description": "Fetch full details for one Aikido Security aikido container by aikido_container_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/repositories/containers/{aikido_container_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distro": {
+            "type": "string",
+            "description": "Filter by base distro"
+          },
+          "aikido_container_id": {
+            "type": "string",
+            "description": "Aikido Security aikido container identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "aikido_container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aikido_container",
+      "title": "Create Aikido Security aikido container",
+      "description": "Create a new aikido container record in Aikido Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/repositories/containers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distro": {
+            "type": "string",
+            "description": "Filter by base distro"
+          },
+          "name": {
+            "type": "string",
+            "description": "Container image name"
+          },
+          "registry_id": {
+            "type": "string",
+            "description": "Registry connector ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "name",
+          "registry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aikido_container",
+      "title": "Delete Aikido Security aikido container",
+      "description": "Permanently delete a aikido container from Aikido Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/repositories/containers/{aikido_container_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distro": {
+            "type": "string",
+            "description": "Filter by base distro"
+          },
+          "aikido_container_id": {
+            "type": "string",
+            "description": "Aikido Security aikido container identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "aikido_container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aikido_dast_domains",
+      "title": "List Aikido Security aikido dast domains",
+      "description": "Retrieve a paginated list of aikido dast domains from Aikido Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter verified domains"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aikido dast domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aikido_dast_domain",
+      "title": "Get Aikido Security aikido dast domain",
+      "description": "Fetch full details for one Aikido Security aikido dast domain by aikido_dast_domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/domains/{aikido_dast_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter verified domains"
+          },
+          "aikido_dast_domain_id": {
+            "type": "string",
+            "description": "Aikido Security aikido dast domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "aikido_dast_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aikido_dast_domain",
+      "title": "Create Aikido Security aikido dast domain",
+      "description": "Create a new aikido dast domain record in Aikido Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter verified domains"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target web app URL"
+          },
+          "scan_frequency": {
+            "type": "string",
+            "description": "daily or weekly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aikido_dast_domain",
+      "title": "Delete Aikido Security aikido dast domain",
+      "description": "Permanently delete a aikido dast domain from Aikido Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/domains/{aikido_dast_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter verified domains"
+          },
+          "aikido_dast_domain_id": {
+            "type": "string",
+            "description": "Aikido Security aikido dast domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "aikido_dast_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_aikido_repo_scan",
+      "title": "Trigger Aikido Repository Scan",
+      "description": "Start an immediate code, SCA, and secret scan on a repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/repositories/code/{repo_id}/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_aikido_compliance",
+      "title": "Export Aikido Compliance PDF",
+      "description": "Retrieve SOC 2 and ISO 27001 vulnerability compliance metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/compliance/overview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "framework": {
+            "type": "string",
+            "description": "soc2/iso27001/nis2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "snooze_aikido_issue",
+      "title": "Snooze Aikido Issue Group",
+      "description": "Temporarily snooze an open Aikido finding until a target date.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/issues/groups/{group_id}/snooze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Issue group ID"
+          },
+          "snooze_until": {
+            "type": "string",
+            "description": "ISO date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.aikido.dev",
+        "required": [
+          "group_id",
+          "snooze_until"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

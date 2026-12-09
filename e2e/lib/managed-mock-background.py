@@ -41,7 +41,11 @@ def construct_gateway(source):
     No Django settings configured. Actual installed OpenAI must construct/cache
     the exact local client without any socket/DNS/bind attempt, even a caught one.
     """
-    names = {"_get_setting", "_deployment_mode", "_resolve_gateway_config", "_get_ee_service_token", "get_gateway_client"}
+    # _mark_gateway_dispatch is the request hook get_gateway_client passes to DefaultHttpxClient (cloud mode).
+    # It imports and runs only when a request is sent, so compiling it adds no construction-time work and the
+    # audit hook below still forbids any network during construction.
+    names = {"_get_setting", "_deployment_mode", "_resolve_gateway_config", "_get_ee_service_token",
+             "_mark_gateway_dispatch", "get_gateway_client"}
     nodes = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name in names]
     require({node.name for node in nodes} == names, "gateway factory source changed")
     attempts = []

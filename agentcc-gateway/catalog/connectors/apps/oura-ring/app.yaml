@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "oura-ring"
+version: "1.0.0"
+name: "Oura"
+description: "Retrieve Oura Ring readiness scores, sleep architecture, SpO2, stress, and workout tags."
+vendor:
+  name: "Oura Health"
+  domains:
+    - "ouraring.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "wearables"
+  - "sleep"
+tags:
+  - "oura"
+  - "readiness"
+  - "hrv"
+  - "spo2"
+docsUrl: "https://cloud.ouraring.com/v2/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.ouraring.com/v2/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

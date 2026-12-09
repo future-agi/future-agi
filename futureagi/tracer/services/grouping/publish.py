@@ -1143,6 +1143,7 @@ def publish_grouping(
         deferred_pending = set()
         reopened_issues = []
         touched = set()
+        attached_issues = set()
         new_ids = {}
         redirects = {}
         if (
@@ -1314,6 +1315,7 @@ def publish_grouping(
                 )
                 assigned_pending.update(ids)
                 touched.add(str(state.cluster_id))
+                attached_issues.add(str(state.cluster_id))
             elif kind == "refresh":
                 state = states.get(command["issue_id"])
                 prototypes = _refresh_prototypes(
@@ -1697,20 +1699,12 @@ def publish_grouping(
             state = TraceGroupingIssueState.no_workspace_objects.select_related(
                 "cluster"
             ).get(cluster_id=_uuid(key, "issue ID"))
-            structural = any(
-                command["type"] in {"merge", "split", "remove"}
-                and (
-                    key == command.get("issue_id")
-                    or key in command.get("source_issue_ids", [])
-                    or key == new_ids.get(command.get("temporary_id"))
-                    or any(
-                        key == new_ids.get(part.get("temporary_id"))
-                        for part in command.get("parts", [])
-                    )
-                )
-                for command in commands
-            )
-            _recount(state, structural=structural)
+            if key in attached_issues:
+                # Fence the changed assessment input only after all commands validate.
+                # Attach/refresh commands may share the original expected revision.
+                state.revision += 1
+                state.save(update_fields=["revision", "updated_at"])
+            _recount(state)
             from tracer.services.grouping.severity import enqueue_severity
 
             enqueue_severity(issue=state, attempt=attempt)

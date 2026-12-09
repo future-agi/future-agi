@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hotelbeds-mcp"
+version: "1.0.0"
+name: "Hotelbeds Distribution MCP"
+description: "Shop wholesale B2B hotel inventory, transfer shuttles, and activity tickets via Hotelbeds MCP."
+vendor:
+  name: "HBX Group"
+  domains:
+    - "hotelbeds.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hospitality"
+  - "wholesale-hotels"
+  - "mcp"
+tags:
+  - "hotelbeds"
+  - "bedbank"
+  - "rates"
+  - "mcp"
+docsUrl: "https://developer.hotelbeds.com/documentation/hotels/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.hotelbeds.com/documentation/hotels/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

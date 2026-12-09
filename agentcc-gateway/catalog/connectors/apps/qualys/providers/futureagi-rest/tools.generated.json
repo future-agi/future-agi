@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.qualys.com/en/vm/api/",
+    "sha256": "d85424f873901029e91c77b509bd258b1b69ff8d48a5b1f6563a1916187148e6"
+  },
+  "tools": [
+    {
+      "name": "list_qualys_vm_scans",
+      "title": "List Qualys VMDR qualys vm scans",
+      "description": "Retrieve a paginated list of qualys vm scans from Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Running/Finished/Paused"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qualys vm scans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qualys_vm_scan",
+      "title": "Get Qualys VMDR qualys vm scan",
+      "description": "Fetch full details for one Qualys VMDR qualys vm scan by qualys_vm_scan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/scan/{qualys_vm_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Running/Finished/Paused"
+          },
+          "qualys_vm_scan_id": {
+            "type": "string",
+            "description": "Qualys VMDR qualys vm scan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "qualys_vm_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qualys_vm_scan",
+      "title": "Create Qualys VMDR qualys vm scan",
+      "description": "Create a new qualys vm scan record in Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/fo/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Running/Finished/Paused"
+          },
+          "scan_title": {
+            "type": "string",
+            "description": "VM scan name"
+          },
+          "ip": {
+            "type": "string",
+            "description": "Target IP list"
+          },
+          "option_title": {
+            "type": "string",
+            "description": "Option profile title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "scan_title",
+          "ip",
+          "option_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qualys_vm_scan",
+      "title": "Update Qualys VMDR qualys vm scan",
+      "description": "Update fields on an existing Qualys VMDR qualys vm scan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2.0/fo/scan/{qualys_vm_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Running/Finished/Paused"
+          },
+          "qualys_vm_scan_id": {
+            "type": "string",
+            "description": "Qualys VMDR qualys vm scan identifier"
+          },
+          "scan_title": {
+            "type": "string",
+            "description": "VM scan name"
+          },
+          "ip": {
+            "type": "string",
+            "description": "Target IP list"
+          },
+          "option_title": {
+            "type": "string",
+            "description": "Option profile title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "qualys_vm_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qualys_host_assets",
+      "title": "List Qualys VMDR qualys host assets",
+      "description": "Retrieve a paginated list of qualys host assets from Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/asset/host"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os_pattern": {
+            "type": "string",
+            "description": "Filter OS regex"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qualys host assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qualys_host_asset",
+      "title": "Get Qualys VMDR qualys host asset",
+      "description": "Fetch full details for one Qualys VMDR qualys host asset by qualys_host_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/asset/host/{qualys_host_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os_pattern": {
+            "type": "string",
+            "description": "Filter OS regex"
+          },
+          "qualys_host_asset_id": {
+            "type": "string",
+            "description": "Qualys VMDR qualys host asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "qualys_host_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_qualys_host_assets",
+      "title": "Search Qualys VMDR qualys host assets",
+      "description": "Search and filter Qualys VMDR qualys host assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/asset/host/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os_pattern": {
+            "type": "string",
+            "description": "Filter OS regex"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for qualys host assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qualys_asset_groups",
+      "title": "List Qualys VMDR qualys asset groups",
+      "description": "Retrieve a paginated list of qualys asset groups from Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/asset/group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_impact": {
+            "type": "string",
+            "description": "Critical/High/Medium"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qualys asset groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qualys_asset_group",
+      "title": "Get Qualys VMDR qualys asset group",
+      "description": "Fetch full details for one Qualys VMDR qualys asset group by qualys_asset_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/asset/group/{qualys_asset_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_impact": {
+            "type": "string",
+            "description": "Critical/High/Medium"
+          },
+          "qualys_asset_group_id": {
+            "type": "string",
+            "description": "Qualys VMDR qualys asset group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "qualys_asset_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qualys_asset_group",
+      "title": "Create Qualys VMDR qualys asset group",
+      "description": "Create a new qualys asset group record in Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/fo/asset/group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_impact": {
+            "type": "string",
+            "description": "Critical/High/Medium"
+          },
+          "title": {
+            "type": "string",
+            "description": "Asset group title"
+          },
+          "ips": {
+            "type": "string",
+            "description": "Member IP ranges"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "title",
+          "ips"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qualys_asset_group",
+      "title": "Delete Qualys VMDR qualys asset group",
+      "description": "Permanently delete a qualys asset group from Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2.0/fo/asset/group/{qualys_asset_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_impact": {
+            "type": "string",
+            "description": "Critical/High/Medium"
+          },
+          "qualys_asset_group_id": {
+            "type": "string",
+            "description": "Qualys VMDR qualys asset group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "qualys_asset_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qualys_kb_qids",
+      "title": "List Qualys VMDR qualys kb qids",
+      "description": "Retrieve a paginated list of qualys kb qids from Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/knowledge_base/vuln"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity_level": {
+            "type": "integer",
+            "description": "Qualys severity 1-5"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qualys kb qids per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qualys_kb_qid",
+      "title": "Get Qualys VMDR qualys kb qid",
+      "description": "Fetch full details for one Qualys VMDR qualys kb qid by qualys_kb_qid_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/knowledge_base/vuln/{qualys_kb_qid_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity_level": {
+            "type": "integer",
+            "description": "Qualys severity 1-5"
+          },
+          "qualys_kb_qid_id": {
+            "type": "string",
+            "description": "Qualys VMDR qualys kb qid identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "qualys_kb_qid_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_qualys_kb_qids",
+      "title": "Search Qualys VMDR qualys kb qids",
+      "description": "Search and filter Qualys VMDR qualys kb qids by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/knowledge_base/vuln/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity_level": {
+            "type": "integer",
+            "description": "Qualys severity 1-5"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for qualys kb qids"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_qualys_vm_scan",
+      "title": "Launch Qualys VMDR Scan",
+      "description": "Start an on-demand Qualys vulnerability scan against an asset group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/fo/scan/launch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_title": {
+            "type": "string",
+            "description": "Scan label"
+          },
+          "asset_groups": {
+            "type": "string",
+            "description": "Target asset group titles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "scan_title",
+          "asset_groups"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_qualys_host",
+      "title": "Purge Qualys Host Record",
+      "description": "Permanently purge a decommissioned host from Qualys VMDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/fo/asset/host/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ips": {
+            "type": "string",
+            "description": "IPs to purge"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com",
+        "required": [
+          "ips"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_qualys_detections",
+      "title": "Fetch Qualys Host Detections",
+      "description": "Retrieve TruRisk-scored vulnerability detections for tracked hosts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/fo/asset/host/vm/detection"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severities": {
+            "type": "string",
+            "description": "Comma-separated levels 1-5"
+          },
+          "status": {
+            "type": "string",
+            "description": "New/Active/Re-Opened"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://qualysapi.qualys.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

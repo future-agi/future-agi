@@ -10,8 +10,40 @@ say() { printf '%s\n' "$*"; }
 ok() { printf '  %s\n' "$*"; }
 log_only() { :; }
 die() { printf '%s\n' "$*" >&2; exit 1; }
+# Raw Compose rendering would expand the persistent runtime credentials. Refuse
+# before loading them, including aliases and flags after Compose global options.
+if [[ "${1:-}" == compose ]]; then
+  for compose_arg in "$@"; do
+    case "$compose_arg" in
+      config|convert|--environment|--environment=*|--dry-run|--dry-run=*)
+        die 'Raw Compose rendering is disabled for runtime credentials; use bin/e2e ps for value-free status' ;;
+    esac
+  done
+fi
+# Also reject assignment spellings of the rendering commands. Keep the original
+# refusal above intact, before any helper or runtime credential is loaded.
+if [[ "${1:-}" == compose ]]; then
+  for compose_arg in "$@"; do
+    case "$compose_arg" in
+      config=*|convert=*)
+        die 'Raw Compose rendering is disabled for runtime credentials; use bin/e2e ps for value-free status' ;;
+    esac
+  done
+fi
+# Shape must never forward bootstrap diagnostics (including helper failures).
+# Save only the caller's output descriptors; publish after the full pipe succeeds.
+if [[ "${1:-}" == shape ]]; then
+  exec 3>&1 4>&2
+  exec >/dev/null 2>&1
+  # Only the successful publication below disarms this trap. Some Bash versions
+  # report status zero for nounset failures, so an exit status is not admission.
+  trap 'printf "%s\n" "Cannot inspect E2E Compose shape" >&4; exit 1' EXIT
+  [[ $# == 1 ]] || exit 1
+fi
 # shellcheck source=lib/build-local.sh
 . "$ROOT/bin/lib/build-local.sh"
+# shellcheck source=lib/e2e-runtime-credentials.sh
+. "$ROOT/bin/lib/e2e-runtime-credentials.sh"
 ENV_FILE="$ROOT/e2e/stack/e2e.env"
 COMPOSE=(docker compose --env-file "$ENV_FILE"
   -f "$ROOT/docker-compose.distributed.yml" -f "$ROOT/e2e/stack/docker-compose.e2e.yml"
@@ -24,47 +56,238 @@ COMPOSE=(docker compose --env-file "$ENV_FILE"
 # recreates failed jobs.
 SERVICES=(frontend backend worker worker-reading worker-exact-aggregation worker-sql-workbench code-executor link-canary link-worker-canary
   postgres clickhouse redis minio
-  temporal agentcc-gateway fi-collector fi-property-catalog-consumer mock-llm mock-slack mock-daytona mock-google skills-fakes
-  peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio)
+  temporal agentcc-gateway fi-collector fi-property-catalog-consumer mock-llm mock-slack webhook-sink smtp-sink
+  storage-sink peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio)
 # E2E_STACK=standalone: the same suite against the Standalone setup
 # (docker-compose.yml: one `app` container plus Postgres and ClickHouse) on the
 # same host ports. See e2e/stack/docker-compose.standalone-e2e.yml.
+# E2E_GATEWAY_PROFILE (e2e/lib/profile.ts): which gateway config the stack
+# mounts. stock (the default) is e2e/stack/gateway.e2e.yaml; every other profile
+# runs on the Standalone stack only. e2e/stack/gateway-profiles.json is the table:
+# the file each profile mounts, the overlays and mock services it adds, and what it
+# needs from this checkout (gateway config keys, overlay files). A profile this
+# head cannot run is refused here, before anything starts, naming the head that
+# has it (e2e/scripts/gateway-profile.mjs, Node built-ins only). Exported for every
+# subcommand, so up, compose config/exec/ps and down all interpolate the same
+# mount (shell env wins over --env-file in Compose interpolation; the app's
+# env_file is reset, so it never reaches the container's environment).
+# Contract 713 is an attach profile. The loader consumes only public profile
+# metadata and refuses it until main accepts it; no signing file is ever read.
+if [[ "${E2E_PROFILE:-}" == cloud-mode ]]; then export E2E_GATEWAY_PROFILE=cloud-mode; fi
+# Every invocation, including config/inspect/down, uses the same declaration.
+# Without a selection, pin production OFF even if a profile overlay defaults ON.
+subfeature_env=$(node "$ROOT/e2e/stack/mcp-subfeature-selection.mjs" --compose) || exit $?
+while IFS='=' read -r key value; do export "$key=$value"; done <<<"$subfeature_env"
+PROFILE_OVERLAYS=(); PROFILE_SERVICES=()
+# Keep legacy commands usable without Node and preserve r7alt's exact refusal.
+case "${E2E_GATEWAY_PROFILE:-stock}" in
+  stock) export AGENTCC_CONFIG_PATH=e2e/stack/gateway.e2e.yaml ;;
+  r7alt)
+    [[ "${E2E_STACK:-distributed}" == standalone ]] \
+      || die "E2E_GATEWAY_PROFILE=r7alt runs on the Standalone stack only (E2E_STACK=standalone)"
+    export AGENTCC_CONFIG_PATH=e2e/stack/gateway.r7alt.yaml ;;
+  *)
+    profile_rc=0
+    profile_out=$(node "$ROOT/e2e/scripts/gateway-profile.mjs" "$E2E_GATEWAY_PROFILE" "${E2E_STACK:-distributed}") || profile_rc=$?
+    ((profile_rc == 0)) || exit "$profile_rc"
+    while IFS='=' read -r kind value; do
+      case "$kind" in
+        file) export AGENTCC_CONFIG_PATH="$value" ;;
+        overlay) PROFILE_OVERLAYS+=(-f "$ROOT/$value") ;;
+        service) PROFILE_SERVICES+=("$value") ;;
+        *) die "gateway profile table printed an unknown line: $kind" ;;
+      esac
+    done <<<"$profile_out" ;;
+esac
 if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
   ENV_FILE="$ROOT/e2e/stack/standalone-e2e.env"
   COMPOSE=(docker compose --env-file "$ENV_FILE"
     -f "$ROOT/docker-compose.yml" -f "$ROOT/e2e/stack/docker-compose.standalone-e2e.yml"
     -p futureagi-e2e-standalone)
-  SERVICES=(app postgres clickhouse mock-llm mock-google code-executor link-canary link-worker-canary)
-  case "${E2E_STANDALONE_NETWORK:-managed-mock}" in
-    native) COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.standalone-native.yml"); SERVICES+=(native-runtime) ;;
-    typescript) COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.standalone-typescript.yml") ;;
-    managed-mock) ;;
-    *) die "E2E_STANDALONE_NETWORK must be native, typescript or managed-mock" ;;
-  esac
-fi
+  SERVICES=(app postgres clickhouse mock-llm webhook-sink smtp-sink code-executor link-canary link-worker-canary)
 
-# Dedicated entitled profile for deterministic Error Feed source/time fixtures.
-# The generated development license stays outside the checkout, never in .env.
-if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
-  ENV_FILE="$ROOT/e2e/stack/error-feed-e2e.env"
-  COMPOSE=(docker compose --env-file "$ENV_FILE"
-    --env-file "${TH8613_LICENSE_ENV:?Set TH8613_LICENSE_ENV to the generated local test license file}"
-    --project-directory "${TH8613_BIND_ROOT:-$ROOT}"
-    -f "$ROOT/docker-compose.distributed.yml" -f "$ROOT/e2e/stack/docker-compose.e2e.yml"
-    -f "$ROOT/e2e/stack/docker-compose.error-feed-e2e.yml" -p futureagi-th8613-e2e)
 fi
+# ${a[@]+"${a[@]}"}: an empty array under set -u, on bash 3.2 as well.
+COMPOSE+=(${PROFILE_OVERLAYS[@]+"${PROFILE_OVERLAYS[@]}"})
+SERVICES+=(${PROFILE_SERVICES[@]+"${PROFILE_SERVICES[@]}"})
+# Walk runs (e2e/walks/README.md). E2E_WALK_PINS=1 adds the walk environment
+# pins and binds every published port on loopback (H12,
+# e2e/stack/docker-compose.walk-pins.yml; Distributed: walk-pins.distributed.yml).
+# E2E_GATEWAY_REPLICAS=2 adds a second gateway process sharing the app's Redis
+# (H8, e2e/stack/docker-compose.mcp-replica.yml; Standalone, MCP profiles only).
+# Both managed overlays extend the common walk-mock definitions and mock-llm
+# depends on them. E2E_WALK_MOCKS=1 declares mock-browser cases and optionally
+# selects extra service names; never load the extends source as a root overlay.
+if [[ "${E2E_WALK_PINS:-}" == 1 ]]; then
+  if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
+    COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.walk-pins.yml")
+  else
+    COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.walk-pins.distributed.yml")
+  fi
+fi
+case "${E2E_GATEWAY_REPLICAS:-1}" in
+  1) ;;
+  2)
+    [[ "${E2E_STACK:-distributed}" == standalone && "${E2E_GATEWAY_PROFILE:-stock}" == mcp* ]] \
+      || die "E2E_GATEWAY_REPLICAS=2 runs on the Standalone stack with an MCP profile only"
+    COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.mcp-replica.yml")
+    # The connector catalogue and mock CA, only where the profile mounts them on
+    # the app (OME-1159, e2e/stack/docker-compose.mcp-replica-fixture.yml).
+    for overlay in ${PROFILE_OVERLAYS[@]+"${PROFILE_OVERLAYS[@]}"}; do
+      case "$overlay" in
+        "$ROOT/e2e/stack/docker-compose.mcp-e2e.yml" | "$ROOT/e2e/stack/docker-compose.mcp-otel-e2e.yml")
+          COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.mcp-replica-fixture.yml")
+          break ;;
+      esac
+    done
+    SERVICES+=(agentcc-gateway-2) ;;
+  *) die "E2E_GATEWAY_REPLICAS=${E2E_GATEWAY_REPLICAS} is not 1 or 2" ;;
+esac
+if [[ "${E2E_WALK_MOCKS:-}" == 1 ]]; then
+  [[ -f "$ROOT/e2e/stack/docker-compose.walk-mocks.yml" ]] \
+    || die "E2E_WALK_MOCKS=1 needs e2e/stack/docker-compose.walk-mocks.yml from gw/E2E-WALK-MOCKS-1 (not on this head)"
+  # Its relative paths are rebased by Compose extends in the managed overlays.
+  # Passing it again with -f resolves them against ROOT and breaks every mock.
+  read -r -a WALK_MOCK_SERVICES <<<"${E2E_WALK_MOCK_SERVICES:-}"
+  SERVICES+=(${WALK_MOCK_SERVICES[@]+"${WALK_MOCK_SERVICES[@]}"})
+fi
+# E2E_STRIPE_MOCK=1: the app's Stripe calls go to a pinned stripe-mock with a
+# test-mode placeholder key (e2e/stack/docker-compose.stripe-mock.yml). Added
+# after the walk pins, whose empty Stripe values it replaces. Standalone only.
+if [[ "${E2E_STRIPE_MOCK:-}" == 1 ]]; then
+  [[ "${E2E_STACK:-distributed}" == standalone ]] \
+    || die "E2E_STRIPE_MOCK=1 runs on the Standalone stack only (E2E_STACK=standalone)"
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.stripe-mock.yml")
+  SERVICES+=(stripe-mock)
+fi
+# E2E_HOSTED_CONNECT=1: the gateway reaches the control plane for per-user
+# tokens and links can be sealed (e2e/stack/docker-compose.hosted-connect-e2e.yml).
+# Standalone with the mcp gateway profile only.
+if [[ "${E2E_HOSTED_CONNECT:-}" == 1 ]]; then
+  [[ "${E2E_STACK:-distributed}" == standalone && "${E2E_GATEWAY_PROFILE:-stock}" == mcp ]] \
+    || die "E2E_HOSTED_CONNECT=1 runs on the Standalone stack with E2E_GATEWAY_PROFILE=mcp only"
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.hosted-connect-e2e.yml")
+  # The control plane's connect fetch verifies TLS against certifi's bundle alone, so it
+  # cannot trust the MCP mock's test certificate. The image's own bundle plus that one
+  # public certificate is mounted over it (e2e only).
+  export E2E_HOSTED_CONNECT_CA_BUNDLE="${E2E_HOSTED_CONNECT_CA_BUNDLE:-${HOME}/.cache/futureagi-e2e/${E2E_COMPOSE_PROJECT:-futureagi-e2e}-standalone/hosted-connect-ca-bundle.pem}"
+fi
+prepare_hosted_connect_ca() {
+  [[ "${E2E_HOSTED_CONNECT:-}" == 1 ]] || return 0
+  [[ -s "$ROOT/e2e/.mcp/ca.pem" ]] || die "E2E_HOSTED_CONNECT=1 needs the mock's certificate: bin/e2e build mcpmock"
+  local tag; tag=$(standalone_tag)
+  mkdir -p "$(dirname "$E2E_HOSTED_CONNECT_CA_BUNDLE")"
+  docker run --rm --entrypoint python futureagi/standalone:"$tag" \
+    -c 'import certifi,sys; sys.stdout.write(open(certifi.where()).read())' > "$E2E_HOSTED_CONNECT_CA_BUNDLE.tmp" \
+    || die "cannot read the image's CA bundle"
+  printf '\n' >> "$E2E_HOSTED_CONNECT_CA_BUNDLE.tmp"
+  cat "$ROOT/e2e/.mcp/ca.pem" >> "$E2E_HOSTED_CONNECT_CA_BUNDLE.tmp"
+  mv "$E2E_HOSTED_CONNECT_CA_BUNDLE.tmp" "$E2E_HOSTED_CONNECT_CA_BUNDLE"
+}
+# E2E_GOOGLE_FIXTURE=1 adds only the owned Google sign-in provider and trust.
+# Select just this stack's application service from the shared overlay.
+if [[ "${E2E_GOOGLE_FIXTURE:-}" == 1 ]]; then
+  COMPOSE+=(-f "$ROOT/e2e/stack/google-fixture.overlay.yml")
+  if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
+    COMPOSE+=(--profile google-fixture-standalone)
+  else
+    COMPOSE+=(--profile google-fixture-distributed)
+  fi
+  SERVICES+=(mock-google)
+fi
+# The mail sink's STARTTLS certificate comes from a throwaway test CA made per stack at `up`
+# (e2e/stack/smtp-ca/generate.sh; nothing committed). Since 57b89c77 the product verifies the
+# SMTP server certificate, so the app-side containers trust that CA (e2e only; SSL_CERT_DIR keeps
+# the image's own roots). Repo-independent and HOME-reachable, like the host-update-status slot.
+export E2E_SMTP_CA_DIR="${E2E_SMTP_CA_DIR:-${HOME}/.cache/futureagi-e2e/${E2E_COMPOSE_PROJECT:-futureagi-e2e}-${E2E_STACK:-distributed}/smtp-ca}"
+if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.smtp-ca.yml")
+else
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.smtp-ca.distributed.yml")
+fi
+prepare_smtp_ca() { bash "$ROOT/e2e/stack/smtp-ca/generate.sh" "$E2E_SMTP_CA_DIR" || die "cannot make the e2e SMTP test CA in $E2E_SMTP_CA_DIR"; }
+# AUTH-E2E-018 invite cells (e2e/lib/local_mail_backend.py): only when the runner names its socket.
+# The runner owns E2E_MAIL_CAPTURE_DIR (mode 0700, named e2e-mail-<uuid4>, made before `up`) and binds
+# mail.sock in it during the test; the app side gets that directory read-only at the same absolute path.
+if [[ -n "${E2E_MAIL_CAPTURE_SOCKET:-}" ]]; then
+  [[ "${E2E_MAIL_CAPTURE_SOCKET##*/}" == mail.sock ]] || die "E2E_MAIL_CAPTURE_SOCKET must name <dir>/mail.sock"
+  export E2E_MAIL_CAPTURE_DIR="${E2E_MAIL_CAPTURE_SOCKET%/mail.sock}"
+  # The runner binds the socket, so the runner owns it; the app side checks that owner.
+  # Replaced at `up` by the owner as the app container sees it (measure_mail_capture_uid).
+  export E2E_MAIL_CAPTURE_UID="$(id -u)"
+  [[ "$E2E_MAIL_CAPTURE_DIR" == /*/e2e-mail-* && -d "$E2E_MAIL_CAPTURE_DIR" ]] \
+    || die "make the absolute e2e-mail-<uuid4> directory (mode 0700) before bin/e2e up"
+  if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
+    COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.mail-capture.yml")
+  else
+    COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.mail-capture.distributed.yml")
+  fi
+fi
+# The app side requires the runner to own the capture directory and socket, as the
+# app container sees them. Under a user-namespaced daemon (userns-remap or rootless)
+# that is not the host's `id -u`, so read it through the same bind, from the same
+# image, before the stack starts.
+measure_mail_capture_uid() {
+  [[ -n "${E2E_MAIL_CAPTURE_SOCKET:-}" ]] || return 0
+  local service=backend uid
+  [[ "${E2E_STACK:-distributed}" == standalone ]] && service=app
+  uid=$("${COMPOSE[@]}" run --rm --no-deps -T --entrypoint stat "$service" -c %u "$E2E_MAIL_CAPTURE_DIR" 2>/dev/null | tr -d '\r') \
+    || die "cannot read the mail capture directory's owner as the app container sees it"
+  [[ "$uid" =~ ^[0-9]+$ ]] || die "cannot read the mail capture directory's owner as the app container sees it"
+  export E2E_MAIL_CAPTURE_UID="$uid"
+}
+# A file named twice (a profile overlay that is also a walk overlay) is added once.
+dedupe_compose() {
+  local out=() seen=" " i=0
+  while ((i < ${#COMPOSE[@]})); do
+    if [[ "${COMPOSE[i]}" == -f ]]; then
+      if [[ "$seen" != *" ${COMPOSE[i+1]} "* ]]; then out+=(-f "${COMPOSE[i+1]}"); seen+="${COMPOSE[i+1]} "; fi
+      i=$((i + 2))
+    else
+      out+=("${COMPOSE[i]}"); i=$((i + 1))
+    fi
+  done
+  COMPOSE=("${out[@]}")
+  local services=() s
+  # Bash 3.2 treats an empty local array as unset under nounset.
+  for s in "${SERVICES[@]}"; do [[ " ${services[*]-} " == *" $s "* ]] || services+=("$s"); done
+  SERVICES=("${services[@]}")
+}
+dedupe_compose
 
 # Telemetry registration from an E2E stack always goes to loopback, whatever
 # the caller's shell exports (Compose prefers exported values over the env file).
 export FUTURE_AGI_TELEMETRY_DISABLED=true
 export FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9
 
-BUILD_TARGETS="backend|frontend|collector|executor|all|standalone|standalone-app"
+# The compose default runs the code executor under the fa-code-executor AppArmor
+# profile, which a CI runner or a developer host has not loaded: until the
+# live-qualification half of OME-594 loads it on the runners, the E2E stack
+# takes the named opt-out. It keeps the default seccomp profile (Docker reads
+# that file itself; nothing is loaded on the host). A caller that has loaded
+# the profile sets CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor.
+export CODE_EXECUTOR_APPARMOR_PROFILE="${CODE_EXECUTOR_APPARMOR_PROFILE:-unconfined}"
+
+# Compose's bake builder builds services in parallel and races when two of them
+# build the same tag (the walk mocks share futureagi-e2e/walk-node:local:
+# "image ... already exists"). Build one at a time unless the caller chose.
+export COMPOSE_BAKE="${COMPOSE_BAKE:-false}"
+
+# Every command (including test/config/exec/down) shares this project's keys.
+credential_project="${E2E_COMPOSE_PROJECT:-futureagi-e2e}"
+if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
+  credential_project=futureagi-e2e-standalone
+fi
+prepare_runtime_credentials "$credential_project" || die "Cannot prepare E2E runtime credentials"
+
+BUILD_TARGETS="backend|frontend|collector|executor|all|standalone|standalone-app|mcpmock"
 
 backend_port() { grep '^BACKEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
 ch_port() { grep '^CH_HTTP_PORT=' "$ENV_FILE" | cut -d= -f2; }
 # As Compose resolves it: exported in the shell, else from the env file.
 ch_password() { printf '%s' "${CH_PASSWORD:-$(grep '^CH_PASSWORD=' "$ENV_FILE" | cut -d= -f2)}"; }
+# curl --user value for the local ClickHouse HTTP endpoint (user:password, both from the env).
+ch_auth() { printf '%s:%s' "${CH_USER:-default}" "$(ch_password)"; }
 frontend_port() { grep '^FRONTEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
 standalone_tag() { grep '^FUTURE_AGI_VERSION=' "$ROOT/e2e/stack/standalone-e2e.env" | cut -d= -f2; }
 
@@ -140,12 +363,12 @@ wait_ready() {
   # storage witness here; HTTP health by itself is not catalog readiness.
   phase backend-http
   echo "Checking ClickHouse schema ..."
-  curl -fsS -G "http://localhost:$(ch_port)/" -u "default:$(ch_password)" \
+  curl -fsS -G "http://localhost:$(ch_port)/" -u "$(ch_auth)" \
     --data-urlencode "query=SELECT count() FROM spans LIMIT 0" >/dev/null \
     || { echo "CH spans table missing — check clickhouse-native-bootstrap logs"; exit 1; }
   phase clickhouse-spans
   echo "Checking observed attribute indexes ..."
-  curl -fsS -G "http://localhost:$(ch_port)/" -u "default:$(ch_password)" --data-urlencode \
+  curl -fsS -G "http://localhost:$(ch_port)/" -u "$(ch_auth)" --data-urlencode \
     "query=SELECT throwIf(count() != 2, 'observed indexes missing') FROM system.tables WHERE database={database:String} AND name IN ('observed_attribute_keys', 'observed_attribute_values')" \
     --data-urlencode "param_database=${PROPERTY_CATALOG_DATABASE:-property_catalog}" >/dev/null \
     || { echo "Observed attribute indexes missing"; exit 1; }
@@ -175,7 +398,40 @@ wait_ready() {
   echo "E2E stack ready: app http://localhost:$(frontend_port)  api http://localhost:$(backend_port)"
 }
 
+# When Compose's --wait fails it names only the first unhealthy container. Say
+# which services are and are not healthy, whether the app answers anyway, and
+# (read-only, from /proc/sys/kernel) the host setting that keeps the code
+# executor unhealthy. Keeps the failing exit status; never changes the host.
+explain_up_failure() {
+  local rc="$1" app_up=0
+  curl -fsS -m 5 "http://localhost:$(backend_port)/health/" >/dev/null 2>&1 && app_up=1
+  "${COMPOSE[@]}" ps --all --format '{{.Service}}\t{{.State}}\t{{.Health}}\t{{.ExitCode}}' 2>/dev/null \
+    | node "$ROOT/e2e/scripts/up-diagnosis.mjs" --app-up "$app_up" \
+      --app-url "http://localhost:$(frontend_port)" --api-url "http://localhost:$(backend_port)" \
+      --services "$(IFS=,; printf '%s' "${SERVICES[*]}")" >&2 || true
+  exit "$rc"
+}
+
+# The frontend, gateway and collector Dockerfiles start FROM --platform=$BUILDPLATFORM,
+# which only BuildKit (the buildx plugin) understands; the classic builder fails on
+# it without saying why. Say so, with the fix, before the first build.
+require_buildkit() {
+  if [[ "${DOCKER_BUILDKIT:-}" == 0 ]]; then
+    die "DOCKER_BUILDKIT=0 selects Docker's classic builder, which cannot build the frontend, gateway and collector images (their Dockerfiles use FROM --platform=\$BUILDPLATFORM).
+Fix: unset DOCKER_BUILDKIT, then run this again."
+  fi
+  docker buildx version >/dev/null 2>&1 && return 0
+  die "Docker buildx is missing. Without it Docker uses the classic builder, which cannot build the frontend, gateway and collector images (their Dockerfiles use FROM --platform=\$BUILDPLATFORM).
+Fix: install the buildx plugin, then run this again:
+  Docker Desktop: buildx is included; update Docker Desktop.
+  Debian/Ubuntu: sudo apt-get install docker-buildx-plugin
+  Without root: download docker-buildx for your platform from https://github.com/docker/buildx/releases
+    to ~/.docker/cli-plugins/docker-buildx, then chmod +x ~/.docker/cli-plugins/docker-buildx
+Check: docker buildx version"
+}
+
 build_target() {
+  case "$1" in frontend|collector|all|standalone) require_buildkit ;; esac
   case "$1" in
     backend)   docker build -t futureagi/future-agi:e2e-base -f "$ROOT/futureagi/Dockerfile.oss" "$ROOT/futureagi"
                docker build -t futureagi/future-agi:e2e-local --build-arg BASE_TAG=e2e-base -f "$ROOT/e2e/stack/backend/Dockerfile" "$ROOT"
@@ -185,7 +441,9 @@ build_target() {
                echo "built. run with: FRONTEND_VERSION=e2e-local bin/e2e up" ;;
     collector) docker build -t futureagi/fi-collector:e2e-local "$ROOT/fi-collector"
                echo "built. run with: E2E_FI_COLLECTOR_VERSION=e2e-local bin/e2e up" ;;
-    executor)  docker build -t futureagi/code-executor:e2e-local "$ROOT/futureagi/code-executor"
+    # The pinned futureagi/code-executor-base is built first when it is neither
+    # on this host nor published (bin/lib/build-local.sh).
+    executor)  (cd "$ROOT" && build_local_code_executor e2e-local)
                echo "built. run with: CODE_EXECUTOR_VERSION=e2e-local bin/e2e up" ;;
     all)       build_target backend; build_target frontend; build_target collector; build_target executor
                echo "run with: FUTURE_AGI_VERSION=e2e-local FRONTEND_VERSION=e2e-local E2E_FI_COLLECTOR_VERSION=e2e-local CODE_EXECUTOR_VERSION=e2e-local bin/e2e up" ;;
@@ -203,13 +461,17 @@ build_target() {
       docker build --build-arg BASE_TAG="$tag" -t "futureagi/frontend:$tag" -f "$ROOT/e2e/stack/frontend/Dockerfile" "$ROOT"
       docker build -t "futureagi/fi-collector:$tag" "$ROOT/fi-collector"
       docker build -t "futureagi/agentcc-gateway:$tag" "$ROOT/agentcc-gateway"
-      docker build -t "futureagi/code-executor:$tag" "$ROOT/futureagi/code-executor"
+      (cd "$ROOT" && build_local_code_executor "$tag")
       (cd "$ROOT" && build_local_standalone_app "$tag")
       echo "built futureagi/standalone:$tag. run with: E2E_STACK=standalone bin/e2e up" ;;
     standalone-app)
       local tag; tag=$(standalone_tag)
       (cd "$ROOT" && build_local_standalone_app "$tag")
       echo "built futureagi/standalone:$tag. run with: E2E_STACK=standalone bin/e2e up" ;;
+    # H-MCP: agentcc-mcpmock, the mcp profile's MCP upstream (e2e/stack/mcp-mock;
+    # its Dockerfile.dockerignore sends only the mock's source and fixtures).
+    mcpmock)   bash "$ROOT/e2e/stack/mcp-mock/build.sh"
+               echo "built. run with: E2E_STACK=standalone E2E_GATEWAY_PROFILE=mcp bin/e2e up" ;;
     *) echo "usage: bin/e2e build $BUILD_TARGETS"; exit 2 ;;
   esac
 }
@@ -245,19 +507,21 @@ prepare_host_update_status() {
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
-  up|test|ui) prepare_host_update_status ;;
+  up|test|ui) prepare_host_update_status; prepare_smtp_ca; prepare_hosted_connect_ca ;;
   compose)
     # Global Compose flags may precede the subcommand (e.g. --profile peerdb).
     for arg in "$@"; do
-      case "$arg" in up|create|run) prepare_host_update_status; break ;; esac
+      case "$arg" in up|create|run) prepare_host_update_status; prepare_smtp_ca; prepare_hosted_connect_ca; break ;; esac
     done ;;
 esac
 case "$cmd" in
   # PG migrations and initial snapshots precede backend readiness. No hidden
   # force-recreate/retry loop: failed or uncertain setup must be inspected.
-  up)      "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}"; wait_ready ;;
-  image-plan) image_plan "${1:?tag required}" ;;
-  verify-images) verify_images "${1:?image plan required}" "${2:?tag required}" ;;
+  up)      measure_mail_capture_uid
+           up_cmd=("${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}")
+           # The command as it runs, with the COMPOSE_BAKE it runs under.
+           printf 'Running: COMPOSE_BAKE=%s' "$COMPOSE_BAKE"; printf ' %q' "${up_cmd[@]}"; printf '\n'
+           "${up_cmd[@]}" || explain_up_failure $?; wait_ready ;;
   down)    "${COMPOSE[@]}" down "$@" ;;
   build)   build_target "${1:?usage: bin/e2e build $BUILD_TARGETS}" ;;
   test)    (cd "$ROOT/e2e" && yarn playwright test "$@") ;;
@@ -266,5 +530,39 @@ case "$cmd" in
   logs)    "${COMPOSE[@]}" logs "$@" ;;
   ps)      "${COMPOSE[@]}" ps "$@" ;;
   compose) "${COMPOSE[@]}" "$@" ;;
-  *) echo "usage: bin/e2e up|down [-v]|build <target>|test [pw args]|ui|report|logs|ps|compose <args>"; exit 2 ;;
+  shape)
+    # Raw rendering exists only in this pipe. Never capture it in a shell
+    # variable, file or argv; Compose stderr and filter diagnostics stay private.
+    # pipefail also withholds a valid projection when Compose ultimately fails.
+    shape_json=$("${COMPOSE[@]}" config --format json 2>/dev/null | python3 -I -c '
+import json, sys
+
+def object_value(value):
+    if not isinstance(value, dict):
+        raise ValueError("invalid shape")
+    return value
+
+def string_field(value, key):
+    field = object_value(value)[key]
+    if not isinstance(field, str):
+        raise ValueError("invalid shape")
+    return field
+
+config = object_value(json.load(sys.stdin))
+shape = {
+    "name": string_field(config, "name"),
+    "networks": {
+        key: {"name": string_field(value, "name")}
+        for key, value in object_value(config["networks"]).items()
+    },
+    "services": {
+        key: {"image": string_field(value, "image")}
+        for key, value in object_value(config["services"]).items()
+    },
+}
+print(json.dumps(shape, ensure_ascii=True, allow_nan=False, separators=(",", ":")))
+') || exit 1
+    printf '%s\n' "$shape_json" >&3
+    trap - EXIT ;;
+  *) echo "usage: bin/e2e up|down [-v]|build <target>|test [pw args]|ui|report|logs|ps|shape|compose <args>"; exit 2 ;;
 esac

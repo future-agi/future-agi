@@ -1,0 +1,107 @@
+{
+ "id": "FA-H-PR14-3-MIGRATION-SAFETY-REVIEW-r1-FISEC",
+ "largeVolumeRehearsal": "NOT attested. Every cited qualification (1a8beb6e / 885675df, UPDATE-SAFETY-0108.md) used synthetic or test-DB rows; no production-volume run is on record. The declarations' large_volume_rehearsal True is a commitment, not evidence. True stands only with the OME-533 staging-shaped rehearsal record (DSX/RL).",
+ "method": "Read-only per-migration reads of code, helpers, the 1.58.0 contracts and deploy/update gate, one reviewer agent per migration plus adversarial verifiers on every P0-P2 (workflow wf_e1e8e0a5-d6a), fi-security synthesis. Nothing run.",
+ "migrations": [
+  {
+   "findingsAndFixes": [
+    "P1 if conditions are broken (verified): data written by 0056 (servers.<id>.credential, mcp.access) is refused by the old release's extra='forbid' contracts, so a code-only rollback breaks gateway sync and every config save for orgs with MCP servers. Contained only by condition 4.",
+    "P2: during and after rollout an old pod can still write inline plaintext MCP secrets that 0056 never sees; the docstring names 'agentcc_mcp_migrate_secrets --check' as the deploy gate but nothing in deploy/update or scripts calls it. Runbook fix: after step 9, run 'manage.py agentcc_mcp_migrate_secrets --check'; on failure '--apply' then '--check'.",
+    "P3: the mitigation says nothing about superseded secrets in older and soft-deleted versions being deleted without a kept copy (backup is the only copy); the docstring's 'a rollback of the code loses nothing' is false for the production release; the forward imports the live CredentialManager (not frozen); report lines print before the outer transaction commits; lock duration unmeasured (synthetic rows only).",
+    "Operator: capture migrate stdout ('0056_mcp_secrets_to_vault: org <id>: kept ...' lines, ids and reasons only) for the window record."
+   ],
+   "mitigationTextAccurate": false,
+   "path": "futureagi/agentcc/migrations/0056_mcp_secrets_to_vault.py",
+   "sha256At655fd387": "d21d0832902ba16834e7890d339e804f24c2ed9e0680aed5d091a60ba2bb2fd2",
+   "verdict": "SAFE_UNDER_CONDITIONS",
+   "whatItDoes": "Moves inline MCP secrets of every config version into agentcc_mcp_credential (encrypted, read back and decrypted before configs are rewritten), one transaction, org-locked, key refused before any read, no value printed, cross-org scoped by organization_id."
+  },
+  {
+   "findingsAndFixes": [
+    "P2 (process): filling reviewer/review changes the file bytes, so deploy/update/migration-edit-reviews.json after_sha256 for 0075, 0076, 0077 (and every filled file) must be recomputed in the same commit, or the gate refuses.",
+    "P3: new-code INSERTs fail before 0077 (NOT NULL without DB default): start 655fd387 pods only after 0077 commits (the runbook order already does); ACCESS EXCLUSIVE lock wait unbounded under plain migrate (run with a bounded lock_timeout); risk_classes omits 'constraint' for the positive-int CHECK."
+   ],
+   "mitigationTextAccurate": true,
+   "path": "futureagi/agentcc/migrations/0075_webhook_credential_columns.py",
+   "sha256At655fd387": "2cfb9bc328aa5221b87df05eab39fc0e155377bd4ca819695fe71e55ea53e2c6",
+   "verdict": "SAFE_UNDER_CONDITIONS",
+   "whatItDoes": "Adds the encrypted webhook credential columns (schema only)."
+  },
+  {
+   "findingsAndFixes": [
+    "P3: no self-heal for rows changed after conversion (re-runs of 0076/0077 refuse; recovery is manual or restore) - another reason writers stay at 0; failures collapse into one generic refusal, so keep Postgres error logs for the window; address-less rows lose is_active silently (aggregate counts only); imports the live codec/CredentialManager."
+   ],
+   "mitigationTextAccurate": true,
+   "path": "futureagi/agentcc/migrations/0076_encrypt_webhook_credentials.py",
+   "sha256At655fd387": "bf80043ef375f7d16a35b27ae2805b2a351a27e5b3b24b382169a5cee01dab2f",
+   "verdict": "SAFE_UNDER_CONDITIONS",
+   "whatItDoes": "Encrypts webhook headers/secret into the new columns in batches, key refused first, re-runnable."
+  },
+  {
+   "findingsAndFixes": [
+    "P2 (verified): code-only rollback after 0077 breaks webhooks (condition 4).",
+    "P2 (verified): DROP COLUMN does not rewrite the table: dropped plaintext stays in the heap/TOAST pages and flows into new physical backups and replicas until a rewrite. After the window: 'VACUUM FULL agentcc_webhook' (or pg_repack) in a quiet period, and treat physical backups taken before that rewrite as plaintext-bearing (retention as RB-7).",
+    "P3: risk_classes omits not_null/constraint/table_rewrite; lock scope omits agentcc_webhook_event waits."
+   ],
+   "mitigationTextAccurate": true,
+   "path": "futureagi/agentcc/migrations/0077_remove_webhook_plaintext.py",
+   "sha256At655fd387": "e577553105f1af6bb519cfb62025ed81634fc1e9b5f5c9cdad3d612403336517",
+   "verdict": "SAFE_UNDER_CONDITIONS",
+   "whatItDoes": "Drops the plaintext webhook columns only after every row reads back under the key; one transaction."
+  },
+  {
+   "findingsAndFixes": [
+    "P3: run only through the quiesced backfill phase; check pg_stat_activity for idle-in-transaction sessions on accounts_organization first (ACCESS EXCLUSIVE); risk_classes omits 'index'; start new pods only after the backfill phase commits through 0110; the 0108 FK remedy (plan step 8b) is DSX's command."
+   ],
+   "mitigationTextAccurate": true,
+   "path": "futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py",
+   "sha256At655fd387": "cb3a28476ad89c9b3aaede2411066ae1ef0c76099f2b84d5cd52733ed8b66185",
+   "verdict": "SAFE_UNDER_CONDITIONS",
+   "whatItDoes": "Per-app MCP upstream client rows with an FK to accounts_organization; runs in the hosted backfill phase."
+  },
+  {
+   "findingsAndFixes": [
+    "P2 (verified): no code enforces the writer fence; old pods running during 0103 break and block 0104 (condition 1).",
+    "P3: once any batch commits the old release is not a rollback target (condition 4); error reporters that capture frame locals could record plaintext (keep Sentry-style local capture off for the migrate Job); refusals name no row; codec imported live."
+   ],
+   "mitigationTextAccurate": true,
+   "path": "futureagi/simulate/migrations/0103_encrypt_agent_definition_api_key.py",
+   "sha256At655fd387": "724a4949a59505a02d8a24684307d9b757319b51ec1ae5b31948a38735319ae6",
+   "verdict": "SAFE_UNDER_CONDITIONS",
+   "whatItDoes": "Encrypts AgentDefinition API keys in batches, key refused first, resumable."
+  },
+  {
+   "findingsAndFixes": [
+    "P3: no lock_timeout set (run the Job with PGOPTIONS='-c lock_timeout=5s' or the hosted phase's bound); lock upgrade can deadlock with a live reader-then-writer (writers at 0 removes it); same TOAST/backups note as 0077 for agentcc's table applies here: VACUUM FULL simulate_agentdefinition after the window."
+   ],
+   "mitigationTextAccurate": true,
+   "path": "futureagi/simulate/migrations/0104_remove_agent_definition_api_key.py",
+   "sha256At655fd387": "aae8b595c97d7bfd3a011d8c7fa363bcca4bf5e455e624ecd68a18c2dd70988b",
+   "verdict": "SAFE_UNDER_CONDITIONS",
+   "whatItDoes": "Drops the plaintext AgentDefinition API key after the key check and read-back."
+  },
+  {
+   "findingsAndFixes": [
+    "Its reviewer/review are '<...>' placeholders and large_volume_rehearsal False: a hard gate refusal, filled by the same route as the other seven."
+   ],
+   "mitigationTextAccurate": true,
+   "path": "futureagi/model_hub/migrations/0184_import_image_slot_claim_tenant.py",
+   "sha256At655fd387": "a81c8289844a8854eda2145541288abb7bd07a0031099f1e3252e1ab983eab61",
+   "verdict": "SAFE_AS_DECLARED",
+   "whatItDoes": "Two nullable columns, an index on a small table created by 0182 in this release, two NULL-only UPDATEs (tenant from the claim's own dataset); re-run is a no-op; old code unaffected."
+  }
+ ],
+ "overall": "All 8 are safe for the production upgrade under the four conditions, which the go-live plan r5 (1eee81e7) and checklist r5 already require. No migration exposes a secret value, crosses tenants, or drops plaintext before every row reads back under the key. The one verified P1 (0056, old-release code against migrated data) is contained only by condition 4. Runbook adds: agentcc_mcp_migrate_secrets --check after step 9; VACUUM FULL of agentcc_webhook and simulate_agentdefinition after the window; bounded lock_timeout on the migrate Job.",
+ "productionConditions": [
+  "All writers of the old release (app, workers, beat/cron, Temporal workers, connectors, OTLP intake) are at 0 from before the migrate Job until it completes (checklist r5 steps 4-6; go-live plan r5).",
+  "INTEGRATION_ENCRYPTION_KEY is the existing stable production Fernet key, not ephemeral, identical in the migrate Job and every app/worker pod (step 1, G7, G12, G16). The migrations verify only the Job's key.",
+  "A pre-migrate backup is taken after writers are at 0 and kept with the exact key (step 7). It and any WAL/PITR archive from before the migrate hold plaintext credentials: restricted readers, encryption at rest, a deletion date (RB-7).",
+  "After the migrate Job starts there is no code-only rollback: rollback is restore backup + key, then the previous images (Branch B, valid until step 10). The old release cannot read the migrated data (agentcc 0056 config shape, 0077/0104 dropped columns)."
+ ],
+ "recordedLocal": "2026-11-29T19:21:45Z",
+ "recordedLocalSource": "datetime.now(timezone.utc)",
+ "reviewReferenceForm": "Pending RL decision: (A) gate accepts reviewer 'fi-security' + review 'release/security/reviews/FA-H-PR14-3-MIGRATION-SAFETY-REVIEW-r1-FISEC.json#sha256=<this file sha256>' with a test; or (B) a person with a GitHub login posts this record as a PR #14 review comment saying it is fi-security's AI review, and that login + discussion URL go in.",
+ "reviewer": "fi-security (AI review session, Security reviews lane P-OME-84). No GitHub login: this record does not name one and none may be filled in its name.",
+ "schema": "fi-security/migration-safety-review/v1",
+ "scope": "H-PR14-3 / OME-1168: the 7 PENDING-OWNER UPDATE_SAFETY declarations (agentcc 0056, 0075, 0076, 0077, 0108; simulate 0103, 0104) plus model_hub 0184, at FA 655fd387, for the production upgrade under owner word 8c002059 (OWNER-WORD-1129-1905Z-GO-LIVE-TO-PRODUCTION.txt). Approval of go-live is the owner's word; this record is the safety review only."
+}

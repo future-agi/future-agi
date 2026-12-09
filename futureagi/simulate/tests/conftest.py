@@ -3,18 +3,21 @@ Conftest for simulate app tests.
 Provides fixtures specific to simulate models and test data.
 """
 
+import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
-from django.core.cache import cache
+from cryptography.fernet import Fernet
 
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
 
-TEST_INTEGRATION_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+TEST_INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
 
 
 @pytest.fixture
@@ -73,86 +76,23 @@ def set_workspace_context_fixture(request):
 
 
 @pytest.fixture
-def readiness_on(settings):
-    """Versioning and certifying on, with a clean cache: what run readiness reads. Opted in per module."""
-    settings.HARNESS_VERSIONING_ENABLED = True
-    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
-    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
-    cache.clear()
+def prompt_chat_usage_stream(monkeypatch):
+    from ee.usage.services import emitter
 
+    key = f"test:prompt-chat-usage:{uuid4()}"
+    monkeypatch.setattr(emitter, "STREAM_KEY", key)
+    client = emitter.get_redis()
 
-@pytest.fixture
-def storage(monkeypatch):
-    """Object storage held in memory; a module that defines its own keeps it."""
-    from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
-    from tfc.utils import storage_client
+    def acknowledge(event):
+        client.xadd(key, {"event": event.model_dump_json()})
 
-    fake = _RealisticStorage()
-    monkeypatch.setattr(storage_client, "_client", fake)
-    return fake
+    def event_ids():
+        return [
+            json.loads(fields.get("event", fields.get(b"event")))["event_id"]
+            for _, fields in client.xrange(key)
+        ]
 
-
-@pytest.fixture
-def moves_without_validation(monkeypatch):
-    """Default-agent moves happen at once, as where a pairing cannot be validated. For a
-    single test of that path only: with certifying on, a move waits for validation."""
-    monkeypatch.setattr(
-        "simulate.services.harness_versioning.validation.can_validate",
-        lambda _environment, _agent_version_id: False,
-    )
-
-
-@pytest.fixture
-def lock(user, workspace, storage, monkeypatch):
-    """An RL trainer's environment: locked and published as sealed releases."""
-    from simulate.tests.test_rl_front_door import published_lock
-
-    return published_lock(user, workspace, storage, monkeypatch)
-
-
-# Every RL route takes a person's key and an RL trainer key alike.
-@pytest.fixture(params=["user", "rl_trainer"])
-def trainer(request, user, workspace):
-    """An RL trainer's stock client, holding an API key of ``workspace``."""
-    from simulate.tests.test_rl_front_door import trainer_client
-
-    return trainer_client(user, workspace, request.param)
-
-
-@pytest.fixture
-def source_tasks_async():
-    """Opt out of source_review_tasks_inline: preparation and acceptance stay queued."""
-
-
-@pytest.fixture(autouse=True)
-def source_review_tasks_inline(request, monkeypatch):
-    """Run source preparation and acceptance where they are dispatched, as one request did before.
-
-    A test of the background hand-off asks for `source_tasks_async` instead.
-    """
-    if "source_tasks_async" in request.fixturenames:
-        return
-    from simulate.services import harness_source_reviews
-    from simulate.tasks import environment_source_imports as tasks
-
-    monkeypatch.setattr(
-        harness_source_reviews,
-        "_start_after_commit",
-        lambda dispatch, *args: dispatch(*args),
-    )
-
-    def run_inline(task):
-        def apply_async(args, **_options):
-            # The request never sees the task's error, only the state it leaves.
-            try:
-                task._original_func(*args)
-            except Exception:  # noqa: BLE001
-                pass
-
-        return apply_async
-
-    for task in (
-        tasks.prepare_environment_source_review,
-        tasks.accept_environment_source_review,
-    ):
-        monkeypatch.setattr(task, "apply_async", run_inline(task))
+    try:
+        yield SimpleNamespace(acknowledge=acknowledge, event_ids=event_ids)
+    finally:
+        client.delete(key)

@@ -1,0 +1,70 @@
+schema: "connector-manifest/v1#provider"
+app: "salesloft"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/salesloft/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Salesloft OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://accounts.salesloft.com/oauth/authorize"
+    tokenUrl: "https://accounts.salesloft.com/oauth/token"
+    scopes:
+      - "default"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "list_people"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.salesloft.com/docs/api/"
+    format: "openapi-3"
+    sha256: "07c51df812c9b937e4f9b1e4d18ed14340b1f347d4b73e149843ec2457734021"
+    licence: "Vendor API specification at salesloft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.salesloft.com/docs/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://developers.salesloft.com/docs/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://developers.salesloft.com/docs/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://developers.salesloft.com/docs/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

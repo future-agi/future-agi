@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.clarify.ai/",
+    "sha256": "a84d97246e557ff1078b6f071b6d96546792f3def79f1573626c5e6eaee8ae00"
+  },
+  "tools": [
+    {
+      "name": "list_clarify_records",
+      "title": "List Clarify clarify records",
+      "description": "Retrieve a paginated list of clarify records from Clarify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/objects/{object_slug}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_slug": {
+            "type": "string",
+            "description": "Clarify object slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clarify records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "object_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clarify_record",
+      "title": "Get Clarify clarify record",
+      "description": "Fetch full details for one Clarify clarify record by record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/objects/{object_slug}/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_slug": {
+            "type": "string",
+            "description": "Clarify object slug parameter"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Clarify clarify record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "object_slug",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clarify_record",
+      "title": "Create Clarify clarify record",
+      "description": "Create a new clarify record record in Clarify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/objects/{object_slug}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_slug": {
+            "type": "string",
+            "description": "Clarify object slug parameter"
+          },
+          "values": {
+            "type": "object",
+            "description": "Record attribute map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "object_slug",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clarify_record",
+      "title": "Update Clarify clarify record",
+      "description": "Update fields on an existing Clarify clarify record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/objects/{object_slug}/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_slug": {
+            "type": "string",
+            "description": "Clarify object slug parameter"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Clarify clarify record identifier"
+          },
+          "values": {
+            "type": "object",
+            "description": "Record attribute map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "object_slug",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clarify_record",
+      "title": "Delete Clarify clarify record",
+      "description": "Permanently delete a clarify record from Clarify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/objects/{object_slug}/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_slug": {
+            "type": "string",
+            "description": "Clarify object slug parameter"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Clarify clarify record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "object_slug",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meeting_briefs",
+      "title": "List Clarify meeting briefs",
+      "description": "Retrieve a paginated list of meeting briefs from Clarify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meeting briefs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meeting_brief",
+      "title": "Get Clarify meeting brief",
+      "description": "Fetch full details for one Clarify meeting brief by meeting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Clarify meeting brief identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_meeting_brief",
+      "title": "Create Clarify meeting brief",
+      "description": "Create a new meeting brief record in Clarify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Meeting title"
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "attendees": {
+            "type": "array",
+            "description": "Attendee emails",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "title",
+          "starts_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_meeting_brief",
+      "title": "Update Clarify meeting brief",
+      "description": "Update fields on an existing Clarify meeting brief.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Clarify meeting brief identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Meeting title"
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "attendees": {
+            "type": "array",
+            "description": "Attendee emails",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deal_rooms",
+      "title": "List Clarify deal rooms",
+      "description": "Retrieve a paginated list of deal rooms from Clarify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deal rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deal_room",
+      "title": "Get Clarify deal room",
+      "description": "Fetch full details for one Clarify deal room by deal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deals/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Clarify deal room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deal_room",
+      "title": "Create Clarify deal room",
+      "description": "Create a new deal room record in Clarify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deal title"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "stage": {
+            "type": "string",
+            "description": "Current stage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deal_room",
+      "title": "Update Clarify deal room",
+      "description": "Update fields on an existing Clarify deal room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deals/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Clarify deal room identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deal title"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "stage": {
+            "type": "string",
+            "description": "Current stage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crm_views",
+      "title": "List Clarify crm views",
+      "description": "Retrieve a paginated list of crm views from Clarify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crm views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crm_view",
+      "title": "Get Clarify crm view",
+      "description": "Fetch full details for one Clarify crm view by view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/views/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Clarify crm view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crm_view",
+      "title": "Create Clarify crm view",
+      "description": "Create a new crm view record in Clarify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved view name"
+          },
+          "object_slug": {
+            "type": "string",
+            "description": "Target object slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "name",
+          "object_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crm_view",
+      "title": "Delete Clarify crm view",
+      "description": "Permanently delete a crm view from Clarify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/views/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Clarify crm view identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enrich_clarify_company",
+      "title": "Enrich Clarify company",
+      "description": "Trigger AI enrichment on a Clarify company record by domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies/enrich"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "summarize_clarify_meeting",
+      "title": "Summarize Clarify meeting",
+      "description": "Retrieve AI-extracted action items and MEDDPICC fields from a meeting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings/{meeting_id}/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Meeting ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarify.ai",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

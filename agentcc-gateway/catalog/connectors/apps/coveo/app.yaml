@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "coveo"
+version: "1.0.0"
+name: "Coveo"
+description: "Enterprise AI relevance search, query pipelines, and Passage Retrieval API."
+vendor:
+  name: "Coveo Solutions"
+  domains:
+    - "coveo.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "enterprise-search"
+  - "relevance-ai"
+  - "recommendations"
+tags:
+  - "coveo"
+  - "search-pipelines"
+  - "relevance"
+  - "rag"
+docsUrl: "https://docs.coveo.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.coveo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

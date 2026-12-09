@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dronedeploy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dronedeploy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "DroneDeploy API key"
+      help: "API credential from your DroneDeploy developer settings."
+      helpUrl: "https://developer.dronedeploy.com/"
+  verify:
+    tool: "list_flight_plans"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.dronedeploy.com/"
+    format: "openapi-3"
+    sha256: "1e1b49b531ed138382ed5a244a81256f886ea661dadfe0b56815f000dbf7fd24"
+    licence: "Vendor API specification at dronedeploy.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.dronedeploy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

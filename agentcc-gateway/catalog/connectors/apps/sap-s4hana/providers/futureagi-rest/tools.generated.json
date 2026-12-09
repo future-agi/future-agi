@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.sap.com/products/SAPS4HANACloud/apis/all",
+    "sha256": "cf0235d1ef1a7b01a72fa1983b37dc45e7bc523c6620dbe3afc01472b44c1a02"
+  },
+  "tools": [
+    {
+      "name": "list_s4_gl_postings",
+      "title": "List SAP S/4HANA Cloud s4 gl postings",
+      "description": "Retrieve a paginated list of s4 gl postings from SAP S/4HANA Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_JOURNALENTRY_SRV/A_JournalEntry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 gl postings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_gl_posting",
+      "title": "Get SAP S/4HANA Cloud s4 gl posting",
+      "description": "Fetch full details for one SAP S/4HANA Cloud s4 gl posting by s4_gl_posting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_JOURNALENTRY_SRV/A_JournalEntry/{s4_gl_posting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "s4_gl_posting_id": {
+            "type": "string",
+            "description": "SAP S/4HANA Cloud s4 gl posting identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "s4_gl_posting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s4_gl_posting",
+      "title": "Create SAP S/4HANA Cloud s4 gl posting",
+      "description": "Create a new s4 gl posting record in SAP S/4HANA Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sap/opu/odata/sap/API_JOURNALENTRY_SRV/A_JournalEntry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "SAP company code"
+          },
+          "posting_date": {
+            "type": "string",
+            "description": "ISO posting date"
+          },
+          "items": {
+            "type": "array",
+            "description": "GL line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "company_code",
+          "posting_date",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s4_gl_posting",
+      "title": "Update SAP S/4HANA Cloud s4 gl posting",
+      "description": "Update fields on an existing SAP S/4HANA Cloud s4 gl posting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sap/opu/odata/sap/API_JOURNALENTRY_SRV/A_JournalEntry/{s4_gl_posting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "s4_gl_posting_id": {
+            "type": "string",
+            "description": "SAP S/4HANA Cloud s4 gl posting identifier"
+          },
+          "company_code": {
+            "type": "string",
+            "description": "SAP company code"
+          },
+          "posting_date": {
+            "type": "string",
+            "description": "ISO posting date"
+          },
+          "items": {
+            "type": "array",
+            "description": "GL line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "s4_gl_posting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s4_purchase_orders",
+      "title": "List SAP S/4HANA Cloud s4 purchase orders",
+      "description": "Retrieve a paginated list of s4 purchase orders from SAP S/4HANA Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 purchase orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_purchase_order",
+      "title": "Get SAP S/4HANA Cloud s4 purchase order",
+      "description": "Fetch full details for one SAP S/4HANA Cloud s4 purchase order by s4_purchase_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder/{s4_purchase_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "s4_purchase_order_id": {
+            "type": "string",
+            "description": "SAP S/4HANA Cloud s4 purchase order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "s4_purchase_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_s4_purchase_orders",
+      "title": "Search SAP S/4HANA Cloud s4 purchase orders",
+      "description": "Search and filter SAP S/4HANA Cloud s4 purchase orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for s4 purchase orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s4_purchase_order",
+      "title": "Create SAP S/4HANA Cloud s4 purchase order",
+      "description": "Create a new s4 purchase order record in SAP S/4HANA Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supplier": {
+            "type": "string",
+            "description": "SAP vendor code"
+          },
+          "purchasing_org": {
+            "type": "string",
+            "description": "Purchasing org code"
+          },
+          "items": {
+            "type": "array",
+            "description": "PO material lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "supplier",
+          "purchasing_org",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s4_purchase_order",
+      "title": "Update SAP S/4HANA Cloud s4 purchase order",
+      "description": "Update fields on an existing SAP S/4HANA Cloud s4 purchase order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder/{s4_purchase_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "s4_purchase_order_id": {
+            "type": "string",
+            "description": "SAP S/4HANA Cloud s4 purchase order identifier"
+          },
+          "supplier": {
+            "type": "string",
+            "description": "SAP vendor code"
+          },
+          "purchasing_org": {
+            "type": "string",
+            "description": "Purchasing org code"
+          },
+          "items": {
+            "type": "array",
+            "description": "PO material lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "s4_purchase_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s4_biz_partners",
+      "title": "List SAP S/4HANA Cloud s4 biz partners",
+      "description": "Retrieve a paginated list of s4 biz partners from SAP S/4HANA Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_BUSINESS_PARTNER/A_BusinessPartner"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 biz partners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_biz_partner",
+      "title": "Get SAP S/4HANA Cloud s4 biz partner",
+      "description": "Fetch full details for one SAP S/4HANA Cloud s4 biz partner by s4_biz_partner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_BUSINESS_PARTNER/A_BusinessPartner/{s4_biz_partner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "s4_biz_partner_id": {
+            "type": "string",
+            "description": "SAP S/4HANA Cloud s4 biz partner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "s4_biz_partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s4_biz_partner",
+      "title": "Create SAP S/4HANA Cloud s4 biz partner",
+      "description": "Create a new s4 biz partner record in SAP S/4HANA Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sap/opu/odata/sap/API_BUSINESS_PARTNER/A_BusinessPartner"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "business_partner_category": {
+            "type": "string",
+            "description": "1 Person or 2 Org"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "business_partner_category",
+          "organization_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s4_biz_partner",
+      "title": "Update SAP S/4HANA Cloud s4 biz partner",
+      "description": "Update fields on an existing SAP S/4HANA Cloud s4 biz partner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sap/opu/odata/sap/API_BUSINESS_PARTNER/A_BusinessPartner/{s4_biz_partner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "s4_biz_partner_id": {
+            "type": "string",
+            "description": "SAP S/4HANA Cloud s4 biz partner identifier"
+          },
+          "business_partner_category": {
+            "type": "string",
+            "description": "1 Person or 2 Org"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "s4_biz_partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s4_cost_centers",
+      "title": "List SAP S/4HANA Cloud s4 cost centers",
+      "description": "Retrieve a paginated list of s4 cost centers from SAP S/4HANA Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_COSTCENTER_SRV/A_CostCenter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Filter by company code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 cost centers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_cost_center",
+      "title": "Get SAP S/4HANA Cloud s4 cost center",
+      "description": "Fetch full details for one SAP S/4HANA Cloud s4 cost center by s4_cost_center_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_COSTCENTER_SRV/A_CostCenter/{s4_cost_center_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Filter by company code"
+          },
+          "s4_cost_center_id": {
+            "type": "string",
+            "description": "SAP S/4HANA Cloud s4 cost center identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "s4_cost_center_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_s4_cost_centers",
+      "title": "Search SAP S/4HANA Cloud s4 cost centers",
+      "description": "Search and filter SAP S/4HANA Cloud s4 cost centers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sap/opu/odata/sap/API_COSTCENTER_SRV/A_CostCenter/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Filter by company code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for s4 cost centers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "release_s4_po",
+      "title": "Release SAP S/4HANA Purchase Order",
+      "description": "Approve and release a blocked S/4HANA purchase order for vendor dispatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/ReleasePurchaseOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order": {
+            "type": "string",
+            "description": "SAP PO number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "purchase_order"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reverse_s4_journal",
+      "title": "Reverse S/4HANA Journal Entry",
+      "description": "Post a reversal document for an erroneous S/4HANA accounting entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/sap/opu/odata/sap/API_JOURNALENTRY_SRV/ReverseJournalEntry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "accounting_document": {
+            "type": "string",
+            "description": "Document number"
+          },
+          "fiscal_year": {
+            "type": "string",
+            "description": "4-digit fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.s4hana.cloud.sap",
+        "required": [
+          "company_code",
+          "accounting_document",
+          "fiscal_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

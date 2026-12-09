@@ -1,0 +1,142 @@
+{
+  "note": "What the generated run_and_upload.py sends, in order, for the ids below (2 rows, trials 1, SCORES exact_match). Written by frontend/src/sections/common/RunSources/__tests__/runnerUpload.execution.test.js with UPDATE_RUNNER_FIXTURE=1; latency_ms, trace_id and as_of are normalised.",
+  "ids": {
+    "dataset_id": "d0000000-0000-4000-8000-000000000101",
+    "experiment_id": "e0000000-0000-4000-8000-000000000102",
+    "run_id": "a0000000-0000-4000-8000-000000000103",
+    "version_id": "f0000000-0000-4000-8000-000000000104",
+    "rows": [
+      "10000000-0000-4000-8000-000000000001",
+      "10000000-0000-4000-8000-000000000002"
+    ],
+    "example_ids": [
+      "20000000-0000-4000-8000-000000000001",
+      "20000000-0000-4000-8000-000000000002"
+    ],
+    "metric_id": "30000000-0000-4000-8000-000000000001",
+    "evaluator_version_id": "40000000-0000-4000-8000-000000000001"
+  },
+  "columns": ["question"],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/model-hub/develops/d0000000-0000-4000-8000-000000000101/get-dataset-table/",
+      "params": {
+        "page_size": 100,
+        "current_page_index": 0
+      },
+      "json": null
+    },
+    {
+      "method": "GET",
+      "path": "/model-hub/datasets/d0000000-0000-4000-8000-000000000101/versions/resolve/",
+      "params": {
+        "as_of": "2026-01-01T00:00:00+00:00"
+      },
+      "json": null
+    },
+    {
+      "method": "GET",
+      "path": "/model-hub/datasets/d0000000-0000-4000-8000-000000000101/versions/f0000000-0000-4000-8000-000000000104/",
+      "params": {
+        "limit": 500,
+        "offset": 0
+      },
+      "json": null
+    },
+    {
+      "method": "POST",
+      "path": "/model-hub/datasets/d0000000-0000-4000-8000-000000000101/external-metrics/",
+      "params": null,
+      "json": {
+        "name": "exact_match",
+        "output_type": "pass_fail",
+        "higher_is_better": true,
+        "source_hash": "02e1f24cafa2d799931d0b7e1d22a3b012a4c0b4aae41e6973208c8cf3f2f7cc"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/model-hub/experiment-runs/",
+      "params": null,
+      "json": {
+        "run_id": "a0000000-0000-4000-8000-000000000103",
+        "dataset_version_id": "f0000000-0000-4000-8000-000000000104",
+        "expected_items": [
+          {
+            "example_id": "20000000-0000-4000-8000-000000000001",
+            "trial_number": 1
+          },
+          {
+            "example_id": "20000000-0000-4000-8000-000000000002",
+            "trial_number": 1
+          }
+        ],
+        "experiment_id": "e0000000-0000-4000-8000-000000000102",
+        "evaluator_metric_ids": ["30000000-0000-4000-8000-000000000001"],
+        "model_config": {},
+        "metadata": {
+          "runner": "run_and_upload.py",
+          "label": "#1"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/model-hub/experiment-runs/a0000000-0000-4000-8000-000000000103/results/",
+      "params": null,
+      "json": {
+        "items": [
+          {
+            "example_id": "20000000-0000-4000-8000-000000000001",
+            "trial_number": 1,
+            "receipt_key": "20000000-0000-4000-8000-000000000001:1",
+            "status": "completed",
+            "output": {
+              "answer": "4"
+            },
+            "error": null,
+            "trace_id": "00000000000000000000000000000000",
+            "latency_ms": 0,
+            "cost": null,
+            "score_refs": [
+              {
+                "metric_id": "30000000-0000-4000-8000-000000000001",
+                "evaluator_version_id": "40000000-0000-4000-8000-000000000001",
+                "status": "assessed",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "example_id": "20000000-0000-4000-8000-000000000002",
+            "trial_number": 1,
+            "receipt_key": "20000000-0000-4000-8000-000000000002:1",
+            "status": "completed",
+            "output": {
+              "answer": "Paris"
+            },
+            "error": null,
+            "trace_id": "00000000000000000000000000000000",
+            "latency_ms": 0,
+            "cost": null,
+            "score_refs": [
+              {
+                "metric_id": "30000000-0000-4000-8000-000000000001",
+                "evaluator_version_id": "40000000-0000-4000-8000-000000000001",
+                "status": "assessed",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/model-hub/experiments/v2/e0000000-0000-4000-8000-000000000102/runs/a0000000-0000-4000-8000-000000000103/record/",
+      "params": null,
+      "json": {}
+    }
+  ]
+}

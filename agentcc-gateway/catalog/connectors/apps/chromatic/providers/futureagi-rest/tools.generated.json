@@ -1,0 +1,622 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.chromatic.com/docs/",
+    "sha256": "c8d7eaa21bd78c4e02ad5c2a9dc3b8a511b5fd17594b0b44cad184011f48c0e2"
+  },
+  "tools": [
+    {
+      "name": "list_chrom_projects",
+      "title": "List Chromatic chrom projects",
+      "description": "Retrieve a paginated list of chrom projects from Chromatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrom projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chrom_project",
+      "title": "Get Chromatic chrom project",
+      "description": "Fetch full details for one Chromatic chrom project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Chromatic chrom project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chrom_project",
+      "title": "Update Chromatic chrom project",
+      "description": "Update fields on an existing Chromatic chrom project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Chromatic chrom project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "autoAcceptChanges": {
+            "type": "string",
+            "description": "Branch glob for auto-accept"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chrom_builds",
+      "title": "List Chromatic chrom builds",
+      "description": "Retrieve a paginated list of chrom builds from Chromatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Chromatic project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrom builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chrom_build",
+      "title": "Get Chromatic chrom build",
+      "description": "Fetch full details for one Chromatic chrom build by build_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds/{build_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Chromatic project ID"
+          },
+          "build_number": {
+            "type": "string",
+            "description": "Chromatic chrom build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chrom_snapshots",
+      "title": "List Chromatic chrom snapshots",
+      "description": "Retrieve a paginated list of chrom snapshots from Chromatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds/{build_number}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrom snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chrom_snapshot",
+      "title": "Get Chromatic chrom snapshot",
+      "description": "Fetch full details for one Chromatic chrom snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds/{build_number}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Chromatic chrom snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "build_number",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chrom_tokens",
+      "title": "List Chromatic chrom tokens",
+      "description": "Retrieve a paginated list of chrom tokens from Chromatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrom tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chrom_token",
+      "title": "Create Chromatic chrom token",
+      "description": "Create a new chrom token record in Chromatic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Project token label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chrom_token",
+      "title": "Delete Chromatic chrom token",
+      "description": "Permanently delete a chrom token from Chromatic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Chromatic chrom token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_chrom_snapshot",
+      "title": "Accept Chromatic visual snapshot",
+      "description": "Approve a changed Storybook component snapshot as the new baseline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/snapshots/{snapshot_id}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Snapshot ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deny_chrom_snapshot",
+      "title": "Deny Chromatic visual snapshot",
+      "description": "Reject an unintended UI regression on a Chromatic snapshot review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/snapshots/{snapshot_id}/deny"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Snapshot ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_chrom_build",
+      "title": "Cancel Chromatic UI test build",
+      "description": "Cancel a running Chromatic visual regression build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/builds/{build_number}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_chrom_turbo_stats",
+      "title": "Fetch Chromatic TurboSnap stats",
+      "description": "Inspect TurboSnap skipped vs captured component counts for a build.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds/{build_number}/turbosnap"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_chrom_build_all",
+      "title": "Accept all Chromatic build diffs",
+      "description": "Bulk-approve every pending visual diff across a Chromatic build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/builds/{build_number}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_chrom_storybook_url",
+      "title": "Get Chromatic Storybook preview URL",
+      "description": "Retrieve the hosted Storybook preview link for a Chromatic build.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/builds/{build_number}/storybook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chromatic.com",
+        "required": [
+          "project_id",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

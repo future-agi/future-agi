@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases",
+    "sha256": "4c1c31e56a5e5a5085541e61fdf4717deda7358b363a2e3a2dd5b0d5d93da9b8"
+  },
+  "tools": [
+    {
+      "name": "list_dsp_campaigns",
+      "title": "List The Trade Desk dsp campaigns",
+      "description": "Retrieve a paginated list of dsp campaigns from The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsp campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dsp_campaign",
+      "title": "Get The Trade Desk dsp campaign",
+      "description": "Fetch full details for one The Trade Desk dsp campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "The Trade Desk dsp campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dsp_campaign",
+      "title": "Create The Trade Desk dsp campaign",
+      "description": "Create a new dsp campaign record in The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "campaign_name": {
+            "type": "string",
+            "description": "DSP campaign title"
+          },
+          "budget": {
+            "type": "object",
+            "description": "Total budget amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "advertiser_id",
+          "campaign_name",
+          "budget"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dsp_campaign",
+      "title": "Update The Trade Desk dsp campaign",
+      "description": "Update fields on an existing The Trade Desk dsp campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "The Trade Desk dsp campaign identifier"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "campaign_name": {
+            "type": "string",
+            "description": "DSP campaign title"
+          },
+          "budget": {
+            "type": "object",
+            "description": "Total budget amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dsp_adgroups",
+      "title": "List The Trade Desk dsp adgroups",
+      "description": "Retrieve a paginated list of dsp adgroups from The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/adgroup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsp adgroups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dsp_adgroup",
+      "title": "Get The Trade Desk dsp adgroup",
+      "description": "Fetch full details for one The Trade Desk dsp adgroup by ad_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/adgroup/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "string",
+            "description": "The Trade Desk dsp adgroup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dsp_adgroup",
+      "title": "Create The Trade Desk dsp adgroup",
+      "description": "Create a new dsp adgroup record in The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/adgroup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "ad_group_name": {
+            "type": "string",
+            "description": "Programmatic ad group"
+          },
+          "base_bid_cpm": {
+            "type": "number",
+            "description": "Base CPM bid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "campaign_id",
+          "ad_group_name",
+          "base_bid_cpm"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dsp_adgroup",
+      "title": "Update The Trade Desk dsp adgroup",
+      "description": "Update fields on an existing The Trade Desk dsp adgroup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/adgroup/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "string",
+            "description": "The Trade Desk dsp adgroup identifier"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "ad_group_name": {
+            "type": "string",
+            "description": "Programmatic ad group"
+          },
+          "base_bid_cpm": {
+            "type": "number",
+            "description": "Base CPM bid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bid_lists",
+      "title": "List The Trade Desk bid lists",
+      "description": "Retrieve a paginated list of bid lists from The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bidlist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bid lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bid_list",
+      "title": "Get The Trade Desk bid list",
+      "description": "Fetch full details for one The Trade Desk bid list by bid_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bidlist/{bid_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bid_list_id": {
+            "type": "string",
+            "description": "The Trade Desk bid list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "bid_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bid_list",
+      "title": "Create The Trade Desk bid list",
+      "description": "Create a new bid list record in The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/bidlist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bid factor list title"
+          },
+          "bid_list_adjustment_type": {
+            "type": "string",
+            "description": "TargetList or BlockList"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "name",
+          "bid_list_adjustment_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bid_list",
+      "title": "Update The Trade Desk bid list",
+      "description": "Update fields on an existing The Trade Desk bid list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/bidlist/{bid_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bid_list_id": {
+            "type": "string",
+            "description": "The Trade Desk bid list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bid factor list title"
+          },
+          "bid_list_adjustment_type": {
+            "type": "string",
+            "description": "TargetList or BlockList"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "bid_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bid_list",
+      "title": "Delete The Trade Desk bid list",
+      "description": "Permanently delete a bid list from The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/bidlist/{bid_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bid_list_id": {
+            "type": "string",
+            "description": "The Trade Desk bid list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "bid_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dsp_creatives",
+      "title": "List The Trade Desk dsp creatives",
+      "description": "Retrieve a paginated list of dsp creatives from The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/creative"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsp creatives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dsp_creative",
+      "title": "Get The Trade Desk dsp creative",
+      "description": "Fetch full details for one The Trade Desk dsp creative by creative_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/creative/{creative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "description": "The Trade Desk dsp creative identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "creative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dsp_creative",
+      "title": "Create The Trade Desk dsp creative",
+      "description": "Create a new dsp creative record in The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/creative"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "creative_name": {
+            "type": "string",
+            "description": "Creative name"
+          },
+          "format": {
+            "type": "string",
+            "description": "Display, Video, or Audio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "advertiser_id",
+          "creative_name",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dsp_creative",
+      "title": "Delete The Trade Desk dsp creative",
+      "description": "Permanently delete a dsp creative from The Trade Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/creative/{creative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "description": "The Trade Desk dsp creative identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "creative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_ttd_campaigns",
+      "title": "Query Trade Desk campaigns",
+      "description": "Search advertiser campaigns by pacing, status, and flight dates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/campaign/query/advertiser"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "advertiser_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "schedule_ttd_myreport",
+      "title": "Schedule Trade Desk report",
+      "description": "Trigger a custom programmatic impression, win-rate, and conversion report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/myreports/reportschedule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_schedule_name": {
+            "type": "string",
+            "description": "Report name"
+          },
+          "advertiser_ids": {
+            "type": "array",
+            "description": "Advertiser IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thetradedesk.com",
+        "required": [
+          "report_schedule_name",
+          "advertiser_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

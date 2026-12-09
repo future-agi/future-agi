@@ -1,0 +1,96 @@
+{
+  "verified_tip": "701060e7fe1b61fbef1cc9de7b1a7c2107c56e05",
+  "lens": "one adversarial 2A gate verifier",
+  "verdict": "RED",
+  "browser_gate": "Stock Chromium --gate 2A: 302/302 (/tmp/verify-2a-gate.json), including all 12 BS-RESOLVER-FROZEN cases, both C1→C4 joins, and the stock 390 px S3 member journeys. Stock --smoke: 1/12 on first run (route/shell waits timed out), 12/12 on unmodified retry (/tmp/verify-2a-smoke-rerun.json). An intermediate isolated-cache diagnostic was 11/12; the stock retry resolved the smoke failure. Independent long-name 390 px probe: 0/2 (/tmp/verify-2a.ZPZ9Za/phone-probe.json).",
+  "suites_run": "All 63 tracked Sandboxes Vitest files, one file per invocation and at most two concurrent: 63/63 files passed, 1,202 tests passed, zero failed, one explicit 2D todo. No tracked suite failures. Per-file receipts: /tmp/verify-2a.ZPZ9Za/vitest-status.tsv. Independent probes: 20/29 passed; nine failed expectations establish the drawer leaks (3), missing network notice (2), warm return stall (1), missing first Settings failure retry (2), and duplicate reads (1); /tmp/verify-2a.ZPZ9Za/independent-final.log. The separate restored D2 timing assertion reproduced two rather than three GETs; /tmp/verify-2a.ZPZ9Za/old-d2.log.",
+  "checked": [
+    "Step 1 passed. RecoveryGuardWorkspace 6/6 reran the exact injected default-resolver Retired Lab → New Lab HOST repro, including retry and branch swap. Independent probes rejected throws, malformed output, a cloned current projection, a held model replay after READY → off, and separately older same-workspace generations and sequences. The rendered fallback showed the exact neutral text and visible disabled-entry reason, with no stale cause, Copy, clipboard write, link, or navigation.",
+    "Step 2 is partial. ListRejectedOffReason 5/5 plus eight independent real-Response variants confirmed no raw reason in the closed-drawer list for malformed 200s, coded 409/503, deployment/network fields, and reason/message payloads. Typed size/template on the real client still show the legacy banner. SandboxesOffRound9Banner 9/9, SandboxesOffRound11Banner 10/10, SandboxesOffRound5 20/20, and SandboxesListPage 48/48. The generic notice only passed in the mock without wire facts, and an already-open drawer still renders rejected raw reasons.",
+    "Step 3 passed for its intended regressions. SandboxesOffRound11BannerFix 5/5; its file is byte-identical to both f82475d6 and e311f908. BannerSupersededSettings 2/2 proved Check again unlatches before old transport drains and a list failure reports without waiting for replacement Settings. Independent expected-denial → unexpected-403 attempts showed exactly one polite failure, with and without list cancellation.",
+    "Step 4 follows SPEC lines 1466 and 1468. SandboxesOffRound11PageFix: 11 passed, one 2D todo. The real mounted owner adopts a pending Settings leg, the test observes list abort and no premature result, then verifies a single exact two-line Settings timeout result, blocked creation, and two of each GET. The banner-driven case is visibly deferred in the Phase 2D describe and recorded at /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/ome36-build/CHANGED-ASSERTIONS.md:120.",
+    "Prior known limits rechecked: warm-cache stall, missing first Settings failure retry, duplicate list GET, all six ledger defects, and 390 px clipping remain. The confirmed C3 product path did hold its diagnostic across a real 503 poll/offline pause and failed manual check in an independent probe; that did not restore the dropped checked-in assertions.",
+    "BS-ADMISSION-GATE: verified the record still says failed-unverified, and ListEntryGuard 16/16 verified the Phase 1 negative guard, including zero drawer opens/POSTs on hard or ambiguous list evidence and disabled submit after a late hard marker."
+  ],
+  "defects": [
+    {
+      "severity": "2A blocker — rejected evidence reaches the drawer",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:621; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/create/CreateBlockedPanel.jsx:474",
+      "what": "The closed-drawer banner no longer leaks the reason, but the list owner still sends rejected raw caps to an open drawer instead of held or neutral evidence. This is a list-owner handoff defect, not a request to migrate the drawer early.",
+      "repro": "Open New sandbox from a valid real-Response list. Poll a 200 with valid-looking caps, sandboxes:[null], and createRefusal.reason ‘Sandboxes are paused for this region.’ The same drawer stays open and submit is disabled, but its body prints that exact reason. Reproduced for deployment and network fields, and for deployment after an intervening accepted HOST answer."
+    },
+    {
+      "severity": "2A blocker — legacy banner regression",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:546",
+      "what": "The generic network notice is suppressed for every real HTTP 200 list that carries the network marker: the banner requires !data.facts, but the real adapter attaches facts to valid 200s. The new test uses a fake API without those facts.",
+      "repro": "Return HTTP 200 with sandboxes:[], valid caps and createRefusal:{field:'network',code:'sandboxes_unavailable'}, through the real client. With or without a reason, New sandbox is disabled but the generic notice is absent. The equivalent no-facts fake still renders it."
+    },
+    {
+      "severity": "2A blocker — list owner",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:409; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/app.jsx:56",
+      "what": "A warm same-workspace remount discards cached rows but does not request the fresh scoped answer the new owner requires. This regresses the healthy list before any later surface is involved.",
+      "repro": "Load a healthy list using the production 5 s staleTime/refetchOnMount settings, leave, and immediately return. The GET count stays at one and Loading sandboxes persists; the list has to wait for later revalidation instead of starting its new-generation GET."
+    },
+    {
+      "severity": "2A blocker — list staging suppresses the existing retry",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:536",
+      "what": "The initial typed refusal is left in staging after the required Settings read has failed. The list hides the existing banner and retry, contrary to preserving its pre-2D behavior.",
+      "repro": "Open directly on a real typed size refusal. Settle the first required Settings GET with 504, or with an unexpected coded 403. After the query becomes idle, creation is blocked, but there is no refusal banner or Check again."
+    },
+    {
+      "severity": "2A blocker — duplicate list-owner transport",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/SandboxesListPage.jsx:560; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/sbx-design-spec/SPEC.md:799",
+      "what": "The legacy callback bypasses owner coalescing during a pending passive Settings join. The deferred 2D assertion is about banner result integration; the list owner's no-extra-GET rule already applies.",
+      "repro": "Open on an accepted typed size refusal. Trigger passive list revalidation, let its list GET finish, hold its Settings leg, then press the banner's Check again and release Settings. Including initial load, observed 3 list and 3 Settings GETs instead of 2 and 2."
+    },
+    {
+      "severity": "2A ledger blocker",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound11D2.test.jsx:100; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/ome36-build/CHANGED-ASSERTIONS.md:14",
+      "what": "The refusal-supersession fixture now drains on abort before the three-GET assertion, changing what that assertion proves. Neither ledger entry for this file records this timing change.",
+      "repro": "Restore just the old held transport that ignores abort. At the unchanged assertion after observer refetch, the test gets two list calls instead of three. This confirms a missing ledger entry, not that the deeper transport fence is wrong."
+    },
+    {
+      "severity": "2A coverage blocker",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound6.test.jsx:277",
+      "what": "The list 503 no-flicker and offline tests still exercise unverified fallback, not held confirmed C3 evidence.",
+      "repro": "Both checked-in tests inject a synthetic OmegaError without HTTP provenance; the offline branch explicitly expects the neutral unconfirmed entry reason. They pass without verifying the real 503 cause/status persists through polling and offline pause."
+    },
+    {
+      "severity": "2A coverage blocker",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound11Page.test.jsx:204",
+      "what": "The held-503-after-failed-reread assertion checks only the visible status; it no longer proves the retained diagnostic remains available in the disclosure.",
+      "repro": "Remove the disclosure after HTTP 500 but leave visible status and C8 intact: the checked-in test's assertions would still pass. An independent real-Response probe confirmed the disclosure currently works, so this is a checked-in regression-coverage gap."
+    },
+    {
+      "severity": "2A coverage blocker",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/__tests__/SandboxesOffRound8.test.jsx:568; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/ome36-build/CHANGED-ASSERTIONS.md:19",
+      "what": "Round 8 still weakens three assertions beyond ledger rows 19, 22 and 23.",
+      "repro": "The assertions accept a bare ‘503’ and do not require Updates to be secondary; accept a time with no absolute date; and accept the retired ‘Set up a sandbox host’ label as an alternative to ‘Open setup guide’."
+    },
+    {
+      "severity": "2A coverage blocker",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/__tests__/Unavailable.test.jsx:433; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/ome36-build/CHANGED-ASSERTIONS.md:97",
+      "what": "The migrated admin-host case drops the existing zero-workspace-admin-Copy assertion, and the ledger misstates which recipient was forbidden.",
+      "repro": "An extra ‘Copy request for your workspace admin’ alongside the required deployment-admin Copy would satisfy the new helper but fail the old zero-match assertion."
+    },
+    {
+      "severity": "2A ledger blocker",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/ome36-build/CHANGED-ASSERTIONS.md:79",
+      "what": "The member-upgrade ledger row describes the wrong required body finding.",
+      "repro": "Compare row 79 and the test's upgrade branch with SPEC line 594: upgrade requires ‘Sandboxes are paused during an upgrade.’, not the row's stated missing-host finding."
+    },
+    {
+      "severity": "2A layout blocker — general 390 px wrap rule",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/components/SandboxesOffState.jsx:673; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/sbx-design-spec/SPEC.md:965",
+      "what": "The stock Acme Labs S3 fixture fits, but the required handoff sentence clips with an unbroken workspace name, violating the phone body-wrap and gutter requirement.",
+      "repro": "Open s3m as a member at 390×844 with NorthAmericaWorkspaceRevenueObservabilityPlatformEngineeringTeam. In either theme the handoff glyph range ran from x=-14.5 to 404.5, clipping both sides; the stock name fit from x=21.5 to 368.5. Screenshot: /tmp/verify-2a-s3m-390-dark.png."
+    },
+    {
+      "severity": "2A assurance blocker — list-only browser case unproven",
+      "where": "/srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/frontend/src/sections/omega/sandboxes/__tests__/browser/harness-entry.jsx:189; /srv/fleet/work/w1/.claude/worktrees/wf_8d372172-ca2-1/docs/ux/sbx-design-spec/SPEC.md:1371",
+      "what": "R2-SIGNIN-RESULT's list-owned refresh, second mint 401, and real sign-in return are not exercised in the browser gate.",
+      "repro": "The harness mint always succeeds and emits no R2-SIGNIN-RESULT case. Unit tests cover the signed-out result and seeded focus intent separately, not the required browser refresh/login/return sequence."
+    }
+  ],
+  "notes": "Verified exact tip 701060e7fe1b61fbef1cc9de7b1a7c2107c56e05. BS-ADMISSION-GATE is separately failed-unverified, not skipped and not a mock pass: this VM has no isolated supported deployment, so no live create and read-back were observed. The documented fail-closed negative guard is still in force. The RED verdict is for the independent 2A blockers above, not for the separately recorded live gate. No product or tracked files were changed; temporary probes and receipts are under /tmp/verify-2a.ZPZ9Za, and the verification worktree is clean."
+}

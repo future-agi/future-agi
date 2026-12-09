@@ -122,12 +122,17 @@ def _parameter_schema(parameter: dict[str, Any]) -> dict[str, Any]:
 def _json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Translate Swagger extensions without changing the accepted request values."""
     result = copy.deepcopy(schema)
+    if "x-oneOf" in result:
+        result["oneOf"] = result.pop("x-oneOf")
     if result.pop("x-json-value", False):
-        return {
+        json_value = {
             key: value
             for key, value in result.items()
             if key in {"description", "title", "default"}
         }
+        if result.get("x-nullable") is False:
+            json_value["not"] = {"type": "null"}
+        return json_value
     for extension, kind in (
         ("x-string-or-object", "object"),
         ("x-string-or-array", "array"),
@@ -279,7 +284,8 @@ def _build_input_schema(
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     properties: dict[str, Any] = {}
     required: list[str] = []
-    request_mapping: dict[str, list[str]] = {"path": [], "query": [], "body": []}
+    body_alternatives: list[dict[str, Any]] = []
+    request_mapping = {"path": [], "query": [], "body": []}
 
     def add_property(name: str, schema: dict[str, Any], is_required: bool) -> None:
         if name in properties:
@@ -318,6 +324,13 @@ def _build_input_schema(
                     continue
                 add_property(name, copy.deepcopy(field_schema), name in body_required)
                 request_mapping["body"].append(name)
+            if method != "patch":
+                body_alternatives = [
+                    _dereference_root_schema(branch, contract)
+                    for branch in body_schema.get(
+                        "oneOf", body_schema.get("x-oneOf", [])
+                    )
+                ]
         else:
             name = parameter.get("name") or "body"
             add_property(name, body_schema, parameter.get("required", False))
@@ -330,6 +343,16 @@ def _build_input_schema(
     }
     if required:
         input_schema["required"] = required
+    if body_alternatives:
+        # Closed body branches must also admit the flattened path/query
+        # fields. Their types and requiredness remain enforced at the root.
+        parameter_fields = {
+            name: {}
+            for name in request_mapping["path"] + request_mapping["query"]
+        }
+        for branch in body_alternatives:
+            branch.setdefault("properties", {}).update(parameter_fields)
+        input_schema["oneOf"] = body_alternatives
     return (
         _json_schema(_schema_with_definitions(input_schema, contract)),
         request_mapping,

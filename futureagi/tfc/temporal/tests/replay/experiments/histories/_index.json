@@ -1,0 +1,632 @@
+{
+ "agent_native_graph_rows": {
+  "files": [
+   "agent_native_graph_rows.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "agent_prepare_terminal_and_blocked_rows": {
+  "files": [
+   "agent_prepare_terminal_and_blocked_rows.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "agent_rows_evals_failed_graph": {
+  "files": [
+   "agent_rows_evals_failed_graph.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "agent_rows_evals_failed_graph__prepatch_control": {
+  "files": [
+   "agent_rows_evals_failed_graph__prepatch_control.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [
+   "cooperative-run-control-v1"
+  ],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "agent_terminal_all_carried": {
+  "files": [
+   "agent_terminal_all_carried.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1",
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "agent_terminal_all_carried__prepatch_carried": {
+  "files": [
+   "agent_terminal_all_carried__prepatch_carried.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1"
+  ],
+  "patch_sites": [
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "agent_terminal_all_carried__prepatch_control_and_carried": {
+  "files": [
+   "agent_terminal_all_carried__prepatch_control_and_carried.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1",
+   "cooperative-run-control-v1"
+  ],
+  "patch_sites": [
+   "cooperative-run-control-v1",
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "agent_terminal_with_rows": {
+  "files": [
+   "agent_terminal_with_rows.ProcessAgentWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1",
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessAgentWorkflow"
+ },
+ "experiment_v1_setup_failed": {
+  "files": [
+   "experiment_v1_setup_failed.RunExperimentWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "RunExperimentWorkflow"
+ },
+ "experiment_v1_two_children": {
+  "files": [
+   "experiment_v1_two_children.RunExperimentWorkflow.root.json",
+   "experiment_v1_two_children.ProcessPromptWorkflow.process-prompt-exp-v1-0002-0-0-stub-model-a.json",
+   "experiment_v1_two_children.ProcessPromptWorkflow.process-prompt-exp-v1-0002-0-1-stub-model-b.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "RunExperimentWorkflow"
+ },
+ "experiment_v2_admission_cancelled": {
+  "files": [
+   "experiment_v2_admission_cancelled.RunExperimentV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_cancelled_midrun": {
+  "files": [
+   "experiment_v2_cancelled_midrun.RunExperimentV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_column_change_with_eval_edit": {
+  "files": [
+   "experiment_v2_column_change_with_eval_edit.RunExperimentV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_full_run": {
+  "files": [
+   "experiment_v2_full_run.RunExperimentV2Workflow.root.json",
+   "experiment_v2_full_run.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json",
+   "experiment_v2_full_run.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-1-epc-bbbb.json",
+   "experiment_v2_full_run.ProcessAgentWorkflow.process-agent-exp-v2-0003-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_full_run__prepatch_all": {
+  "files": [
+   "experiment_v2_full_run__prepatch_all.RunExperimentV2Workflow.root.json",
+   "experiment_v2_full_run__prepatch_all.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json",
+   "experiment_v2_full_run__prepatch_all.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-1-epc-bbbb.json",
+   "experiment_v2_full_run__prepatch_all.ProcessAgentWorkflow.process-agent-exp-v2-0003-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1",
+   "cooperative-run-control-v1",
+   "edit-rerun-scores-unchanged-variants-v1",
+   "http-admission-ack-v1",
+   "http-experiment-sources-v1",
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_http_admission_pending_polls": {
+  "files": [
+   "experiment_v2_http_admission_pending_polls.RunExperimentV2Workflow.root.json",
+   "experiment_v2_http_admission_pending_polls.ProcessHttpSourceWorkflow.http-source-exp-v2-0003-sub-0001-src-0001.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "http-admission-ack-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_http_setup_failed": {
+  "files": [
+   "experiment_v2_http_setup_failed.RunExperimentV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "http-admission-ack-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_http_source__prepatch_ack": {
+  "files": [
+   "experiment_v2_http_source__prepatch_ack.RunExperimentV2Workflow.root.json",
+   "experiment_v2_http_source__prepatch_ack.ProcessHttpSourceWorkflow.http-source-exp-v2-0003-sub-0001-src-0001.json"
+  ],
+  "neutral_patches": [
+   "http-admission-ack-v1"
+  ],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "http-admission-ack-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_http_source__prepatch_all": {
+  "files": [
+   "experiment_v2_http_source__prepatch_all.RunExperimentV2Workflow.root.json",
+   "experiment_v2_http_source__prepatch_all.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1",
+   "cooperative-run-control-v1",
+   "edit-rerun-scores-unchanged-variants-v1",
+   "http-admission-ack-v1",
+   "http-experiment-sources-v1",
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "http-admission-ack-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_http_source_with_admission_ack": {
+  "files": [
+   "experiment_v2_http_source_with_admission_ack.RunExperimentV2Workflow.root.json",
+   "experiment_v2_http_source_with_admission_ack.ProcessHttpSourceWorkflow.http-source-exp-v2-0003-sub-0001-src-0001.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "http-admission-ack-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_native_admission_pending_polls": {
+  "files": [
+   "experiment_v2_native_admission_pending_polls.RunExperimentV2Workflow.root.json",
+   "experiment_v2_native_admission_pending_polls.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json",
+   "experiment_v2_native_admission_pending_polls.ProcessAgentWorkflow.process-agent-exp-v2-0003-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_native_runs_all_modes": {
+  "files": [
+   "experiment_v2_native_runs_all_modes.RunExperimentV2Workflow.root.json",
+   "experiment_v2_native_runs_all_modes.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json",
+   "experiment_v2_native_runs_all_modes.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-1-epc-eval.json",
+   "experiment_v2_native_runs_all_modes.ProcessAgentWorkflow.process-agent-exp-v2-0003-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_no_base_column": {
+  "files": [
+   "experiment_v2_no_base_column.RunExperimentV2Workflow.root.json",
+   "experiment_v2_no_base_column.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json",
+   "experiment_v2_no_base_column.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-1-epc-bbbb.json",
+   "experiment_v2_no_base_column.ProcessAgentWorkflow.process-agent-exp-v2-0003-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_selective_eval_only": {
+  "files": [
+   "experiment_v2_selective_eval_only.RunExperimentV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_selective_mixed_save": {
+  "files": [
+   "experiment_v2_selective_mixed_save.RunExperimentV2Workflow.root.json",
+   "experiment_v2_selective_mixed_save.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json",
+   "experiment_v2_selective_mixed_save.ProcessAgentWorkflow.process-agent-exp-v2-0003-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1",
+   "edit-rerun-scores-unchanged-variants-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_selective_mixed_save__prepatch_mixed": {
+  "files": [
+   "experiment_v2_selective_mixed_save__prepatch_mixed.RunExperimentV2Workflow.root.json",
+   "experiment_v2_selective_mixed_save__prepatch_mixed.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-aaaa.json",
+   "experiment_v2_selective_mixed_save__prepatch_mixed.ProcessAgentWorkflow.process-agent-exp-v2-0003-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [
+   "edit-rerun-scores-unchanged-variants-v1"
+  ],
+  "patch_sites": [
+   "edit-rerun-scores-unchanged-variants-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_selective_prompt_only": {
+  "files": [
+   "experiment_v2_selective_prompt_only.RunExperimentV2Workflow.root.json",
+   "experiment_v2_selective_prompt_only.ProcessPromptV2Workflow.process-prompt-v2-exp-v2-0003-0-epc-bbbb.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_setup_failed": {
+  "files": [
+   "experiment_v2_setup_failed.RunExperimentV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "experiment_v2_setup_failed__prepatch_all": {
+  "files": [
+   "experiment_v2_setup_failed__prepatch_all.RunExperimentV2Workflow.root.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1",
+   "cooperative-run-control-v1",
+   "edit-rerun-scores-unchanged-variants-v1",
+   "http-admission-ack-v1",
+   "http-experiment-sources-v1",
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "patch_sites": [
+   "http-experiment-sources-v1"
+  ],
+  "workflow": "RunExperimentV2Workflow"
+ },
+ "http_source_blocked_rows_settle": {
+  "files": [
+   "http_source_blocked_rows_settle.ProcessHttpSourceWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "ProcessHttpSourceWorkflow"
+ },
+ "http_source_rows_completed_and_failed": {
+  "files": [
+   "http_source_rows_completed_and_failed.ProcessHttpSourceWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "ProcessHttpSourceWorkflow"
+ },
+ "http_source_voice_polls": {
+  "files": [
+   "http_source_voice_polls.ProcessHttpSourceWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "ProcessHttpSourceWorkflow"
+ },
+ "prompt_v1_rows_evals": {
+  "files": [
+   "prompt_v1_rows_evals.ProcessPromptWorkflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "ProcessPromptWorkflow"
+ },
+ "prompt_v2_external_native_skips_bind": {
+  "files": [
+   "prompt_v2_external_native_skips_bind.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_native_rows": {
+  "files": [
+   "prompt_v2_native_rows.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_rows_evals": {
+  "files": [
+   "prompt_v2_rows_evals.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_rows_evals__prepatch_control": {
+  "files": [
+   "prompt_v2_rows_evals__prepatch_control.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [
+   "cooperative-run-control-v1"
+  ],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_setup_failed": {
+  "files": [
+   "prompt_v2_setup_failed.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_stop_then_resume": {
+  "files": [
+   "prompt_v2_stop_then_resume.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_zero_rows_carried": {
+  "files": [
+   "prompt_v2_zero_rows_carried.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1",
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_zero_rows_carried__prepatch_carried": {
+  "files": [
+   "prompt_v2_zero_rows_carried__prepatch_carried.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1"
+  ],
+  "patch_sites": [
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_zero_rows_carried__prepatch_control_and_carried": {
+  "files": [
+   "prompt_v2_zero_rows_carried__prepatch_control_and_carried.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1",
+   "cooperative-run-control-v1"
+  ],
+  "patch_sites": [
+   "cooperative-run-control-v1",
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "prompt_v2_zero_rows_plain": {
+  "files": [
+   "prompt_v2_zero_rows_plain.ProcessPromptV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1",
+   "carried-variant-status-v1"
+  ],
+  "workflow": "ProcessPromptV2Workflow"
+ },
+ "rerun_base_eval_only": {
+  "files": [
+   "rerun_base_eval_only.RerunCellsV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_eval_only_edt_and_base": {
+  "files": [
+   "rerun_eval_only_edt_and_base.RerunCellsV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_mark_running_failed": {
+  "files": [
+   "rerun_mark_running_failed.RerunCellsV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_native_admission_cancelled": {
+  "files": [
+   "rerun_native_admission_cancelled.RerunCellsV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_native_admission_pending_polls": {
+  "files": [
+   "rerun_native_admission_pending_polls.RerunCellsV2Workflow.root.json",
+   "rerun_native_admission_pending_polls.ProcessPromptV2Workflow.rerun-prompt-v2-exp-v2-0004-plan-epc-aaaaaaaa-0-epc-aaaa.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_native_eval_only_plan": {
+  "files": [
+   "rerun_native_eval_only_plan.RerunCellsV2Workflow.root.json",
+   "rerun_native_eval_only_plan.ProcessPromptV2Workflow.rerun-eval-v2-exp-v2-0004-plan-epc-eval-only-epc-eval-only.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_native_prompt_plan": {
+  "files": [
+   "rerun_native_prompt_plan.RerunCellsV2Workflow.root.json",
+   "rerun_native_prompt_plan.ProcessPromptV2Workflow.rerun-prompt-v2-exp-v2-0004-plan-epc-aaaaaaaa-0-epc-aaaa.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "legacy-rerun-parent-child-id-v1",
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_prompt_and_agent_children": {
+  "files": [
+   "rerun_prompt_and_agent_children.RerunCellsV2Workflow.root.json",
+   "rerun_prompt_and_agent_children.ProcessPromptV2Workflow.rerun-prompt-v2-exp-v2-0004-0-epc-aaaa-replay-rerun_prompt_a.json",
+   "rerun_prompt_and_agent_children.ProcessAgentWorkflow.rerun-agent-exp-v2-0004-0-eac-aaaa-replay-rerun_prompt_and_a.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "legacy-rerun-parent-child-id-v1",
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_prompt_and_agent_children__prepatch_all": {
+  "files": [
+   "rerun_prompt_and_agent_children__prepatch_all.RerunCellsV2Workflow.root.json",
+   "rerun_prompt_and_agent_children__prepatch_all.ProcessPromptV2Workflow.rerun-prompt-v2-exp-v2-0004-0-epc-aaaa.json",
+   "rerun_prompt_and_agent_children__prepatch_all.ProcessAgentWorkflow.rerun-agent-exp-v2-0004-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [
+   "carried-variant-status-v1",
+   "cooperative-run-control-v1",
+   "edit-rerun-scores-unchanged-variants-v1",
+   "http-admission-ack-v1",
+   "http-experiment-sources-v1",
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "patch_sites": [
+   "legacy-rerun-parent-child-id-v1",
+   "cooperative-run-control-v1"
+  ],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_prompt_and_agent_children__prepatch_child_id": {
+  "files": [
+   "rerun_prompt_and_agent_children__prepatch_child_id.RerunCellsV2Workflow.root.json",
+   "rerun_prompt_and_agent_children__prepatch_child_id.ProcessPromptV2Workflow.rerun-prompt-v2-exp-v2-0004-0-epc-aaaa.json",
+   "rerun_prompt_and_agent_children__prepatch_child_id.ProcessAgentWorkflow.rerun-agent-exp-v2-0004-0-eac-aaaa.json"
+  ],
+  "neutral_patches": [
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "patch_sites": [
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_refused_after_stop": {
+  "files": [
+   "rerun_refused_after_stop.RerunCellsV2Workflow.root.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [],
+  "workflow": "RerunCellsV2Workflow"
+ },
+ "rerun_rows_by_config_skips_empty": {
+  "files": [
+   "rerun_rows_by_config_skips_empty.RerunCellsV2Workflow.root.json",
+   "rerun_rows_by_config_skips_empty.ProcessPromptV2Workflow.rerun-prompt-v2-exp-v2-0004-0-epc-aaaa-replay-rerun_rows_by_.json",
+   "rerun_rows_by_config_skips_empty.ProcessAgentWorkflow.rerun-agent-exp-v2-0004-1-eac-bbbb-replay-rerun_rows_by_conf.json"
+  ],
+  "neutral_patches": [],
+  "patch_sites": [
+   "legacy-rerun-parent-child-id-v1"
+  ],
+  "workflow": "RerunCellsV2Workflow"
+ }
+}

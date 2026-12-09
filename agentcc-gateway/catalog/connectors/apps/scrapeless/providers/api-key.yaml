@@ -1,0 +1,45 @@
+# Scrapeless's hosted streamable-HTTP mode of its MCP server, documented in the vendor's own repository README (no separate docs page states it), with an API key sent in the x-api-token header. Pages cited (saved under /tmp/b19pages/scrapeless/):
+#   https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+#     sha256 68483c90b4a17f77264481e5c2e5c11681cdb488e2b80168e0810bfb079789c1  (2026-11-21)
+# The key is sent as a header at a fixed vendor address.
+schema: "connector-manifest/v1#provider"
+app: scrapeless
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.scrapeless.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: x-api-token
+      secret: true
+      label: Scrapeless API key
+      help: "Create an API key under API Key Management in the Scrapeless dashboard and supply it as the x-api-token header value. Usage is billed to your account."
+      helpUrl: https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md
+    fetchedAt: 2026-11-21

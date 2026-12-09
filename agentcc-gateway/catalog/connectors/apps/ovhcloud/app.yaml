@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ovhcloud"
+version: "1.0.0"
+name: "OVHcloud"
+description: "Control OVHcloud Public Cloud instances, dedicated servers, vRack networks, and failover IPs."
+vendor:
+  name: "OVH Groupe"
+  domains:
+    - "ovhcloud.com"
+    - "ovh.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "bare-metal"
+  - "networking"
+tags:
+  - "ovhcloud"
+  - "vrack"
+  - "public-cloud"
+  - "europe"
+docsUrl: "https://api.ovh.com/console/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.ovh.com/console/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

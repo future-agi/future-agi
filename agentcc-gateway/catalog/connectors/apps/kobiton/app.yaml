@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kobiton"
+version: "1.0.0"
+name: "Kobiton"
+description: "Control Kobiton real mobile device clouds, uploaded IPA/APK apps, Appium sessions, and device locks."
+vendor:
+  name: "Kobiton"
+  domains:
+    - "kobiton.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-testing"
+  - "qa-testing"
+  - "device-farm"
+tags:
+  - "kobiton"
+  - "appium"
+  - "ios"
+  - "android"
+docsUrl: "https://api.kobiton.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.kobiton.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

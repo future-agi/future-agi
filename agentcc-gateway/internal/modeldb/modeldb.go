@@ -1,10 +1,7 @@
 package modeldb
 
 import (
-	"fmt"
-	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -20,9 +17,6 @@ const (
 	ModeRerank             ModelMode = "rerank"
 	ModeModeration         ModelMode = "moderation"
 	ModeDecision           ModelMode = "decision"
-	ModeOCR                ModelMode = "ocr"
-	ModeVideoGeneration    ModelMode = "video_generation"
-	ModeSearch             ModelMode = "search"
 )
 
 // ModelInfo contains all metadata for a single model.
@@ -34,15 +28,15 @@ type ModelInfo struct {
 	MaxOutputTokens int             `json:"max_output_tokens"`
 	Pricing         PricingInfo     `json:"pricing"`
 	Capabilities    CapabilityFlags `json:"capabilities"`
-	DeprecationDate string          `json:"deprecation_date,omitempty"`
-	Regions         []string        `json:"regions,omitempty"`
+	DeprecationDate   string          `json:"deprecation_date,omitempty"`
+	Regions           []string        `json:"regions,omitempty"`
+	FallbackProviders []string        `json:"fallback_providers,omitempty"`
 }
 
 // ModelDB is an immutable, thread-safe model metadata database.
 // Constructed once, swapped atomically on hot-reload.
 type ModelDB struct {
 	models     map[string]*ModelInfo
-	free       map[string]bool // lookup-only index; never exposed by general catalogue operations
 	byProvider map[string][]*ModelInfo
 	// priceOverridden holds the ids whose price comes from a config override,
 	// so a lookup across several names can rank an operator's price above a
@@ -52,16 +46,6 @@ type ModelDB struct {
 
 // New creates a ModelDB from bundled data merged with config overrides.
 func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
-	// The legacy constructor also accepts an arbitrary replacement table. Do not
-	// attach bundled declarations to a different catalogue.
-	var zero priceDeclarations
-	if reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
-		zero = bundledZero
-	}
-	return newWithZero(bundled, overrides, zero)
-}
-
-func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
 	models := make(map[string]*ModelInfo, len(bundled)+len(overrides))
 
 	// Deep-copy bundled data.
@@ -71,6 +55,10 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		if len(m.Regions) > 0 {
 			cpy.Regions = make([]string, len(m.Regions))
 			copy(cpy.Regions, m.Regions)
+		}
+		if len(m.FallbackProviders) > 0 {
+			cpy.FallbackProviders = make([]string, len(m.FallbackProviders))
+			copy(cpy.FallbackProviders, m.FallbackProviders)
 		}
 		models[id] = &cpy
 	}
@@ -99,19 +87,7 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	}
 
-	free := make(map[string]bool, len(zero))
-	for key, d := range zero {
-		free[key] = d.free
-	}
-	for key, ov := range overrides {
-		d, known := zero[key]
-		if !known && ov.Mode != "" && mapMode(ov.Mode) != ModeChat && mapMode(ov.Mode) != ModeEmbedding {
-			free[key] = false
-		} else if ov.Pricing != nil && (known || bundled[key] == nil) {
-			free[key] = declaresFree(d.raw, ov.Pricing)
-		}
-	}
-	return &ModelDB{models: models, byProvider: byProvider, priceOverridden: priceOverridden, free: free}
+	return &ModelDB{models: models, byProvider: byProvider, priceOverridden: priceOverridden}
 }
 
 // Get returns model info by ID. Tries exact match, then strips "provider/"
@@ -135,72 +111,6 @@ func (db *ModelDB) Get(id string) (*ModelInfo, bool) {
 		}
 	}
 	return nil, false
-}
-
-// StatedFree consults exact entries only, after monetary lookups have missed.
-// A provider-specific declaration (including a non-free one) wins over a
-// bare key. Never strip a namespace or use a different entry's final segment.
-func (db *ModelDB) StatedFree(model, provider, table string) bool {
-	// Do not look past an exact key already selected in the monetary table.
-	if key := db.PriceKey(model, provider, table); db.models[key] != nil {
-		return db.free[key]
-	}
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
-		if name == "" {
-			continue
-		}
-		key := name + "/" + model
-		if free, exists := db.free[key]; exists || db.models[key] != nil {
-			return free
-		}
-	}
-	return db.free[model]
-}
-
-// PriceKey is the key the price table lists a model under.
-//
-// The table keys many models by provider, as "mistral/mistral-ocr-latest" or
-// "perplexity/sonar", while a request names the bare model, and a lookup
-// strips a provider prefix but never adds one.
-//
-// A provider that resells other vendors' models names them with the vendor's
-// prefix, as Perplexity's "google/gemini-3.6-flash". The lookup would strip
-// that to the vendor's own price, so the provider's entry
-// ("perplexity/google/gemini-3.6-flash") is tried first.
-//
-// table is the name the provider states for itself, which its ID need not
-// match: the table lists new Gemini models only under "gemini/" and
-// "vertex_ai/", and a Gemini provider may be named "vertex_ai_global".
-func (db *ModelDB) PriceKey(model, provider, table string) string {
-	if provider == "" || model == "" {
-		return model
-	}
-	if _, ok := db.Get(model); ok && !strings.Contains(model, "/") {
-		return model
-	}
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
-		if name == "" {
-			continue
-		}
-		if prefixed := name + "/" + model; db.listsExactly(prefixed) {
-			return prefixed
-		}
-	}
-	return model
-}
-
-// tableProviderNames spells a provider the way the price table keys it, where
-// that differs from the gateway's name: "fireworks_ai/accounts/fireworks/models/glm-5p3".
-var tableProviderNames = map[string]string{
-	"fireworks": "fireworks_ai",
-	"together":  "together_ai",
-}
-
-// listsExactly says whether the table has an entry under id itself, not
-// under id with its prefix stripped.
-func (db *ModelDB) listsExactly(id string) bool {
-	m, ok := db.Get(id)
-	return ok && m.ID == id
 }
 
 // GetPricing returns pricing info for a model.
@@ -292,115 +202,6 @@ func (db *ModelDB) CharacterCost(modelID string, characters int) (float64, bool)
 	return float64(characters) * m.Pricing.InputPerCharacter, true
 }
 
-// QueryCost returns the cost of the given number of queries, the unit rerank
-// is billed in. Returns 0, false if the model has no per-query price.
-func (db *ModelDB) QueryCost(modelID string, queries int) (float64, bool) {
-	m, ok := db.Get(modelID)
-	if !ok || m.Pricing.InputPerQuery == 0 {
-		return 0, false
-	}
-	return float64(queries) * m.Pricing.InputPerQuery, true
-}
-
-// PageCost returns the cost of reading the given number of document pages.
-// Returns 0, false if the model has no per-page price.
-func (db *ModelDB) PageCost(modelID string, pages int) (float64, bool) {
-	m, ok := db.Get(modelID)
-	if !ok || m.Pricing.PerPage == 0 {
-		return 0, false
-	}
-	return float64(pages) * m.Pricing.PerPage, true
-}
-
-// VideoCost returns the cost of generating the given seconds of video.
-// Returns 0, false if the model has no per-second output price.
-func (db *ModelDB) VideoCost(modelID string, seconds float64) (float64, bool) {
-	m, ok := db.Get(modelID)
-	if !ok || m.Pricing.OutputPerSecond == 0 {
-		return 0, false
-	}
-	return seconds * m.Pricing.OutputPerSecond, true
-}
-
-// ImageCost returns the cost of n images generated at the given size and
-// quality. The price table keys a model priced per pixel by quality and size,
-// as "hd/1024-x-1024/dall-e-3", so those keys are tried first; then the
-// model's own price per image. Returns 0, false if neither has a price.
-//
-// The keys are looked up exactly: Get would strip "1792-x-1024/" and answer
-// with the model's flat price, half the real one at that size. A request that
-// names no quality gets the API's default, standard.
-func (db *ModelDB) ImageCost(modelID, size, quality string, n int) (float64, bool) {
-	if n <= 0 {
-		n = 1
-	}
-	if quality == "" {
-		quality = "standard"
-	}
-	width, height, sized := parseImageSize(size)
-	if sized {
-		sizeKey := fmt.Sprintf("%d-x-%d", width, height)
-		for _, key := range []string{quality + "/" + sizeKey + "/" + modelID, sizeKey + "/" + modelID} {
-			m, ok := db.models[key]
-			if !ok {
-				continue
-			}
-			if perPixel := max(m.Pricing.InputPerPixel, m.Pricing.OutputPerPixel); perPixel > 0 {
-				return perPixel * float64(width*height) * float64(n), true
-			}
-			if perImage := imagePrice(m); perImage > 0 {
-				return perImage * float64(n), true
-			}
-		}
-	}
-	if m, ok := db.Get(modelID); ok {
-		if perImage := imagePrice(m); perImage > 0 {
-			return perImage * float64(n), true
-		}
-	}
-	return 0, false
-}
-
-// ImageTokenCost returns the cost of an image call billed in tokens, as the
-// gpt-image models are: text and image tokens in, image tokens out. Returns
-// 0, false if the model has no token price.
-func (db *ModelDB) ImageTokenCost(modelID string, textIn, imageIn, out int) (float64, bool) {
-	m, ok := db.Get(modelID)
-	if !ok || (m.Pricing.InputPerToken == 0 && m.Pricing.OutputPerImageToken == 0) {
-		return 0, false
-	}
-	imageInRate := m.Pricing.InputPerImageToken
-	if imageInRate == 0 {
-		imageInRate = m.Pricing.InputPerToken
-	}
-	outRate := m.Pricing.OutputPerImageToken
-	if outRate == 0 {
-		outRate = m.Pricing.OutputPerToken
-	}
-	return float64(textIn)*m.Pricing.InputPerToken + float64(imageIn)*imageInRate + float64(out)*outRate, true
-}
-
-// imagePrice is a model's price for one generated image. The table states it
-// as output_cost_per_image for most models and as input_cost_per_image for
-// some OpenAI ones, dall-e-3 among them.
-func imagePrice(m *ModelInfo) float64 {
-	return max(m.Pricing.OutputPerImage, m.Pricing.InputPerImage)
-}
-
-// parseImageSize reads an image size such as "1024x1024".
-func parseImageSize(size string) (width, height int, ok bool) {
-	w, h, found := strings.Cut(size, "x")
-	if !found {
-		return 0, 0, false
-	}
-	width, errW := strconv.Atoi(w)
-	height, errH := strconv.Atoi(h)
-	if errW != nil || errH != nil || width <= 0 || height <= 0 {
-		return 0, 0, false
-	}
-	return width, height, true
-}
-
 // ModelOverride defines config-level overrides for a model entry.
 // Pointer fields are optional — nil means "don't override".
 type ModelOverride struct {
@@ -488,12 +289,15 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 		}
 		if p.InputPerQuery != nil {
 			m.Pricing.InputPerQuery = *p.InputPerQuery
+			m.Pricing.inputPerQuerySet = true
 		}
 		if p.PerPage != nil {
 			m.Pricing.PerPage = *p.PerPage
+			m.Pricing.perPageSet = true
 		}
 		if p.OutputPerImage != nil {
 			m.Pricing.OutputPerImage = *p.OutputPerImage
+			m.Pricing.outputPerImageSet = true
 		}
 		if p.OutputPerSecond != nil {
 			m.Pricing.OutputPerSecond = *p.OutputPerSecond
@@ -538,4 +342,20 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 			m.Capabilities.Reasoning = *c.Reasoning
 		}
 	}
+}
+
+// WithExtra returns the bundled models plus extra, extra winning on a shared
+// ID. Neither input is modified.
+func WithExtra(bundled, extra map[string]*ModelInfo) map[string]*ModelInfo {
+	if len(extra) == 0 {
+		return bundled
+	}
+	out := make(map[string]*ModelInfo, len(bundled)+len(extra))
+	for id, m := range bundled {
+		out[id] = m
+	}
+	for id, m := range extra {
+		out[id] = m
+	}
+	return out
 }

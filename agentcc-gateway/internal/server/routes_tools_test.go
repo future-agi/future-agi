@@ -1,0 +1,116 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/toolrouter"
+)
+
+func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
+	s := &Server{}
+
+	// 1. GET /v1/tools
+	listReq := httptest.NewRequest(http.MethodGet, "/v1/tools?connector=github&limit=10&connectors_limit=25", nil)
+	listRec := httptest.NewRecorder()
+	s.handleListTools(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/tools status = %d, want 200", listRec.Code)
+	}
+	var listBody struct {
+		ConnectorCount  int                    `json:"connector_count"`
+		TotalConnectors int                    `json:"totalConnectors"`
+		ToolCount       int                    `json:"tool_count"`
+		TotalTools      int                    `json:"totalTools"`
+		TotalMatched    int                    `json:"total_matched"`
+		VerticalCounts  map[string]int         `json:"verticalCounts"`
+		Connectors      []map[string]any       `json:"connectors"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listBody); err != nil {
+		t.Fatalf("decode /v1/tools: %v", err)
+	}
+	if listBody.ConnectorCount < 2048 || listBody.TotalConnectors != listBody.ConnectorCount {
+		t.Fatalf("GET /v1/tools connector_count = %d (totalConnectors %d), want >= 2048", listBody.ConnectorCount, listBody.TotalConnectors)
+	}
+	if listBody.ToolCount < 20000 || listBody.TotalTools != listBody.ToolCount {
+		t.Fatalf("GET /v1/tools tool_count = %d (totalTools %d), want >= 20000", listBody.ToolCount, listBody.TotalTools)
+	}
+	if len(listBody.VerticalCounts) < 25 {
+		t.Fatalf("GET /v1/tools verticalCounts len = %d, want >= 25", len(listBody.VerticalCounts))
+	}
+	if len(listBody.Connectors) != 25 {
+		t.Fatalf("GET /v1/tools paginated connectors len = %d, want 25", len(listBody.Connectors))
+	}
+	if listBody.TotalMatched < 40 {
+		t.Fatalf("GET /v1/tools?connector=github total_matched = %d, want >= 40", listBody.TotalMatched)
+	}
+
+	// 2. POST /v1/tools/search (+ p95 < 25ms latency proof over 100 queries)
+	searchQueries := []string{
+		"create stripe checkout session",
+		"create a github pull request",
+		"post message to slack channel",
+		"search jira issues jql",
+		"invoke aws lambda function",
+	}
+	var latMs []float64
+	for i := 0; i < 100; i++ {
+		q := searchQueries[i%len(searchQueries)]
+		searchReq := httptest.NewRequest(http.MethodPost, "/v1/tools/search", strings.NewReader(`{"query":"`+q+`","top_k":5}`))
+		searchRec := httptest.NewRecorder()
+		t0 := time.Now()
+		s.handleSearchTools(searchRec, searchReq)
+		latMs = append(latMs, float64(time.Since(t0).Microseconds())/1000.0)
+		if searchRec.Code != http.StatusOK {
+			t.Fatalf("POST /v1/tools/search status = %d, want 200", searchRec.Code)
+		}
+		if i == 0 {
+			var searchBody toolrouter.SearchResponse
+			if err := json.Unmarshal(searchRec.Body.Bytes(), &searchBody); err != nil {
+				t.Fatalf("decode /v1/tools/search: %v", err)
+			}
+			if searchBody.TotalToolsIndexed < 20000 || len(searchBody.Results) == 0 {
+				t.Fatalf("unexpected search response: %+v", searchBody)
+			}
+			if searchBody.TokenReductionPct < 99.9 {
+				t.Errorf("TokenReductionPct = %.4f%%, want >= 99.9%%", searchBody.TokenReductionPct)
+			}
+			if searchBody.Results[0].Connector != "stripe" {
+				t.Errorf("expected top hit connector stripe, got %s (%s)", searchBody.Results[0].Connector, searchBody.Results[0].FullName)
+			}
+		}
+	}
+	sort.Float64s(latMs)
+	p95 := latMs[int(float64(len(latMs))*0.95)]
+	t.Logf("HTTP /v1/tools/search 100-query latency: p50=%.3fms p95=%.3fms", latMs[len(latMs)/2], p95)
+	if p95 >= 25.0 {
+		t.Fatalf("HTTP /v1/tools/search p95 = %.3fms, want < 25.0ms", p95)
+	}
+
+	// 3. POST /v1/tools/execute (safe read + fail-closed destructive)
+	execReq := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"github__get_repository","arguments":{"owner":"future-agi","repo":"omega"}}`))
+	execRec := httptest.NewRecorder()
+	s.handleExecuteTool(execRec, execReq)
+	if execRec.Code != http.StatusOK {
+		t.Fatalf("POST /v1/tools/execute status = %d, want 200 (%s)", execRec.Code, execRec.Body.String())
+	}
+	var execBody toolrouter.ExecuteResponse
+	if err := json.Unmarshal(execRec.Body.Bytes(), &execBody); err != nil {
+		t.Fatalf("decode /v1/tools/execute: %v", err)
+	}
+	if !execBody.OK || execBody.Request == nil || execBody.Request.URL != "https://api.github.com/repos/future-agi/omega" {
+		t.Fatalf("unexpected execute response: %+v", execBody)
+	}
+
+	denyReq := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"github__delete_file","arguments":{"owner":"future-agi","repo":"omega","path":"README.md","message":"rm","sha":"abc"}}`))
+	denyRec := httptest.NewRecorder()
+	s.handleExecuteTool(denyRec, denyReq)
+	if denyRec.Code != http.StatusForbidden {
+		t.Fatalf("destructive tool without approval status = %d, want 403", denyRec.Code)
+	}
+}

@@ -1,0 +1,1459 @@
+From f257d17b28ae8fb4bf84736c806b6a080c565dd2 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:05:10 +0000
+Subject: [PATCH 01/14] Test that an open row on a phone starts below the
+ Compare Data heading and status line
+
+At 360 and 390 the open row is a full-screen sheet that covers Back, the
+title and the incomplete-evidence line. These tests expect the sheet to
+start at the line's bottom, as the panel already does from sm up, and
+to keep a usable height when the floor is low on the screen.
+---
+ .../__tests__/row-panel-phone-sheet.test.jsx  | 45 ++++++++++++++--
+ .../__tests__/compare-analysis-owner.test.jsx | 51 +++++++++++++++++++
+ .../src/utils/__tests__/drawerLayer.test.js   | 27 +++++++++-
+ 3 files changed, 118 insertions(+), 5 deletions(-)
+
+diff --git a/frontend/src/sections/common/RowPanel/__tests__/row-panel-phone-sheet.test.jsx b/frontend/src/sections/common/RowPanel/__tests__/row-panel-phone-sheet.test.jsx
+index 34d736309..fff0b5c66 100644
+--- a/frontend/src/sections/common/RowPanel/__tests__/row-panel-phone-sheet.test.jsx
++++ b/frontend/src/sections/common/RowPanel/__tests__/row-panel-phone-sheet.test.jsx
+@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+ import { render } from "src/utils/test-utils";
+ import { installViewport } from "src/sections/omega/shell/__tests__/test-providers";
+-import RowPanelShell from "../RowPanelShell";
++import RowPanelShell, { RowPanelSheetFloor } from "../RowPanelShell";
+ 
+ const original = window.matchMedia;
+ afterEach(() => {
+@@ -11,9 +11,9 @@ afterEach(() => {
+   window.matchMedia = original;
+ });
+ 
+-const mount = (width, onClose = vi.fn()) => {
++const mount = (width, onClose = vi.fn(), floor) => {
+   installViewport(width);
+-  render(
++  const shell = (
+     <RowPanelShell
+       open
+       onClose={onClose}
+@@ -22,7 +22,16 @@ const mount = (width, onClose = vi.fn()) => {
+       header={{ title: "Row 1", onPrev: vi.fn(), onNext: vi.fn() }}
+     >
+       <div>body</div>
+-    </RowPanelShell>,
++    </RowPanelShell>
++  );
++  render(
++    floor === undefined ? (
++      shell
++    ) : (
++      <RowPanelSheetFloor.Provider value={floor}>
++        {shell}
++      </RowPanelSheetFloor.Provider>
++    ),
+   );
+   return onClose;
+ };
+@@ -35,6 +44,34 @@ describe("Row panel on a phone", () => {
+     expect(within(sheet).getByTestId("row-panel")).toBeTruthy();
+   });
+ 
++  it("covers the whole screen when its host sets no floor", () => {
++    mount(390);
++    const style = getComputedStyle(screen.getByTestId("row-panel-sheet"));
++    expect(style.top).toBe("0px");
++    expect(style.bottom).toBe("0px");
++  });
++
++  it("starts below the floor its host sets, so the page heading above stays in view", () => {
++    mount(390, vi.fn(), 369);
++    const style = getComputedStyle(screen.getByTestId("row-panel-sheet"));
++    expect(style.position).toBe("fixed");
++    expect(style.top).toBe("369px");
++    expect(style.bottom).toBe("0px");
++    expect(style.left).toBe("0px");
++    expect(style.right).toBe("0px");
++    expect(screen.getByRole("button", { name: "Back to rows" })).toBeVisible();
++  });
++
++  it("keeps a usable sheet when the floor would leave too little room", () => {
++    const height = window.innerHeight;
++    mount(360, vi.fn(), height - 40);
++    const top = parseFloat(
++      getComputedStyle(screen.getByTestId("row-panel-sheet")).top,
++    );
++    expect(top).toBeLessThanOrEqual(height - 320);
++    expect(top).toBeGreaterThanOrEqual(0);
++  });
++
+   it("has its own Back button that closes the row", () => {
+     const onClose = mount(390);
+     fireEvent.click(screen.getByRole("button", { name: "Back to rows" }));
+diff --git a/frontend/src/sections/experiment-detail/__tests__/compare-analysis-owner.test.jsx b/frontend/src/sections/experiment-detail/__tests__/compare-analysis-owner.test.jsx
+index 65896086b..8c657edf2 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/compare-analysis-owner.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/compare-analysis-owner.test.jsx
+@@ -601,6 +601,57 @@ it.each(widths)(
+   },
+ );
+ 
++it.each([360, 390, 1440])(
++  "a1 the open row starts below the inline line so Back, the title and the line stay in view at %ipx",
++  async (width) => {
++    const LINE_BOTTOM = 369;
++    const rect = HTMLElement.prototype.getBoundingClientRect;
++    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
++      function measured() {
++        if (this.dataset?.testid === "compare-analysis-status")
++          return {
++            x: 0,
++            y: 300,
++            top: 300,
++            left: 0,
++            right: width,
++            bottom: LINE_BOTTOM,
++            width,
++            height: LINE_BOTTOM - 300,
++            toJSON() {},
++          };
++        return rect.call(this);
++      },
++    );
++    const f = setup(width);
++    f.seedWarm();
++    openData(f, { drawer: true });
++    await drawerReady();
++    await settled(f, "error");
++    expectInlineOnly(f);
++    await waitFor(() =>
++      expect(
++        getComputedStyle(screen.getByTestId("result-drawer-overlay")).top,
++      ).toBe(`${LINE_BOTTOM}px`),
++    );
++    const sheet = screen.queryByTestId("row-panel-sheet");
++    if (width < 600) {
++      // The phone sheet is the layer the reader sees: it starts at the
++      // line's bottom too, never over the page's Back, title and line.
++      expect(sheet).not.toBeNull();
++      expect(getComputedStyle(sheet).position).toBe("fixed");
++      expect(getComputedStyle(sheet).top).toBe(`${LINE_BOTTOM}px`);
++      expect(getComputedStyle(sheet).bottom).toBe("0px");
++      expect(
++        within(sheet).getByRole("button", { name: "Back to rows" }),
++      ).toBeVisible();
++    } else {
++      expect(sheet).toBeNull();
++    }
++    expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
++  },
++);
++
+ const nonmatches = [
+   [
+     "unrelated conflict",
+diff --git a/frontend/src/utils/__tests__/drawerLayer.test.js b/frontend/src/utils/__tests__/drawerLayer.test.js
+index 3c87e425a..5d449ed81 100644
+--- a/frontend/src/utils/__tests__/drawerLayer.test.js
++++ b/frontend/src/utils/__tests__/drawerLayer.test.js
+@@ -1,6 +1,10 @@
+ import { createTheme } from "@mui/material/styles";
+ import { describe, expect, it } from "vitest";
+-import { rightDrawerLayer } from "../drawerLayer";
++import {
++  PHONE_SHEET_MIN_HEIGHT,
++  phoneSheetTop,
++  rightDrawerLayer,
++} from "../drawerLayer";
+ 
+ const theme = createTheme();
+ 
+@@ -22,3 +26,24 @@ describe("right drawer layer", () => {
+     });
+   });
+ });
++
++describe("phone sheet top", () => {
++  it("covers the screen from its top when the host sets no floor", () => {
++    expect(phoneSheetTop(0, 844)).toBe(0);
++    expect(phoneSheetTop(undefined, 844)).toBe(0);
++    expect(phoneSheetTop(Number.NaN, 844)).toBe(0);
++    expect(phoneSheetTop(-12, 844)).toBe(0);
++  });
++
++  it("starts below the host's heading and status line", () => {
++    expect(phoneSheetTop(369, 844)).toBe(369);
++    expect(phoneSheetTop(364.6, 780)).toBe(365);
++  });
++
++  it("never leaves the sheet shorter than its minimum height", () => {
++    expect(PHONE_SHEET_MIN_HEIGHT).toBe(320);
++    expect(phoneSheetTop(700, 844)).toBe(844 - PHONE_SHEET_MIN_HEIGHT);
++    expect(phoneSheetTop(400, 500)).toBe(500 - PHONE_SHEET_MIN_HEIGHT);
++    expect(phoneSheetTop(400, 200)).toBe(0);
++  });
++});
+-- 
+2.43.0
+
+
+From 375ad351845737ac633e70a8888221e325a02a9f Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:05:12 +0000
+Subject: [PATCH 02/14] Open a row on a phone below the Compare Data heading
+ and status line
+
+The phone row sheet now starts at the floor its host sets instead of the
+top of the screen. Compare runs Data sets that floor to the bottom of the
+analysis status line, so Back, the title and the incomplete-evidence line
+stay visible and clickable while a row is open. Other row panels set no
+floor and still cover the whole screen. The sheet always keeps at least
+320 px of height.
+---
+ .../common/RowPanel/RowPanelShell.jsx         | 33 +++++++++++++++++--
+ .../results/RunResultsView.jsx                |  8 +++--
+ frontend/src/utils/drawerLayer.js             | 22 +++++++++++++
+ 3 files changed, 59 insertions(+), 4 deletions(-)
+
+diff --git a/frontend/src/sections/common/RowPanel/RowPanelShell.jsx b/frontend/src/sections/common/RowPanel/RowPanelShell.jsx
+index 8cf3c35e1..df36a9a67 100644
+--- a/frontend/src/sections/common/RowPanel/RowPanelShell.jsx
++++ b/frontend/src/sections/common/RowPanel/RowPanelShell.jsx
+@@ -1,4 +1,11 @@
+-import React, { useEffect, useId, useRef, useState } from "react";
++import React, {
++  createContext,
++  useContext,
++  useEffect,
++  useId,
++  useRef,
++  useState,
++} from "react";
+ import PropTypes from "prop-types";
+ import {
+   Box,
+@@ -17,6 +24,7 @@ import ResizableSplit from "src/sections/annotations/queues/annotate/resizable-s
+ import { withKeyHint } from "src/utils/keymap";
+ import { KeyHintTitle } from "src/sections/common/ux/KeyHintTooltip";
+ import { fmtCount } from "src/sections/common/format/fmt";
++import { phoneSheetTop } from "src/utils/drawerLayer";
+ import { visuallyHidden } from "src/components/NotInRelease/notInRelease";
+ 
+ const MIN_LEFT = 360;
+@@ -156,6 +164,23 @@ OffTabLabel.propTypes = {
+   lineId: PropTypes.string,
+ };
+ 
++/**
++ * The lowest top (px from the viewport top) a phone sheet may take. A host
++ * whose page heading must stay in view while a row is open (Compare runs
++ * Data: Back, the title and the analysis status line) provides that
++ * heading's bottom; the sheet starts below it. Default 0: the whole screen.
++ */
++export const RowPanelSheetFloor = createContext(0);
++
++/** A `Box` that sets RowPanelSheetFloor (`floor`) for the row panels in it. */
++export const RowPanelSheetFloorBox = ({ floor = 0, ...props }) => (
++  <RowPanelSheetFloor.Provider value={floor}>
++    <Box {...props} />
++  </RowPanelSheetFloor.Provider>
++);
++
++RowPanelSheetFloorBox.propTypes = { floor: PropTypes.number };
++
+ /** `12 of 71 filtered`, `– of 71 filtered` (outside the set), `3 of 248`. */
+ export const positionText = (position) => {
+   if (!position || !Number.isFinite(position.total)) return "";
+@@ -249,6 +274,7 @@ const RowPanelShell = ({
+   // not a pane inside the page.
+   const phone = useMediaQuery("(max-width:599.95px)");
+   const sheet = forcedFull && phone;
++  const sheetFloor = useContext(RowPanelSheetFloor);
+   const isFull = full || forcedFull;
+   // RV#16: while it covers the grid on a narrow window, the panel ends at
+   // the window's right edge even when the page around it is wider (so the
+@@ -526,7 +552,10 @@ const RowPanelShell = ({
+         data-testid="row-panel-sheet"
+         sx={{
+           position: "fixed",
+-          inset: 0,
++          top: phoneSheetTop(sheetFloor, window.innerHeight),
++          right: 0,
++          bottom: 0,
++          left: 0,
+           zIndex: (t) => t.zIndex.modal,
+           bgcolor: "background.paper",
+           display: "flex",
+diff --git a/frontend/src/sections/experiment-detail/results/RunResultsView.jsx b/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
+index 71ee1e908..cd7cc1fa5 100644
+--- a/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
++++ b/frontend/src/sections/experiment-detail/results/RunResultsView.jsx
+@@ -74,6 +74,7 @@ import ResultsGrid from "./ResultsGrid";
+ import ResultsToolbar, { anyWorseTip } from "./ResultsToolbar";
+ import EvalBaselineChips from "./EvalBaselineChips";
+ import ResultsFilterBar from "./ResultsFilterBar";
++import { RowPanelSheetFloorBox } from "src/sections/common/RowPanel/RowPanelShell";
+ import {
+   compareDataRole,
+   useCompareDataAnalysisState,
+@@ -2164,7 +2165,10 @@ const RunResultsView = ({
+         }}
+       />
+ 
+-      <Box
++      {/* L-01: on a phone the open row is a sheet; it starts below the
++          heading and the status line, as the panel does from sm up. */}
++      <RowPanelSheetFloorBox
++        floor={evidenceFloor}
+         data-results-grid=""
+         sx={{
+           flex: 1,
+@@ -2398,7 +2402,7 @@ const RunResultsView = ({
+             </Stack>
+           }
+         />
+-      </Box>
++      </RowPanelSheetFloorBox>
+ 
+       {rescore.dialog}
+       {versionDoor.dialog}
+diff --git a/frontend/src/utils/drawerLayer.js b/frontend/src/utils/drawerLayer.js
+index ecdf77056..c335cd7b5 100644
+--- a/frontend/src/utils/drawerLayer.js
++++ b/frontend/src/utils/drawerLayer.js
+@@ -38,3 +38,25 @@ export const RIGHT_DRAWER_CONTENT_FITS_PHONE = {
+     borderLeftWidth: { xs: 0, sm: "1px" },
+   },
+ };
++
++/**
++ * The least height a phone sheet keeps when a host's floor pushes it down:
++ * its own Back bar, the row's header, the tabs and a few lines of the body.
++ */
++export const PHONE_SHEET_MIN_HEIGHT = 320;
++
++/**
++ * Where a phone sheet (an open row that fills the screen) starts, in px from
++ * the viewport top. With no floor it covers the whole screen. A host whose
++ * page heading must stay readable and clickable while the row is open (Back,
++ * the title and an in-flow status line) passes that heading's bottom as
++ * `floor`; the sheet then starts there and keeps the rest of the screen.
++ * It never starts so low that it is shorter than PHONE_SHEET_MIN_HEIGHT.
++ */
++export function phoneSheetTop(floor, viewportHeight) {
++  if (!Number.isFinite(floor) || floor <= 0) return 0;
++  const room = Number.isFinite(viewportHeight)
++    ? viewportHeight - PHONE_SHEET_MIN_HEIGHT
++    : 0;
++  return Math.max(0, Math.min(Math.round(floor), room));
++}
+-- 
+2.43.0
+
+
+From 1f7affc8ef9b1f7e4e2e87c33892b6c268194229 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:53:27 +0000
+Subject: [PATCH 03/14] Test that root-causes reads stop starting attempts when
+ demand ends
+
+---
+ .../matrix/__tests__/rootCausesQuery.test.jsx | 88 ++++++++++++++++++-
+ 1 file changed, 87 insertions(+), 1 deletion(-)
+
+diff --git a/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx b/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx
+index bb05e2cbb..ac6873e7b 100644
+--- a/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx
++++ b/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx
+@@ -3,10 +3,13 @@ import {
+   QueryCache,
+   QueryClient,
+   QueryClientProvider,
++  focusManager,
++  onlineManager,
+ } from "@tanstack/react-query";
+ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+ import { afterEach, expect, it, vi } from "vitest";
+ import { handleError } from "src/utils/queryErrorHandler";
++import { ROOT_CAUSES_ROLE } from "../rootCausesQuery";
+ import { useRootCauses } from "../useMatrixData";
+ 
+ const { get, enqueueSnackbar } = vi.hoisted(() => ({
+@@ -106,9 +109,10 @@ function mockTransport(...initialReplies) {
+ }
+ 
+ // eslint-disable-next-line react/prop-types -- test-only reader
+-function Reader({ id, scope, enabled = true }) {
++function Reader({ id, scope, enabled = true, role }) {
+   const { data, error, status, fetchStatus } = useRootCauses(scope, {
+     enabled,
++    role,
+   });
+   return (
+     <output data-testid={id}>
+@@ -363,3 +367,85 @@ it("a12 does not start another retry chain when a follower joins a settled error
+   );
+   expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+ });
++
++it.each(["before the response", "while the retry is paused"])(
++  "settles the last in-flight refusal without retrying when demand ends %s",
++  async (when) => {
++    const message =
++      "Immutable run evidence is incomplete or incompatible with analysis.";
++    const evidence = { statusCode: 409, message, result: message };
++    let reject;
++    const held = new Promise((_, fail) => {
++      reject = fail;
++    });
++    mockTransport([roster, analysis("unexpected retry")]);
++    get.mockReturnValueOnce(held);
++    const { a, commit } = mountReaders();
++    const terminal = vi.spyOn(a.getQueryCache().config, "onError");
++    const drawer = {
++      id: "drawer",
++      scope: roster,
++      role: ROOT_CAUSES_ROLE.MATRIX_DRAWER,
++    };
++    const disabled = { id: "disabled", scope: roster, enabled: false };
++    commit([drawer, disabled]);
++    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
++    const query = queryFor(a, roster);
++    const paused = when === "while the retry is paused";
++
++    try {
++      if (paused) {
++        focusManager.setFocused(false);
++        await act(async () => reject(evidence));
++        await waitFor(() => expect(query.state.fetchStatus).toBe("paused"));
++        expect(query.state.fetchFailureReason).toBe(evidence);
++        expect(terminal).not.toHaveBeenCalled();
++      }
++      commit([disabled]);
++      await waitFor(() => expect(query.isActive()).toBe(false));
++      expect(query.getObserversCount()).toBe(1);
++      expect(query.state.fetchStatus).toBe(paused ? "paused" : "fetching");
++      expect(terminal).not.toHaveBeenCalled();
++      await act(async () => {
++        if (paused) focusManager.setFocused(true);
++        else reject(evidence);
++      });
++      await waitFor(() => expect(query.state.fetchStatus).toBe("idle"));
++      expect(get).toHaveBeenCalledTimes(1);
++      expect(query.state.error).toBe(evidence);
++      expect(query.meta.errorHandled).toBe(false);
++      expect(terminal).toHaveBeenCalledExactlyOnceWith(evidence, query);
++      expect(enqueueSnackbar).toHaveBeenCalledExactlyOnceWith(message, {
++        variant: "error",
++      });
++    } finally {
++      focusManager.setFocused(undefined);
++    }
++  },
++);
++
++it("does not start a queued read on reconnect after demand ends", async () => {
++  const { a, commit } = mountReaders();
++  const terminal = vi.spyOn(a.getQueryCache().config, "onError");
++  const reader = { id: "reader", scope: roster };
++  mockTransport([roster, analysis("unexpected read")]);
++  onlineManager.setOnline(false);
++  try {
++    commit([reader]);
++    const query = queryFor(a, roster);
++    await waitFor(() => {
++      expect(query.isActive()).toBe(true);
++      expect(query.state.fetchStatus).toBe("paused");
++    });
++    expect(get).not.toHaveBeenCalled();
++    commit([{ ...reader, enabled: false }]);
++    await waitFor(() => expect(query.isActive()).toBe(false));
++    await act(async () => onlineManager.setOnline(true));
++    await waitFor(() => expect(query.state.fetchStatus).toBe("idle"));
++    expect(get).not.toHaveBeenCalled();
++    expect(query.state.error).toBeNull();
++    expect(terminal).not.toHaveBeenCalled();
++  } finally {
++    onlineManager.setOnline(true);
++  }
++});
+-- 
+2.43.0
+
+
+From 5f4bc4c947829f7d8e1e353a2a8f34a995c19faa Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:56:05 +0000
+Subject: [PATCH 04/14] Stop starting root-causes attempts when demand ends
+ without interrupting the current read
+
+---
+ .../matrix/rootCausesQuery.js                 | 41 ++++++++++++++++---
+ 1 file changed, 36 insertions(+), 5 deletions(-)
+
+diff --git a/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js b/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js
+index 0130381e5..fd1fe0080 100644
+--- a/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js
++++ b/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js
+@@ -18,6 +18,7 @@
+ // - only the Matrix grid's background read → the usual retries, no toast.
+ import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
+ import {
++  CancelledError,
+   QueryObserver,
+   hashKey,
+   isServer,
+@@ -147,8 +148,37 @@ class RootCausesOwner {
+           params,
+         }),
+       staleTime: 30_000,
+-      retry: (count, error) =>
+-        owner.policy(error) === "inline" ? false : fallback(count, error),
++      retry: (count, error) => {
++        const roles = owner.liveRoles();
++        return (
++          roles.length > 0 &&
++          rootCausesFailurePolicy(error, roles) !== "inline" &&
++          fallback(count, error)
++        );
++      },
++      behavior: {
++        onFetch(context) {
++          // TanStack does not recheck retry permission after waiting for
++          // backoff, focus or reconnect. Gate the actual attempt as well.
++          const { fetchFn } = context;
++          let attempted = false;
++          let lastError;
++          context.fetchFn = async () => {
++            if (!owner.liveRoles().length) {
++              if (attempted) throw lastError;
++              // A paused initial read never reached the transport.
++              throw new CancelledError({ revert: true });
++            }
++            attempted = true;
++            try {
++              return await fetchFn();
++            } catch (error) {
++              lastError = error;
++              throw error;
++            }
++          };
++        },
++      },
+       meta: {
+         get errorHandled() {
+           // QueryCache calls the global handler after storing the error.
+@@ -161,16 +191,17 @@ class RootCausesOwner {
+     this.result = this.observer.getCurrentResult();
+   }
+ 
+-  roles() {
++  liveRoles() {
+     const live = [];
+     this.readers.forEach((r) => {
+       if (r.enabled) live.push(r);
+     });
+-    return live.length ? live : this.lastRoles;
++    return live;
+   }
+ 
+   policy(error) {
+-    return rootCausesFailurePolicy(error, this.roles());
++    const live = this.liveRoles();
++    return rootCausesFailurePolicy(error, live.length ? live : this.lastRoles);
+   }
+ 
+   register(id, reader) {
+-- 
+2.43.0
+
+
+From ecea93aa65b87b08a31126b05baba5f57e198caf Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:59:13 +0000
+Subject: [PATCH 05/14] Test that a disabling commit blocks a saved root-causes
+ refetch
+
+---
+ .../matrix/__tests__/rootCausesQuery.test.jsx | 32 +++++++++++++++++--
+ 1 file changed, 30 insertions(+), 2 deletions(-)
+
+diff --git a/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx b/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx
+index ac6873e7b..ea3baaf4f 100644
+--- a/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx
++++ b/frontend/src/sections/experiment-detail/matrix/__tests__/rootCausesQuery.test.jsx
+@@ -109,11 +109,14 @@ function mockTransport(...initialReplies) {
+ }
+ 
+ // eslint-disable-next-line react/prop-types -- test-only reader
+-function Reader({ id, scope, enabled = true, role }) {
+-  const { data, error, status, fetchStatus } = useRootCauses(scope, {
++function Reader({ id, scope, enabled = true, role, onLayout }) {
++  const { data, error, status, fetchStatus, refetch } = useRootCauses(scope, {
+     enabled,
+     role,
+   });
++  React.useLayoutEffect(() => {
++    onLayout?.(refetch);
++  }, [onLayout, refetch]);
+   return (
+     <output data-testid={id}>
+       {JSON.stringify({ data: data ?? null, error, status, fetchStatus })}
+@@ -449,3 +452,28 @@ it("does not start a queued read on reconnect after demand ends", async () => {
+     onlineManager.setOnline(true);
+   }
+ });
++
++it("blocks a saved refetch in the commit that disables its reader", async () => {
++  const data = analysis("original");
++  mockTransport([roster, data]);
++  const { a, commit } = mountReaders();
++  const capture = vi.fn();
++  const reader = { id: "reader", scope: roster };
++  commit([{ ...reader, onLayout: capture }]);
++  await waitFor(() => expect(read(reader.id)).toEqual(success(data)));
++  expect(get).toHaveBeenCalledTimes(1);
++  const [savedRefetch] = capture.mock.lastCall;
++  const refetchInLayout = vi.fn(() => savedRefetch());
++  commit([{ ...reader, enabled: false, onLayout: refetchInLayout }]);
++  expect(refetchInLayout).toHaveBeenCalledTimes(1);
++  await act(async () => {
++    await refetchInLayout.mock.results[0].value;
++    await savedRefetch();
++  });
++  expect(get).toHaveBeenCalledTimes(1);
++
++  commit([reader]);
++  await waitFor(() => expect(queryFor(a, roster).isActive()).toBe(true));
++  await act(() => savedRefetch());
++  expect(get).toHaveBeenCalledTimes(2);
++});
+-- 
+2.43.0
+
+
+From 8c2bfc5466d585dfcae86e4a6338e0c8f094abd2 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:02:29 +0000
+Subject: [PATCH 06/14] Block root-causes refetches before layout when a reader
+ is disabled
+
+---
+ .../matrix/rootCausesQuery.js                 | 30 +++++++++++--------
+ 1 file changed, 17 insertions(+), 13 deletions(-)
+
+diff --git a/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js b/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js
+index fd1fe0080..d777289b5 100644
+--- a/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js
++++ b/frontend/src/sections/experiment-detail/matrix/rootCausesQuery.js
+@@ -16,7 +16,13 @@
+ //   per fetch and no toast (the page says it inline);
+ // - anything else with any reporting reader → the usual retries and toast;
+ // - only the Matrix grid's background read → the usual retries, no toast.
+-import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
++import {
++  useEffect,
++  useId,
++  useInsertionEffect,
++  useMemo,
++  useSyncExternalStore,
++} from "react";
+ import {
+   CancelledError,
+   QueryObserver,
+@@ -212,18 +218,17 @@ class RootCausesOwner {
+   }
+ 
+   unregister(id) {
+-    if (!this.readers.delete(id)) return;
+-    // The last reader left: stop observing now, as React Query does when
+-    // its last observer unmounts (a fetch in flight keeps going; a later
+-    // reader resumes it rather than starting another, and a reader that
+-    // mounts after it settled is a real mount with the usual refetch).
++    if (this.readers.delete(id)) this.schedule();
++  }
++
++  detachIfUnused() {
++    // Detach after the last reader leaves, without aborting its transport.
+     if (!this.readers.size && this.attached) {
+       this.attached = false;
+       this.enabled = false;
+       this.unsubscribeObserver?.();
+       this.unsubscribeObserver = null;
+     }
+-    this.schedule();
+   }
+ 
+   // Readers join, leave and change in effects; StrictMode and one commit
+@@ -246,11 +251,7 @@ class RootCausesOwner {
+     if (needed.length) this.lastRoles = needed;
+     const enabled = needed.length > 0;
+     if (!this.readers.size) {
+-      if (this.attached) {
+-        this.attached = false;
+-        this.unsubscribeObserver?.();
+-        this.unsubscribeObserver = null;
+-      }
++      this.detachIfUnused();
+       return;
+     }
+     if (!this.attached) {
+@@ -390,10 +391,13 @@ export function useRootCausesQuery(
+   const needed =
+     rootCausesEligible({ datasetId, runIds, baselineId }) && enabled !== false;
+   const id = useId();
+-  useEffect(() => {
++  // Publish permission before any layout effect can call a saved refetch.
++  // This only updates membership; observer work stays outside this effect.
++  useInsertionEffect(() => {
+     owner.register(id, { role, enabled: needed, matches });
+     return () => owner.unregister(id);
+   }, [owner, id, role, needed, matches]);
++  useEffect(() => () => owner.detachIfUnused(), [owner]);
+   const result = useSyncExternalStore(
+     owner.subscribe,
+     owner.getSnapshot,
+-- 
+2.43.0
+
+
+From 3bf5cb71efa4eaedc108be2b3e8adf450f6097b5 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:53:22 +0000
+Subject: [PATCH 07/14] Test verdict recovery after pausing during an analysis
+ refusal
+
+---
+ .../ResultsVerdict.pause-refusal.test.jsx     | 77 +++++++++++++++++++
+ 1 file changed, 77 insertions(+)
+ create mode 100644 frontend/src/sections/experiment-detail/results/__tests__/ResultsVerdict.pause-refusal.test.jsx
+
+diff --git a/frontend/src/sections/experiment-detail/results/__tests__/ResultsVerdict.pause-refusal.test.jsx b/frontend/src/sections/experiment-detail/results/__tests__/ResultsVerdict.pause-refusal.test.jsx
+new file mode 100644
+index 000000000..51366fb67
+--- /dev/null
++++ b/frontend/src/sections/experiment-detail/results/__tests__/ResultsVerdict.pause-refusal.test.jsx
+@@ -0,0 +1,77 @@
++import React from "react";
++import { render, screen } from "@testing-library/react";
++import { MemoryRouter } from "react-router-dom";
++import { expect, it, vi } from "vitest";
++import ResultsVerdict from "../ResultsVerdict";
++
++const matrix = vi.hoisted(() => ({ data: undefined }));
++vi.mock("src/api/develop/r2", () => ({
++  useMatrix: (_params, { enabled }) => (enabled ? matrix : {}),
++  useRunConfigs: () => ({}),
++  configKeyOf: (run) => run.run_id,
++}));
++vi.mock("src/sections/common/Datasets/datasetKind", () => ({
++  useDatasetKind: () => ({ kind: "task_suite" }),
++}));
++vi.mock("../../paths/usePagePair", () => ({
++  default: () => ({ candidateId: "candidate" }),
++}));
++
++const runIds = ["base", "candidate"];
++
++function matrixPayload(candidateWins) {
++  return {
++    summary: {
++      runs: runIds.map((run_id, i) => ({ run_id, label: `#${i + 1}` })),
++    },
++    columns: {
++      base: { trials: 1 },
++      candidate: { trials: 1 },
++    },
++    rows: Array.from({ length: 40 }, (_, i) => ({
++      row_id: `row-${i}`,
++      cells: {
++        base: { trials: [i % 2] },
++        candidate: { trials: [candidateWins ? 1 : i % 2] },
++      },
++    })),
++  };
++}
++
++function viewOf(incompleteEvidence, frozen = false) {
++  return (
++    <MemoryRouter initialEntries={["/compare/data?cand=candidate"]}>
++      <ResultsVerdict
++        datasetId="dataset"
++        mode="compare"
++        runIds={runIds}
++        baselineId="base"
++        incompleteEvidence={incompleteEvidence}
++        frozen={frozen}
++      />
++    </MemoryRouter>
++  );
++}
++
++it("recovers the verdict current at pause time when analysis was refused", () => {
++  const verdict = () => screen.getByTestId("results-verdict");
++  matrix.data = matrixPayload(false);
++  const view = render(viewOf(false));
++  expect(verdict()).toHaveTextContent("Too close to call");
++
++  view.rerender(viewOf(true));
++  matrix.data = matrixPayload(true);
++  view.rerender(viewOf(true));
++  expect(verdict()).toHaveTextContent(/^Recorded results are shown below\.$/);
++
++  view.rerender(viewOf(true, true));
++  expect(verdict()).toHaveTextContent(/^Recorded results are shown below\.$/);
++  view.rerender(viewOf(false, true));
++  expect(verdict()).toHaveTextContent("+50.0 pts");
++
++  matrix.data = matrixPayload(false);
++  view.rerender(viewOf(false, true));
++  expect(verdict()).toHaveTextContent("+50.0 pts");
++  view.rerender(viewOf(false));
++  expect(verdict()).toHaveTextContent("Too close to call");
++});
+-- 
+2.43.0
+
+
+From fe1a3879329c774199e85bb13c23e055c6750da9 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:54:47 +0000
+Subject: [PATCH 08/14] Keep the pause-time verdict when analysis is refused
+
+---
+ .../experiment-detail/results/ResultsVerdict.jsx       | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx b/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
+index c00ab10f5..4085164e9 100644
+--- a/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
++++ b/frontend/src/sections/experiment-detail/results/ResultsVerdict.jsx
+@@ -343,16 +343,16 @@ export default function ResultsVerdict({
+   });
+   if (banner && banner.baseId === baselineId && banner.candId === leadKey)
+     return null;
+-  if (incompleteEvidence)
+-    return (
+-      <VerdictStrip items={[]} neutral={RECORDED_RESULTS_LINE} after={after} />
+-    );
+   // Otherwise the baseline's own move is one more line under `+N`.
+   const fresh = baseItem
+     ? [...items, onBase ? baseItem : { ...baseItem, last: true }]
+     : items;
+-  // P7: `Pause updates` holds the verdict with the rows.
++  // P7: `Pause updates` holds the verdict with the rows, even during a refusal.
+   if (!frozen || !held.current?.length) held.current = fresh;
++  if (incompleteEvidence)
++    return (
++      <VerdictStrip items={[]} neutral={RECORDED_RESULTS_LINE} after={after} />
++    );
+   const all = frozen ? held.current : fresh;
+   const lead = onBase && baseItem ? baseItem.key : leadKey;
+   // IT-R5 G3 (P1, S6): `Why ▾` (after) replaces every line's own `See why`.
+-- 
+2.43.0
+
+
+From ceedb040dfda85370f7100402f2f7fa207f13f93 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 16:57:35 +0000
+Subject: [PATCH 09/14] Classify expression run operands in compare routes
+
+---
+ .../__tests__/compare-runs-legacy.test.jsx    | 37 +++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx b/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx
+index 65368337c..ab47be84f 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx
+@@ -892,6 +892,43 @@ it("h14 preserves native Results reads with a legacy-looking non-run filter lite
+   expect(enqueueSnackbar.mock.calls).toEqual([]);
+ });
+ 
++const expressionFilters = (expr) =>
++  JSON.stringify([
++    { type: "split", values: ["test"] },
++    { type: "expression", expr },
++  ]);
++
++it.each([
++  `run('${CLASSIC}').latency > 1`,
++  `RuN ( “${CLASSIC}” ).latency > 1`,
++  `run("legacy\\:${CLASSIC.slice("legacy:".length)}").latency > 1`,
++])(
++  "h14 blocks a classic expression operand from native reads: %s",
++  async (expr) => {
++    const filters = expressionFilters(expr);
++    const href = native("data", { filters });
++    const view = mount(href);
++    await settle();
++    expect(view.calls.filter(isResults)).toEqual([]);
++    expect(enqueueSnackbar.mock.calls).toEqual([]);
++  },
++);
++
++it("h14 keeps a run-like expression inside a string literal on native reads", async () => {
++  const filters = expressionFilters(
++    `output.message = 'run(\"${CLASSIC}\").latency > 1'`,
++  );
++  const href = native("data", { filters });
++  const view = mount(href);
++  await settle();
++  expect(view.calls.filter(({ url }) => url === RESULTS)).toContainEqual(
++    expect.objectContaining({
++      params: expect.objectContaining({ filters }),
++    }),
++  );
++  expect(enqueueSnackbar.mock.calls).toEqual([]);
++});
++
+ // Frozen P0 fixtures. P3 can compare the new predicate against the same list;
+ // operand decoding and trimming belong to the route, not to this predicate.
+ const legacyVerdicts = [
+-- 
+2.43.0
+
+
+From ec1560e25547f955358d0270ca670400e4ea2d9f Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:11:19 +0000
+Subject: [PATCH 10/14] Block legacy expression operands before native reads
+
+---
+ .../__tests__/compare-runs-legacy.test.jsx    |  3 +--
+ frontend/src/utils/legacyRunIds.js            | 25 +++++++++++++++----
+ 2 files changed, 21 insertions(+), 7 deletions(-)
+
+diff --git a/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx b/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx
+index ab47be84f..7c9dd1f74 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/compare-runs-legacy.test.jsx
+@@ -916,7 +916,7 @@ it.each([
+ 
+ it("h14 keeps a run-like expression inside a string literal on native reads", async () => {
+   const filters = expressionFilters(
+-    `output.message = 'run(\"${CLASSIC}\").latency > 1'`,
++    `output.message = 'run("${CLASSIC}").latency > 1'`,
+   );
+   const href = native("data", { filters });
+   const view = mount(href);
+@@ -926,7 +926,6 @@ it("h14 keeps a run-like expression inside a string literal on native reads", as
+       params: expect.objectContaining({ filters }),
+     }),
+   );
+-  expect(enqueueSnackbar.mock.calls).toEqual([]);
+ });
+ 
+ // Frozen P0 fixtures. P3 can compare the new predicate against the same list;
+diff --git a/frontend/src/utils/legacyRunIds.js b/frontend/src/utils/legacyRunIds.js
+index 15c3d4a67..132961156 100644
+--- a/frontend/src/utils/legacyRunIds.js
++++ b/frontend/src/utils/legacyRunIds.js
+@@ -1,4 +1,5 @@
+ import { parsePills } from "src/sections/common/Results/filterPills";
++import { parseExpression } from "src/sections/common/filters/expressionParser";
+ 
+ // Keep this predicate in sync with Side by side's workspaceModel.
+ export const LEGACY_PREFIX = "legacy:";
+@@ -43,6 +44,23 @@ function hasLegacyFilterRun(filter) {
+   return false;
+ }
+ 
++function expressionRunRefs(expression) {
++  const parsed = parseExpression(String(expression ?? ""));
++  if (!parsed.ast) return [];
++  const refs = [];
++  const visit = (node) => {
++    if (!node || typeof node !== "object") return;
++    if (node.t === "field" && node.run?.kind === "run")
++      refs.push(trimRunId(node.run.ref));
++    Object.values(node).forEach((value) => {
++      if (Array.isArray(value)) value.forEach(visit);
++      else visit(value);
++    });
++  };
++  visit(parsed.ast);
++  return refs;
++}
++
+ /** Null for native routes; otherwise only explicit `runs` can offer a solo run. */
+ export function classifyLegacyCompare(search) {
+   const params = new URLSearchParams(search);
+@@ -57,11 +75,8 @@ export function classifyLegacyCompare(search) {
+     // parsePills retains `run` only on run-scoped types. Preference also
+     // permits a preferred run id as its value, in addition to A/B/tie/none.
+     otherRunIds.push(pill.run);
+-    // An expression pill names runs only through run("…") references.
+-    for (const m of String(pill.expr ?? "").matchAll(
+-      /\brun\(\s*"((?:\\.|[^"\\])*)"\s*\)/g,
+-    ))
+-      otherRunIds.push(m[1]);
++    if (pill.type === "expression")
++      otherRunIds.push(...expressionRunRefs(pill.expr));
+     if (pill.type === "pref") otherRunIds.push(pill.value);
+   }
+   return nativeRunIds.length !== runs.length ||
+-- 
+2.43.0
+
+
+From 3eff6b1931d0dfdaa43f78c8b9b2445077a5744e Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:23:11 +0000
+Subject: [PATCH 11/14] Test that the compare link backstop reads the validator
+ before it is shortened
+
+A multi-line UUID validator and length validators that name the run field
+after the length clause must give the comparison recovery text, never the
+generic fallback or the raw validator.
+---
+ .../queryErrorHandler.legacyIds.test.js       | 32 +++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/frontend/src/utils/__tests__/queryErrorHandler.legacyIds.test.js b/frontend/src/utils/__tests__/queryErrorHandler.legacyIds.test.js
+index 3eb2d8205..05aceed50 100644
+--- a/frontend/src/utils/__tests__/queryErrorHandler.legacyIds.test.js
++++ b/frontend/src/utils/__tests__/queryErrorHandler.legacyIds.test.js
+@@ -179,6 +179,24 @@ it("h15 a length-only validation for the selected run field is redacted", async
+   expectRedacted();
+ });
+ 
++it("h15 redacts multiline run validators before display sanitization", async () => {
++  await refuse({
++    data: { result: "runs: Expected a UUID.\nbaseline: Expected a UUID." },
++  });
++  expectRedacted();
++});
++
++it.each([
++  "Expected no more than 36 characters for baseline_run_id.",
++  "The validator for 'candidate_run_id' allows no more than 36 characters.",
++])(
++  "h15 redacts a length validator that names a run field: %s",
++  async (result) => {
++    await refuse({ data: { result } });
++    expectRedacted();
++  },
++);
++
+ const FOREIGN_MESSAGE = `The value ${RUN} must be a UUID with no more than 36 characters.`;
+ const SCOPE_MESSAGE =
+   'surface: "datasetList" is not a valid choice.; scope: Must be a valid UUID.';
+@@ -207,6 +225,20 @@ it.each([
+     },
+     message: "filter: Ensure this field has no more than 36 characters.",
+   },
++  {
++    title: "an unrelated multiline result",
++    data: { result: "filter: Unsupported value.\nsort: Unsupported value." },
++    message: "Something went wrong",
++  },
++  ...[
++    "Expected no more than 36 characters for filter.",
++    "Expected no more than 36 characters for custom_baseline_run_id.",
++    "filter: Expected no more than 36 characters.; runs: Selection unavailable.",
++  ].map((message) => ({
++    title: `an unrelated length validator: ${message}`,
++    data: { result: message },
++    message,
++  })),
+   {
+     title:
+       "mutation even when its request method and path look like a Results read",
+-- 
+2.43.0
+
+
+From e39605dd4dcf181a96958009d8f7876e9d0ddf46 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:23:21 +0000
+Subject: [PATCH 12/14] Match the compare link backstop on the full validator
+ text
+
+The backstop now reads the flattened validator result before display
+sanitizing can turn it into the generic fallback, and a length validator
+counts when it names a run field anywhere in the same message.
+Nonmatching errors are handled as before.
+---
+ frontend/src/utils/queryErrorHandler.js | 18 +++++-------------
+ 1 file changed, 5 insertions(+), 13 deletions(-)
+
+diff --git a/frontend/src/utils/queryErrorHandler.js b/frontend/src/utils/queryErrorHandler.js
+index a2b2801e5..68413aae4 100644
+--- a/frontend/src/utils/queryErrorHandler.js
++++ b/frontend/src/utils/queryErrorHandler.js
+@@ -82,23 +82,15 @@ export const handleError = (error, variable, context, mutation) => {
+         request.path,
+       )
+     ) {
+-      const message = getSafeActionErrorMessage(
+-        {
+-          statusCode: error.statusCode,
+-          code: error.code,
+-          result: extractErrorMessage(error.result),
+-        },
+-        "Something went wrong",
+-      );
++      // Match before display sanitization can replace a validator with a fallback.
++      const message = extractErrorMessage(error.result);
+       const idOrUuidValidator =
+         /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\blegacy:[^\s,;]+|\b(?:expected a uuid|must contain uuids|must be a (?:valid )?uuid)\b/i;
+       const lengthValidator = /\bno more than 36 characters\b/i;
+       const runField =
+         /^(?:runs?|baseline|cand(?:idate)?)(?:[ _-](?:run[ _-])?ids?)?$/i;
+-      const fieldSubject =
+-        /^\s*(?:ensure\s+)?(?:the\s+)?(?:selected\s+)?["'`]?([\w-]+(?: (?:run )?ids?)?)["'`]?(?:\s*:|\s+(?:field\s+)?(?:must|has|have|may|can|should|is|are)\b)/i;
+-      // A generic length error must identify a run field, not just occur on a
+-      // request that happens to include runs. Flattening drops field-map keys.
++      // A generic length error must name a run field in the same validator,
++      // not just elsewhere in the request. Flattening drops field-map keys.
+       const { details } = error.result;
+       const fields =
+         details && typeof details === "object" ? details : error.result;
+@@ -110,7 +102,7 @@ export const handleError = (error, variable, context, mutation) => {
+             .some(
+               (part) =>
+                 lengthValidator.test(part) &&
+-                runField.test(part.match(fieldSubject)?.[1] ?? ""),
++                part.match(/[\w-]+/g)?.some((word) => runField.test(word)),
+             ) ||
+             (typeof fields === "object" &&
+               Object.entries(fields).some(
+-- 
+2.43.0
+
+
+From 7eb92498eef0a47f90889cabeeade6d6674daabb Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:00:14 +0000
+Subject: [PATCH 13/14] Test that phone toasts follow the Compare runs heading
+ when it moves or re-wraps after the page opens
+
+Also guard that a title on a second line stays inside the reservation,
+that the blocked-state Back is a 44 by 44 target at 360 and 390 px, and
+that scroll re-measures the heading at most once per frame.
+---
+ .../__tests__/compare-heading-toast.test.jsx  | 190 +++++++++++++++++-
+ 1 file changed, 189 insertions(+), 1 deletion(-)
+
+diff --git a/frontend/src/sections/experiment-detail/__tests__/compare-heading-toast.test.jsx b/frontend/src/sections/experiment-detail/__tests__/compare-heading-toast.test.jsx
+index 5efceba20..aa0287c6b 100644
+--- a/frontend/src/sections/experiment-detail/__tests__/compare-heading-toast.test.jsx
++++ b/frontend/src/sections/experiment-detail/__tests__/compare-heading-toast.test.jsx
+@@ -1,12 +1,18 @@
+ import React, { useRef } from "react";
+ import { GlobalStyles } from "@mui/material";
+-import { act, cleanup, render } from "@testing-library/react";
++import { createTheme, ThemeProvider } from "@mui/material/styles";
++import { act, cleanup, render, screen } from "@testing-library/react";
++import { MemoryRouter, Route, Routes } from "react-router-dom";
+ import { afterEach, expect, it, vi } from "vitest";
++import { palette } from "src/theme/palette";
++import CompareBlockedState from "../CompareBlockedState";
+ import {
+   protectedToastStyles,
+   useProtectedHeadingBottom,
+ } from "../CompareWrapperView";
+ 
++vi.mock("src/components/iconify", () => ({ default: () => null }));
++
+ // OME-146 A4 (L-01 line 2): on a phone, the toast stack starts below the
+ // Compare runs heading's first line while the page is open, and only then.
+ 
+@@ -60,6 +66,8 @@ const phoneToastRules = () =>
+ 
+ afterEach(() => {
+   cleanup();
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
+   vi.restoreAllMocks();
+ });
+ 
+@@ -107,3 +115,183 @@ it("A4 restores the default placement when the window widens", () => {
+   });
+   expect(phoneToastRules()).toEqual([]);
+ });
++
++// Back and the title at a given place; the title can sit on its own line.
++function stubMovingRects(place) {
++  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
++    function boxOf() {
++      if (this.tagName === "H1") return place.title;
++      if (this.getAttribute?.("data-line") === "1") return place.back;
++      if (this.getAttribute?.("data-line") === "2") return rect(120, 150);
++      return rect(0, 0, 0);
++    },
++  );
++}
++
++// The title row as it is on the page: the title carries the marker the
++// hook reads, and a notice can appear above the row inside the page.
++// eslint-disable-next-line react/prop-types -- test-only heading
++function PageHeading({ onBottom }) {
++  const ref = useRef(null);
++  onBottom(useProtectedHeadingBottom(ref));
++  return (
++    <div id="main">
++      <div ref={ref}>
++        <button type="button" data-line="1">
++          Back
++        </button>
++        <h1 data-compare-heading-title="">Compare runs</h1>
++        <span data-line="2">Baseline</span>
++      </div>
++    </div>
++  );
++}
++
++const FAKE = [
++  "setTimeout",
++  "clearTimeout",
++  "requestAnimationFrame",
++  "cancelAnimationFrame",
++];
++
++it.each([360, 390])(
++  "A4 keeps a title wrapped onto a second line inside the reservation at %i px",
++  (width) => {
++    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
++    stubMovingRects({ back: rect(12, 56), title: rect(64, 100, 200) });
++    const seen = [];
++    render(<PageHeading onBottom={(b) => seen.push(b)} />);
++    expect(seen.at(-1)).toBe(100);
++    const reserved = protectedToastStyles(seen.at(-1))["body .fa-toasts-phone"];
++    expect(reserved.top).toContain("108px");
++  },
++);
++
++it("A4 moves the phone toast stack when a notice pushes the heading down after the page opens", async () => {
++  vi.useFakeTimers({ toFake: FAKE });
++  vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
++  const place = { back: rect(60, 104), title: rect(60, 104, 120) };
++  stubMovingRects(place);
++  const seen = [];
++  render(<PageHeading onBottom={(b) => seen.push(b)} />);
++  act(() => {
++    vi.advanceTimersByTime(400);
++  });
++  expect(seen.at(-1)).toBe(104);
++  place.back = rect(117, 161);
++  place.title = rect(117, 161, 120);
++  await act(async () => {
++    const notice = document.createElement("div");
++    notice.setAttribute("role", "status");
++    notice.textContent = "Verified release X available at the last check.";
++    document.getElementById("main").prepend(notice);
++    await Promise.resolve();
++    vi.advanceTimersByTime(60000);
++  });
++  expect(seen.at(-1)).toBe(161);
++});
++
++it("A4 moves the phone toast stack when the title re-wraps after the page opens", () => {
++  const observers = [];
++  vi.stubGlobal(
++    "ResizeObserver",
++    class {
++      constructor(cb) {
++        this.cb = cb;
++        this.targets = new Set();
++        observers.push(this);
++      }
++
++      observe(el) {
++        this.targets.add(el);
++      }
++
++      unobserve(el) {
++        this.targets.delete(el);
++      }
++
++      disconnect() {
++        this.targets.clear();
++      }
++    },
++  );
++  vi.useFakeTimers({ toFake: FAKE });
++  vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
++  const place = { back: rect(12, 56), title: rect(12, 56, 120) };
++  stubMovingRects(place);
++  const seen = [];
++  render(<PageHeading onBottom={(b) => seen.push(b)} />);
++  act(() => {
++    vi.advanceTimersByTime(400);
++  });
++  expect(seen.at(-1)).toBe(56);
++  // The row gets taller as the title moves onto the next line.
++  place.title = rect(64, 100, 200);
++  const row = screen.getByRole("heading", { name: "Compare runs" }).parentNode;
++  act(() => {
++    observers
++      .filter((o) => o.targets.has(row))
++      .forEach((o) => o.cb([{ target: row }], o));
++    vi.advanceTimersByTime(50);
++  });
++  expect(seen.at(-1)).toBe(100);
++});
++
++it("A4 throttles heading re-measures on scroll to one per frame", () => {
++  vi.useFakeTimers({ toFake: FAKE });
++  vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
++  stubMovingRects({ back: rect(12, 56), title: rect(12, 56, 120) });
++  render(<PageHeading onBottom={() => {}} />);
++  act(() => {
++    vi.advanceTimersByTime(400);
++  });
++  const boxes = Element.prototype.getBoundingClientRect;
++  boxes.mockClear();
++  act(() => {
++    for (let i = 0; i < 20; i += 1) window.dispatchEvent(new Event("scroll"));
++  });
++  expect(boxes.mock.calls.length).toBe(0);
++  act(() => {
++    vi.advanceTimersByTime(20);
++  });
++  expect(boxes.mock.calls.length).toBeGreaterThan(0);
++  expect(boxes.mock.calls.length).toBeLessThanOrEqual(4);
++});
++
++const theme = createTheme({ palette: palette("light") });
++
++const mediaRulesFor = (selector) =>
++  [...document.querySelectorAll("style")]
++    .map((s) => s.textContent)
++    .join("\n")
++    .match(/@media[^{]*\{[^@]*/g)
++    ?.filter((r) => r.includes(selector)) ?? [];
++
++it.each([360, 390])(
++  "A4 gives the blocked-state Back a 44 by 44 target at %i px",
++  (width) => {
++    render(
++      <ThemeProvider theme={theme}>
++        <MemoryRouter initialEntries={["/dashboard/develop/ds-1/compare/data"]}>
++          <Routes>
++            <Route
++              path="/dashboard/develop/:dataset/compare/data"
++              element={<CompareBlockedState tab="data" nativeRunIds={[]} />}
++            />
++          </Routes>
++        </MemoryRouter>
++      </ThemeProvider>,
++    );
++    const back = screen.getByRole("button", { name: "Back" });
++    expect(back).toHaveClass("MuiButton-root");
++    // The phone rule's wrapper holds Back, and its query covers this width.
++    const rule = mediaRulesFor(".MuiButton-root").find(
++      (r) => /min-height:\s*44px/.test(r) && /min-width:\s*44px/.test(r),
++    );
++    expect(rule).toBeTruthy();
++    const max = Number(/max-width:\s*([\d.]+)px/.exec(rule)?.[1]);
++    expect(width).toBeLessThanOrEqual(max);
++    const cls = /\.(css-[\w-]+)/.exec(rule)?.[1];
++    expect(back.closest(`.${cls}`)).not.toBeNull();
++  },
++);
+-- 
+2.43.0
+
+
+From 8ecb98573aecd40a5d692dddad1050edd9e97c73 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 17:09:45 +0000
+Subject: [PATCH 14/14] Keep phone toasts below the Compare runs heading when
+ it moves or re-wraps after the page opens
+
+The heading is re-measured when the row or anything laid out before it
+changes size, or when an element such as an update notice appears above
+it, and scrolling re-measures at most once per frame.
+---
+ .../experiment-detail/CompareWrapperView.jsx  | 57 ++++++++++++++++++-
+ 1 file changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/frontend/src/sections/experiment-detail/CompareWrapperView.jsx b/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
+index b3356b9bc..c61141eac 100644
+--- a/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
++++ b/frontend/src/sections/experiment-detail/CompareWrapperView.jsx
+@@ -70,6 +70,47 @@ import { classifyLegacyCompare } from "src/utils/legacyRunIds";
+ import CompareBlockedState from "./CompareBlockedState";
+ import { isPhoneToastWidth } from "src/components/snackbar/toastPlacement";
+ 
++/**
++ * Calls `onChange` when the heading row can have moved or re-wrapped
++ * without a window resize or scroll: the row changes size (the title
++ * wraps), something laid out before it changes size, or an element (a
++ * notice, say) is added or removed above it. Without ResizeObserver only
++ * the added and removed elements are seen.
++ * @returns {() => void} stops watching
++ */
++function watchHeadingLayout(row, onChange) {
++  if (!row) return () => {};
++  const ancestors = [];
++  for (let el = row.parentElement; el; el = el.parentElement) {
++    ancestors.push(el);
++    if (el === document.body) break;
++  }
++  const sizes =
++    typeof ResizeObserver === "function" ? new ResizeObserver(onChange) : null;
++  const observeSizes = () => {
++    if (!sizes) return;
++    sizes.disconnect();
++    sizes.observe(row);
++    [row, ...ancestors.filter((el) => el !== document.body)].forEach((el) => {
++      for (let s = el.previousElementSibling; s; s = s.previousElementSibling)
++        sizes.observe(s);
++    });
++  };
++  observeSizes();
++  const children =
++    typeof MutationObserver === "function"
++      ? new MutationObserver(() => {
++          observeSizes();
++          onChange();
++        })
++      : null;
++  ancestors.forEach((el) => children?.observe(el, { childList: true }));
++  return () => {
++    sizes?.disconnect();
++    children?.disconnect();
++  };
++}
++
+ /**
+  * OME-146 A4: on a phone the app's toasts sit at the top centre, where they
+  * covered Back and the Compare runs title. While this page is open on a
+@@ -107,14 +148,26 @@ export function useProtectedHeadingBottom(rowRef) {
+       if (title && title.height > 0) bottoms.push(title.bottom);
+       setBottom(Math.max(0, Math.round(Math.max(...bottoms))));
+     };
++    // Scroll and layout changes re-measure at most once per frame.
++    let frame = 0;
++    const schedule = () => {
++      if (frame) return;
++      frame = window.requestAnimationFrame(() => {
++        frame = 0;
++        measure();
++      });
++    };
+     measure();
+     const t = setTimeout(measure, 300);
++    const stopWatching = watchHeadingLayout(rowRef.current, schedule);
+     window.addEventListener("resize", measure);
+-    window.addEventListener("scroll", measure, true);
++    window.addEventListener("scroll", schedule, true);
+     return () => {
+       clearTimeout(t);
++      if (frame) window.cancelAnimationFrame(frame);
++      stopWatching();
+       window.removeEventListener("resize", measure);
+-      window.removeEventListener("scroll", measure, true);
++      window.removeEventListener("scroll", schedule, true);
+     };
+   }, [rowRef]);
+   return bottom;
+-- 
+2.43.0
+

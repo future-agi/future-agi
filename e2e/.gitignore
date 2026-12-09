@@ -3,7 +3,11 @@ test-results/
 playwright-report/
 blob-report/
 .auth/
-all-blob-reports/
-merged-report.json
-listed-suite.json
-FLOWS.md
+walk-results/
+value-free-publish/
+.value-free-publish-*/
+.mcp/
+# The rig-only journeys admission (flows/journeys/publication-contract.ts): written by the rig job, never committed.
+.rig-only-journeys
+walk-landed/
+walk-kit/

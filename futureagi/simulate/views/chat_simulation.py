@@ -1,4 +1,4 @@
-from datetime import timedelta
+from uuid import UUID
 
 import structlog
 from django.db import DatabaseError
@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from pydantic import ValidationError
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -31,13 +32,13 @@ from simulate.serializers.chat_simulation import (
     TestExecutionChatBatchResponseSerializer,
 )
 from simulate.services.chat_sim import (
-    ChatStartClaimLost,
+    ChatUsageRefused,
     initiate_chat,
     send_message_to_chat,
 )
-from simulate.services.regrade_snapshot import (
-    GRADING_SNAPSHOT_KEY,
-    build_grading_snapshot,
+from simulate.services.sdk_prompt_chat_send import (
+    SDKPromptChatSendConflict,
+    SDKPromptChatSendOutcomeUnknown,
 )
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
@@ -52,27 +53,21 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-# How long a start claim may stand with no message stored under it before it
-# is taken as abandoned (the process holding it died or could not release it)
-# and a new initiate may claim the call. Only a liveness bound: initiate_chat
-# fences every write on the start it holds, so a slow live initiate whose claim
-# was taken over writes nothing. Below the 30-minute chat-timeout sweep, so an
-# abandoned claim can be reclaimed before the sweep fails the call.
-CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=15)
+# True of every refusal: a limit or unpaid invoice, and a check that failed closed.
+USAGE_REFUSED = (
+    "The chat could not start because this organization's usage check did not allow it."
+)
 
 
-def _messages_since(start):
-    """Chat messages of the outer call stored at or after `start`."""
-    return ChatMessageModel.objects.filter(
-        call_execution_id=OuterRef("id"), created_at__gte=start
-    )
-
-
-def _has_messages_since(call_execution_id, start):
-    """Whether the call has a chat message stored at or after `start`."""
-    return ChatMessageModel.objects.filter(
-        call_execution_id=call_execution_id, created_at__gte=start
-    ).exists()
+def _caused_by(error, kind):
+    """Whether `error` or an exception it was raised from is a `kind`."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, kind):
+            return True
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return False
 
 
 class RunTestNameView(APIView):
@@ -264,7 +259,6 @@ class TestExecutionChatBatchView(APIView):
                     id=test_execution_id,
                     deleted=False,
                     run_test__organization=get_request_organization(request),
-                    run_test__deleted=False,
                 )
             except TestExecution.DoesNotExist:
                 return self.gm.bad_request("Test execution not found")
@@ -351,7 +345,7 @@ class TestExecutionChatBatchView(APIView):
                                 prompt=fallback_prompt,
                                 voice_provider="vapi",
                                 voice_name="marissa",
-                                model="gpt-4",
+                                model="gpt-4o",
                                 llm_temperature=0.7,
                                 initial_message="Hi!",
                                 max_call_duration_in_minutes=30,
@@ -549,12 +543,20 @@ class ChatSendMessageView(APIView):
         responses={
             200: ChatSendMessageResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request, call_execution_id, *args, **kwargs):
-        """Send a message to a chat execution"""
+        """Send a message to a chat execution.
+
+        For prompt chats, pass a fresh canonical UUIDv4 in Idempotency-Key
+        for each new send. Reuse it with the same body on retries within the
+        same chat session. If a remote send returns 409 send_outcome_unknown,
+        check the transcript before sending again with a new Idempotency-Key.
+        Calls without the header keep legacy behavior.
+        """
         try:
             user_organization = get_request_organization(request)
             if not user_organization:
@@ -696,7 +698,22 @@ class ChatSendMessageView(APIView):
                     response_data.model_dump(exclude_none=True)
                 )
 
-            if call_execution.test_execution.status not in [
+            send_options = {}
+            raw_send_key = request.headers.get("Idempotency-Key")
+            if raw_send_key is not None:
+                try:
+                    if len(raw_send_key) != 36:
+                        raise ValueError
+                    send_key = UUID(raw_send_key)
+                    if str(send_key) != raw_send_key or send_key.version != 4:
+                        raise ValueError
+                except ValueError:
+                    return self.gm.bad_request("Idempotency-Key must be a canonical UUIDv4")
+                send_options["sdk_send_key"] = send_key
+
+            # A keyed prompt retry may replay a prior response after completion.
+            # The service still checks both states before reserving a new send.
+            if not send_options and call_execution.test_execution.status not in [
                 TestExecution.ExecutionStatus.RUNNING,
                 TestExecution.ExecutionStatus.EVALUATING,
             ]:
@@ -726,6 +743,7 @@ class ChatSendMessageView(APIView):
                 workspace=request.workspace,
                 messages=chat_request.messages,
                 metrics=chat_request.metrics,
+                **send_options,
             )
             if response is None:
                 return self.gm.bad_request("Failed to send message")
@@ -741,15 +759,22 @@ class ChatSendMessageView(APIView):
 
         except (CallExecution.DoesNotExist, Http404):
             return self.gm.not_found("Call execution not found")
+        except SDKPromptChatSendOutcomeUnknown as e:
+            return self.gm.custom_error_response(
+                status.HTTP_409_CONFLICT, str(e), code=e.code
+            )
+        except SDKPromptChatSendConflict as e:
+            return self.gm.bad_request(str(e))
         except ValidationError as e:
+            logger.exception(f"Validation error sending chat message: {str(e)}")
             return self.gm.bad_request(
-                f"Invalid request data format. Expected SendChatRequest schema. Errors: {str(e)}"
+                "Invalid request data format. Expected SendChatRequest schema."
             )
         except Exception as e:
             logger.exception(f"Error sending message to chat execution: {str(e)}")
-            return self.gm.internal_server_error_response(
-                f"Failed to send message: {str(e)}"
-            )
+            if _caused_by(e, ChatUsageRefused):
+                return self.gm.internal_server_error_response(USAGE_REFUSED)
+            return self.gm.internal_server_error_response("Failed to send message.")
 
 
 class ChatSDKCodeView(APIView):
@@ -804,4 +829,4 @@ class ChatSDKCodeView(APIView):
 
         except Exception as e:
             logger.exception(f"Error generating SDK code: {str(e)}")
-            return self.gm.bad_request(f"Failed to generate SDK code: {str(e)}")
+            return self.gm.bad_request("Failed to generate SDK code.")

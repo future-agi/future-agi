@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "hunters-soc"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hunters-soc/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Hunters SOC Platform API key"
+      help: "API credential from your Hunters SOC Platform developer settings."
+      helpUrl: "https://docs.hunters.security/docs/api-overview"
+  verify:
+    tool: "list_hunters_leads"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.hunters.security/docs/api-overview"
+    format: "openapi-3"
+    sha256: "62cc5fc5d68471d9a1409b46b776814847d96f3bbd2c314a23cb7647c52bac03"
+    licence: "Vendor API specification at hunters.security"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.hunters.security/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

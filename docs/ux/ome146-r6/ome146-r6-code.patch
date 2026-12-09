@@ -1,0 +1,175 @@
+From de940298217bf196bee87b0e7ef518729740fd0a Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 07:00:03 +0000
+Subject: [PATCH] Keep Observe's Next button clear of the floating assistant
+
+---
+ .../src/sections/projects/ObservePage.jsx     | 36 ++++++-----
+ .../__tests__/ObservePage.pagerWidth.test.jsx | 63 ++++++++++++++-----
+ 2 files changed, 68 insertions(+), 31 deletions(-)
+
+diff --git a/frontend/src/sections/projects/ObservePage.jsx b/frontend/src/sections/projects/ObservePage.jsx
+index d26fb5e15..f7b58be30 100644
+--- a/frontend/src/sections/projects/ObservePage.jsx
++++ b/frontend/src/sections/projects/ObservePage.jsx
+@@ -8,6 +8,7 @@ import { Outlet, useLocation, useNavigate, useParams } from "react-router";
+ import { ErrorBoundary } from "react-error-boundary";
+ import { logger } from "src/utils/logger";
+ import { isChunkError } from "src/utils/lazyWithRetry";
++import { FAB_GUTTER_PB } from "src/sections/common/ux/useFabGutter";
+ 
+ import { useObserveHeader } from "../project/context/ObserveHeaderContext";
+ import { useUrlState } from "src/routes/hooks/use-url-state";
+@@ -31,6 +32,10 @@ import { resetTraceGridStore } from "./LLMTracing/states";
+ import { resetTabStore } from "./LLMTracing/tabStore";
+ import { withLiveGridApi } from "src/utils/gridApi";
+ 
++const stackRoot = `.${stackClasses.root}`;
++const pagerItem = `.${paginationItemClasses.previousNext}`;
++const pagerControls = `${stackRoot}:has(> ${pagerItem})`;
++
+ // Loading component for tab content
+ const TabContentLoader = () => (
+   <LoadingScreen
+@@ -362,23 +367,24 @@ const ObservePage = React.memo(() => {
+       overflow: "auto",
+       backgroundColor: "background.paper",
+       ...(isListRoute && {
+-        [theme.breakpoints.down("sm")]: {
+-          // The cursor pager's size, range, and navigation don't fit in one
+-          // row. Wrap the footer, not the pane or the grid's own scroller.
+-          [`& .${stackClasses.root}:has(> .${stackClasses.root} > .${paginationItemClasses.previousNext})`]:
+-            {
++        [`& ${stackRoot}:has(> ${stackRoot} > ${pagerItem})`]: {
++          // The footer can scroll beside the fixed launcher, even on a wide
++          // screen. Use its existing footprint as the end inset while visible.
++          paddingInlineEnd: `max(${theme.spacing(2)}, ${FAB_GUTTER_PB})`,
++          [theme.breakpoints.down("lg")]: {
++            flexWrap: "wrap",
++            rowGap: 0.5,
++            [`& > ${pagerControls}`]: {
+               flexWrap: "wrap",
+-              rowGap: 0.5,
+-              // A footer in the vertical scroll range can sit beside the
+-              // floating assistant before its bottom gutter reaches the fold.
+-              paddingInlineEnd: `max(${theme.spacing(2)}, var(--fa-fab-inset, 0px))`,
+-              [`& > .${stackClasses.root}:has(> .${paginationItemClasses.previousNext})`]:
+-                {
+-                  flexBasis: "100%",
+-                  flexWrap: "wrap",
+-                  justifyContent: "flex-end",
+-                },
++              justifyContent: "flex-end",
++              marginInlineStart: "auto",
+             },
++          },
++          [theme.breakpoints.down("sm")]: {
++            // On phones the size, range and navigation need separate lines.
++            // Wrap the footer, not the pane or the grid's own scroller.
++            [`& > ${pagerControls}`]: { flexBasis: "100%" },
++          },
+         },
+       }),
+     }),
+diff --git a/frontend/src/sections/projects/__tests__/ObservePage.pagerWidth.test.jsx b/frontend/src/sections/projects/__tests__/ObservePage.pagerWidth.test.jsx
+index 3c735090d..f5ef9c51f 100644
+--- a/frontend/src/sections/projects/__tests__/ObservePage.pagerWidth.test.jsx
++++ b/frontend/src/sections/projects/__tests__/ObservePage.pagerWidth.test.jsx
+@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+ import { render, screen } from "@testing-library/react";
+ import { MemoryRouter, Route, Routes } from "react-router-dom";
+ import { describe, expect, it, vi } from "vitest";
++import { FAB_GUTTER_PB } from "src/sections/common/ux/useFabGutter";
+ import ObservePage from "../ObservePage";
+ import CursorGridPagination from "../LLMTracing/CursorGridPagination";
+ 
+@@ -30,18 +31,29 @@ vi.mock("../ReplayDrawer/ReplayDrawer", () => ({ default: () => null }));
+ vi.mock("src/components/iconify", () => ({ default: () => null }));
+ 
+ const theme = createTheme();
+-const phoneQuery = theme.breakpoints.down("sm").replace("@media ", "");
+-
+ // JSDOM doesn't evaluate CSS media queries. Read the matching generated CSS
+ // rules against the real pager DOM, without relying on Emotion's class hashes.
+-const phoneStyle = (element, property) =>
++const styleAtWidth = (element, property, width) =>
+   [...document.styleSheets]
+     .flatMap((sheet) => [...sheet.cssRules])
+-    .filter((rule) => rule.conditionText === phoneQuery)
+-    .flatMap((rule) => [...rule.cssRules])
+-    .filter((rule) => element.matches(rule.selectorText))
+-    .map((rule) => rule.style.getPropertyValue(property))
+-    .filter(Boolean)
++    .flatMap((rule) => {
++      if (rule.selectorText) return [rule];
++      const bounds = [
++        ...(rule.conditionText ?? "").matchAll(
++          /\((min|max)-width:\s*([\d.]+)px\)/g,
++        ),
++      ];
++      const matches =
++        bounds.length > 0 &&
++        bounds.every(([, bound, px]) =>
++          bound === "min" ? width >= Number(px) : width <= Number(px),
++        );
++      return matches ? [...rule.cssRules] : [];
++    })
++    .flatMap((rule) => {
++      const value = rule.style?.getPropertyValue(property);
++      return value && element.matches(rule.selectorText) ? [value] : [];
++    })
+     .at(-1);
+ 
+ const renderPager = (path) => {
+@@ -83,21 +95,40 @@ const renderPager = (path) => {
+   };
+ };
+ 
++const listRoutes = [
++  ["traces", "llm-tracing"],
++  ["spans", "llm-tracing?tab=spans&selectedTab=spans"],
++  ["sessions", "sessions"],
++];
++const assistantClearance = `max(${theme.spacing(2)}, ${FAB_GUTTER_PB})`;
++
+ describe("Observe list pager width", () => {
+-  it.each([
+-    ["traces", "llm-tracing"],
+-    ["spans", "llm-tracing?tab=spans&selectedTab=spans"],
+-    ["sessions", "sessions"],
+-  ])(
++  it.each(listRoutes)(
+     "keeps the %s controls on their own wrapping line below sm",
+     (_view, path) => {
+       const { controls, pager } = renderPager(path);
+ 
+-      expect(phoneStyle(pager, "flex-wrap")).toBe("wrap");
+-      expect(phoneStyle(controls, "flex-basis")).toBe("100%");
+-      expect(phoneStyle(controls, "flex-wrap")).toBe("wrap");
++      for (const width of [360, 390]) {
++        expect(styleAtWidth(pager, "flex-wrap", width)).toBe("wrap");
++        expect(styleAtWidth(controls, "flex-basis", width)).toBe("100%");
++        expect(styleAtWidth(controls, "flex-wrap", width)).toBe("wrap");
++      }
+       expect(getComputedStyle(pager).flexWrap).not.toBe("wrap");
+       expect(getComputedStyle(controls).flexWrap).not.toBe("wrap");
+     },
+   );
++
++  it.each(listRoutes)(
++    "reserves clearance beside the %s pager at 768 px without forcing a second row",
++    (_view, path) => {
++      const { controls, pager } = renderPager(path);
++
++      for (const width of [768, 1024, 1280, 1440]) {
++        expect(styleAtWidth(pager, "padding-inline-end", width)).toBe(
++          assistantClearance,
++        );
++        expect(styleAtWidth(controls, "flex-basis", width)).not.toBe("100%");
++      }
++    },
++  );
+ });
+-- 
+2.43.0
+

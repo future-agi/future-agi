@@ -1,0 +1,22 @@
+# Sources (fetched 2026-11-21):
+#   https://www.framer.com/developers/mcp
+#     sha256 faf8fa997ece741019c0cf6084bd5f82c0d04a6f3dea1fcd7b9adfdd932aa69b  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: framer
+version: 1.0.0
+name: Framer
+description: "Inspect Framer projects, edit the canvas and build sites with an AI agent through Framer MCP."
+vendor:
+  name: Framer
+  domains: [framer.com]
+eeCategory: productivity
+group: other
+categories: [design, website-builder]
+tags: [framer, websites, canvas]
+docsUrl: https://www.framer.com/developers/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.framer.com/developers/mcp
+    fetchedAt: 2026-11-21

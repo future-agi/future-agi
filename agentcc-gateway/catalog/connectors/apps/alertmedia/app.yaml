@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "alertmedia"
+version: "1.0.0"
+name: "AlertMedia"
+description: "Dispatch employee emergency alerts, monitor threat intel, and sync personnel in AlertMedia."
+vendor:
+  name: "AlertMedia"
+  domains:
+    - "alertmedia.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "critical-events"
+  - "threat-intel"
+  - "safety"
+tags:
+  - "alertmedia"
+  - "emergency-comms"
+  - "lone-worker"
+  - "threats"
+docsUrl: "https://developer.alertmedia.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.alertmedia.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

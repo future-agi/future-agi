@@ -220,6 +220,12 @@ class TestMigrateUserEvalsToAgent:
 
         call_command("migrate_user_evals_to_agent", stdout=StringIO())
 
+        # The saved version is immutable: it keeps the old snapshot and the
+        # new config is a new default version.
         version.refresh_from_db()
-        assert version.config_snapshot["eval_type_id"] == "AgentEvaluator"
-        assert version.config_snapshot["agent_mode"] == "quick"
+        assert version.config_snapshot["eval_type_id"] == "CustomPromptEvaluator"
+        assert version.is_default is False
+        current = EvalTemplateVersion.objects.get_default(template)
+        assert current.version_number == 2
+        assert current.config_snapshot["eval_type_id"] == "AgentEvaluator"
+        assert current.config_snapshot["agent_mode"] == "quick"

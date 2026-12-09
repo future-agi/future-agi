@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "squadcast"
+version: "1.0.0"
+name: "Squadcast"
+description: "Automate Squadcast incident lifecycles, on-call schedules, services, deduplication rules, and SLOs."
+vendor:
+  name: "Squadcast"
+  domains:
+    - "squadcast.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "on-call"
+  - "observability"
+tags:
+  - "squadcast"
+  - "sre"
+  - "slo"
+  - "escalations"
+docsUrl: "https://apidocs.squadcast.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.squadcast.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

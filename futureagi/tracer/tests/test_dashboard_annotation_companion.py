@@ -219,14 +219,30 @@ def test_explicit_match_marker_and_empty_sentinel_do_not_depend_on_join_null_mod
     [
         ("latency", "sum", "sum(s.latency_ms)"),
         ("latency", "avg", "avg(s.latency_ms)"),
-        ("trace_count", "count", "uniqExact(s.trace_id)"),
-        ("span_count", "count", "uniqExact(s.id)"),
+        ("trace_count", "count", "trace_id"),
+        ("span_count", "count", "id"),
     ],
 )
 def test_fanout_is_removed_in_membership_not_by_changing_metric_aggregation(
     mode, metric, aggregation, expression
 ):
     _, sql, _ = compile_query(config_for(metric=metric, aggregation=aggregation), mode)
+    if metric in {"trace_count", "span_count"}:
+        # Counts still deduplicate identities; each identity now contributes
+        # its reciprocal keep probability rather than an unconditional one.
+        number_map = "span_attr_num" if mode == "base" else "attrs_number"
+        ratio = f"s.{number_map}['fi.sampling.ratio']"
+        string_map = "span_attr_str" if mode == "base" else "attrs_string"
+        stamp = f"s.{string_map}['fi.sampling.ratio.validated'] = 'true'"
+        probability = f"if({stamp} AND {ratio} > 0 AND {ratio} <= 1, {ratio}, 1.0)"
+        # Changed in lens #3820 P2-1/P2-2: the exact base uniqExact plus one
+        # hashed minimum probability per sampled identity (no stored tuples).
+        identity = f"s.{expression}"
+        expression = (
+            f"uniqExact({identity}) + arraySum(r -> 1.0 / r - 1.0, "
+            f"tupleElement(minMapIf([sipHash128(assumeNotNull({identity}))], "
+            f"[{probability}], {probability} < 1 AND isNotNull({identity})), 2))"
+        )
     assert f"{expression} AS value" in sql
     assert "SELECT DISTINCT project_id, trace_id," in compact(sql)
     assert (

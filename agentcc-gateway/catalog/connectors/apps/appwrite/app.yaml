@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appwrite"
+version: "1.0.0"
+name: "Appwrite"
+description: "Manage Appwrite databases, collections, documents, storage buckets, and serverless functions."
+vendor:
+  name: "Appwrite"
+  domains:
+    - "appwrite.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "baas"
+  - "document-db"
+  - "storage"
+tags:
+  - "appwrite"
+  - "collections"
+  - "buckets"
+  - "functions"
+docsUrl: "https://appwrite.io/docs/references"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://appwrite.io/docs/references"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

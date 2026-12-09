@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "vwo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vwo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "token"
+      secret: true
+      label: "VWO API key"
+      help: "API credential from your VWO developer settings."
+      helpUrl: "https://developers.vwo.com"
+  verify:
+    tool: "list_vwo_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.vwo.com"
+    format: "openapi-3"
+    sha256: "02d7003b603a5d36a7cf0dfdc547e3d2ddc3de0297a681ab31fe10d4fd7394b9"
+    licence: "Vendor API specification at vwo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.vwo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

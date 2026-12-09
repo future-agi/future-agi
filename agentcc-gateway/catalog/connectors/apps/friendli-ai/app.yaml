@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "friendli-ai"
+version: "1.0.0"
+name: "FriendliAI"
+description: "High-throughput LLM serving engine with Serverless and Dedicated GPU endpoints."
+vendor:
+  name: "FriendliAI"
+  domains:
+    - "friendli.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "model-serving"
+  - "generative-ai"
+tags:
+  - "friendli"
+  - "orca"
+  - "llm-serving"
+  - "gpu"
+docsUrl: "https://docs.friendli.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.friendli.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

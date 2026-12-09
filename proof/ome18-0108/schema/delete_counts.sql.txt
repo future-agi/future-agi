@@ -1,0 +1,7 @@
+SELECT count(*) AS target_org_count
+FROM public.accounts_organization WHERE id = :'target_org';
+SELECT count(*) FILTER (WHERE app_organization_id = :'target_org') AS target_app_clients,
+       count(*) FILTER (WHERE app_organization_id = :'other_org') AS other_app_same_issuer_clients,
+       count(*) FILTER (WHERE app_organization_id IS NOT NULL AND app_organization_id NOT IN (:'target_org', :'other_org')) AS other_per_app_clients,
+       count(*) FILTER (WHERE app_organization_id IS NULL) AS shared_clients
+FROM public.agentcc_mcp_upstream_client;

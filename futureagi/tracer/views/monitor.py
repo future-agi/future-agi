@@ -1,5 +1,6 @@
 import math
 import traceback
+from copy import copy
 from datetime import datetime, timedelta
 
 import structlog
@@ -16,27 +17,33 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from model_hub.models.develop_annotations import AnnotationsLabels
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    request_workspace_q,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.tenant_scope import caller_organization
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
     MonitorMetricTypeChoices,
+    ThresholdRuleChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
 )
 from tracer.models.project import Project
-from tracer.permissions.metrics import MonitorWritePermission
+from tfc.utils.api_contracts import ManagementAPIAutoSchema
 from tracer.serializers.monitor import (
+    UserAlertMonitorReadSerializer,
     UserAlertMonitorBulkMuteRequestSerializer,
     UserAlertMonitorBulkSelectionFilterSerializer,
     UserAlertMonitorCreateResponseSerializer,
     UserAlertMonitorDetailSerializer,
+    UserAlertMonitorDuplicateDefinitionSerializer,
     UserAlertMonitorDuplicateResponseSerializer,
     UserAlertMonitorDuplicateSerializer,
     UserAlertMonitorEntitlementResponseSerializer,
@@ -52,9 +59,16 @@ from tracer.serializers.monitor import (
     UserAlertMonitorMetricOptionsResponseSerializer,
     UserAlertMonitorPreviewGraphSerializer,
     UserAlertMonitorSerializer,
+    UserAlertMonitorThresholdPreviewResponseSerializer,
 )
 from tracer.utils.helper import get_sort_query
-from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
+from tracer.utils.monitor import (
+    ANNOTATION_SCORE_OUTPUT_TYPES,
+    MonitorConfigError,
+    categorical_label_options,
+    uses_choice_threshold,
+)
+from tracer.utils.monitor_preview import get_threshold_preview
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -78,81 +92,40 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     return max(page_number, 0), max(page_size, 1)
 
 
-def _apply_monitor_list_filters(
-    queryset, *, search_text, project_ids, status_filters, metric_types
-):
-    """Filters shared by the alerts list and its ``select_all`` bulk actions."""
-    if search_text:
-        queryset = queryset.filter(Q(name__icontains=search_text))
+class _MonitorReadAutoSchema(ManagementAPIAutoSchema):
+    """Document monitor responses without write-only delivery credentials."""
 
-    if project_ids:
-        queryset = queryset.filter(project_id__in=project_ids)
-
-    if {"triggered", "healthy"} & set(status_filters):
-        # A monitor without a project is never evaluated, so it is neither
-        # healthy nor triggered; the list labels it ``needs_project``.
-        queryset = queryset.filter(project__isnull=False)
-        if "triggered" in status_filters and "healthy" not in status_filters:
-            queryset = queryset.filter(has_unresolved_logs=True)
-        elif "healthy" in status_filters and "triggered" not in status_filters:
-            queryset = queryset.filter(has_unresolved_logs=False)
-
-    if metric_types:
-        queryset = queryset.filter(metric_type__in=metric_types)
-
-    return queryset
-
-
-def _apply_bulk_selection_filters(queryset, data):
-    return _apply_monitor_list_filters(
-        queryset,
-        search_text=data.get("search_text"),
-        project_ids=data.get("project_id", []),
-        status_filters=data.get("status", []),
-        metric_types=data.get("metric_type", []),
-    )
-
-
-def _monitor_list_status(monitor) -> str:
-    """Alert-list status: a monitor without a project cannot run."""
-    if monitor.project_id is None:
-        return "needs_project"
-    return "triggered" if monitor.has_unresolved_logs else "healthy"
+    def get_default_response_serializer(self):
+        default = super().get_default_response_serializer()
+        candidate = getattr(default, "child", default)
+        if type(candidate) is UserAlertMonitorSerializer or candidate is UserAlertMonitorSerializer:
+            return UserAlertMonitorReadSerializer(many=getattr(default, "many", False))
+        return default
 
 
 class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorSerializer
+    swagger_schema = _MonitorReadAutoSchema
 
     def _current_organization(self):
         # Returns None for unauthenticated requests (e.g. drf-yasg's fake view
         # during OpenAPI generation) instead of raising on AnonymousUser, which
         # would otherwise silently drop request bodies from the generated schema.
-        org = getattr(self.request, "organization", None)
-        if org is not None:
-            return org
-        user = getattr(self.request, "user", None)
+        # Otherwise the organization authentication resolved for the caller,
+        # None included (a member removed from every organization): the
+        # account's legacy organization field is not a second source.
+        request = getattr(self, "request", None)
+        user = getattr(request, "user", None)
         if user is None or not user.is_authenticated:
             return None
-        return getattr(user, "organization", None)
+        return caller_organization(request)
 
     def _workspace_scope_q(self, field_name="workspace"):
-        workspace = getattr(self.request, "workspace", None)
-        if not workspace:
-            return Q()
-        if getattr(workspace, "is_default", False):
-            return (
-                Q(**{field_name: workspace})
-                | Q(
-                    **{
-                        f"{field_name}__is_default": True,
-                        f"{field_name}__organization": workspace.organization,
-                    }
-                )
-                | Q(**{f"{field_name}__isnull": True})
-            )
-        return Q(**{field_name: workspace})
+        # The central rule includes authenticated-empty refusal before the
+        # membership fallback; keep that refusal on this direct selector too.
+        return request_workspace_q(self.request, field_name)
 
     def _visible_observe_projects(self):
         organization = self._current_organization()
@@ -180,13 +153,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
         )
 
-    def get_serializer(self, *args, **kwargs):
-        serializer = super().get_serializer(*args, **kwargs)
-        serializer_obj = getattr(serializer, "child", serializer)
-        fields = getattr(serializer_obj, "fields", None)
-        if fields and "project" in fields:
-            fields["project"].queryset = self._visible_observe_projects()
-        return serializer
+    # get_serializer is DRF's own: UserAlertMonitorSerializer limits ``project``
+    # to the caller's observe projects (organization and workspace) when it is
+    # built with the request, which get_serializer always passes.
 
     def get_queryset(self):
         user_alert_id = self.kwargs.get("pk")
@@ -403,18 +372,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return data
 
     def _update_monitor(self, request, *, partial):
+        # Resolve tenant scope before reading the body; let DRF return the
+        # same 404 for a missing monitor and one outside this workspace.
+        instance = self.get_object()
         try:
-            with transaction.atomic():
-                instance = self.get_object()
-                # Lock and re-read the row: the save below writes every
-                # column, so a recipient removed by an unsubscribe link while
-                # this request ran would otherwise be put back.
-                instance = (
-                    UserAlertMonitor.no_workspace_objects.select_for_update().get(
-                        pk=instance.pk
-                    )
-                )
-                data = self._scope_safe_update_data(request, instance, partial=partial)
+            data = self._scope_safe_update_data(request, instance, partial=partial)
 
                 serializer = self.get_serializer(instance, data=data, partial=partial)
                 if not serializer.is_valid():
@@ -573,6 +535,12 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,
+                    # Presence only; delivery credentials are write-only.
+                    "pagerduty_configured": monitor_dict["pagerduty_configured"],
+                    "slack_configured": monitor_dict["slack_configured"],
+                    "webhook_configured": monitor_dict["webhook_configured"],
+                    "threshold_type": monitor_obj.threshold_type,
+                    "threshold_rule": monitor_obj.threshold_rule,
                     "trends": trend_data,
                 }
                 table_data.append(result)
@@ -594,6 +562,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Failed to fetch monitors list"
             )
 
+    def _enforce_monitor_create_quota(self, org):
+        """The one organization-scoped gate for every monitor-creating write
+        (create and both duplicate modes). Raises FeatureUnavailable (402)."""
+        from tfc import ee_gating
+
+        current_count = UserAlertMonitor.objects.filter(
+            organization=org, deleted=False
+        ).count()
+        ee_gating.check_ee_can_create(
+            ee_gating.EEResource.MONITORS,
+            org_id=str(org.id),
+            current_count=current_count,
+        )
+
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
         strict_request_validation=False,
@@ -603,24 +585,15 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        from tfc.ee_gating import EEResource, check_ee_can_create
-        from tracer.models.monitor import UserAlertMonitor
-
-        org = getattr(request, "organization", None) or request.user.organization
-        current_count = UserAlertMonitor.objects.filter(
-            organization=org, deleted=False
-        ).count()
-        check_ee_can_create(
-            EEResource.MONITORS,
-            org_id=str(org.id),
-            current_count=current_count,
-        )
+        org = self._current_organization()
+        if org is None:
+            # A caller with no organization has no project to watch.
+            return self._gm.not_found(get_error_message("PROJECT_NOT_FOUND"))
+        self._enforce_monitor_create_quota(org)
 
         try:
             data = request.data.copy()
-            data["organization"] = (
-                getattr(request, "organization", None) or request.user.organization
-            ).id
+            data["organization"] = org.id
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
             data["created_by"] = request.user.id
@@ -648,18 +621,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Exception as e:
             return self._gm.internal_server_error_response(str(e))
 
-    @validated_request(
-        request_serializer=UserAlertMonitorSerializer,
-        strict_request_validation=False,
-    )
+    @swagger_auto_schema(request_body=UserAlertMonitorSerializer, runtime_request_validation=True)
     def update(self, request, *args, **kwargs):
         return self._update_monitor(request, partial=False)
 
-    @validated_request(
-        request_serializer=UserAlertMonitorSerializer,
-        partial_request_validation=True,
-        strict_request_validation=False,
-    )
+    @swagger_auto_schema(request_body=UserAlertMonitorSerializer, runtime_request_validation=True)
     def partial_update(self, request, *args, **kwargs):
         return self._update_monitor(request, partial=True)
 
@@ -676,15 +642,51 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @action(detail=False, methods=["post"], url_path="duplicate")
     def duplicate(self, request, *args, **kwargs):
         data = request.validated_data
-        org = getattr(request, "organization", None) or request.user.organization
+        org = self._current_organization()
         try:
             monitor = self._base_monitor_queryset().get(
                 id=data["id"],
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+        self._enforce_monitor_create_quota(org)
 
         new_name = data["name"]
+        if "definition" in data:
+            serializer = UserAlertMonitorDuplicateDefinitionSerializer(
+                data=data["definition"], context=self.get_serializer_context()
+            )
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            if serializer.validated_data["name"] != new_name:
+                return self._gm.bad_request({"name": "Must match the definition name."})
+            # Only credentials are inherited in fresh-definition mode. Do not
+            # serialize the source (reads intentionally exclude its secrets),
+            # and never persist an active copy before validating all form edits.
+            credentials = {
+                field: getattr(monitor, field)
+                for field in (
+                    "slack_webhook_url", "webhook_url", "pagerduty_routing_key"
+                )
+                if field not in serializer.validated_data
+            }
+            with transaction.atomic():
+                duplicated_monitor = serializer.save(
+                    **credentials,
+                    workspace=serializer.validated_data["project"].workspace,
+                    created_by=request.user,
+                    threshold_rule=ThresholdRuleChoices.CURRENT.value,
+                    logs=[{
+                        "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                        "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
+                        "type": "INFO",
+                    }],
+                )
+            return self._gm.success_response({
+                "id": str(duplicated_monitor.id),
+                "message": f"{duplicated_monitor.name} duplicated successfully",
+            })
+
         if (
             self._base_monitor_queryset()
             .filter(
@@ -729,10 +731,15 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             warning_threshold_value=monitor.warning_threshold_value,
             alert_frequency=monitor.alert_frequency,
             auto_threshold_time_window=monitor.auto_threshold_time_window,
+            # The copy carries the same saved numbers, judged the same way.
+            threshold_rule=monitor.threshold_rule,
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
             webhook_url=monitor.webhook_url,
+            pagerduty_routing_key=monitor.pagerduty_routing_key,
+            dynatrace_environment_url=monitor.dynatrace_environment_url,
+            dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
             logs=[
@@ -761,7 +768,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @action(detail=False, methods=["get"], url_path="metric-options")
     def metric_options(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = self._current_organization()
             project_id = request.query_params.get("project_id")
             if not project_id:
                 return self._gm.bad_request({"project_id": "This field is required."})
@@ -778,10 +785,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 }
                 for value, label in MonitorMetricTypeChoices.choices
                 if value
-                not in {
+                not in (
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
-                    MonitorMetricTypeChoices.DERIVED_METRIC.value,
-                }
+                    MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                )
             ]
 
             eval_options = [
@@ -803,10 +810,108 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             ]
 
-            return self._gm.success_response(system_options + eval_options)
+            # Feedback labels of this project with a value to alert on (a text
+            # label has none). A categorical label lists its options.
+            score_options = []
+            for score_label in AnnotationsLabels.no_workspace_objects.filter(
+                project=project,
+                organization_id=project.organization_id,
+                type__in=list(ANNOTATION_SCORE_OUTPUT_TYPES),
+            ).order_by("name"):
+                option = {
+                    "id": str(score_label.id),
+                    "name": score_label.name,
+                    "metric_type": MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    "output_type": score_label.type,
+                }
+                if score_label.type == "categorical":
+                    option["choices"] = categorical_label_options(score_label)
+                score_options.append(option)
+
+            return self._gm.success_response(
+                system_options + eval_options + score_options
+            )
         except Exception as e:
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))
+
+    def _threshold_preview(self, request, *, editing=False):
+        deadline = start_monitor_graph_deadline()
+        try:
+            with monitor_graph_postgres_budget(
+                deadline, timeout_cap_ms=MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS
+            ):
+                # The detail route validates edits against the visible saved
+                # instance (including name uniqueness), without saving it.
+                instance = self.get_object() if editing else None
+                if instance is not None:
+                    data = self._scope_safe_update_data(request, instance, partial=False)
+                else:
+                    data = request.data.copy()
+                    data["organization"] = self._current_organization().id
+                    data.pop("workspace", None)
+                    if getattr(request, "workspace", None):
+                        data["workspace"] = request.workspace.id
+                    data["created_by"] = request.user.id
+                serializer = self.get_serializer(instance, data=data)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
+                # Model defaults match creation; serializer defaults/validation
+                # match save. No model save, alert log or notification runs.
+                monitor = copy(instance) if instance is not None else UserAlertMonitor()
+                # Mirror serializer.update's rule transition without saving.
+                # Non-threshold edits retain an earlier saved rule.
+                if (
+                    instance is not None
+                    and instance.threshold_rule == ThresholdRuleChoices.EARLIER
+                    and serializer._changes_a_threshold(instance, serializer.validated_data)
+                ):
+                    monitor.threshold_rule = ThresholdRuleChoices.CURRENT.value
+                for field, value in serializer.validated_data.items():
+                    setattr(monitor, field, value)
+            return self._gm.success_response(
+                get_threshold_preview(monitor, deadline=deadline)
+            )
+        except (Http404, PermissionDenied):
+            raise
+        except MonitorConfigError as exc:
+            return self._gm.bad_request(f"Invalid monitor configuration: {exc}")
+        except MonitorGraphUnavailable:
+            return self._gm.custom_error_response(
+                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Monitor preview is temporarily unavailable. Please retry.",
+                code="monitor_preview_unavailable",
+            )
+        except Exception:
+            logger.warning("monitor_threshold_preview_failed")
+            return self._gm.internal_server_error_response("Failed to preview monitor")
+
+    @validated_request(
+        request_body=UserAlertMonitorSerializer,
+        responses={
+            200: UserAlertMonitorThresholdPreviewResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["post"], url_path="preview")
+    def preview(self, request, *args, **kwargs):
+        """Preview an unsaved definition over at most seven days / 168 intervals."""
+        return self._threshold_preview(request)
+
+    @validated_request(
+        request_body=UserAlertMonitorSerializer,
+        responses={
+            200: UserAlertMonitorThresholdPreviewResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="preview")
+    def preview_edit(self, request, *args, **kwargs):
+        """Preview unsaved edits without changing the saved monitor."""
+        return self._threshold_preview(request, editing=True)
 
     @validated_request(
         request_body=UserAlertMonitorPreviewGraphSerializer,
@@ -825,9 +930,12 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         deadline = start_monitor_graph_deadline()
         try:
             data = request.data.copy()
-            data["organization"] = (
-                getattr(request, "organization", None) or request.user.organization
-            ).id
+            # The action requires an authenticated caller, so the organization
+            # is the one authentication resolved, as for the other actions. No
+            # organization: the serializer rejects the body (no project is the
+            # caller's), as it rejects an unknown project.
+            organization = caller_organization(request)
+            data["organization"] = organization.id if organization else None
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
 
@@ -966,47 +1074,34 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorLogSerializer
+    # A log row's organization is its alert monitor's.
+    organization_lookup = "alert__organization"
 
     def _current_organization(self):
-        return (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        # The organization authentication resolved for the caller, None
+        # included (a member removed from every organization): the account's
+        # legacy organization field is not a second source. A log has no
+        # organization of its own, only its alert's, so every queryset below
+        # depends on this value.
+        return caller_organization(getattr(self, "request", None))
 
+    # A log row has no workspace of its own, so the mixin cannot narrow it;
+    # these apply the mixins' rule through the log's alert monitor, including
+    # authenticated-empty refusal and the independent organization constraint.
     def _workspace_scope_q(self):
-        workspace = getattr(self.request, "workspace", None)
-        if not workspace:
-            return Q()
-        if getattr(workspace, "is_default", False):
-            return (
-                Q(alert__workspace=workspace)
-                | Q(
-                    alert__workspace__is_default=True,
-                    alert__workspace__organization=workspace.organization,
-                )
-                | Q(alert__workspace__isnull=True)
-            )
-        return Q(alert__workspace=workspace)
+        return request_workspace_q(self.request, "alert__workspace")
 
     def _alert_workspace_scope_q(self):
-        workspace = getattr(self.request, "workspace", None)
-        if not workspace:
-            return Q()
-        if getattr(workspace, "is_default", False):
-            return (
-                Q(workspace=workspace)
-                | Q(
-                    workspace__is_default=True,
-                    workspace__organization=workspace.organization,
-                )
-                | Q(workspace__isnull=True)
-            )
-        return Q(workspace=workspace)
+        return request_workspace_q(self.request, "workspace")
 
     def _visible_alert_queryset(self):
+        organization = self._current_organization()
+        if organization is None:
+            # No organization: no alert is the caller's.
+            return UserAlertMonitor.objects.none()
         return UserAlertMonitor.objects.filter(
             self._alert_workspace_scope_q(),
-            organization=self._current_organization(),
+            organization=organization,
             deleted=False,
         )
 
@@ -1024,16 +1119,15 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
         return serializer
 
     def get_queryset(self):
-        queryset = (
-            super()
-            .get_queryset()
-            .select_related("resolved_by", "alert")
-            .filter(
-                self._workspace_scope_q(),
-                alert__organization=self._current_organization(),
-            )
+        queryset = super().get_queryset().select_related("resolved_by", "alert")
+        organization = self._current_organization()
+        if organization is None:
+            # No organization: no log is the caller's.
+            return queryset.none()
+        return queryset.filter(
+            self._workspace_scope_q(),
+            alert__organization=organization,
         )
-        return queryset
 
     @validated_request(
         request_serializer=UserAlertMonitorLogWriteRequestSerializer,

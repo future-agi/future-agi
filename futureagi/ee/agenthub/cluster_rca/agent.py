@@ -18,8 +18,9 @@ import json
 import re
 import threading
 import uuid as _uuid
+from collections.abc import Callable
 from dataclasses import asdict
-from typing import Any, Callable
+from typing import Any
 
 import structlog
 from django.db.models import Q
@@ -56,6 +57,7 @@ from ee.agenthub.cluster_rca.types import (
 )
 from ee.agenthub.untrusted_content import json_data_block
 from ee.usage.services.gateway_llm_client import call_llm_raw, get_gateway_client
+from evaluations.run_settings import run_settings
 from tracer.models.trace_error_analysis import ErrorClusterTraces
 from tracer.services.clickhouse.cluster_rca_spans import (
     aggregate_span_field,
@@ -66,12 +68,12 @@ from tracer.services.clickhouse.cluster_rca_spans import (
     read_span,
     search_spans_in_traces,
     search_trace_ids,
+    span_ids_in_traces,
     spans_for_trace,
     timeline_trace_counts,
     trace_roots,
     traces_in_session,
 )
-from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.span_attribute_lookups import (
     aggregate_attribute_over_traces,
     list_attribute_keys_for_project,
@@ -79,7 +81,7 @@ from tracer.services.clickhouse.span_attribute_lookups import (
     list_attributes_for_trace,
     scoped_trace_ids,
 )
-
+from tracer.services.clickhouse.v2 import get_reader
 
 # Type alias for the streaming-events callback the caller can pass in.
 # Callable[(event_type: str, payload: dict)] → None
@@ -482,6 +484,9 @@ class ClusterAnalysisAgent:
         # call wants this; one DB round-trip per cluster is enough).
         self._cluster_trace_uuids_cache: dict[str, list[str]] = {}
         self._cluster_session_uuids_cache: dict[str, list[str]] = {}
+        # Per-run cluster→ids of this project's spans on its traces: one CH read,
+        # which keeps the evaluation tools' trace-level rows to this project.
+        self._cluster_span_ids_cache: dict[str, list[str]] = {}
         # Per-run span caches — a trace's spans are read at most once from CH;
         # _span_index flattens them by span_id for read(span) hits.
         self._trace_spans_cache: dict[str, list[dict]] = {}
@@ -716,6 +721,37 @@ class ClusterAnalysisAgent:
         self._cluster_session_uuids_cache[cluster_uuid] = result
         return result
 
+    def _cluster_span_ids(self, cluster_uuid: str) -> list[str]:
+        """Ids of this project's spans on the cluster's traces. Cached per run.
+
+        One batched, project-scoped ClickHouse read for every trace in the
+        cluster scope, the first time an evaluation tool needs it. When the
+        project holds no span of those traces, or the read fails, the list
+        stays empty for the run and one warning is logged: the evaluation
+        tools then read no trace-level row.
+        """
+        cached = self._cluster_span_ids_cache.get(cluster_uuid)
+        if cached is not None:
+            return cached
+
+        trace_uuids = self._cluster_trace_uuids(cluster_uuid)
+        result: list[str] = []
+        if trace_uuids:
+            error: str | None = None
+            try:
+                result = span_ids_in_traces(self.project_id, trace_uuids)
+            except Exception as exc:
+                error = str(exc)
+            if not result:
+                logger.warning(
+                    "cluster_rca_eval_scope_has_no_project_spans",
+                    cluster_id=self.cluster_id,
+                    traces=len(trace_uuids),
+                    error=error,
+                )
+        self._cluster_span_ids_cache[cluster_uuid] = result
+        return result
+
     def _eval_scope_q(self, cluster_uuid: str, trace_uuids: list[str]) -> Q:
         """EvalLogger filter for a cluster's eval evidence.
 
@@ -724,8 +760,31 @@ class ClusterAnalysisAgent:
         formed the cluster. Scoping by trace alone would silently drop the
         single most important signal for a session cluster, so OR in the
         cluster's sessions when there are any.
+
+        Its trace arm names no project, and two projects can hold one trace
+        id. The evaluation tools read through ``_project_eval_scope_q``.
         """
         q = Q(trace_id__in=trace_uuids)
+        session_uuids = self._cluster_session_uuids(cluster_uuid)
+        if session_uuids:
+            q |= Q(trace_session_id__in=session_uuids)
+        return q
+
+    def _project_eval_scope_q(self, cluster_uuid: str, trace_uuids: list[str]) -> Q:
+        """EvalLogger filter for list(eval_results), read(eval_result) and
+        aggregate(eval_metric): the cluster's eval evidence in this project.
+
+        An eval row names no project, and two projects can hold one trace id.
+        So a row on ``trace_uuids`` is kept only when its span is one of this
+        project's spans on the cluster's traces (``_cluster_span_ids``). Span
+        and trace rows both name a span, a trace row its root span, so both
+        are kept. No span ids, no trace-level rows. Session rows are matched
+        by session as in ``_eval_scope_q``: session ids are per project.
+        """
+        q = Q(
+            trace_id__in=trace_uuids,
+            observation_span_id__in=self._cluster_span_ids(cluster_uuid),
+        )
         session_uuids = self._cluster_session_uuids(cluster_uuid)
         if session_uuids:
             q |= Q(trace_session_id__in=session_uuids)
@@ -866,13 +925,13 @@ class ClusterAnalysisAgent:
                 # non-streaming on purpose: Vertex omits thought summaries from
                 # streamGenerateContent on tool-calling turns, so streaming
                 # would gut the per-turn reasoning this agent is built to surface.
-                create_kwargs = dict(
-                    model=self.model,
-                    messages=messages,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                    tools=CLUSTER_RCA_TOOLS,
-                )
+                create_kwargs = {
+                    "model": self.model,
+                    "messages": messages,
+                    "temperature": self.temperature,
+                    "max_tokens": self.max_tokens,
+                    "tools": CLUSTER_RCA_TOOLS,
+                }
                 if self.thinking_budget:
                     # OpenAI-compat client rejects unknown top-level kwargs;
                     # provider-specific thinking config rides in extra_body.
@@ -948,7 +1007,9 @@ class ClusterAnalysisAgent:
                             "turn": turn + 1,
                         },
                     )
-                    messages.append(_tool_message(tool_call.id, tool_name, result))
+                    messages.append(
+                        _tool_message(tool_call.id, tool_name, result)
+                    )
 
                 self._compact_old_tool_results(messages)
 
@@ -1067,13 +1128,13 @@ class ClusterAnalysisAgent:
             t for t in CLUSTER_RCA_TOOLS if t["function"]["name"] == TERMINAL_TOOL_NAME
         ]
         try:
-            create_kwargs = dict(
-                model=self.model,
-                messages=forced_messages,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                tools=submit_only,
-            )
+            create_kwargs = {
+                "model": self.model,
+                "messages": forced_messages,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
+                "tools": submit_only,
+            }
             if self.thinking_budget:
                 create_kwargs["extra_body"] = {"thinking_budget": self.thinking_budget}
             _result = call_llm_raw(self._gateway_client, **create_kwargs)
@@ -1187,6 +1248,14 @@ class ClusterAnalysisAgent:
 
     def _execute_tool(self, tool_name: str, args: dict) -> dict:
         """Dispatch a tool call to its handler. Returns a plain dict."""
+        context = getattr(self, "_falcon_tool_context", None)
+        if context is not None:
+            from ee.falcon_ai.tool_scope import workspace_access_allowed
+
+            if not workspace_access_allowed(context, context.workspace):
+                return tool_error(
+                    ERROR_CODE_UNAVAILABLE, "Workspace is no longer available."
+                )
         handlers = {
             "list": self._tool_list,
             "search": self._tool_search,
@@ -1547,7 +1616,7 @@ class ClusterAnalysisAgent:
             # Count distinct eval rows (not trace_id) so session-level results,
             # which carry no trace, still register against their metric.
             rows = selectors.count_cluster_eval_metrics(
-                self._eval_scope_q(cluster_uuid, trace_uuids)
+                self._project_eval_scope_q(cluster_uuid, trace_uuids)
             )
             buckets = [
                 {
@@ -1913,14 +1982,14 @@ class ClusterAnalysisAgent:
         return _rollup_to_list(agg, offset, limit)
 
     def _list_eval_results(self, filter: dict, limit: int, offset: int = 0) -> dict:
-        """EvalLogger rows attached to the cluster's traces (and, for a
-        session cluster, the session-level rows on its sessions)."""
+        """EvalLogger rows on this project's spans of the cluster's traces (and,
+        for a session cluster, the session-level rows on its sessions)."""
         trace_uuids, err = self._resolve_scoped_trace_uuids(filter)
         if err:
             return err
         cluster_uuid = self.cluster_uuid
         rows, total = selectors.list_cluster_eval_results(
-            self._eval_scope_q(cluster_uuid, trace_uuids or []), offset, limit
+            self._project_eval_scope_q(cluster_uuid, trace_uuids or []), offset, limit
         )
         items = [
             {
@@ -2504,10 +2573,11 @@ class ClusterAnalysisAgent:
             entry.update(io_by_index.get(i, {}))
             spans_skeleton.append(entry)
 
-        # ---- Notable attributes (ClickHouse per-trace lookup). Graceful no-op.
+        # ---- Notable attributes (ClickHouse per-trace lookup, this project's
+        # spans only, like the span read above). Graceful no-op.
         notable_attributes: dict[str, Any] = {}
         try:
-            for attr in list_attributes_for_trace(trace_uuid):
+            for attr in list_attributes_for_trace(trace_uuid, self.project_id):
                 if len(attr.values) == 1:
                     notable_attributes[attr.key] = attr.values[0]
                 else:
@@ -2523,9 +2593,9 @@ class ClusterAnalysisAgent:
                 error=str(exc),
             )
 
-        # ---- Deterministic eval_scores join.
+        # ---- Deterministic eval_scores join, over the spans read above only.
         eval_scores: list[dict[str, Any]] = []
-        eval_rows = selectors.trace_eval_results(trace_uuid)
+        eval_rows = selectors.trace_eval_results(trace_uuid, span_ids)
         for er in eval_rows:
             score: Any = (
                 er.output_float
@@ -2776,13 +2846,14 @@ class ClusterAnalysisAgent:
         if eval_uuid is None:
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_result '{id}' not found")
 
-        # EvalLogger has no direct project FK; scope by membership in THIS
-        # cluster's eval evidence (its project-scoped traces + sessions). A
-        # foreign-project eval row is not in that set and so cannot resolve —
-        # same transitive-scope guarantee the list/agg eval handlers rely on.
+        # EvalLogger has no direct project FK, and two projects can hold one
+        # trace id; scope by membership in THIS cluster's eval evidence on this
+        # project's spans (plus its sessions). Another project's row on a shared
+        # trace id is not in that set and so cannot resolve, by alias or by raw
+        # UUID — the same scope the list/agg eval handlers use.
         trace_uuids = self._cluster_trace_uuids(self.cluster_uuid)
         er = selectors.get_eval_result_for_read(
-            self._eval_scope_q(self.cluster_uuid, trace_uuids), eval_uuid
+            self._project_eval_scope_q(self.cluster_uuid, trace_uuids), eval_uuid
         )
         if er is None:
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_result '{id}' not found")
@@ -2833,7 +2904,7 @@ class ClusterAnalysisAgent:
             "_uuid": str(cfg.id),
             "name": cfg.name,
             "model": cfg.model,
-            "config": cfg.config,
+            "config": run_settings(cfg.config),
             "mapping": cfg.mapping,
             "filters": cfg.filters,
             "error_localizer": cfg.error_localizer,

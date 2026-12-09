@@ -1,0 +1,2277 @@
+{
+  "checks": [
+    {
+      "id": "GUIDE-AFTER-POPUP (light)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-cit34o-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-cit34o-MuiButtonBase-root-MuiButton-root"
+        },
+        "left": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-cit34o-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "GUIDE-AFTER-POPUP (dark)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-1793krq-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-1793krq-MuiButtonBase-root-MuiButton-root"
+        },
+        "left": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-1793krq-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-TOUCH-VIEWPORT (light)",
+      "pass": true,
+      "detail": {
+        "cssWidth": 390
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-TAP (light)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-dwa8iw-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-dwa8iw-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-TOUCH-VIEWPORT (dark)",
+      "pass": true,
+      "detail": {
+        "cssWidth": 390
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-TAP (dark)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-14wipgi-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-14wipgi-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-CLICK s2a (light)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-dwa8iw-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-dwa8iw-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-CLICK s2a (dark)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-14wipgi-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-14wipgi-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-CLICK s1b (light)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-dwa8iw-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-dwa8iw-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-CLICK s1b (dark)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-14wipgi-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-14wipgi-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-CLICK s7d (light)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-5hirw4-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(255, 255, 255)",
+          "color": "rgb(24, 24, 27)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-5hirw4-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "CHECK-AGAIN-CLICK s7d (dark)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-tgpalp-MuiButtonBase-root-MuiButton-root"
+        },
+        "after": {
+          "backgroundColor": "rgb(10, 10, 11)",
+          "color": "rgb(239, 239, 241)",
+          "opacity": "1",
+          "boxShadow": "none",
+          "outlineStyle": "none",
+          "className": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedInherit MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorInherit MuiButton-disableElevation css-tgpalp-MuiButtonBase-root-MuiButton-root"
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s2a (light, 390)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 148.5,
+          "y": 546,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 14,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 14,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 13,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s2a (light, 390)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(24, 24, 27)",
+        "spinner": {
+          "color": "rgb(24, 24, 27)",
+          "svgColor": "rgb(24, 24, 27)",
+          "stroke": "rgb(24, 24, 27)",
+          "root": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s2a (light, 390)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 148.5,
+          "y": 546,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 148.5,
+          "y": 546,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s2a (light, 390)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 170.5,
+            "y": 545,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 170.5,
+            "y": 545,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": {
+            "color": "rgb(24, 24, 27)",
+            "svgColor": "rgb(24, 24, 27)",
+            "stroke": "rgb(24, 24, 27)",
+            "root": {
+              "x": 148.5,
+              "y": 546,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 148.5,
+              "y": 546,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7d (light, 390)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 165.5,
+          "y": 371,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 16,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 12,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 13,
+            "checking": true
+          },
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7d (light, 390)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(24, 24, 27)",
+        "spinner": {
+          "color": "rgb(24, 24, 27)",
+          "svgColor": "rgb(24, 24, 27)",
+          "stroke": "rgb(24, 24, 27)",
+          "root": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7d (light, 390)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 165.5,
+          "y": 371,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 165.5,
+          "y": 371,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7d (light, 390)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 187.5,
+            "y": 370,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 187.5,
+            "y": 370,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": {
+            "color": "rgb(24, 24, 27)",
+            "svgColor": "rgb(24, 24, 27)",
+            "stroke": "rgb(24, 24, 27)",
+            "root": {
+              "x": 165.5,
+              "y": 371,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 165.5,
+              "y": 371,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7c (light, 390)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 149,
+          "y": 680,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 13,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 14,
+            "checking": true
+          },
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7c (light, 390)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(24, 24, 27)",
+        "spinner": {
+          "color": "rgb(24, 24, 27)",
+          "svgColor": "rgb(24, 24, 27)",
+          "stroke": "rgb(24, 24, 27)",
+          "root": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7c (light, 390)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 149,
+          "y": 680,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 149,
+          "y": 680,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7c (light, 390)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 171,
+            "y": 679,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 171,
+            "y": 679,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": {
+            "color": "rgb(24, 24, 27)",
+            "svgColor": "rgb(24, 24, 27)",
+            "stroke": "rgb(24, 24, 27)",
+            "root": {
+              "x": 149,
+              "y": 680,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 149,
+              "y": 680,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s2a (light, 1440)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 890,
+          "y": 414,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 13,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 13,
+            "checking": true
+          },
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s2a (light, 1440)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(24, 24, 27)",
+        "spinner": {
+          "color": "rgb(24, 24, 27)",
+          "svgColor": "rgb(24, 24, 27)",
+          "stroke": "rgb(24, 24, 27)",
+          "root": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s2a (light, 1440)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 890,
+          "y": 414,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 890,
+          "y": 414,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s2a (light, 1440)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 912,
+            "y": 413,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 912,
+            "y": 413,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": {
+            "color": "rgb(24, 24, 27)",
+            "svgColor": "rgb(24, 24, 27)",
+            "stroke": "rgb(24, 24, 27)",
+            "root": {
+              "x": 890,
+              "y": 414,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 890,
+              "y": 414,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7d (light, 1440)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 355,
+          "y": 263,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 16,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 12,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 13,
+            "checking": true
+          },
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7d (light, 1440)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(24, 24, 27)",
+        "spinner": {
+          "color": "rgb(24, 24, 27)",
+          "svgColor": "rgb(24, 24, 27)",
+          "stroke": "rgb(24, 24, 27)",
+          "root": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7d (light, 1440)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 355,
+          "y": 263,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 355,
+          "y": 263,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7d (light, 1440)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 377,
+            "y": 262,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 377,
+            "y": 262,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": {
+            "color": "rgb(24, 24, 27)",
+            "svgColor": "rgb(24, 24, 27)",
+            "stroke": "rgb(24, 24, 27)",
+            "root": {
+              "x": 355,
+              "y": 263,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 355,
+              "y": 263,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7c (light, 1440)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 1273,
+          "y": 556,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 16,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 12,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 13,
+            "checking": true
+          },
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7c (light, 1440)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(24, 24, 27)",
+        "spinner": {
+          "color": "rgb(24, 24, 27)",
+          "svgColor": "rgb(24, 24, 27)",
+          "stroke": "rgb(24, 24, 27)",
+          "root": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7c (light, 1440)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 1273,
+          "y": 556,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 1273,
+          "y": 556,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7c (light, 1440)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 1295,
+            "y": 555,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(24, 24, 27)",
+          "slot": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 1295,
+            "y": 555,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(24, 24, 27)",
+          "iconColor": "rgb(24, 24, 27)",
+          "spinner": {
+            "color": "rgb(24, 24, 27)",
+            "svgColor": "rgb(24, 24, 27)",
+            "stroke": "rgb(24, 24, 27)",
+            "root": {
+              "x": 1273,
+              "y": 556,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 1273,
+              "y": 556,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s2a (dark, 390)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 148.5,
+          "y": 546,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 13,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 14,
+            "checking": true
+          },
+          {
+            "width": 14,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s2a (dark, 390)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(239, 239, 241)",
+        "spinner": {
+          "color": "rgb(239, 239, 241)",
+          "svgColor": "rgb(239, 239, 241)",
+          "stroke": "rgb(239, 239, 241)",
+          "root": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s2a (dark, 390)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 148.5,
+          "y": 546,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 148.5,
+          "y": 546,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s2a (dark, 390)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 170.5,
+            "y": 545,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 148.5,
+            "y": 546,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 170.5,
+            "y": 545,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": {
+            "color": "rgb(239, 239, 241)",
+            "svgColor": "rgb(239, 239, 241)",
+            "stroke": "rgb(239, 239, 241)",
+            "root": {
+              "x": 148.5,
+              "y": 546,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 148.5,
+              "y": 546,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7d (dark, 390)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 165.5,
+          "y": 371,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 16,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 12,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 14,
+            "checking": true
+          },
+          {
+            "width": 14,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7d (dark, 390)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(239, 239, 241)",
+        "spinner": {
+          "color": "rgb(239, 239, 241)",
+          "svgColor": "rgb(239, 239, 241)",
+          "stroke": "rgb(239, 239, 241)",
+          "root": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7d (dark, 390)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 165.5,
+          "y": 371,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 165.5,
+          "y": 371,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7d (dark, 390)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 187.5,
+            "y": 370,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 165.5,
+            "y": 371,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 187.5,
+            "y": 370,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": {
+            "color": "rgb(239, 239, 241)",
+            "svgColor": "rgb(239, 239, 241)",
+            "stroke": "rgb(239, 239, 241)",
+            "root": {
+              "x": 165.5,
+              "y": 371,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 165.5,
+              "y": 371,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7c (dark, 390)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 149,
+          "y": 680,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 16,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 12,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 13,
+            "checking": true
+          },
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7c (dark, 390)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(239, 239, 241)",
+        "spinner": {
+          "color": "rgb(239, 239, 241)",
+          "svgColor": "rgb(239, 239, 241)",
+          "stroke": "rgb(239, 239, 241)",
+          "root": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7c (dark, 390)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 149,
+          "y": 680,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 149,
+          "y": 680,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7c (dark, 390)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 171,
+            "y": 679,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 149,
+            "y": 680,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 171,
+            "y": 679,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": {
+            "color": "rgb(239, 239, 241)",
+            "svgColor": "rgb(239, 239, 241)",
+            "stroke": "rgb(239, 239, 241)",
+            "root": {
+              "x": 149,
+              "y": 680,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 149,
+              "y": 680,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s2a (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 890,
+          "y": 414,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 13,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 13,
+            "checking": true
+          },
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s2a (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(239, 239, 241)",
+        "spinner": {
+          "color": "rgb(239, 239, 241)",
+          "svgColor": "rgb(239, 239, 241)",
+          "stroke": "rgb(239, 239, 241)",
+          "root": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s2a (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 890,
+          "y": 414,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 890,
+          "y": 414,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s2a (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 912,
+            "y": 413,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 890,
+            "y": 414,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 912,
+            "y": 413,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": {
+            "color": "rgb(239, 239, 241)",
+            "svgColor": "rgb(239, 239, 241)",
+            "stroke": "rgb(239, 239, 241)",
+            "root": {
+              "x": 890,
+              "y": 414,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 890,
+              "y": 414,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7d (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 355,
+          "y": 263,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 15,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 13,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 14,
+            "checking": true
+          },
+          {
+            "width": 14,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7d (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(239, 239, 241)",
+        "spinner": {
+          "color": "rgb(239, 239, 241)",
+          "svgColor": "rgb(239, 239, 241)",
+          "stroke": "rgb(239, 239, 241)",
+          "root": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7d (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 355,
+          "y": 263,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 355,
+          "y": 263,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7d (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 377,
+            "y": 262,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 355,
+            "y": 263,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 377,
+            "y": 262,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": {
+            "color": "rgb(239, 239, 241)",
+            "svgColor": "rgb(239, 239, 241)",
+            "stroke": "rgb(239, 239, 241)",
+            "root": {
+              "x": 355,
+              "y": 263,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 355,
+              "y": 263,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE s7c (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "slot": {
+          "x": 1273,
+          "y": 556,
+          "width": 16,
+          "height": 16
+        },
+        "frames": [
+          {
+            "width": 16,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 12,
+            "height": 16,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 15,
+            "checking": true
+          },
+          {
+            "width": 16,
+            "height": 14,
+            "checking": true
+          },
+          {
+            "width": 14,
+            "height": 16,
+            "checking": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-COLOUR s7c (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "button": "rgb(239, 239, 241)",
+        "spinner": {
+          "color": "rgb(239, 239, 241)",
+          "svgColor": "rgb(239, 239, 241)",
+          "stroke": "rgb(239, 239, 241)",
+          "root": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          },
+          "svg": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-BOX s7c (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "root": {
+          "x": 1273,
+          "y": 556,
+          "w": 16,
+          "h": 16
+        },
+        "svg": {
+          "x": 1273,
+          "y": 556,
+          "w": 16,
+          "h": 16
+        }
+      }
+    },
+    {
+      "id": "R8B-SPINNER-STABLE-STILL s7c (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "idle": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 1295,
+            "y": 555,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": null
+        },
+        "busy": {
+          "color": "rgb(239, 239, 241)",
+          "slot": {
+            "x": 1273,
+            "y": 556,
+            "w": 16,
+            "h": 16
+          },
+          "label": {
+            "x": 1295,
+            "y": 555,
+            "w": 71,
+            "h": 18
+          },
+          "labelColor": "rgb(239, 239, 241)",
+          "iconColor": "rgb(239, 239, 241)",
+          "spinner": {
+            "color": "rgb(239, 239, 241)",
+            "svgColor": "rgb(239, 239, 241)",
+            "stroke": "rgb(239, 239, 241)",
+            "root": {
+              "x": 1273,
+              "y": 556,
+              "w": 16,
+              "h": 16
+            },
+            "svg": {
+              "x": 1273,
+              "y": 556,
+              "w": 16,
+              "h": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s2a (light)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s2a (light)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s2a (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s2a (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s1b (light)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s1b (light)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s1b (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s1b (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s1bm (light)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s1bm (light)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s1bm (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s1bm (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [
+          ["Sandboxes", "are", "unavailable", "on", "this", "deployment"]
+        ]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s9a (light)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "unavailable"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s9a (light)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "unavailable"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s9a (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "unavailable"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s9a (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "unavailable"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s1s (light)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s1s (light)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-ORPHAN s1s (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "TITLE-NO-SPLIT-SET-UP s1s (dark)",
+      "pass": true,
+      "detail": {
+        "lines": [["Sandboxes", "are", "off", "on", "this", "deployment"]]
+      }
+    },
+    {
+      "id": "OFF-ACTIONS-PHONE s1b (light)",
+      "pass": true
+    },
+    {
+      "id": "OFF-ACTIONS-PHONE s1s (light)",
+      "pass": true,
+      "detail": {
+        "row": {
+          "left": 16,
+          "top": 396,
+          "width": 358
+        },
+        "first": {
+          "left": 16,
+          "top": 396,
+          "width": 358
+        },
+        "rest": [
+          {
+            "left": 16,
+            "top": 432,
+            "width": 358
+          }
+        ]
+      }
+    },
+    {
+      "id": "OFF-ACTIONS-PHONE s1bm (light)",
+      "pass": true
+    },
+    {
+      "id": "COPY-INLINE-ONE-SLOT (light, 390)",
+      "pass": true,
+      "detail": {
+        "copyBox": {
+          "x": 16,
+          "y": 366,
+          "width": 358,
+          "height": 44
+        },
+        "messageBox": {
+          "x": 16,
+          "y": 414,
+          "width": 358,
+          "height": 16
+        }
+      }
+    },
+    {
+      "id": "OFF-ACTIONS-PHONE s1b (dark)",
+      "pass": true
+    },
+    {
+      "id": "OFF-ACTIONS-PHONE s1s (dark)",
+      "pass": true,
+      "detail": {
+        "row": {
+          "left": 16,
+          "top": 396,
+          "width": 358
+        },
+        "first": {
+          "left": 16,
+          "top": 396,
+          "width": 358
+        },
+        "rest": [
+          {
+            "left": 16,
+            "top": 432,
+            "width": 358
+          }
+        ]
+      }
+    },
+    {
+      "id": "OFF-ACTIONS-PHONE s1bm (dark)",
+      "pass": true
+    },
+    {
+      "id": "COPY-INLINE-ONE-SLOT (dark, 390)",
+      "pass": true,
+      "detail": {
+        "copyBox": {
+          "x": 16,
+          "y": 366,
+          "width": 358,
+          "height": 44
+        },
+        "messageBox": {
+          "x": 16,
+          "y": 414,
+          "width": 358,
+          "height": 16
+        }
+      }
+    },
+    {
+      "id": "SERVICE-CHECK-UPDATED (light, 1440)",
+      "pass": true,
+      "detail": {
+        "first": "Still unavailable — checked 27 Nov 2026, 14:32:15 UTC",
+        "second": "Still unavailable — checked 27 Nov 2026, 14:32:16 UTC"
+      }
+    },
+    {
+      "id": "SERVICE-CHECK-UPDATED (dark, 1440)",
+      "pass": true,
+      "detail": {
+        "first": "Still unavailable — checked 27 Nov 2026, 14:32:15 UTC",
+        "second": "Still unavailable — checked 27 Nov 2026, 14:32:16 UTC"
+      }
+    },
+    {
+      "id": "SERVICE-CHECK-UPDATED (light, 390)",
+      "pass": true,
+      "detail": {
+        "first": "Still unavailable — checked 27 Nov 2026, 14:32:15 UTC",
+        "second": "Still unavailable — checked 27 Nov 2026, 14:32:16 UTC"
+      }
+    },
+    {
+      "id": "SERVICE-CHECK-UPDATED (dark, 390)",
+      "pass": true,
+      "detail": {
+        "first": "Still unavailable — checked 27 Nov 2026, 14:32:15 UTC",
+        "second": "Still unavailable — checked 27 Nov 2026, 14:32:16 UTC"
+      }
+    },
+    {
+      "id": "SERVICE-ADMIN-HANDOFF (s9w)",
+      "pass": true,
+      "detail": {
+        "primary": true,
+        "collapsedByDefault": true,
+        "updates": 0
+      }
+    },
+    {
+      "id": "SERVICE-ADMIN-HANDOFF (s9e)",
+      "pass": true,
+      "detail": {
+        "primary": true,
+        "collapsedByDefault": true,
+        "updates": 0
+      }
+    },
+    {
+      "id": "ACTIONS-EQUAL-WIDTH s7d (dark, 390)",
+      "pass": true,
+      "detail": {
+        "message": 298,
+        "actions": [
+          {
+            "width": 298,
+            "left": 63
+          },
+          {
+            "width": 298,
+            "left": 63
+          }
+        ]
+      }
+    },
+    {
+      "id": "ACTIONS-EQUAL-WIDTH s7g (dark, 390)",
+      "pass": true,
+      "detail": {
+        "message": 298,
+        "actions": [
+          {
+            "width": 298,
+            "left": 63
+          },
+          {
+            "width": 298,
+            "left": 63
+          }
+        ]
+      }
+    },
+    {
+      "id": "ACTIONS-EQUAL-WIDTH s8d (dark, 390)",
+      "pass": true,
+      "detail": {
+        "message": 298,
+        "actions": [
+          {
+            "width": 298,
+            "left": 63
+          },
+          {
+            "width": 298,
+            "left": 63
+          }
+        ]
+      }
+    }
+  ]
+}

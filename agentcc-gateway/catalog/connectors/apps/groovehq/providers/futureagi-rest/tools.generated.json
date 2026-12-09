@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.groovehq.com/docs",
+    "sha256": "c8f80a87348b3377110d6c12994c0b9f56e97fa24a3f186fdb170c1e6a430ce0"
+  },
+  "tools": [
+    {
+      "name": "list_groove_tickets",
+      "title": "List Groove groove tickets",
+      "description": "Retrieve a paginated list of groove tickets from Groove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum groove tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_groove_ticket",
+      "title": "Get Groove groove ticket",
+      "description": "Fetch full details for one Groove groove ticket by ticket_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets/{ticket_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_number": {
+            "type": "string",
+            "description": "Groove groove ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "ticket_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_groove_ticket",
+      "title": "Create Groove groove ticket",
+      "description": "Create a new groove ticket record in Groove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "body": {
+            "type": "string",
+            "description": "Initial message body"
+          },
+          "assigned_group": {
+            "type": "string",
+            "description": "Support group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_groove_ticket",
+      "title": "Update Groove groove ticket",
+      "description": "Update fields on an existing Groove groove ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tickets/{ticket_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_number": {
+            "type": "string",
+            "description": "Groove groove ticket identifier"
+          },
+          "to": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "body": {
+            "type": "string",
+            "description": "Initial message body"
+          },
+          "assigned_group": {
+            "type": "string",
+            "description": "Support group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "ticket_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_groove_ticket",
+      "title": "Delete Groove groove ticket",
+      "description": "Permanently delete a groove ticket from Groove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tickets/{ticket_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_number": {
+            "type": "string",
+            "description": "Groove groove ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "ticket_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_groove_customers",
+      "title": "List Groove groove customers",
+      "description": "Retrieve a paginated list of groove customers from Groove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum groove customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_groove_customer",
+      "title": "Get Groove groove customer",
+      "description": "Fetch full details for one Groove groove customer by customer_email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_email": {
+            "type": "string",
+            "description": "Groove groove customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_groove_customer",
+      "title": "Create Groove groove customer",
+      "description": "Create a new groove customer record in Groove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_groove_customer",
+      "title": "Update Groove groove customer",
+      "description": "Update fields on an existing Groove groove customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_email": {
+            "type": "string",
+            "description": "Groove groove customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inbox_mailboxes",
+      "title": "List Groove inbox mailboxes",
+      "description": "Retrieve a paginated list of inbox mailboxes from Groove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mailboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbox mailboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbox_mailbox",
+      "title": "Get Groove inbox mailbox",
+      "description": "Fetch full details for one Groove inbox mailbox by mailbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mailboxes/{mailbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "description": "Groove inbox mailbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "mailbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inbox_mailbox",
+      "title": "Create Groove inbox mailbox",
+      "description": "Create a new inbox mailbox record in Groove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mailboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Shared mailbox name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Inbound address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inbox_mailbox",
+      "title": "Update Groove inbox mailbox",
+      "description": "Update fields on an existing Groove inbox mailbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/mailboxes/{mailbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "description": "Groove inbox mailbox identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared mailbox name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Inbound address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "mailbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ticket_folders",
+      "title": "List Groove ticket folders",
+      "description": "Retrieve a paginated list of ticket folders from Groove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ticket folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ticket_folder",
+      "title": "Get Groove ticket folder",
+      "description": "Fetch full details for one Groove ticket folder by folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Groove ticket folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ticket_folder",
+      "title": "Create Groove ticket folder",
+      "description": "Create a new ticket folder record in Groove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Inbox folder name"
+          },
+          "mailbox_id": {
+            "type": "string",
+            "description": "Mailbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "name",
+          "mailbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ticket_folder",
+      "title": "Delete Groove ticket folder",
+      "description": "Permanently delete a ticket folder from Groove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Groove ticket folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "change_groove_ticket_state",
+      "title": "Change Groove ticket state",
+      "description": "Transition a Groove ticket between unread, opened, pending, closed, or spam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/tickets/{ticket_number}/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_number": {
+            "type": "integer",
+            "description": "Ticket number"
+          },
+          "state": {
+            "type": "string",
+            "description": "Target ticket state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "ticket_number",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_groove_agent",
+      "title": "Assign Groove ticket agent",
+      "description": "Route a Groove support ticket to a specific agent email.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/tickets/{ticket_number}/assignee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_number": {
+            "type": "integer",
+            "description": "Ticket number"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "Agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.groovehq.com",
+        "required": [
+          "ticket_number",
+          "assignee"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

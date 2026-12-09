@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "steep-app"
+version: "1.0.0"
+name: "Steep"
+description: "Modern metrics-first BI connected directly to dbt and warehouse semantic layers."
+vendor:
+  name: "Steep Analytics"
+  domains:
+    - "steep.app"
+eeCategory: "data"
+group: "other"
+categories:
+  - "metrics-bi"
+  - "semantic-layer"
+  - "analytics"
+tags:
+  - "steep"
+  - "metrics"
+  - "dbt-semantic-layer"
+  - "bi"
+docsUrl: "https://docs.steep.app"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.steep.app"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

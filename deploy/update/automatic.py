@@ -427,6 +427,21 @@ class AutomaticLifecycle:
             receipt = finalize(lifecycle=self, ledger=self.ledger)
             require(isinstance(receipt, Path) and self.store.read_state().active_attempt_id is None,
                     ReasonCode.RECOVERY_REQUIRED)
+            # The metadata replay above needs no Docker. The remedy re-check does:
+            # it resolves the live registered installation only now, once.
+            recheck = getattr(engine, 'recheck_update_safety_0108_locked', None)
+            require(callable(recheck), ReasonCode.RECOVERY_REQUIRED)
+            from .apply import Interrupted
+            try:
+                self.remedy_word = recheck(installation_factory, ledger=self.ledger)
+            except (Interrupted, KeyboardInterrupt):
+                # Interrupted during the re-check: its result is unknown. The ledger
+                # stays pending; report the fixed unknown line, never success.
+                from . import remedy_0108
+                self.remedy_word = remedy_0108.RUNNER_FAILED
+                self.remedy_interrupted = True
+                raise
+            self.remedy_line = engine.post_apply_remedy
             return receipt, self.target.version
         installation = installation_factory()  # Restoration retains all live registered binding checks.
         # Resolving the registered installation is several separately bounded probes.

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onsolve-mir3"
+version: "1.0.0"
+name: "OnSolve"
+description: "Automate enterprise critical event alerts, on-call escalations, and risk feeds via OnSolve."
+vendor:
+  name: "Crisis24 OnSolve"
+  domains:
+    - "onsolve.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "critical-events"
+  - "mass-notification"
+  - "safety"
+tags:
+  - "onsolve"
+  - "mir3"
+  - "sendwordnow"
+  - "crisis"
+docsUrl: "https://developer.onsolve.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.onsolve.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

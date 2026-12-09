@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "juro"
+version: "1.0.0"
+name: "Juro"
+description: "Browser-native AI contract automation platform with structured smartfields, negotiation, and e-sign."
+vendor:
+  name: "Juro"
+  domains:
+    - "juro.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "legal-ai"
+tags:
+  - "juro"
+  - "browser-native"
+  - "redlining"
+  - "smartfields"
+docsUrl: "https://docs.juro.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.juro.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

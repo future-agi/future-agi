@@ -1,0 +1,894 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.commercetools.com/api/",
+    "sha256": "1034264f38158a614912eb84b6b278875c54b0c90c906c9fc4ad79935c58fe20"
+  },
+  "tools": [
+    {
+      "name": "list_ct_products",
+      "title": "List commercetools ct products",
+      "description": "Retrieve a paginated list of ct products from commercetools.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ct products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ct_product",
+      "title": "Get commercetools ct product",
+      "description": "Fetch full details for one commercetools ct product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "commercetools ct product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ct_product",
+      "title": "Create commercetools ct product",
+      "description": "Create a new ct product record in commercetools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{project_key}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "product_type": {
+            "type": "object",
+            "description": "Product type key ref"
+          },
+          "name": {
+            "type": "object",
+            "description": "Localized product names"
+          },
+          "slug": {
+            "type": "object",
+            "description": "Localized slugs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "product_type",
+          "name",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ct_product",
+      "title": "Update commercetools ct product",
+      "description": "Update fields on an existing commercetools ct product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{project_key}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "commercetools ct product identifier"
+          },
+          "product_type": {
+            "type": "object",
+            "description": "Product type key ref"
+          },
+          "name": {
+            "type": "object",
+            "description": "Localized product names"
+          },
+          "slug": {
+            "type": "object",
+            "description": "Localized slugs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ct_product",
+      "title": "Delete commercetools ct product",
+      "description": "Permanently delete a ct product from commercetools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{project_key}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "commercetools ct product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ct_carts",
+      "title": "List commercetools ct carts",
+      "description": "Retrieve a paginated list of ct carts from commercetools.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/carts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ct carts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ct_cart",
+      "title": "Get commercetools ct cart",
+      "description": "Fetch full details for one commercetools ct cart by cart_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "cart_id": {
+            "type": "string",
+            "description": "commercetools ct cart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ct_cart",
+      "title": "Create commercetools ct cart",
+      "description": "Create a new ct cart record in commercetools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{project_key}/carts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ct_cart",
+      "title": "Update commercetools ct cart",
+      "description": "Update fields on an existing commercetools ct cart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{project_key}/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "cart_id": {
+            "type": "string",
+            "description": "commercetools ct cart identifier"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ct_cart",
+      "title": "Delete commercetools ct cart",
+      "description": "Permanently delete a ct cart from commercetools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{project_key}/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "cart_id": {
+            "type": "string",
+            "description": "commercetools ct cart identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ct_orders",
+      "title": "List commercetools ct orders",
+      "description": "Retrieve a paginated list of ct orders from commercetools.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ct orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ct_order",
+      "title": "Get commercetools ct order",
+      "description": "Fetch full details for one commercetools ct order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "commercetools ct order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ct_order",
+      "title": "Create commercetools ct order",
+      "description": "Create a new ct order record in commercetools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{project_key}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "cart": {
+            "type": "object",
+            "description": "Cart ID and version"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Custom order number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "cart"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ct_order",
+      "title": "Update commercetools ct order",
+      "description": "Update fields on an existing commercetools ct order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{project_key}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "commercetools ct order identifier"
+          },
+          "cart": {
+            "type": "object",
+            "description": "Cart ID and version"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Custom order number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_standalone_prices",
+      "title": "List commercetools standalone prices",
+      "description": "Retrieve a paginated list of standalone prices from commercetools.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/standalone-prices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum standalone prices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_standalone_price",
+      "title": "Get commercetools standalone price",
+      "description": "Fetch full details for one commercetools standalone price by price_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/standalone-prices/{price_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "price_id": {
+            "type": "string",
+            "description": "commercetools standalone price identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "price_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_standalone_price",
+      "title": "Create commercetools standalone price",
+      "description": "Create a new standalone price record in commercetools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{project_key}/standalone-prices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Target variant SKU"
+          },
+          "value": {
+            "type": "object",
+            "description": "Cent amount and currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "sku",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_standalone_price",
+      "title": "Update commercetools standalone price",
+      "description": "Update fields on an existing commercetools standalone price.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{project_key}/standalone-prices/{price_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "price_id": {
+            "type": "string",
+            "description": "commercetools standalone price identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Target variant SKU"
+          },
+          "value": {
+            "type": "object",
+            "description": "Cent amount and currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "price_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_standalone_price",
+      "title": "Delete commercetools standalone price",
+      "description": "Permanently delete a standalone price from commercetools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{project_key}/standalone-prices/{price_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "price_id": {
+            "type": "string",
+            "description": "commercetools standalone price identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "price_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_commercetools_projections",
+      "title": "Search commercetools product projections",
+      "description": "Query published storefront product projections with facets and locale pricing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{project_key}/product-projections/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "text": {
+            "type": "string",
+            "description": "Full-text search term"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Facet filter predicate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "recalculate_commercetools_cart",
+      "title": "Recalculate commercetools cart",
+      "description": "Refresh cart prices, tax rates, and discount codes prior to checkout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{project_key}/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "commercetools project key parameter"
+          },
+          "cart_id": {
+            "type": "string",
+            "description": "Cart UUID"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Current cart version"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Recalculate update action",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-central1.gcp.commercetools.com",
+        "required": [
+          "project_key",
+          "cart_id",
+          "version",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

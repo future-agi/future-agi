@@ -1,0 +1,762 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.codecov.com/reference/overview",
+    "sha256": "0096c511f05dad01f8626ed90ca2a5f73d4a5599203943dde1699f176ab1f72c"
+  },
+  "tools": [
+    {
+      "name": "list_ccov_repos",
+      "title": "List Codecov ccov repos",
+      "description": "Retrieve a paginated list of ccov repos from Codecov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "github, gitlab, or bitbucket"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Org or username"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccov repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccov_repo",
+      "title": "Get Codecov ccov repo",
+      "description": "Fetch full details for one Codecov ccov repo by repo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "github, gitlab, or bitbucket"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Org or username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Codecov ccov repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ccov_repo",
+      "title": "Update Codecov ccov repo",
+      "description": "Update fields on an existing Codecov ccov repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "github, gitlab, or bitbucket"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Org or username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Codecov ccov repo identifier"
+          },
+          "activate": {
+            "type": "boolean",
+            "description": "Enable coverage reporting"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Default branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccov_commits",
+      "title": "List Codecov ccov commits",
+      "description": "Retrieve a paginated list of ccov commits from Codecov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/commits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccov commits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccov_commit",
+      "title": "Get Codecov ccov commit",
+      "description": "Fetch full details for one Codecov ccov commit by commitid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/commits/{commitid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "commitid": {
+            "type": "string",
+            "description": "Codecov ccov commit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "commitid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccov_pulls",
+      "title": "List Codecov ccov pulls",
+      "description": "Retrieve a paginated list of ccov pulls from Codecov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/pulls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccov pulls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccov_pull",
+      "title": "Get Codecov ccov pull",
+      "description": "Fetch full details for one Codecov ccov pull by pullid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/pulls/{pullid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "pullid": {
+            "type": "string",
+            "description": "Codecov ccov pull identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "pullid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccov_flags",
+      "title": "List Codecov ccov flags",
+      "description": "Retrieve a paginated list of ccov flags from Codecov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/flags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccov flags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccov_flag",
+      "title": "Get Codecov ccov flag",
+      "description": "Fetch full details for one Codecov ccov flag by flag_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/flags/{flag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "flag_name": {
+            "type": "string",
+            "description": "Codecov ccov flag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "flag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compare_ccov_commits",
+      "title": "Compare Codecov coverage diff",
+      "description": "Compute file-by-file line and patch coverage deltas between two commits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/compare"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "base": {
+            "type": "string",
+            "description": "Base commit SHA"
+          },
+          "head": {
+            "type": "string",
+            "description": "Head commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "base",
+          "head"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ccov_file_report",
+      "title": "Fetch Codecov file line coverage",
+      "description": "Retrieve line-by-line hit, miss, and partial coverage for a source file.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/file_report/{path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "path": {
+            "type": "string",
+            "description": "Repository file path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ccov_totals",
+      "title": "Fetch Codecov branch totals",
+      "description": "Retrieve overall coverage percentage and complexity metrics for a branch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/totals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ccov_components",
+      "title": "List Codecov component coverage",
+      "description": "Retrieve coverage breakdown grouped by monorepo component rules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rotate_ccov_repo_token",
+      "title": "Rotate Codecov upload token",
+      "description": "Invalidate and regenerate a repository's CI coverage upload token.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/token/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ccov_coverage_trend",
+      "title": "Fetch Codecov coverage trend",
+      "description": "Retrieve daily or weekly coverage percentage history for a branch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/coverage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "interval": {
+            "type": "string",
+            "description": "1d, 7d, or 30d"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccov_branches",
+      "title": "List Codecov tracked branches",
+      "description": "List all Git branches with uploaded coverage reports in a repo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/{service}/{owner}/repos/{repo}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codecov.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

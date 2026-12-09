@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.savvycal.com",
+    "sha256": "bc0b79a67543d0b75eb81f23ebbdb57aeee13e1e587be3d54df96b718f3e0f13"
+  },
+  "tools": [
+    {
+      "name": "list_scheduling_links",
+      "title": "List SavvyCal scheduling links",
+      "description": "Retrieve a paginated list of scheduling links from SavvyCal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scheduling links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scheduling_link",
+      "title": "Get SavvyCal scheduling link",
+      "description": "Fetch full details for one SavvyCal scheduling link by scheduling_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/links/{scheduling_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduling_link_id": {
+            "type": "string",
+            "description": "SavvyCal scheduling link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "scheduling_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scheduling_link",
+      "title": "Create SavvyCal scheduling link",
+      "description": "Create a new scheduling link record in SavvyCal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Link display title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Booking link slug"
+          },
+          "durations": {
+            "type": "array",
+            "description": "Allowed meeting durations",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "name",
+          "slug",
+          "durations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scheduling_link",
+      "title": "Update SavvyCal scheduling link",
+      "description": "Update fields on an existing SavvyCal scheduling link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/links/{scheduling_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduling_link_id": {
+            "type": "string",
+            "description": "SavvyCal scheduling link identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Link display title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Booking link slug"
+          },
+          "durations": {
+            "type": "array",
+            "description": "Allowed meeting durations",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "scheduling_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scheduling_link",
+      "title": "Delete SavvyCal scheduling link",
+      "description": "Permanently delete a scheduling link from SavvyCal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/links/{scheduling_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduling_link_id": {
+            "type": "string",
+            "description": "SavvyCal scheduling link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "scheduling_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_savvycal_events",
+      "title": "List SavvyCal savvycal events",
+      "description": "Retrieve a paginated list of savvycal events from SavvyCal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum savvycal events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_savvycal_event",
+      "title": "Get SavvyCal savvycal event",
+      "description": "Fetch full details for one SavvyCal savvycal event by savvycal_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/{savvycal_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "savvycal_event_id": {
+            "type": "string",
+            "description": "SavvyCal savvycal event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "savvycal_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_savvycal_event",
+      "title": "Create SavvyCal savvycal event",
+      "description": "Create a new savvycal event record in SavvyCal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Scheduling link ID"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Start ISO timestamp"
+          },
+          "organizer_email": {
+            "type": "string",
+            "description": "Host email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "link_id",
+          "start_at",
+          "organizer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_savvycal_event",
+      "title": "Update SavvyCal savvycal event",
+      "description": "Update fields on an existing SavvyCal savvycal event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/events/{savvycal_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "savvycal_event_id": {
+            "type": "string",
+            "description": "SavvyCal savvycal event identifier"
+          },
+          "link_id": {
+            "type": "string",
+            "description": "Scheduling link ID"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Start ISO timestamp"
+          },
+          "organizer_email": {
+            "type": "string",
+            "description": "Host email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "savvycal_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_savvycal_event",
+      "title": "Delete SavvyCal savvycal event",
+      "description": "Permanently delete a savvycal event from SavvyCal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/events/{savvycal_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "savvycal_event_id": {
+            "type": "string",
+            "description": "SavvyCal savvycal event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "savvycal_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meeting_polls",
+      "title": "List SavvyCal meeting polls",
+      "description": "Retrieve a paginated list of meeting polls from SavvyCal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meeting polls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meeting_poll",
+      "title": "Get SavvyCal meeting poll",
+      "description": "Fetch full details for one SavvyCal meeting poll by meeting_poll_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/polls/{meeting_poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_poll_id": {
+            "type": "string",
+            "description": "SavvyCal meeting poll identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "meeting_poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_meeting_poll",
+      "title": "Create SavvyCal meeting poll",
+      "description": "Create a new meeting poll record in SavvyCal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Group poll title"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration minutes"
+          },
+          "proposed_slots": {
+            "type": "array",
+            "description": "Candidate time slots",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "title",
+          "duration",
+          "proposed_slots"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_calendar_accounts",
+      "title": "List SavvyCal calendar accounts",
+      "description": "Retrieve a paginated list of calendar accounts from SavvyCal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum calendar accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_calendar_account",
+      "title": "Get SavvyCal calendar account",
+      "description": "Fetch full details for one SavvyCal calendar account by calendar_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{calendar_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_account_id": {
+            "type": "string",
+            "description": "SavvyCal calendar account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "calendar_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_calendar_accounts",
+      "title": "Search SavvyCal calendar accounts",
+      "description": "Search and filter SavvyCal calendar accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for calendar accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_single_use_link",
+      "title": "Create SavvyCal single-use link",
+      "description": "Mint an expiring personalized booking link for a VIP guest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/links/{link_id}/single-use"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Scheduling link ID"
+          },
+          "prefill_email": {
+            "type": "string",
+            "description": "Guest email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_savvycal_slots",
+      "title": "Check SavvyCal open slots",
+      "description": "Retrieve available booking times on a scheduling link.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/links/{link_id}/slots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Scheduling link ID"
+          },
+          "from": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "until": {
+            "type": "string",
+            "description": "ISO end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.savvycal.com",
+        "required": [
+          "link_id",
+          "from",
+          "until"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

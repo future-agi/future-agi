@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nutshell"
+version: "1.0.0"
+name: "Nutshell CRM"
+description: "B2B sales CRM for tracking leads, competitors, sources, and pipeline stages."
+vendor:
+  name: "Nutshell"
+  domains:
+    - "nutshell.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales"
+  - "b2b"
+tags:
+  - "crm"
+  - "leads"
+  - "competitors"
+  - "pipelines"
+docsUrl: "https://developers.nutshell.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.nutshell.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

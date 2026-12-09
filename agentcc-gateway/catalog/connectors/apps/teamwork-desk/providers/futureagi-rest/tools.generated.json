@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.teamwork.com/docs/desk/v1",
+    "sha256": "059326fb6f07772ad31ef10901a589fad1acdd5b642d9d563fdecbb12aea3a97"
+  },
+  "tools": [
+    {
+      "name": "list_desk_tickets",
+      "title": "List Teamwork Desk desk tickets",
+      "description": "Retrieve a paginated list of desk tickets from Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/tickets.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum desk tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_desk_ticket",
+      "title": "Get Teamwork Desk desk ticket",
+      "description": "Fetch full details for one Teamwork Desk desk ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/tickets.json/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Teamwork Desk desk ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_desk_ticket",
+      "title": "Create Teamwork Desk desk ticket",
+      "description": "Create a new desk ticket record in Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/desk/api/v2/tickets.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "inbox_id": {
+            "type": "integer",
+            "description": "Inbox ID"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "subject",
+          "inbox_id",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_desk_ticket",
+      "title": "Update Teamwork Desk desk ticket",
+      "description": "Update fields on an existing Teamwork Desk desk ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/desk/api/v2/tickets.json/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Teamwork Desk desk ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "inbox_id": {
+            "type": "integer",
+            "description": "Inbox ID"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_desk_ticket",
+      "title": "Delete Teamwork Desk desk ticket",
+      "description": "Permanently delete a desk ticket from Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/desk/api/v2/tickets.json/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Teamwork Desk desk ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_desk_inboxes",
+      "title": "List Teamwork Desk desk inboxes",
+      "description": "Retrieve a paginated list of desk inboxes from Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/inboxes.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum desk inboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_desk_inbox",
+      "title": "Get Teamwork Desk desk inbox",
+      "description": "Fetch full details for one Teamwork Desk desk inbox by inbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/inboxes.json/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Teamwork Desk desk inbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_desk_inbox",
+      "title": "Create Teamwork Desk desk inbox",
+      "description": "Create a new desk inbox record in Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/desk/api/v2/inboxes.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Desk inbox name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Support email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_desk_inbox",
+      "title": "Update Teamwork Desk desk inbox",
+      "description": "Update fields on an existing Teamwork Desk desk inbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/desk/api/v2/inboxes.json/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Teamwork Desk desk inbox identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Desk inbox name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Support email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_happiness_ratings",
+      "title": "List Teamwork Desk happiness ratings",
+      "description": "Retrieve a paginated list of happiness ratings from Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/happiness.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum happiness ratings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_happiness_rating",
+      "title": "Get Teamwork Desk happiness rating",
+      "description": "Fetch full details for one Teamwork Desk happiness rating by rating_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/happiness.json/{rating_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rating_id": {
+            "type": "string",
+            "description": "Teamwork Desk happiness rating identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "rating_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_happiness_ratings",
+      "title": "Search Teamwork Desk happiness ratings",
+      "description": "Search and filter Teamwork Desk happiness ratings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/happiness.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for happiness ratings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_happiness_rating",
+      "title": "Delete Teamwork Desk happiness rating",
+      "description": "Permanently delete a happiness rating from Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/desk/api/v2/happiness.json/{rating_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rating_id": {
+            "type": "string",
+            "description": "Teamwork Desk happiness rating identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "rating_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_helpdocs_sites",
+      "title": "List Teamwork Desk helpdocs sites",
+      "description": "Retrieve a paginated list of helpdocs sites from Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/helpdocs/sites.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum helpdocs sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_helpdocs_site",
+      "title": "Get Teamwork Desk helpdocs site",
+      "description": "Fetch full details for one Teamwork Desk helpdocs site by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/helpdocs/sites.json/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Teamwork Desk helpdocs site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_helpdocs_site",
+      "title": "Create Teamwork Desk helpdocs site",
+      "description": "Create a new helpdocs site record in Teamwork Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/desk/api/v2/helpdocs/sites.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Help Docs portal title"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Site subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "name",
+          "subdomain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_helpdocs_site",
+      "title": "Update Teamwork Desk helpdocs site",
+      "description": "Update fields on an existing Teamwork Desk helpdocs site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/desk/api/v2/helpdocs/sites.json/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Teamwork Desk helpdocs site identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Help Docs portal title"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Site subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_teamwork_desk_reply",
+      "title": "Send Teamwork Desk reply",
+      "description": "Reply to a customer or post a private agent note on a Teamwork Desk ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/desk/api/v2/tickets/{ticket_id}/messages.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Message HTML"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private note flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "ticket_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_teamwork_desk_metrics",
+      "title": "Get Teamwork Desk SLA metrics",
+      "description": "Retrieve first-response time, resolution time, and happiness rating averages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/desk/api/v2/reports/overview.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.teamwork.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

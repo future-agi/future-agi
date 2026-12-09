@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "patronus-ai"
+version: "1.0.0"
+name: "Patronus AI"
+description: "Automated LLM evaluation using Lynx hallucination detectors and custom rubrics."
+vendor:
+  name: "Patronus AI"
+  domains:
+    - "patronus.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-evals"
+  - "ai-safety"
+  - "hallucination-detection"
+tags:
+  - "patronus"
+  - "lynx"
+  - "evaluators"
+  - "safety"
+docsUrl: "https://docs.patronus.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.patronus.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -283,10 +283,31 @@ def _normalize_for_compare(value: Any) -> Any:
     return value
 
 
+# Columns added after the backfill (schema 028_environment_release.sql) and
+# their CH DEFAULT. A span ingested before the upgrade reads the DEFAULT even
+# when its attributes name an environment / release, so _diff_rows compares
+# these only when the ClickHouse row holds something other than the DEFAULT --
+# or when the row was inserted after 028 was applied (``_version``, insert time
+# in ns, at or past ``env_release_cutoff``), which must already hold the value.
+# The cutoff is never learned from the data: the backfill's ALTER UPDATE keeps
+# ``_version``, so a backfilled pre-028 row looks as old as it is. Without an
+# explicit cutoff every default-valued row is skipped. Every skipped comparison
+# is reported through ``skipped``.
+_COLUMN_DEFAULT_SKIP: dict[str, str] = {"environment": "default", "release": ""}
+
+
 def _diff_rows(
-    expected: dict[str, Any], actual: dict[str, Any]
+    expected: dict[str, Any],
+    actual: dict[str, Any],
+    *,
+    env_release_cutoff: int | None = None,
+    skipped: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     diffs = []
+    version = actual.get("_version")
+    pre_028 = (
+        env_release_cutoff is None or version is None or version < env_release_cutoff
+    )
     for col in CH_INSERT_COLUMNS:
         if col in _JSON_COLUMNS:
             # JSON columns: expected is a Python dict (adapter output already
@@ -330,6 +351,13 @@ def _diff_rows(
 
         e = _normalize_for_compare(expected.get(col))
         a = _normalize_for_compare(actual.get(col))
+        # Rows written before schema 028 hold the column DEFAULT, not the
+        # value the adapter now derives; only a non-default value is compared.
+        if col in _COLUMN_DEFAULT_SKIP and a in (None, _COLUMN_DEFAULT_SKIP[col]):
+            if pre_028:
+                if skipped is not None and e != a:
+                    skipped.append(col)
+                continue
         # For map types, sort keys before compare (CH returns map ordering by hash).
         if isinstance(e, dict) and isinstance(a, dict):
             if dict(sorted(e.items())) == dict(sorted(a.items())):
@@ -601,7 +629,14 @@ def layer_b_deep_equal(
     until: datetime | None,
     max_diff_examples: int = 25,
     max_diff_fields_per_row: int = 10,
+    env_release_cutoff: int | None = None,
 ) -> dict[str, Any]:
+    if env_release_cutoff is None:
+        log.warning(
+            "layer_b_no_env_release_cutoff",
+            detail="every default-valued environment/release row is "
+            "skipped; pass --env-release-cutoff",
+        )
     log.info("layer_b_sampling_ids", sample_size=sample_size)
     ids = _sample_pg_ids(
         pg, sample_size=sample_size, projects=projects, since=since, until=until
@@ -611,6 +646,10 @@ def layer_b_deep_equal(
             "status": "skip",
             "sampled": 0,
             "reason": "no rows matched sampling filter",
+            "env_release_cutoff": env_release_cutoff,
+            "env_release_skipped": 0,
+            "env_release_skipped_rows": 0,
+            "env_release_skipped_examples": [],
         }
 
     log.info("layer_b_loaded_ids", count=len(ids))
@@ -653,17 +692,21 @@ def layer_b_deep_equal(
     for i in range(0, len(ids), CHUNK):
         chunk = ids[i : i + CHUNK]
         rows = ch.query(
-            f"SELECT {_CH_SELECT_COLUMNS_SQL} FROM spans FINAL "
+            f"SELECT {_CH_SELECT_COLUMNS_SQL}, _version AS _row_version "
+            f"FROM spans FINAL "
             f"WHERE id IN %(ids)s SETTINGS use_skip_indexes_if_final = 1",
             parameters={"ids": tuple(chunk)},
         ).result_rows
         for row_tuple in rows:
             d = dict(zip(CH_INSERT_COLUMNS, row_tuple))
+            d["_version"] = row_tuple[-1]
             ch_rows[d["id"]] = d
 
     diffs: list[dict[str, Any]] = []
     missing_in_ch: list[str] = []
     matched = 0
+    env_release_skipped = 0
+    env_release_skipped_rows: list[dict[str, Any]] = []
     for sid in ids:
         pg_row = pg_rows.get(sid)
         if pg_row is None:
@@ -674,7 +717,15 @@ def layer_b_deep_equal(
             continue
         expected_tuple = row_to_tuple(adapt(pg_row))
         expected = dict(zip(CH_INSERT_COLUMNS, expected_tuple))
-        row_diffs = _diff_rows(expected, ch_row)
+        row_skipped: list[str] = []
+        row_diffs = _diff_rows(
+            expected, ch_row, env_release_cutoff=env_release_cutoff, skipped=row_skipped
+        )
+        if row_skipped:
+            env_release_skipped += len(row_skipped)
+            env_release_skipped_rows.append(
+                {"span_id": sid, "fields": sorted(row_skipped)}
+            )
         if row_diffs:
             diffs.append({"span_id": sid, "diffs": row_diffs[:max_diff_fields_per_row]})
         else:
@@ -689,6 +740,13 @@ def layer_b_deep_equal(
         "missing_in_ch": len(missing_in_ch),
         "missing_examples": missing_in_ch[:max_diff_examples],
         "diff_examples": diffs[:max_diff_examples],
+        # Environment / release comparisons skipped because the ClickHouse row
+        # holds the column DEFAULT and was written before 028 -- or, without
+        # --env-release-cutoff, every such default-valued row.
+        "env_release_cutoff": env_release_cutoff,
+        "env_release_skipped": env_release_skipped,
+        "env_release_skipped_rows": len(env_release_skipped_rows),
+        "env_release_skipped_examples": env_release_skipped_rows[:max_diff_examples],
     }
 
 
@@ -936,6 +994,15 @@ def _build_argparser() -> argparse.ArgumentParser:
         help="Only spans where start_time < this (ISO8601)",
     )
     # Layer selection
+    p.add_argument(
+        "--env-release-cutoff",
+        type=int,
+        default=None,
+        help="Insert time (spans _version, ns) when schema 028 was applied; "
+        "default-valued environment/release is skipped only for older "
+        "rows. Not learned from the data: when missing, every "
+        "default-valued row is skipped and reported.",
+    )
     p.add_argument("--all", action="store_true", help="Run all three layers")
     p.add_argument("--counts", action="store_true", help="Run Layer A only")
     p.add_argument("--deep", action="store_true", help="Run Layer B only")
@@ -1014,6 +1081,7 @@ def main(argv: list[str] | None = None) -> int:
             projects=args.project_id,
             since=args.since,
             until=args.until,
+            env_release_cutoff=args.env_release_cutoff,
         )
         rb["elapsed_sec"] = round(time.time() - tb, 2)
         report["layers"]["deep_equal"] = rb
@@ -1024,7 +1092,12 @@ def main(argv: list[str] | None = None) -> int:
             **{
                 k: v
                 for k, v in rb.items()
-                if k not in ("diff_examples", "missing_examples")
+                if k
+                not in (
+                    "diff_examples",
+                    "missing_examples",
+                    "env_release_skipped_examples",
+                )
             },
         )
 

@@ -1,0 +1,634 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://moz.com/help/links-api",
+    "sha256": "e49c7e0edb6cb4539ef2f42a3b6dbe24443e7db58ce4072a9ab01d080e865e66"
+  },
+  "tools": [
+    {
+      "name": "list_url_metrics",
+      "title": "List Moz url metrics",
+      "description": "Retrieve a paginated list of url metrics from Moz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/url_metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum url metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_url_metric",
+      "title": "Get Moz url metric",
+      "description": "Fetch full details for one Moz url metric by target_url.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/url_metrics/{target_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_url": {
+            "type": "string",
+            "description": "Moz url metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "target_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_url_metric",
+      "title": "Create Moz url metric",
+      "description": "Create a new url metric record in Moz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/url_metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targets": {
+            "type": "array",
+            "description": "URLs to score for DA/PA",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "targets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_url_metric",
+      "title": "Delete Moz url metric",
+      "description": "Permanently delete a url metric from Moz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/url_metrics/{target_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_url": {
+            "type": "string",
+            "description": "Moz url metric identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "target_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_linking_domains",
+      "title": "List Moz linking domains",
+      "description": "Retrieve a paginated list of linking domains from Moz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/linking_root_domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum linking domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_linking_domain",
+      "title": "Get Moz linking domain",
+      "description": "Fetch full details for one Moz linking domain by domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/linking_root_domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Moz linking domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_linking_domains",
+      "title": "Search Moz linking domains",
+      "description": "Search and filter Moz linking domains by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/linking_root_domains/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for linking domains"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_linking_domain",
+      "title": "Delete Moz linking domain",
+      "description": "Permanently delete a linking domain from Moz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/linking_root_domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Moz linking domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anchor_texts",
+      "title": "List Moz anchor texts",
+      "description": "Retrieve a paginated list of anchor texts from Moz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/anchor_text"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anchor texts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anchor_text",
+      "title": "Get Moz anchor text",
+      "description": "Fetch full details for one Moz anchor text by anchor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/anchor_text/{anchor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "anchor_id": {
+            "type": "string",
+            "description": "Moz anchor text identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "anchor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_anchor_texts",
+      "title": "Search Moz anchor texts",
+      "description": "Search and filter Moz anchor texts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/anchor_text/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for anchor texts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anchor_text",
+      "title": "Update Moz anchor text",
+      "description": "Update fields on an existing Moz anchor text.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/anchor_text/{anchor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "anchor_id": {
+            "type": "string",
+            "description": "Moz anchor text identifier"
+          },
+          "target": {
+            "type": "string",
+            "description": "Target domain or page"
+          },
+          "scope": {
+            "type": "string",
+            "description": "page, subdomain, or root_domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "anchor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_seo_campaigns",
+      "title": "List Moz seo campaigns",
+      "description": "Retrieve a paginated list of seo campaigns from Moz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum seo campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_seo_campaign",
+      "title": "Get Moz seo campaign",
+      "description": "Fetch full details for one Moz seo campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Moz seo campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_seo_campaign",
+      "title": "Create Moz seo campaign",
+      "description": "Create a new seo campaign record in Moz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SEO rank tracking project"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Tracked domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "name",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_seo_campaign",
+      "title": "Update Moz seo campaign",
+      "description": "Update fields on an existing Moz seo campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Moz seo campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SEO rank tracking project"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Tracked domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moz_link_intersect",
+      "title": "Run Moz Link Intersect analysis",
+      "description": "Identify high-authority domains linking to competitors but not your target site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/link_intersect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "positive_targets": {
+            "type": "array",
+            "description": "Competitor domains",
+            "items": {
+              "type": "string"
+            }
+          },
+          "negative_target": {
+            "type": "string",
+            "description": "Your domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "positive_targets",
+          "negative_target"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moz_spam_score",
+      "title": "Check Moz domain spam score",
+      "description": "Fetch Domain Authority, Page Authority, and Spam Score metrics for domains.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/url_metrics/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targets": {
+            "type": "array",
+            "description": "List of domains or URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lsapi.seomoz.com",
+        "required": [
+          "targets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

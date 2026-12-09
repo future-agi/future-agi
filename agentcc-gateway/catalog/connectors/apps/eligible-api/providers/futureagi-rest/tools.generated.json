@@ -1,0 +1,596 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://eligible.com/docs/",
+    "sha256": "ced6d50e344dd5b7c45b844a5e546f332ec879f0579fbb6d80f6c5c86bc0c999"
+  },
+  "tools": [
+    {
+      "name": "list_coverage_all_checks",
+      "title": "List Eligible coverage all checks",
+      "description": "Retrieve a paginated list of coverage all checks from Eligible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/coverage/all.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coverage all checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coverage_all_check",
+      "title": "Get Eligible coverage all check",
+      "description": "Fetch full details for one Eligible coverage all check by coverage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/coverage/all.json/{coverage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coverage_id": {
+            "type": "string",
+            "description": "Eligible coverage all check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "coverage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coverage_all_check",
+      "title": "Create Eligible coverage all check",
+      "description": "Create a new coverage all check record in Eligible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.5/coverage/all.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Insurance payer ID"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Subscriber member ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "payer_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_medicare_checks",
+      "title": "List Eligible medicare checks",
+      "description": "Retrieve a paginated list of medicare checks from Eligible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/coverage/medicare.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum medicare checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_medicare_check",
+      "title": "Get Eligible medicare check",
+      "description": "Fetch full details for one Eligible medicare check by mbi_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/coverage/medicare.json/{mbi_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mbi_check_id": {
+            "type": "string",
+            "description": "Eligible medicare check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "mbi_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_medicare_check",
+      "title": "Create Eligible medicare check",
+      "description": "Create a new medicare check record in Eligible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.5/coverage/medicare.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_mbi": {
+            "type": "string",
+            "description": "Medicare Beneficiary Identifier"
+          },
+          "provider_npi": {
+            "type": "string",
+            "description": "Billing NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "member_mbi",
+          "provider_npi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cost_estimates_elig",
+      "title": "List Eligible cost estimates elig",
+      "description": "Retrieve a paginated list of cost estimates elig from Eligible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/coverage/cost_estimates.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cost estimates elig per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cost_estimate_elig",
+      "title": "Get Eligible cost estimate elig",
+      "description": "Fetch full details for one Eligible cost estimate elig by est_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/coverage/cost_estimates.json/{est_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "est_id": {
+            "type": "string",
+            "description": "Eligible cost estimate elig identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "est_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cost_estimate_elig",
+      "title": "Create Eligible cost estimate elig",
+      "description": "Create a new cost estimate elig record in Eligible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.5/coverage/cost_estimates.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Payer ID"
+          },
+          "provider_price": {
+            "type": "number",
+            "description": "Billed service charge USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "payer_id",
+          "provider_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enrollment_npis",
+      "title": "List Eligible enrollment npis",
+      "description": "Retrieve a paginated list of enrollment npis from Eligible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/enrollment_npis.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enrollment npis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enrollment_npi",
+      "title": "Get Eligible enrollment npi",
+      "description": "Fetch full details for one Eligible enrollment npi by enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/enrollment_npis.json/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Eligible enrollment npi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enrollment_npi",
+      "title": "Create Eligible enrollment npi",
+      "description": "Create a new enrollment npi record in Eligible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.5/enrollment_npis.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Payer ID"
+          },
+          "npi": {
+            "type": "string",
+            "description": "Provider 10-digit NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "payer_id",
+          "npi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_enrollment_npi",
+      "title": "Update Eligible enrollment npi",
+      "description": "Update fields on an existing Eligible enrollment npi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.5/enrollment_npis.json/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Eligible enrollment npi identifier"
+          },
+          "payer_id": {
+            "type": "string",
+            "description": "Payer ID"
+          },
+          "npi": {
+            "type": "string",
+            "description": "Provider 10-digit NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_enrollment_npi",
+      "title": "Delete Eligible enrollment npi",
+      "description": "Permanently delete a enrollment npi from Eligible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.5/enrollment_npis.json/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Eligible enrollment npi identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_eligible_claim",
+      "title": "Submit Eligible 837P claim",
+      "description": "Transmit a real-time professional medical claim through Eligible clearinghouse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.5/claims.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Payer ID"
+          },
+          "claim_payload": {
+            "type": "object",
+            "description": "Structured Eligible claim object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "payer_id",
+          "claim_payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_payment_reports",
+      "title": "Fetch Eligible 835 payment reports",
+      "description": "Download reconciled payer remittance advices and check numbers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/payment_status/reports.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Claim reference ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_realtime_network",
+      "title": "Check Eligible payer connectivity",
+      "description": "Inspect real-time clearinghouse uptime and maintenance status for a payer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.5/payers/{payer_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Eligible payer code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gds.eligibleapi.com",
+        "required": [
+          "payer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

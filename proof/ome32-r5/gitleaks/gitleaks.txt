@@ -1,0 +1,38 @@
+OME-32 r5 proof - shard gitleaks4
+Repo: /srv/fleet/work/w1 (HEAD = 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc, working tree untouched, porcelain status 0 lines)
+Range: f9cbb8b6f19277441169b43362b1689409162f07..0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc (11 commits; the 8 new ones are e62eceb5..0c7f99bc7)
+Binary: /srv/fleet/work/tc/gitleaks/v8.30.1/gitleaks
+Version: 8.30.1 (gitleaks version)
+
+Run 1 (repo config: .gitleaks.toml + .gitleaksignore in /srv/fleet/work/w1)
+Command: gitleaks git --log-opts="f9cbb8b6f19277441169b43362b1689409162f07..0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc" --redact --report-format json --report-path /srv/fleet/work/r5proof/gitleaks4/report.json .   (cwd /srv/fleet/work/w1)
+Exit code: 0
+Commits scanned: 11
+Findings: 0 (report.json = [])
+Log: run.log - 2 WRN "Invalid .gitleaksignore entry" (pre-existing ignore entries not in fingerprint form; unrelated to this range)
+
+Run 2 (built-in default rules, empty ignore path)
+Command: gitleaks git --log-opts="f9cbb8b6f19277441169b43362b1689409162f07..0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc" --config /srv/fleet/work/r5proof/gitleaks4/defaultcfg/default.toml --gitleaks-ignore-path /srv/fleet/work/r5proof/gitleaks4/defaultcfg/ignore --redact --report-format json --report-path /srv/fleet/work/r5proof/gitleaks4/report-defaultcfg.json .   (cwd /srv/fleet/work/w1)
+ (default.toml = [extend] useDefault = true; ignore dir empty)
+Exit code: 0
+Commits scanned: 11
+Findings: 0 (report-defaultcfg.json = [])
+Note: run-defaultcfg.log shows 1 WRN "Invalid .gitleaksignore entry": gitleaks 8.30.1 also loads <source>/.gitleaksignore even when --gitleaks-ignore-path is given,
+ so the repo ignore file was not fully bypassed by this run. Hence Run 2b.
+
+Run 2b (built-in default rules, repo .gitleaksignore truly absent)
+Setup: git clone -q --bare --no-local /srv/fleet/work/w1 /srv/fleet/work/r5proof/gitleaks4/bareclone.git  (bare: no working tree, no .gitleaksignore; 0 gitleaks files at clone root)
+Command: gitleaks git --log-opts="f9cbb8b6f19277441169b43362b1689409162f07..0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc" --config /srv/fleet/work/r5proof/gitleaks4/defaultcfg/default.toml --gitleaks-ignore-path /srv/fleet/work/r5proof/gitleaks4/defaultcfg/ignore --redact --report-format json --report-path /srv/fleet/work/r5proof/gitleaks4/report-defaultcfg-bare.json /srv/fleet/work/r5proof/gitleaks4/bareclone.git
+Exit code: 0
+Commits scanned: 11
+Findings: 0 (report-defaultcfg-bare.json = [])
+Log: run-defaultcfg-bare.log - 0 WRN
+Clone removed afterwards (rm -rf).
+
+Commits (commits.txt): 11 in f9cbb8b6..0c7f99bc7, all author = committer = nik13 <oss@futureagi.com>
+Trailer check per commit (grep -ciE '^(Co-authored-by|Signed-off-by|Generated)' and git interpret-trailers --parse line count): 0 / 0 for all 11 -> OK
+Merges: git rev-list --merges --count f9cbb8b6..0c7f99bc7 = 0 -> OK
+Ancestry: git merge-base --is-ancestor e62eceb57492d15552ff7146113d2da385037364 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc -> exit 0 (descends) -> OK
+          git merge-base --is-ancestor f9cbb8b6f19277441169b43362b1689409162f07 0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc -> exit 0 -> OK
+e62eceb5..0c7f99bc7 = 8 commits: d5f62501 6552b189 2bfc0ac6 b7c2327c f5b47286 97f1fac9 925be4ad 0c7f99bc7
+Format-patch sha256s: formatpatch.txt (range hash reproducible across two runs)

@@ -1,0 +1,750 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.upbound.io/api/",
+    "sha256": "2db1ff8ad4cf6b821e13b620e5db05c917cad9ae380f96c5515a8f2b6179ec11"
+  },
+  "tools": [
+    {
+      "name": "list_upb_control_planes",
+      "title": "List Upbound Cloud upb control planes",
+      "description": "Retrieve a paginated list of upb control planes from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/controlPlanes/{account}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upb control planes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upb_control_plane",
+      "title": "Get Upbound Cloud upb control plane",
+      "description": "Fetch full details for one Upbound Cloud upb control plane by ctp_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/controlPlanes/{account}/{ctp_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "ctp_name": {
+            "type": "string",
+            "description": "Upbound Cloud upb control plane identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "ctp_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upb_control_plane",
+      "title": "Create Upbound Cloud upb control plane",
+      "description": "Create a new upb control plane record in Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/controlPlanes/{account}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Crossplane control plane name"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Source XPKG configuration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "name",
+          "configuration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_upb_control_plane",
+      "title": "Update Upbound Cloud upb control plane",
+      "description": "Update fields on an existing Upbound Cloud upb control plane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/controlPlanes/{account}/{ctp_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "ctp_name": {
+            "type": "string",
+            "description": "Upbound Cloud upb control plane identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Crossplane control plane name"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Source XPKG configuration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "ctp_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upb_control_plane",
+      "title": "Delete Upbound Cloud upb control plane",
+      "description": "Permanently delete a upb control plane from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/controlPlanes/{account}/{ctp_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "ctp_name": {
+            "type": "string",
+            "description": "Upbound Cloud upb control plane identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "ctp_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upb_repositories",
+      "title": "List Upbound Cloud upb repositories",
+      "description": "Retrieve a paginated list of upb repositories from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{account}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upb repositories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upb_repository",
+      "title": "Get Upbound Cloud upb repository",
+      "description": "Fetch full details for one Upbound Cloud upb repository by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repositories/{account}/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Upbound Cloud upb repository identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upb_repository",
+      "title": "Create Upbound Cloud upb repository",
+      "description": "Create a new upb repository record in Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repositories/{account}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "name": {
+            "type": "string",
+            "description": "XPKG OCI repository name"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public pull visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upb_repository",
+      "title": "Delete Upbound Cloud upb repository",
+      "description": "Permanently delete a upb repository from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/repositories/{account}/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Upbound Cloud upb repository identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upb_robots",
+      "title": "List Upbound Cloud upb robots",
+      "description": "Retrieve a paginated list of upb robots from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upb robots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upb_robot",
+      "title": "Get Upbound Cloud upb robot",
+      "description": "Fetch full details for one Upbound Cloud upb robot by robot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Upbound Cloud upb robot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upb_robot",
+      "title": "Create Upbound Cloud upb robot",
+      "description": "Create a new upb robot record in Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Robot principal name"
+          },
+          "owner": {
+            "type": "object",
+            "description": "Owning organization ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "name",
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upb_robot",
+      "title": "Delete Upbound Cloud upb robot",
+      "description": "Permanently delete a upb robot from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Upbound Cloud upb robot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upb_configurations",
+      "title": "List Upbound Cloud upb configurations",
+      "description": "Retrieve a paginated list of upb configurations from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configurations/{account}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upb configurations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upb_configuration",
+      "title": "Get Upbound Cloud upb configuration",
+      "description": "Fetch full details for one Upbound Cloud upb configuration by config_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configurations/{account}/{config_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "config_name": {
+            "type": "string",
+            "description": "Upbound Cloud upb configuration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "config_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upb_configuration",
+      "title": "Create Upbound Cloud upb configuration",
+      "description": "Create a new upb configuration record in Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/configurations/{account}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Crossplane configuration name"
+          },
+          "repo": {
+            "type": "string",
+            "description": "GitHub source repo"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Tracked branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "name",
+          "repo",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upb_configuration",
+      "title": "Delete Upbound Cloud upb configuration",
+      "description": "Permanently delete a upb configuration from Upbound Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/configurations/{account}/{config_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Upbound organization name"
+          },
+          "config_name": {
+            "type": "string",
+            "description": "Upbound Cloud upb configuration identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "config_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_upb_config_rev",
+      "title": "Deploy Upbound configuration revision",
+      "description": "Roll out a new Crossplane XPKG revision onto a managed control plane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/controlPlanes/{account}/{ctp_name}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Organization name"
+          },
+          "ctp_name": {
+            "type": "string",
+            "description": "Control plane name"
+          },
+          "revision": {
+            "type": "string",
+            "description": "XPKG tag or digest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "ctp_name",
+          "revision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_upb_ctp_events",
+      "title": "Inspect Crossplane control plane events",
+      "description": "Retrieve reconciliation status and XRD composition events for a control plane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/controlPlanes/{account}/{ctp_name}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Organization name"
+          },
+          "ctp_name": {
+            "type": "string",
+            "description": "Control plane name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upbound.io",
+        "required": [
+          "account",
+          "ctp_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

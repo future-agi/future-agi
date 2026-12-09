@@ -1,0 +1,13 @@
+-- Controlled schema-drift check on a disposable copy of B, never on a kept database.
+DO $$
+DECLARE fk text;
+BEGIN
+    SELECT c.conname INTO STRICT fk
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+    WHERE c.conrelid = 'public.agentcc_mcp_upstream_client'::regclass AND c.contype = 'f'
+      AND a.attname = 'app_organization_id';
+    EXECUTE format('ALTER TABLE public.agentcc_mcp_upstream_client DROP CONSTRAINT %I', fk);
+    EXECUTE format('ALTER TABLE public.agentcc_mcp_upstream_client ADD CONSTRAINT %I FOREIGN KEY (app_organization_id) REFERENCES public.accounts_organization(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED NOT VALID', fk);
+END
+$$;

@@ -1,0 +1,643 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://reflect.run/docs/api/",
+    "sha256": "edf71868d6e91d73ed5b418e826d76cfc71a2e9cc72e4f7dd96bf2c9f51ceb26"
+  },
+  "tools": [
+    {
+      "name": "list_refl_tests",
+      "title": "List Reflect refl tests",
+      "description": "Retrieve a paginated list of refl tests from Reflect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum refl tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_refl_test",
+      "title": "Get Reflect refl test",
+      "description": "Fetch full details for one Reflect refl test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Reflect refl test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_refl_test",
+      "title": "Delete Reflect refl test",
+      "description": "Permanently delete a refl test from Reflect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Reflect refl test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_refl_suites",
+      "title": "List Reflect refl suites",
+      "description": "Retrieve a paginated list of refl suites from Reflect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum refl suites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_refl_suite",
+      "title": "Get Reflect refl suite",
+      "description": "Fetch full details for one Reflect refl suite by suite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suites/{suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Reflect refl suite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_refl_suite",
+      "title": "Create Reflect refl suite",
+      "description": "Create a new refl suite record in Reflect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/suites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Test suite name"
+          },
+          "testIds": {
+            "type": "array",
+            "description": "Member test IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "name",
+          "testIds"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_refl_suite",
+      "title": "Update Reflect refl suite",
+      "description": "Update fields on an existing Reflect refl suite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/suites/{suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Reflect refl suite identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test suite name"
+          },
+          "testIds": {
+            "type": "array",
+            "description": "Member test IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_refl_suite",
+      "title": "Delete Reflect refl suite",
+      "description": "Permanently delete a refl suite from Reflect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/suites/{suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Reflect refl suite identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_refl_executions",
+      "title": "List Reflect refl executions",
+      "description": "Retrieve a paginated list of refl executions from Reflect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suites/{suite_id}/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Suite ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum refl executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_refl_execution",
+      "title": "Get Reflect refl execution",
+      "description": "Fetch full details for one Reflect refl execution by execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suites/{suite_id}/executions/{execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Suite ID"
+          },
+          "execution_id": {
+            "type": "string",
+            "description": "Reflect refl execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "suite_id",
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_refl_execution",
+      "title": "Create Reflect refl execution",
+      "description": "Create a new refl execution record in Reflect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/suites/{suite_id}/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Suite ID"
+          },
+          "overrides": {
+            "type": "object",
+            "description": "Hostname and variable overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_refl_tags",
+      "title": "List Reflect refl tags",
+      "description": "Retrieve a paginated list of refl tags from Reflect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum refl tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_refl_tag",
+      "title": "Get Reflect refl tag",
+      "description": "Fetch full details for one Reflect refl tag by tag_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_name": {
+            "type": "string",
+            "description": "Reflect refl tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_refl_tag",
+      "title": "Create Reflect refl tag",
+      "description": "Create a new refl tag record in Reflect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_refl_tag",
+      "title": "Delete Reflect refl tag",
+      "description": "Permanently delete a refl tag from Reflect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_name": {
+            "type": "string",
+            "description": "Reflect refl tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_refl_single_test",
+      "title": "Execute single Reflect browser test",
+      "description": "Trigger a standalone Reflect browser test against an ephemeral preview URL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tests/{test_id}/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "overrides": {
+            "type": "object",
+            "description": "Hostname/cookie overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_refl_execution",
+      "title": "Cancel Reflect suite execution",
+      "description": "Stop an in-flight Reflect test suite run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/suites/{suite_id}/executions/{execution_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Suite ID"
+          },
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "suite_id",
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_refl_test_video",
+      "title": "Fetch Reflect execution video",
+      "description": "Retrieve recorded browser playback and network logs for an execution.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/executions/{execution_id}/video"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reflect.run",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

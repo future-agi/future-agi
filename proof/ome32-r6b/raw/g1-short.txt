@@ -1,0 +1,3 @@
+    redact_echo_cost_test.go:166: times 4 MB and 16 MB messages; skipped under -short
+--- SKIP: TestRedactSecretEchoesTimeIsLinearInTheInput (0.00s)
+ok  	github.com/futureagi/agentcc-gateway/internal/models	0.003s

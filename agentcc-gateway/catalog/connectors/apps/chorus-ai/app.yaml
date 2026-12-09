@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "chorus-ai"
+version: "1.0.0"
+name: "Chorus by ZoomInfo"
+description: "Conversation intelligence platform capturing sales calls, trackers, and deal coaching moments."
+vendor:
+  name: "ZoomInfo"
+  domains:
+    - "chorus.ai"
+    - "zoominfo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "conversation-intelligence"
+  - "sales"
+  - "coaching"
+tags:
+  - "sales-calls"
+  - "transcripts"
+  - "coaching"
+  - "revops"
+docsUrl: "https://developer.zoominfo.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.zoominfo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://pipedream.com/docs",
+    "sha256": "bf0dc66d57083d1a110a676a4b11415cb0e06db5dfd3a78d66c1eb6530490aa2"
+  },
+  "tools": [
+    {
+      "name": "list_pd_sources",
+      "title": "List Pipedream Connect pd sources",
+      "description": "Retrieve a paginated list of pd sources from Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pd sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pd_source",
+      "title": "Get Pipedream Connect pd source",
+      "description": "Fetch full details for one Pipedream Connect pd source by pd_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sources/{pd_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pd_source_id": {
+            "type": "string",
+            "description": "Pipedream Connect pd source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "pd_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pd_source",
+      "title": "Create Pipedream Connect pd source",
+      "description": "Create a new pd source record in Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Event source name"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Source component key"
+          },
+          "configured_props": {
+            "type": "object",
+            "description": "Component settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "name",
+          "component_id",
+          "configured_props"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pd_source",
+      "title": "Update Pipedream Connect pd source",
+      "description": "Update fields on an existing Pipedream Connect pd source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sources/{pd_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pd_source_id": {
+            "type": "string",
+            "description": "Pipedream Connect pd source identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Event source name"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Source component key"
+          },
+          "configured_props": {
+            "type": "object",
+            "description": "Component settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "pd_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pd_source",
+      "title": "Delete Pipedream Connect pd source",
+      "description": "Permanently delete a pd source from Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sources/{pd_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pd_source_id": {
+            "type": "string",
+            "description": "Pipedream Connect pd source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "pd_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pd_workflows",
+      "title": "List Pipedream Connect pd workflows",
+      "description": "Retrieve a paginated list of pd workflows from Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pd workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pd_workflow",
+      "title": "Get Pipedream Connect pd workflow",
+      "description": "Fetch full details for one Pipedream Connect pd workflow by pd_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/{pd_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pd_workflow_id": {
+            "type": "string",
+            "description": "Pipedream Connect pd workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "pd_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pd_workflow",
+      "title": "Create Pipedream Connect pd workflow",
+      "description": "Create a new pd workflow record in Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pd_workflow",
+      "title": "Update Pipedream Connect pd workflow",
+      "description": "Update fields on an existing Pipedream Connect pd workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workflows/{pd_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pd_workflow_id": {
+            "type": "string",
+            "description": "Pipedream Connect pd workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "pd_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pd_subscriptions",
+      "title": "List Pipedream Connect pd subscriptions",
+      "description": "Retrieve a paginated list of pd subscriptions from Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pd subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pd_subscription",
+      "title": "Get Pipedream Connect pd subscription",
+      "description": "Fetch full details for one Pipedream Connect pd subscription by pd_subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{pd_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pd_subscription_id": {
+            "type": "string",
+            "description": "Pipedream Connect pd subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "pd_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pd_subscription",
+      "title": "Create Pipedream Connect pd subscription",
+      "description": "Create a new pd subscription record in Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "emitter_id": {
+            "type": "string",
+            "description": "Source emitter ID"
+          },
+          "listener_id": {
+            "type": "string",
+            "description": "Target workflow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "emitter_id",
+          "listener_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pd_subscription",
+      "title": "Delete Pipedream Connect pd subscription",
+      "description": "Permanently delete a pd subscription from Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{pd_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pd_subscription_id": {
+            "type": "string",
+            "description": "Pipedream Connect pd subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "pd_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emitted_events",
+      "title": "List Pipedream Connect emitted events",
+      "description": "Retrieve a paginated list of emitted events from Pipedream Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sources/{source_id}/event_summaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Source ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emitted events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emitted_event",
+      "title": "Get Pipedream Connect emitted event",
+      "description": "Fetch full details for one Pipedream Connect emitted event by emitted_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sources/{source_id}/event_summaries/{emitted_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Source ID"
+          },
+          "emitted_event_id": {
+            "type": "string",
+            "description": "Pipedream Connect emitted event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "source_id",
+          "emitted_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_emitted_events",
+      "title": "Search Pipedream Connect emitted events",
+      "description": "Search and filter Pipedream Connect emitted events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sources/{source_id}/event_summaries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Source ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for emitted events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "source_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_pipedream_action",
+      "title": "Execute Pipedream Connect action",
+      "description": "Invoke any pre-built Pipedream connector action for an end user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/connect/{project_id}/actions/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Connect project ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Action component key"
+          },
+          "external_user_id": {
+            "type": "string",
+            "description": "End-user ID"
+          },
+          "configured_props": {
+            "type": "object",
+            "description": "Action inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "project_id",
+          "id",
+          "external_user_id",
+          "configured_props"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_connect_token",
+      "title": "Create Pipedream Connect token",
+      "description": "Mint a short-lived auth token for an end user to link an app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/connect/{project_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Connect project ID"
+          },
+          "external_user_id": {
+            "type": "string",
+            "description": "End-user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipedream.com",
+        "required": [
+          "project_id",
+          "external_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

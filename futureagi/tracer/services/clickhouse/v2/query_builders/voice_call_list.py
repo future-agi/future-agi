@@ -27,17 +27,23 @@ from tracer.selectors.filter_seed_width import (
 from tracer.services.clickhouse.list_cursor import MAX_CURSOR_WITNESS_SLACK_HOURS
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
 from tracer.services.clickhouse.query_builders.voice_call_list import (
+    VAPI_PHONE_NUMBERS,
     VoiceCallFilterBuilder,
     VoiceCallListQueryBuilder,
+    simulator_call_sql,
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.clickhouse.v2.query_builders.span_list import (
+    SpanListQueryBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     _TraceListQueryBuilderV2Core,
     _TraceRootReplayV2,
 )
+from tracer.utils.late_span import ch_not_late_predicate
 
 
 class VoiceCallFilterBuilderV2(ClickHouseFilterBuilderV2):
@@ -83,6 +89,212 @@ class VoiceCallListQueryBuilderV2(V2RewriteMixin, VoiceCallListQueryBuilder):
     _NORMAL_TIME_WHERE = (
         "AND start_time >= %(start_date)s AND start_time < %(end_date)s"
     )
+
+    def __init__(
+        self,
+        project_id: str,
+        page_number: int = 0,
+        page_size: int = settings.VOICE_LIST_DEFAULT_PAGE_SIZE,
+        filters: list[dict] | None = None,
+        eval_config_ids: list[str] | None = None,
+        remove_simulation_calls: bool = False,
+        annotation_label_ids: list[str] | None = None,
+        eval_filter_metadata: dict[str, Any] | None = None,
+        bounded_internal_scan: bool = False,
+        bounded_identity_only: bool = False,
+        bounded_sampling_salt: str | None = None,
+        bounded_sampling_rate: float | None = None,
+        eval_count_mode: bool = False,
+        *,
+        exclude_late_spans: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        self._exclude_late_spans = exclude_late_spans
+        super().__init__(
+            project_id=project_id,
+            page_number=page_number,
+            page_size=page_size,
+            filters=filters,
+            eval_config_ids=eval_config_ids,
+            remove_simulation_calls=remove_simulation_calls,
+            annotation_label_ids=annotation_label_ids,
+            eval_filter_metadata=eval_filter_metadata,
+            bounded_internal_scan=bounded_internal_scan,
+            bounded_identity_only=bounded_identity_only,
+            bounded_sampling_salt=bounded_sampling_salt,
+            bounded_sampling_rate=bounded_sampling_rate,
+            eval_count_mode=eval_count_mode,
+            **kwargs,
+        )
+
+    def _voice_current_state_source_sql(
+        self, alias: str, *, scope_sql: str, consumer_sql: str
+    ) -> str:
+        # Reuse CH25's packed winner, full physical key and nested unpacking.
+        # Calling the private source hook avoids a second public SQL rewrite.
+        source_builder = SpanListQueryBuilderV2(
+            project_id=self.project_id, project_ids=self.project_ids
+        )
+        source_builder.TABLE = self.TABLE
+        return source_builder._latest_state_source_sql(
+            alias, scope_sql=scope_sql, consumer_sql=consumer_sql
+        )
+
+    def _apply_bounded_voice_constraints(
+        self, query: str, params: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
+        if self._exclude_late_spans and query:
+            candidate_trace_ids = params.get("candidate_trace_ids")
+            if not isinstance(candidate_trace_ids, (list, tuple)) or not (
+                1 <= len(candidate_trace_ids) <= 1_000
+            ):
+                raise ValueError(
+                    "voice classifier requires finite candidate identities"
+                )
+
+            not_late_sql, late_params = ch_not_late_predicate("late_voice_root")
+            identity_scope = (
+                "AND (toString(project_id), trace_id) IN %(candidate_trace_identities)s"
+                if "candidate_trace_identities" in params
+                else ""
+            )
+            root_source = self._voice_current_state_source_sql(
+                "late_voice_root",
+                scope_sql=f"""{self.project_filter_sql()}
+                    AND trace_id IN %(candidate_trace_ids)s
+                    {identity_scope}""",
+                consumer_sql=f"{not_late_sql} attrs_bool attrs_string",
+            )
+            # Identity-only single-project results omit project_id; their
+            # project coordinate is the bound scope, not a globally unique ID.
+            project_identity = (
+                "elected_voice_root.project_id"
+                if self.project_ids is not None
+                else "%(project_id)s"
+            )
+            # Do not add the late predicate to the delegate's root election.
+            # Join back to that exact physical winner, including its version
+            # and corrected timestamp, so a healthy sibling cannot replace it.
+            # No outer batch cap: retain every result field and candidate slot.
+            query = f"""
+            SELECT elected_voice_root.*
+            FROM ({query}) AS elected_voice_root
+            INNER JOIN {root_source}
+                ON late_voice_root.project_id = {project_identity}
+                AND late_voice_root.trace_id = elected_voice_root.trace_id
+                AND late_voice_root.id = elected_voice_root.root_span_id
+                AND late_voice_root.observation_type = elected_voice_root._root_observation_type
+                AND late_voice_root.service_name = elected_voice_root._root_service_name
+                AND toStartOfHour(late_voice_root.start_time) = elected_voice_root._root_start_hour
+                AND late_voice_root._version = elected_voice_root._root_version
+                AND late_voice_root.start_time = elected_voice_root.start_time
+            WHERE late_voice_root.is_deleted = 0
+                AND {not_late_sql}
+            ORDER BY elected_voice_root.start_time DESC, elected_voice_root.trace_id DESC
+            """
+            params = {**params, **late_params}
+
+        # Eligibility precedes the inherited simulator/sampling wrappers and
+        # their complete-envelope limits. Disabled callers keep their old SQL.
+        return super()._apply_bounded_voice_constraints(query, params)
+
+    def build_id_query(
+        self,
+        *,
+        created_at_floor: datetime | None = None,
+        created_at_ceiling: datetime | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        if not self._exclude_late_spans:
+            return super().build_id_query(
+                created_at_floor=created_at_floor,
+                created_at_ceiling=created_at_ceiling,
+            )
+
+        start_date, end_date = self.parse_time_range(self.filters)
+        params = {**self.params, "start_date": start_date, "end_date": end_date}
+        fb = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
+            table=self.TABLE,
+            annotation_label_ids=self.annotation_label_ids,
+            project_id=self.project_id,
+            project_ids=self.project_ids,
+            score_date_scope=created_at_floor is None,
+            eval_filter_metadata=self.eval_filter_metadata,
+        )
+        extra_where, extra_params = fb.translate(self.filters)
+        params.update(extra_params)
+        filter_fragment = f"AND {extra_where}" if extra_where else ""
+        not_late_sql, late_params = ch_not_late_predicate("elected_voice_root")
+        params.update(late_params)
+
+        # Only immutable hour coordinates may prune physical replay. Arrival
+        # bounds instead apply to the elected current root, with no implicit
+        # event-time prefilter that would lose late-arriving conversations.
+        source_scope = self.project_filter_sql()
+        root_time_where = ""
+        arrival_where = ""
+        if created_at_floor is None:
+            source_scope += """
+                AND toStartOfHour(start_time) >= toStartOfHour(toDateTime64(%(start_date)s, 6, 'UTC'))
+                AND toStartOfHour(start_time) <= toStartOfHour(toDateTime64(%(end_date)s, 6, 'UTC'))
+            """
+            root_time_where = self._NORMAL_TIME_WHERE
+        else:
+            params["created_at_floor"] = created_at_floor
+            arrival_where = "AND created_at >= %(created_at_floor)s"
+            if created_at_ceiling is not None:
+                params["created_at_ceiling"] = created_at_ceiling
+                arrival_where += " AND created_at < %(created_at_ceiling)s"
+        datetime_predicate, datetime_params = self.bounded_datetime_exclusion_sql(
+            self.filters, column="start_time", param_prefix="voice_id_time_exclusion"
+        )
+        params.update(datetime_params)
+        if datetime_predicate:
+            root_time_where += f" AND {datetime_predicate}"
+
+        simulation_where = ""
+        if self.remove_simulation_calls:
+            params["simulator_phone_numbers"] = tuple(VAPI_PHONE_NUMBERS)
+            simulator_call = simulator_call_sql(
+                provider="provider",
+                raw_log_json="JSONExtractRaw(toString(attributes_extra), 'raw_log')",
+                raw_log_text="JSONExtractString(toString(attributes_extra), 'raw_log')",
+                span_attr_str="attrs_string",
+            )
+            simulation_where = f"AND NOT ({simulator_call})"
+
+        root_source = self._voice_current_state_source_sql(
+            "current_voice_spans",
+            scope_sql=source_scope,
+            consumer_sql=(
+                f"parent_span_id attrs_bool attrs_string {not_late_sql} "
+                f"{root_time_where} {arrival_where} {filter_fragment} {simulation_where}"
+            ),
+        )
+        # The inner LIMIT BY elects exactly one live root per project/trace,
+        # using the delegate's complete canonical ordering. Conversation and
+        # late eligibility are OUTSIDE election; neither can promote a sibling.
+        # The caller still owns ID sampling, stable prefix ordering and LIMIT.
+        query = f"""
+        SELECT id
+        FROM (
+            SELECT *
+            FROM {root_source}
+            WHERE is_deleted = 0
+                AND (parent_span_id IS NULL OR parent_span_id = '')
+                {root_time_where}
+            ORDER BY start_time DESC, id DESC, observation_type DESC,
+                service_name DESC, toStartOfHour(start_time) DESC
+            LIMIT 1 BY project_id, trace_id
+        ) AS elected_voice_root
+        WHERE observation_type = 'conversation'
+            AND {not_late_sql}
+            {arrival_where}
+            {filter_fragment}
+            {simulation_where}
+        ORDER BY start_time DESC, trace_id DESC, id DESC, project_id DESC
+        """
+        return query, params
 
     def _bounded_delegate(
         self,

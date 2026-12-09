@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "helpjuice"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/helpjuice/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Helpjuice API key"
+      help: "API credential from your Helpjuice developer settings."
+      helpUrl: "https://help.helpjuice.com/api-v3"
+  verify:
+    tool: "list_helpjuice_articles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.helpjuice.com/api-v3"
+    format: "openapi-3"
+    sha256: "45ff40818f064e66aa3d5560d8123d9c56431ad43fd7a8b2e7c546e7f9a0a744"
+    licence: "Vendor API specification at helpjuice.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.helpjuice.com/api-v3"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,211 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://segment.com/docs/connections/sources/catalog/libraries/server/http-api/",
+    "sha256": "2384af33ca1406d45b9cdd2ed5aaef245994da21fabde3f0eef6e698936ed73f"
+  },
+  "tools": [
+    {
+      "name": "identify_user",
+      "title": "Send Segment identify event",
+      "description": "Tie a userId to customer traits in Twilio Segment CDP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/identify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "traits": {
+            "type": "object",
+            "description": "User traits map (email, name, plan)",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "userId"
+        ],
+        "x-origin": "https://api.segment.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_event",
+      "title": "Send Segment track event",
+      "description": "Record a named user behavior event with properties in Segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "event": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Event properties",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "userId",
+          "event"
+        ],
+        "x-origin": "https://api.segment.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_page",
+      "title": "Send Segment page event",
+      "description": "Record a page view event in Segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/page"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Page name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Page URL/title properties",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "userId"
+        ],
+        "x-origin": "https://api.segment.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "group_account",
+      "title": "Send Segment group event",
+      "description": "Associate a user with a B2B organization/account group in Segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "groupId": {
+            "type": "string",
+            "description": "Account/Org ID"
+          },
+          "traits": {
+            "type": "object",
+            "description": "Company traits",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "userId",
+          "groupId"
+        ],
+        "x-origin": "https://api.segment.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_batch",
+      "title": "Send Segment batch events",
+      "description": "Ingest a batch of identify/track/page/group events in a single HTTP request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch": {
+            "type": "array",
+            "description": "Array of Segment event payloads",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "batch"
+        ],
+        "x-origin": "https://api.segment.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

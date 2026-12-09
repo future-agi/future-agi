@@ -1,6 +1,14 @@
 {{- if .Values.codeExecutor.enabled }}
 {{- $e := .Values.codeExecutor -}}
 {{- $ctx := dict "root" . "component" "code-executor" -}}
+{{- /* "profiles": the repo's named seccomp and AppArmor profiles, which every
+node must have installed (seccomp: files/seccomp/fa-code-executor.json under
+the kubelet's seccomp directory as futureagi/fa-code-executor.json; AppArmor:
+deploy/apparmor/fa-code-executor loaded). The seccomp profile allows the
+clone, mount, umount2, pivot_root and sethostname calls nsjail makes for its
+namespaces (subproc.cc, mnt.cc, uts.cc). "relaxed" is the opt-out: both
+Unconfined, as before the profiles existed. */ -}}
+{{- $confinement := default "profiles" $e.confinement -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,12 +30,19 @@ spec:
         {{- with $e.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with $e.podAnnotations }}
       annotations:
+        {{- if eq $confinement "relaxed" }}
+        container.apparmor.security.beta.kubernetes.io/code-executor: unconfined
+        {{- else }}
+        container.apparmor.security.beta.kubernetes.io/code-executor: localhost/fa-code-executor
+        {{- end }}
+        {{- with omit $e.podAnnotations "container.apparmor.security.beta.kubernetes.io/code-executor" }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
     spec:
-      # No service account token and no platform secrets: eval code runs here.
+      # No service account token and no platform secrets: eval code runs here. The one
+      # exception is CODE_EXECUTOR_API_TOKEN, which the server reads and removes from
+      # its environment at start; no run's environment has it.
       serviceAccountName: {{ include "futureagi.serviceAccountName" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -41,10 +56,14 @@ spec:
             - name: http
               containerPort: 8060
               protocol: TCP
-          {{- with $e.extraEnv }}
           env:
+            # POST /execute needs this deployment's token; the backend sends it. Required:
+            # a Secret without it stops this pod instead of starting an executor that
+            # refuses every request.
+            {{- include "futureagi.secretEnv" (dict "name" "CODE_EXECUTOR_API_TOKEN" "secret" (include "futureagi.appSecretName" .) "key" "CODE_EXECUTOR_API_TOKEN") | nindent 12 }}
+            {{- with $e.extraEnv }}
             {{- include "futureagi.envMap" . | nindent 12 }}
-          {{- end }}
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /health
@@ -60,13 +79,42 @@ spec:
             failureThreshold: 3
           resources:
             {{- toYaml $e.resources | nindent 12 }}
-          # nsjail creates Linux namespaces for each run, which needs a
-          # privileged container. Each run gets its own PID, mount, user, IPC,
-          # UTS and cgroup namespaces, rlimits and a read-only root, and runs
-          # as uid 0 with every capability dropped. There is no seccomp filter,
-          # and the run shares the pod's network (server.py passes nsjail -N).
+          # File capabilities enable only the fixed init launcher. It sets
+          # no_new_privs and drops ALL capabilities before execing the server.
+          # nsjail creates its mount isolation inside an unprivileged user namespace.
           securityContext:
-            privileged: true
+            privileged: false
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: true
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN]
+            seccompProfile:
+              {{- if eq $confinement "relaxed" }}
+              type: Unconfined
+              {{- else }}
+              type: Localhost
+              localhostProfile: futureagi/fa-code-executor.json
+              {{- end }}
+          volumeMounts:
+            - name: executor-tmp
+              mountPath: /tmp
+            - name: executor-scripts
+              mountPath: /sandbox/scripts
+      securityContext:
+        fsGroup: 65534
+      volumes:
+        - name: executor-tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: executor-scripts
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
 ---
 apiVersion: v1
 kind: Service

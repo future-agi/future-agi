@@ -32,13 +32,22 @@ import hmac
 from django.conf import settings
 
 RESERVED_KEY_METADATA_NAMES = frozenset(
-    {"org_id", "type", "access_groups", "team", "role", "allow_policy_override"}
+    {
+        "org_id",
+        "type",
+        "access_groups",
+        "team",
+        "role",
+        "allow_policy_override",
+        "is_admin",
+        "internal_service",
+    }
 )
 RESERVED_KEY_METADATA_PREFIXES = ("auth_", "key_")
 RESERVED_KEY_METADATA_MESSAGE = (
-    "Metadata names org_id, type, access_groups, team, role and "
-    "allow_policy_override, and names starting with auth_ or key_, are "
-    "reserved for the platform."
+    "Metadata names org_id, type, access_groups, team, role, "
+    "allow_policy_override, is_admin and internal_service, and names "
+    "starting with auth_ or key_, are reserved for the platform."
 )
 
 PLATFORM_SPEECH_RELAY = "auth_platform_speech"

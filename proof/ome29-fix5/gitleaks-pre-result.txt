@@ -1,0 +1,7 @@
+[90m5:37PM[0m [33mWRN[0m [1mInvalid .gitleaksignore entry[0m [36mfingerprint=[0mapi_contracts/service_envelope/v1/vectors.json
+[90m5:37PM[0m [33mWRN[0m [1mInvalid .gitleaksignore entry[0m [36mfingerprint=[0mapi_contracts/service_envelope/v1/vectors.json
+[90m5:37PM[0m [32mINF[0m [1mUnknown SCM platform. Use --platform to include links in findings.[0m [36mhost=[0m10.20.0.19
+[90m5:37PM[0m [32mINF[0m [1m4 commits scanned.[0m
+[90m5:37PM[0m [32mINF[0m [1mscanned ~25293 bytes (25.29 KB) in 339ms[0m
+[90m5:37PM[0m [32mINF[0m [1mno leaks found[0m
+exit 0

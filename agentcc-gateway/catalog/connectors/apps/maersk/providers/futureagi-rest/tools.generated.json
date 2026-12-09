@@ -1,0 +1,561 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.maersk.com/",
+    "sha256": "45536a08afae63fb5fb1bb109a3f4967463e590c9675a726cf3df8712dca5e42"
+  },
+  "tools": [
+    {
+      "name": "list_vessel_schedules",
+      "title": "List Maersk vessel schedules",
+      "description": "Retrieve a paginated list of vessel schedules from Maersk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ocean/commercial-schedules/dcsa/v1/point-to-point-routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vessel schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vessel_schedule",
+      "title": "Get Maersk vessel schedule",
+      "description": "Fetch full details for one Maersk vessel schedule by route_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ocean/commercial-schedules/dcsa/v1/point-to-point-routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "Maersk vessel schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vessel_schedules",
+      "title": "Search Maersk vessel schedules",
+      "description": "Search and filter Maersk vessel schedules by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ocean/commercial-schedules/dcsa/v1/point-to-point-routes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for vessel schedules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dcsa_events",
+      "title": "List Maersk dcsa events",
+      "description": "Retrieve a paginated list of dcsa events from Maersk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/track-and-trace-private/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcsa events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcsa_event",
+      "title": "Get Maersk dcsa event",
+      "description": "Fetch full details for one Maersk dcsa event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/track-and-trace-private/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Maersk dcsa event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dcsa_events",
+      "title": "Search Maersk dcsa events",
+      "description": "Search and filter Maersk dcsa events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/track-and-trace-private/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for dcsa events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shipping_instrs",
+      "title": "List Maersk shipping instrs",
+      "description": "Retrieve a paginated list of shipping instrs from Maersk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipping-instructions/v2/shipping-instructions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shipping instrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shipping_instr",
+      "title": "Get Maersk shipping instr",
+      "description": "Fetch full details for one Maersk shipping instr by si_ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipping-instructions/v2/shipping-instructions/{si_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "si_ref": {
+            "type": "string",
+            "description": "Maersk shipping instr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "si_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shipping_instr",
+      "title": "Create Maersk shipping instr",
+      "description": "Create a new shipping instr record in Maersk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/shipping-instructions/v2/shipping-instructions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transport_document_ref": {
+            "type": "string",
+            "description": "Booking confirmation reference"
+          },
+          "shipper_party": {
+            "type": "object",
+            "description": "Shipper address and tax ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "transport_document_ref",
+          "shipper_party"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shipping_instr",
+      "title": "Update Maersk shipping instr",
+      "description": "Update fields on an existing Maersk shipping instr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/shipping-instructions/v2/shipping-instructions/{si_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "si_ref": {
+            "type": "string",
+            "description": "Maersk shipping instr identifier"
+          },
+          "transport_document_ref": {
+            "type": "string",
+            "description": "Booking confirmation reference"
+          },
+          "shipper_party": {
+            "type": "object",
+            "description": "Shipper address and tax ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "si_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spot_offers",
+      "title": "List Maersk spot offers",
+      "description": "Retrieve a paginated list of spot offers from Maersk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/products/ocean-products/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spot offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spot_offer",
+      "title": "Get Maersk spot offer",
+      "description": "Fetch full details for one Maersk spot offer by offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/products/ocean-products/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Maersk spot offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spot_offer",
+      "title": "Create Maersk spot offer",
+      "description": "Create a new spot offer record in Maersk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/products/ocean-products/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_size": {
+            "type": "string",
+            "description": "20DRY, 40DRY, or 40HDRY"
+          },
+          "commodity_code": {
+            "type": "string",
+            "description": "HS commodity code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "container_size",
+          "commodity_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spot_offer",
+      "title": "Delete Maersk spot offer",
+      "description": "Permanently delete a spot offer from Maersk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/products/ocean-products/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Maersk spot offer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_vgm_weight",
+      "title": "Submit Maersk SOLAS VGM weight",
+      "description": "File Verified Gross Mass container weight declarations prior to port cutoff.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vgm/v1/declarations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_number": {
+            "type": "string",
+            "description": "ISO container ID"
+          },
+          "vgm_kg": {
+            "type": "number",
+            "description": "Verified gross weight in kg"
+          },
+          "booking_ref": {
+            "type": "string",
+            "description": "Maersk booking number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "container_number",
+          "vgm_kg",
+          "booking_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_demurrage_charges",
+      "title": "Check Maersk detention & demurrage",
+      "description": "Calculate accrued port demurrage and free-time expiry for an import container.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/demurrage/v1/containers/{container_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_number": {
+            "type": "string",
+            "description": "ISO container number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.maersk.com",
+        "required": [
+          "container_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

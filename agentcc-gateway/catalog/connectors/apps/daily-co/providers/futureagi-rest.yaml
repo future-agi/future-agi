@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "daily-co"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/daily-co/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Daily API key"
+      help: "API credential from your Daily developer settings."
+      helpUrl: "https://docs.daily.co/reference/rest-api"
+  verify:
+    tool: "list_daily_rooms"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.daily.co/reference/rest-api"
+    format: "openapi-3"
+    sha256: "2389a3b687b61b52eaba89df909782103ededbec51543df8013fd7ff1b37e98c"
+    licence: "Vendor API specification at daily.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.daily.co/reference/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.tawk.to/",
+    "sha256": "868a64c6a8ab367bb186bf6fdadf4e80c69c29c5af5484eb15d498c451204cab"
+  },
+  "tools": [
+    {
+      "name": "list_tawk_properties",
+      "title": "List tawk.to tawk properties",
+      "description": "Retrieve a paginated list of tawk properties from tawk.to.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tawk properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tawk_property",
+      "title": "Get tawk.to tawk property",
+      "description": "Fetch full details for one tawk.to tawk property by property_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to tawk property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tawk_property",
+      "title": "Create tawk.to tawk property",
+      "description": "Create a new tawk property record in tawk.to.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Website property name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Property URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "name",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tawk_property",
+      "title": "Update tawk.to tawk property",
+      "description": "Update fields on an existing tawk.to tawk property.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to tawk property identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Website property name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Property URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tawk_chats",
+      "title": "List tawk.to tawk chats",
+      "description": "Retrieve a paginated list of tawk chats from tawk.to.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}/chats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tawk chats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tawk_chat",
+      "title": "Get tawk.to tawk chat",
+      "description": "Fetch full details for one tawk.to tawk chat by chat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}/chats/{chat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "chat_id": {
+            "type": "string",
+            "description": "tawk.to tawk chat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "chat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tawk_chat",
+      "title": "Create tawk.to tawk chat",
+      "description": "Create a new tawk chat record in tawk.to.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/properties/{property_id}/chats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "visitor_name": {
+            "type": "string",
+            "description": "Visitor name"
+          },
+          "message": {
+            "type": "string",
+            "description": "Chat message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "visitor_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tawk_chat",
+      "title": "Delete tawk.to tawk chat",
+      "description": "Permanently delete a tawk chat from tawk.to.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/properties/{property_id}/chats/{chat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "chat_id": {
+            "type": "string",
+            "description": "tawk.to tawk chat identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "chat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tawk_tickets",
+      "title": "List tawk.to tawk tickets",
+      "description": "Retrieve a paginated list of tawk tickets from tawk.to.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tawk tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tawk_ticket",
+      "title": "Get tawk.to tawk ticket",
+      "description": "Fetch full details for one tawk.to tawk ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "ticket_id": {
+            "type": "string",
+            "description": "tawk.to tawk ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tawk_ticket",
+      "title": "Create tawk.to tawk ticket",
+      "description": "Create a new tawk ticket record in tawk.to.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/properties/{property_id}/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Requester email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "subject",
+          "requester_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tawk_ticket",
+      "title": "Update tawk.to tawk ticket",
+      "description": "Update fields on an existing tawk.to tawk ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/properties/{property_id}/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "ticket_id": {
+            "type": "string",
+            "description": "tawk.to tawk ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Requester email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tawk_ticket",
+      "title": "Delete tawk.to tawk ticket",
+      "description": "Permanently delete a tawk ticket from tawk.to.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/properties/{property_id}/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "ticket_id": {
+            "type": "string",
+            "description": "tawk.to tawk ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chat_shortcuts",
+      "title": "List tawk.to chat shortcuts",
+      "description": "Retrieve a paginated list of chat shortcuts from tawk.to.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}/shortcuts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chat shortcuts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chat_shortcut",
+      "title": "Get tawk.to chat shortcut",
+      "description": "Fetch full details for one tawk.to chat shortcut by shortcut_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}/shortcuts/{shortcut_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "shortcut_id": {
+            "type": "string",
+            "description": "tawk.to chat shortcut identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "shortcut_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_shortcut",
+      "title": "Create tawk.to chat shortcut",
+      "description": "Create a new chat shortcut record in tawk.to.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/properties/{property_id}/shortcuts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "key": {
+            "type": "string",
+            "description": "Slash shortcut trigger"
+          },
+          "message": {
+            "type": "string",
+            "description": "Expanded reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "key",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chat_shortcut",
+      "title": "Update tawk.to chat shortcut",
+      "description": "Update fields on an existing tawk.to chat shortcut.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/properties/{property_id}/shortcuts/{shortcut_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "tawk.to property id parameter"
+          },
+          "shortcut_id": {
+            "type": "string",
+            "description": "tawk.to chat shortcut identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Slash shortcut trigger"
+          },
+          "message": {
+            "type": "string",
+            "description": "Expanded reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "shortcut_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tawk_chat_transcript",
+      "title": "Get tawk.to chat transcript",
+      "description": "Download full timestamped messages for a completed tawk.to live chat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}/chats/{chat_id}/transcript"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Property ID"
+          },
+          "chat_id": {
+            "type": "string",
+            "description": "Chat ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "chat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tawk_visitor_attrs",
+      "title": "Update tawk.to visitor attributes",
+      "description": "Attach plan tier or customer ID attributes to an active chat visitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/properties/{property_id}/visitors/{visitor_id}/attributes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Property ID"
+          },
+          "visitor_id": {
+            "type": "string",
+            "description": "Visitor ID"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Key-value attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tawk.to",
+        "required": [
+          "property_id",
+          "visitor_id",
+          "attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

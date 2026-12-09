@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "woocommerce"
+version: "1.0.0"
+name: "WooCommerce"
+description: "Manage WooCommerce store products, orders, inventory, and customers via the WooCommerce WP-JSON."
+vendor:
+  name: "WooCommerce"
+  domains:
+    - "woocommerce.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+tags:
+  - "ecommerce"
+  - "finance"
+docsUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

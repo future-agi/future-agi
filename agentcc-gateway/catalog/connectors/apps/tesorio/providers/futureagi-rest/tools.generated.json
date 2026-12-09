@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.tesorio.com/",
+    "sha256": "1d4dae6eed7c2f8f2c6ea303e0c5317cb901346fcc9958a91527e51ce6e4358e"
+  },
+  "tools": [
+    {
+      "name": "list_tesorio_campaigns",
+      "title": "List Tesorio tesorio campaigns",
+      "description": "Retrieve a paginated list of tesorio campaigns from Tesorio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active campaigns"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tesorio campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tesorio_campaign",
+      "title": "Get Tesorio tesorio campaign",
+      "description": "Fetch full details for one Tesorio tesorio campaign by tesorio_campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns/{tesorio_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active campaigns"
+          },
+          "tesorio_campaign_id": {
+            "type": "string",
+            "description": "Tesorio tesorio campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "tesorio_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tesorio_campaign",
+      "title": "Create Tesorio tesorio campaign",
+      "description": "Create a new tesorio campaign record in Tesorio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active campaigns"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dunning campaign title"
+          },
+          "days_past_due": {
+            "type": "integer",
+            "description": "Trigger aging days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "name",
+          "days_past_due"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tesorio_campaign",
+      "title": "Delete Tesorio tesorio campaign",
+      "description": "Permanently delete a tesorio campaign from Tesorio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/campaigns/{tesorio_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active campaigns"
+          },
+          "tesorio_campaign_id": {
+            "type": "string",
+            "description": "Tesorio tesorio campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "tesorio_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tesorio_promises",
+      "title": "List Tesorio tesorio promises",
+      "description": "Retrieve a paginated list of tesorio promises from Tesorio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/promises-to-pay"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/KEPT/BROKEN"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tesorio promises per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tesorio_promise",
+      "title": "Get Tesorio tesorio promise",
+      "description": "Fetch full details for one Tesorio tesorio promise by tesorio_promise_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/promises-to-pay/{tesorio_promise_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/KEPT/BROKEN"
+          },
+          "tesorio_promise_id": {
+            "type": "string",
+            "description": "Tesorio tesorio promise identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "tesorio_promise_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tesorio_promise",
+      "title": "Create Tesorio tesorio promise",
+      "description": "Create a new tesorio promise record in Tesorio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/promises-to-pay"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/KEPT/BROKEN"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "AR customer UUID"
+          },
+          "promised_date": {
+            "type": "string",
+            "description": "Expected pay date"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Promised amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "customer_id",
+          "promised_date",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tesorio_promise",
+      "title": "Update Tesorio tesorio promise",
+      "description": "Update fields on an existing Tesorio tesorio promise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/promises-to-pay/{tesorio_promise_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/KEPT/BROKEN"
+          },
+          "tesorio_promise_id": {
+            "type": "string",
+            "description": "Tesorio tesorio promise identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "AR customer UUID"
+          },
+          "promised_date": {
+            "type": "string",
+            "description": "Expected pay date"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Promised amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "tesorio_promise_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tesorio_ar_invoices",
+      "title": "List Tesorio tesorio ar invoices",
+      "description": "Retrieve a paginated list of tesorio ar invoices from Tesorio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aging_bucket": {
+            "type": "string",
+            "description": "current/1-30/31-60/61-90/90+"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tesorio ar invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tesorio_ar_invoice",
+      "title": "Get Tesorio tesorio ar invoice",
+      "description": "Fetch full details for one Tesorio tesorio ar invoice by tesorio_ar_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{tesorio_ar_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aging_bucket": {
+            "type": "string",
+            "description": "current/1-30/31-60/61-90/90+"
+          },
+          "tesorio_ar_invoice_id": {
+            "type": "string",
+            "description": "Tesorio tesorio ar invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "tesorio_ar_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tesorio_ar_invoices",
+      "title": "Search Tesorio tesorio ar invoices",
+      "description": "Search and filter Tesorio tesorio ar invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aging_bucket": {
+            "type": "string",
+            "description": "current/1-30/31-60/61-90/90+"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tesorio ar invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tesorio_forecasts",
+      "title": "List Tesorio tesorio forecasts",
+      "description": "Retrieve a paginated list of tesorio forecasts from Tesorio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cash-forecasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_type": {
+            "type": "string",
+            "description": "base/upside/downside"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tesorio forecasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tesorio_forecast",
+      "title": "Get Tesorio tesorio forecast",
+      "description": "Fetch full details for one Tesorio tesorio forecast by tesorio_forecast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cash-forecasts/{tesorio_forecast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_type": {
+            "type": "string",
+            "description": "base/upside/downside"
+          },
+          "tesorio_forecast_id": {
+            "type": "string",
+            "description": "Tesorio tesorio forecast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "tesorio_forecast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tesorio_forecast",
+      "title": "Create Tesorio tesorio forecast",
+      "description": "Create a new tesorio forecast record in Tesorio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cash-forecasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_type": {
+            "type": "string",
+            "description": "base/upside/downside"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cash forecast scenario"
+          },
+          "horizon_weeks": {
+            "type": "integer",
+            "description": "Rolling forecast weeks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "name",
+          "horizon_weeks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tesorio_forecast",
+      "title": "Update Tesorio tesorio forecast",
+      "description": "Update fields on an existing Tesorio tesorio forecast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cash-forecasts/{tesorio_forecast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_type": {
+            "type": "string",
+            "description": "base/upside/downside"
+          },
+          "tesorio_forecast_id": {
+            "type": "string",
+            "description": "Tesorio tesorio forecast identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cash forecast scenario"
+          },
+          "horizon_weeks": {
+            "type": "integer",
+            "description": "Rolling forecast weeks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "tesorio_forecast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_tesorio_dunning",
+      "title": "Send Tesorio Collection Reminder",
+      "description": "Dispatch a tailored AR payment reminder email with pay link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/send-reminder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "AR customer UUID"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Email template UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "customer_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "predict_tesorio_paydate",
+      "title": "Predict Invoice Payment Date",
+      "description": "Fetch ML-predicted cash collection date for an open AR invoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{invoice_id}/prediction"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "AR invoice UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tesorio.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

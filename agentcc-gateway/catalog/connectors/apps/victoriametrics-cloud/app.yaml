@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "victoriametrics-cloud"
+version: "1.0.0"
+name: "VictoriaMetrics Cloud"
+description: "Manage VictoriaMetrics Cloud deployments, access tokens, alerting rules, and MetricsQL queries."
+vendor:
+  name: "VictoriaMetrics"
+  domains:
+    - "victoriametrics.com"
+    - "victoriametrics.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "metrics"
+  - "time-series"
+  - "observability"
+tags:
+  - "victoriametrics"
+  - "metricsql"
+  - "prometheus"
+  - "alerts"
+docsUrl: "https://docs.victoriametrics.com/victoriametrics-cloud/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.victoriametrics.com/victoriametrics-cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

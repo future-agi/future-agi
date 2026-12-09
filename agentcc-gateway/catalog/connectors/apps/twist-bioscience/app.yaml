@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "twist-bioscience"
+version: "1.0.0"
+name: "Twist Bioscience"
+description: "Score, quote, and order synthetic clonal genes, oligo pools, and NGS panels via Twist Bioscience."
+vendor:
+  name: "Twist Bioscience"
+  domains:
+    - "twistbioscience.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biotech"
+  - "synthetic-biology"
+  - "dna-synthesis"
+tags:
+  - "twist"
+  - "genes"
+  - "oligos"
+  - "antibodies"
+docsUrl: "https://developers.twistbioscience.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.twistbioscience.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

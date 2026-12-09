@@ -1,0 +1,343 @@
+[
+ {
+  "file": "historical_drain_complete.current.run1.json",
+  "workflow_id": "replay-eval-historical_drain_complete-e71b9a94",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_drain_complete",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_continue_as_new.current.run1.json",
+  "workflow_id": "replay-eval-historical_continue_as_new-6deedb65",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_continue_as_new",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_continue_as_new.current.last.json",
+  "workflow_id": "replay-eval-historical_continue_as_new-6deedb65",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_continue_as_new",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "last",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_pause_mid_batch.current.run1.json",
+  "workflow_id": "replay-eval-historical_pause_mid_batch-5decf90a",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_pause_mid_batch",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_entry_failure.current.run1.json",
+  "workflow_id": "replay-eval-historical_entry_failure-2c0937ad",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_entry_failure",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_reconcile_failure.current.run1.json",
+  "workflow_id": "replay-eval-historical_reconcile_failure-1e653626",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_reconcile_failure",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_waiting_entry_sleep.current.run1.json",
+  "workflow_id": "replay-eval-historical_waiting_entry_sleep-a61235d7",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_waiting_entry_sleep",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [
+   "historical-eval-waiting-entry-sleep-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_waiting_entry_sleep.pre_waiting_sleep.run1.json",
+  "workflow_id": "replay-eval-historical_waiting_entry_sleep-79865f1b",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_waiting_entry_sleep",
+  "variant": "pre_waiting_sleep",
+  "path": "pre-patch",
+  "patches_disabled": [
+   "historical-eval-waiting-entry-sleep-v1"
+  ],
+  "patch_sites": [
+   "historical-eval-waiting-entry-sleep-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_finalize_wait.current.run1.json",
+  "workflow_id": "replay-eval-historical_finalize_wait-08be9e4d",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_finalize_wait",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [
+   "historical-eval-finalize-wait-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_finalize_wait.pre_finalize_wait.run1.json",
+  "workflow_id": "replay-eval-historical_finalize_wait-1d8c104b",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_finalize_wait",
+  "variant": "pre_finalize_wait",
+  "path": "pre-patch",
+  "patches_disabled": [
+   "historical-eval-finalize-wait-v1",
+   "historical-eval-waiting-entry-sleep-v1"
+  ],
+  "patch_sites": [
+   "historical-eval-finalize-wait-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_lost_worker.current.run1.json",
+  "workflow_id": "replay-eval-historical_lost_worker-82e17dd3",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_lost_worker",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [
+   "eval-entry-lost-worker-requeue-v1",
+   "eval-entry-durable-lost-worker-requeue-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_lost_worker.pre_durable_requeue.run1.json",
+  "workflow_id": "replay-eval-historical_lost_worker-fc423836",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_lost_worker",
+  "variant": "pre_durable_requeue",
+  "path": "pre-patch",
+  "patches_disabled": [
+   "eval-entry-durable-lost-worker-requeue-v1"
+  ],
+  "patch_sites": [
+   "eval-entry-lost-worker-requeue-v1",
+   "eval-entry-durable-lost-worker-requeue-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_lost_worker.pre_lost_requeue.run1.json",
+  "workflow_id": "replay-eval-historical_lost_worker-05a00ca7",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_lost_worker",
+  "variant": "pre_lost_requeue",
+  "path": "pre-patch",
+  "patches_disabled": [
+   "eval-entry-lost-worker-requeue-v1",
+   "eval-entry-durable-lost-worker-requeue-v1"
+  ],
+  "patch_sites": [
+   "eval-entry-lost-worker-requeue-v1",
+   "eval-entry-durable-lost-worker-requeue-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_cancel_while_sleeping.current.run1.json",
+  "workflow_id": "replay-eval-historical_cancel_while_sleeping-56ec910f",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_cancel_while_sleeping",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [
+   "historical-eval-finalize-wait-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "historical_cancel_in_activity.current.run1.json",
+  "workflow_id": "replay-eval-historical_cancel_in_activity-2172afeb",
+  "workflow_type": "HistoricalEvalTaskWorkflow",
+  "scenario": "historical_cancel_in_activity",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_cancel_while_sleeping.current.run1.json",
+  "workflow_id": "replay-eval-continuous_cancel_while_sleeping-592c964d",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_cancel_while_sleeping",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_idle_poll.current.run1.json",
+  "workflow_id": "replay-eval-continuous_idle_poll-5e1f577e",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_idle_poll",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_drain_and_continue_as_new.current.run1.json",
+  "workflow_id": "replay-eval-continuous_drain_and_continue_as_new-46b37cec",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_drain_and_continue_as_new",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_drain_and_continue_as_new.current.last.json",
+  "workflow_id": "replay-eval-continuous_drain_and_continue_as_new-46b37cec",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_drain_and_continue_as_new",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "last",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_pause_signal.current.run1.json",
+  "workflow_id": "replay-eval-continuous_pause_signal-e16b541f",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_pause_signal",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_idle_reap.current.run1.json",
+  "workflow_id": "replay-eval-continuous_idle_reap-d1f74bdd",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_idle_reap",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [
+   "continuous-eval-idle-reap-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_idle_reap.pre_idle_reap.run1.json",
+  "workflow_id": "replay-eval-continuous_idle_reap-93c71f08",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_idle_reap",
+  "variant": "pre_idle_reap",
+  "path": "pre-patch",
+  "patches_disabled": [
+   "continuous-eval-idle-reap-v1"
+  ],
+  "patch_sites": [
+   "continuous-eval-idle-reap-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_reconcile_budget_deferral.current.run1.json",
+  "workflow_id": "replay-eval-continuous_reconcile_budget_deferral-0f8f2030",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_reconcile_budget_deferral",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [
+   "continuous-eval-reconcile-budget-deferral-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_reconcile_budget_deferral.pre_budget_deferral.run1.json",
+  "workflow_id": "replay-eval-continuous_reconcile_budget_deferral-e235bd4f",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_reconcile_budget_deferral",
+  "variant": "pre_budget_deferral",
+  "path": "pre-patch",
+  "patches_disabled": [
+   "continuous-eval-reconcile-budget-deferral-v1"
+  ],
+  "patch_sites": [
+   "continuous-eval-reconcile-budget-deferral-v1"
+  ],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ },
+ {
+  "file": "continuous_reconcile_failure.current.run1.json",
+  "workflow_id": "replay-eval-continuous_reconcile_failure-c56f4d44",
+  "workflow_type": "ContinuousEvalTaskWorkflow",
+  "scenario": "continuous_reconcile_failure",
+  "variant": "current",
+  "path": "post-patch",
+  "patches_disabled": [],
+  "patch_sites": [],
+  "run": "run1",
+  "recorded_with_temporalio": "1.21.1"
+ }
+]

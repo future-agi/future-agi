@@ -1,0 +1,88 @@
+# Personio's hosted MCP server (beta) is one URL for every organization.
+# Protected-resource metadata names https://login.personio.com/ as the
+# authorization server, which advertises client_id_metadata_document_supported
+# and no registration_endpoint, so there is no DCR. The help center says a
+# custom AI tool must have its exact CIMD client id (or fixed redirect URLs)
+# given to Personio, and that an admin enables AI features and Personio MCP,
+# so clientApproval has no approvedAt. Each user otherwise copies a per-user
+# client id from Personal settings; that is not a shared FA client.
+# No authenticated smoke or tools snapshot was performed.
+schema: "connector-manifest/v1#provider"
+app: personio
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: beta
+  source: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+transport:
+  kind: http
+  url: https://app.personio.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  help: "A Personio admin must enable AI features and Personio MCP, and Personio must accept this client before sign-in works. Access follows the signing-in user's permissions."
+  oauth2:
+    authorizeUrl: https://login.personio.com/authorize
+    tokenUrl: https://login.personio.com/oauth/token
+    scopes:
+      - mcp:access
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [cimd]
+  clientApproval:
+    required: true
+    program: "Personio accepts a custom AI tool's CIMD client id or redirect URLs"
+    url: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+    source: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: vendorStatus.label
+    url: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://app.personio.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://app.personio.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.help
+    url: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://login.personio.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://login.personio.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://app.personio.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://login.personio.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://login.personio.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://login.personio.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.clientApproval
+    url: https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

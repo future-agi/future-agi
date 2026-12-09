@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.unstructured.io",
+    "sha256": "d67cbc779c049e5dfab540015864865e5031d2ac63e461b33218fe4f9cc13acc"
+  },
+  "tools": [
+    {
+      "name": "list_unstructured_workflows",
+      "title": "List Unstructured unstructured workflows",
+      "description": "Retrieve a paginated list of unstructured workflows from Unstructured.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unstructured workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unstructured_workflow",
+      "title": "Get Unstructured unstructured workflow",
+      "description": "Fetch full details for one Unstructured unstructured workflow by unstructured_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{unstructured_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unstructured_workflow_id": {
+            "type": "string",
+            "description": "Unstructured unstructured workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "unstructured_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unstructured_workflow",
+      "title": "Create Unstructured unstructured workflow",
+      "description": "Create a new unstructured workflow record in Unstructured.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "ETL workflow name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Source connector UUID"
+          },
+          "destination_id": {
+            "type": "string",
+            "description": "Destination connector UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "name",
+          "source_id",
+          "destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_unstructured_workflow",
+      "title": "Update Unstructured unstructured workflow",
+      "description": "Update fields on an existing Unstructured unstructured workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workflows/{unstructured_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unstructured_workflow_id": {
+            "type": "string",
+            "description": "Unstructured unstructured workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "ETL workflow name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Source connector UUID"
+          },
+          "destination_id": {
+            "type": "string",
+            "description": "Destination connector UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "unstructured_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_unstructured_workflow",
+      "title": "Delete Unstructured unstructured workflow",
+      "description": "Permanently delete a unstructured workflow from Unstructured.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workflows/{unstructured_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unstructured_workflow_id": {
+            "type": "string",
+            "description": "Unstructured unstructured workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "unstructured_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_source_connectors",
+      "title": "List Unstructured source connectors",
+      "description": "Retrieve a paginated list of source connectors from Unstructured.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum source connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_source_connector",
+      "title": "Get Unstructured source connector",
+      "description": "Fetch full details for one Unstructured source connector by source_connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sources/{source_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_connector_id": {
+            "type": "string",
+            "description": "Unstructured source connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "source_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_source_connector",
+      "title": "Create Unstructured source connector",
+      "description": "Create a new source connector record in Unstructured.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Source name"
+          },
+          "type": {
+            "type": "string",
+            "description": "s3, gdrive, or sharepoint"
+          },
+          "config": {
+            "type": "object",
+            "description": "Source config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_source_connector",
+      "title": "Update Unstructured source connector",
+      "description": "Update fields on an existing Unstructured source connector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sources/{source_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_connector_id": {
+            "type": "string",
+            "description": "Unstructured source connector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Source name"
+          },
+          "type": {
+            "type": "string",
+            "description": "s3, gdrive, or sharepoint"
+          },
+          "config": {
+            "type": "object",
+            "description": "Source config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "source_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dest_connectors",
+      "title": "List Unstructured dest connectors",
+      "description": "Retrieve a paginated list of dest connectors from Unstructured.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dest connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dest_connector",
+      "title": "Get Unstructured dest connector",
+      "description": "Fetch full details for one Unstructured dest connector by dest_connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/destinations/{dest_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dest_connector_id": {
+            "type": "string",
+            "description": "Unstructured dest connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "dest_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dest_connector",
+      "title": "Create Unstructured dest connector",
+      "description": "Create a new dest connector record in Unstructured.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Destination name"
+          },
+          "type": {
+            "type": "string",
+            "description": "pinecone, qdrant, or snowflake"
+          },
+          "config": {
+            "type": "object",
+            "description": "Destination config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dest_connector",
+      "title": "Update Unstructured dest connector",
+      "description": "Update fields on an existing Unstructured dest connector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/destinations/{dest_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dest_connector_id": {
+            "type": "string",
+            "description": "Unstructured dest connector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Destination name"
+          },
+          "type": {
+            "type": "string",
+            "description": "pinecone, qdrant, or snowflake"
+          },
+          "config": {
+            "type": "object",
+            "description": "Destination config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "dest_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_partition_jobs",
+      "title": "List Unstructured partition jobs",
+      "description": "Retrieve a paginated list of partition jobs from Unstructured.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum partition jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_partition_job",
+      "title": "Get Unstructured partition job",
+      "description": "Fetch full details for one Unstructured partition job by partition_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/jobs/{partition_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "partition_job_id": {
+            "type": "string",
+            "description": "Unstructured partition job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "partition_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_partition_jobs",
+      "title": "Search Unstructured partition jobs",
+      "description": "Search and filter Unstructured partition jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/jobs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for partition jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "partition_document_sync",
+      "title": "Partition document with Unstructured",
+      "description": "Extract structured elements and tables from PDF, DOCX, or HTML.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/general/v0/general"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_url": {
+            "type": "string",
+            "description": "Document URL"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "hi_res, fast, or ocr_only"
+          },
+          "chunking_strategy": {
+            "type": "string",
+            "description": "by_title or basic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "file_url",
+          "strategy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_unstructured_workflow",
+      "title": "Run Unstructured ETL workflow",
+      "description": "Trigger an immediate batch ingestion and chunking workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows/{workflow_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.unstructuredapp.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

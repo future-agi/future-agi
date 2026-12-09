@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zep-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zep-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Api-Key "
+      secret: true
+      label: "Zep API key"
+      help: "API credential from your Zep developer settings."
+      helpUrl: "https://help.getzep.com"
+  verify:
+    tool: "list_zep_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.getzep.com"
+    format: "openapi-3"
+    sha256: "1455209ad39f0f2ade455837d08be90fbe3f5119772558f2dc6be026df80c276"
+    licence: "Vendor API specification at getzep.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.getzep.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

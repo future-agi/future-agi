@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.floqast.com/",
+    "sha256": "5397aeb7c682788609ff21d6266d2c936fc67a9b65a5cd2be7b2dd55d4d057dc"
+  },
+  "tools": [
+    {
+      "name": "list_fq_close_checklists",
+      "title": "List FloQast fq close checklists",
+      "description": "Retrieve a paginated list of fq close checklists from FloQast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "Close month YYYY-MM"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fq close checklists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fq_close_checklist",
+      "title": "Get FloQast fq close checklist",
+      "description": "Fetch full details for one FloQast fq close checklist by fq_close_checklist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checklists/{fq_close_checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "Close month YYYY-MM"
+          },
+          "fq_close_checklist_id": {
+            "type": "string",
+            "description": "FloQast fq close checklist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "fq_close_checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fq_close_checklist",
+      "title": "Create FloQast fq close checklist",
+      "description": "Create a new fq close checklist record in FloQast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "Close month YYYY-MM"
+          },
+          "name": {
+            "type": "string",
+            "description": "Checklist item name"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "folder_name": {
+            "type": "string",
+            "description": "Close folder category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "name",
+          "entity_id",
+          "folder_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fq_close_checklist",
+      "title": "Delete FloQast fq close checklist",
+      "description": "Permanently delete a fq close checklist from FloQast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/checklists/{fq_close_checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "Close month YYYY-MM"
+          },
+          "fq_close_checklist_id": {
+            "type": "string",
+            "description": "FloQast fq close checklist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "fq_close_checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fq_reconciliations",
+      "title": "List FloQast fq reconciliations",
+      "description": "Retrieve a paginated list of fq reconciliations from FloQast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tied_out": {
+            "type": "boolean",
+            "description": "Filter tied-out accounts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fq reconciliations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fq_reconciliation",
+      "title": "Get FloQast fq reconciliation",
+      "description": "Fetch full details for one FloQast fq reconciliation by fq_reconciliation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations/{fq_reconciliation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tied_out": {
+            "type": "boolean",
+            "description": "Filter tied-out accounts"
+          },
+          "fq_reconciliation_id": {
+            "type": "string",
+            "description": "FloQast fq reconciliation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "fq_reconciliation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fq_reconciliation",
+      "title": "Create FloQast fq reconciliation",
+      "description": "Create a new fq reconciliation record in FloQast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tied_out": {
+            "type": "boolean",
+            "description": "Filter tied-out accounts"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "GL account number"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "period": {
+            "type": "string",
+            "description": "Close period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "account_number",
+          "entity_id",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fq_reconciliation",
+      "title": "Update FloQast fq reconciliation",
+      "description": "Update fields on an existing FloQast fq reconciliation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reconciliations/{fq_reconciliation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tied_out": {
+            "type": "boolean",
+            "description": "Filter tied-out accounts"
+          },
+          "fq_reconciliation_id": {
+            "type": "string",
+            "description": "FloQast fq reconciliation identifier"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "GL account number"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "period": {
+            "type": "string",
+            "description": "Close period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "fq_reconciliation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fq_flux_variances",
+      "title": "List FloQast fq flux variances",
+      "description": "Retrieve a paginated list of fq flux variances from FloQast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux/explanations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material": {
+            "type": "boolean",
+            "description": "Filter above threshold"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fq flux variances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fq_flux_variance",
+      "title": "Get FloQast fq flux variance",
+      "description": "Fetch full details for one FloQast fq flux variance by fq_flux_variance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux/explanations/{fq_flux_variance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material": {
+            "type": "boolean",
+            "description": "Filter above threshold"
+          },
+          "fq_flux_variance_id": {
+            "type": "string",
+            "description": "FloQast fq flux variance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "fq_flux_variance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fq_flux_variance",
+      "title": "Create FloQast fq flux variance",
+      "description": "Create a new fq flux variance record in FloQast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flux/explanations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material": {
+            "type": "boolean",
+            "description": "Filter above threshold"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "period": {
+            "type": "string",
+            "description": "Comparison period"
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Variance commentary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "account_number",
+          "period",
+          "explanation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fq_flux_variance",
+      "title": "Update FloQast fq flux variance",
+      "description": "Update fields on an existing FloQast fq flux variance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/flux/explanations/{fq_flux_variance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material": {
+            "type": "boolean",
+            "description": "Filter above threshold"
+          },
+          "fq_flux_variance_id": {
+            "type": "string",
+            "description": "FloQast fq flux variance identifier"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "period": {
+            "type": "string",
+            "description": "Comparison period"
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Variance commentary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "fq_flux_variance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fq_compliance_ctrls",
+      "title": "List FloQast fq compliance ctrls",
+      "description": "Retrieve a paginated list of fq compliance ctrls from FloQast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compliance/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Effective/Deficient"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fq compliance ctrls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fq_compliance_ctrl",
+      "title": "Get FloQast fq compliance ctrl",
+      "description": "Fetch full details for one FloQast fq compliance ctrl by fq_compliance_ctrl_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compliance/controls/{fq_compliance_ctrl_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Effective/Deficient"
+          },
+          "fq_compliance_ctrl_id": {
+            "type": "string",
+            "description": "FloQast fq compliance ctrl identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "fq_compliance_ctrl_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fq_compliance_ctrls",
+      "title": "Search FloQast fq compliance ctrls",
+      "description": "Search and filter FloQast fq compliance ctrls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compliance/controls/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Effective/Deficient"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fq compliance ctrls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "signoff_fq_checklist",
+      "title": "Sign Off FloQast Close Task",
+      "description": "Record preparer or reviewer sign-off timestamp on a close task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checklists/{item_id}/signoff"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Checklist item UUID"
+          },
+          "role": {
+            "type": "string",
+            "description": "preparer or reviewer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "item_id",
+          "role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_fq_trial_balance",
+      "title": "Trigger FloQast Trial Balance Sync",
+      "description": "Pull updated trial balance figures from the connected ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities/{entity_id}/sync-trial-balance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "period": {
+            "type": "string",
+            "description": "Close period YYYY-MM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.floqast.app",
+        "required": [
+          "entity_id",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

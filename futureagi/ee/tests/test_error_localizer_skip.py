@@ -3,6 +3,19 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ee.evals.localizer.error_localizer import ErrorLocalizer
+from model_hub.tests.network_isolation import no_external_lookups  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("no_external_lookups")
+
+
+@pytest.fixture
+def local_input_blocks():
+    # _invoke_llm builds the full input in addition to the already-stubbed chunks.
+    with patch(
+        "ee.evals.localizer.error_localizer.AgentEvaluator.build_eval_input_blocks",
+        return_value=("", []),
+    ) as build:
+        yield build
 
 
 def _localizer(input_data, input_type):
@@ -66,7 +79,7 @@ def test_text_target_dispatches_to_localize(mock_run):
 @pytest.mark.unit
 @patch("ee.evals.localizer.error_localizer.asyncio.run")
 @patch("ee.evals.localizer.error_localizer._create_audio_segments")
-def test_audio_target_dispatches_to_localize(mock_segs, mock_run):
+def test_audio_target_dispatches_to_localize(mock_segs, mock_run, local_input_blocks):
     mock_segs.return_value = {
         "segment_1": {
             "url": "s3://x",
@@ -87,13 +100,18 @@ def test_audio_target_dispatches_to_localize(mock_segs, mock_run):
     assert result.selected_key == "clip"
     assert result.skip_reason is None
     mock_segs.assert_called_once()
+    local_input_blocks.assert_called_once_with(
+        rule_prompt="", input_dict=el.input, input_types=el.input_type, tag_keys=True
+    )
 
 
 @pytest.mark.unit
 @patch("ee.evals.localizer.error_localizer.asyncio.run")
 @patch("ee.evals.localizer.error_localizer._build_full_image_block")
 @patch("ee.evals.localizer.error_localizer._create_overlapping_patches")
-def test_image_target_dispatches_to_localize(mock_patches, mock_thumb, mock_run):
+def test_image_target_dispatches_to_localize(
+    mock_patches, mock_thumb, mock_run, local_input_blocks
+):
     mock_patches.return_value = {
         "patch_1": {
             "url": "s3://x",
@@ -113,6 +131,9 @@ def test_image_target_dispatches_to_localize(mock_patches, mock_thumb, mock_run)
     assert result.selected_key == "pic"
     assert result.skip_reason is None
     mock_patches.assert_called_once()
+    local_input_blocks.assert_called_once_with(
+        rule_prompt="", input_dict=el.input, input_types=el.input_type, tag_keys=True
+    )
 
 
 @pytest.mark.unit
@@ -120,7 +141,7 @@ def test_image_target_dispatches_to_localize(mock_patches, mock_thumb, mock_run)
 @patch("ee.evals.localizer.error_localizer._build_full_image_block")
 @patch("ee.evals.localizer.error_localizer._create_overlapping_patches")
 def test_images_with_single_item_normalises_to_image(
-    mock_patches, mock_thumb, mock_run
+    mock_patches, mock_thumb, mock_run, local_input_blocks
 ):
     mock_patches.return_value = {
         "patch_1": {
@@ -142,6 +163,9 @@ def test_images_with_single_item_normalises_to_image(
     assert result.skip_reason is None
     # normalised to image. patch creator called with the unwrapped URL.
     mock_patches.assert_called_once_with("http://example.com/a.jpg")
+    local_input_blocks.assert_called_once_with(
+        rule_prompt="", input_dict=el.input, input_types=el.input_type, tag_keys=True
+    )
 
 
 @pytest.mark.unit

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "benepass"
+version: "1.0.0"
+name: "Benepass"
+description: "Administer employee lifestyle stipends (LSA), commuter benefits, and cards in Benepass."
+vendor:
+  name: "Benepass"
+  domains:
+    - "getbenepass.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "benefits"
+  - "hr-perks"
+  - "lsa"
+tags:
+  - "benepass"
+  - "stipends"
+  - "commuter"
+  - "hsa-fsa"
+docsUrl: "https://docs.getbenepass.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getbenepass.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

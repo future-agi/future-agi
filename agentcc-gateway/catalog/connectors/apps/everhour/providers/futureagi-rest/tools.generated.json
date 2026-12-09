@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://everhour.docs.apiary.io",
+    "sha256": "366a4aca53692a1b1ee27c5ae3f26469c62767dccfbf91dd6c3f241a710c8e0a"
+  },
+  "tools": [
+    {
+      "name": "list_eh_time_records",
+      "title": "List Everhour eh time records",
+      "description": "Retrieve a paginated list of eh time records from Everhour.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/team/time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eh time records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eh_time_record",
+      "title": "Get Everhour eh time record",
+      "description": "Fetch full details for one Everhour eh time record by eh_time_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/team/time/{eh_time_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eh_time_record_id": {
+            "type": "string",
+            "description": "Everhour eh time record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_time_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eh_time_record",
+      "title": "Create Everhour eh time record",
+      "description": "Create a new eh time record record in Everhour.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/team/time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "time": {
+            "type": "integer",
+            "description": "Tracked seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "task",
+          "date",
+          "time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eh_time_record",
+      "title": "Update Everhour eh time record",
+      "description": "Update fields on an existing Everhour eh time record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/team/time/{eh_time_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eh_time_record_id": {
+            "type": "string",
+            "description": "Everhour eh time record identifier"
+          },
+          "task": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "time": {
+            "type": "integer",
+            "description": "Tracked seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_time_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eh_time_record",
+      "title": "Delete Everhour eh time record",
+      "description": "Permanently delete a eh time record from Everhour.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/team/time/{eh_time_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eh_time_record_id": {
+            "type": "string",
+            "description": "Everhour eh time record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_time_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eh_projects",
+      "title": "List Everhour eh projects",
+      "description": "Retrieve a paginated list of eh projects from Everhour.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eh projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eh_project",
+      "title": "Get Everhour eh project",
+      "description": "Fetch full details for one Everhour eh project by eh_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{eh_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eh_project_id": {
+            "type": "string",
+            "description": "Everhour eh project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eh_project",
+      "title": "Create Everhour eh project",
+      "description": "Create a new eh project record in Everhour.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "board or list"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eh_project",
+      "title": "Update Everhour eh project",
+      "description": "Update fields on an existing Everhour eh project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{eh_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eh_project_id": {
+            "type": "string",
+            "description": "Everhour eh project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "board or list"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eh_assignments",
+      "title": "List Everhour eh assignments",
+      "description": "Retrieve a paginated list of eh assignments from Everhour.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resource-planner/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eh assignments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eh_assignment",
+      "title": "Get Everhour eh assignment",
+      "description": "Fetch full details for one Everhour eh assignment by eh_assignment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resource-planner/assignments/{eh_assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eh_assignment_id": {
+            "type": "string",
+            "description": "Everhour eh assignment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eh_assignment",
+      "title": "Create Everhour eh assignment",
+      "description": "Create a new eh assignment record in Everhour.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/resource-planner/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "integer",
+            "description": "User ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "user",
+          "project",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eh_assignment",
+      "title": "Update Everhour eh assignment",
+      "description": "Update fields on an existing Everhour eh assignment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/resource-planner/assignments/{eh_assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eh_assignment_id": {
+            "type": "string",
+            "description": "Everhour eh assignment identifier"
+          },
+          "user": {
+            "type": "integer",
+            "description": "User ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eh_timecards",
+      "title": "List Everhour eh timecards",
+      "description": "Retrieve a paginated list of eh timecards from Everhour.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/timecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eh timecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eh_timecard",
+      "title": "Get Everhour eh timecard",
+      "description": "Fetch full details for one Everhour eh timecard by eh_timecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/timecards/{eh_timecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "eh_timecard_id": {
+            "type": "string",
+            "description": "Everhour eh timecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "eh_timecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_eh_timecards",
+      "title": "Search Everhour eh timecards",
+      "description": "Search and filter Everhour eh timecards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/timecards/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for eh timecards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_everhour_timer",
+      "title": "Start Everhour task timer",
+      "description": "Begin live time tracking on a specific Everhour project task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/timers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Work note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com",
+        "required": [
+          "task"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_everhour_timer",
+      "title": "Stop Everhour task timer",
+      "description": "Stop the active Everhour timer and save logged seconds.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/timers/current"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.everhour.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "ncbi-entrez"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ncbi-entrez/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "NCBI Entrez API key"
+      help: "API credential from your NCBI Entrez developer settings."
+      helpUrl: "https://www.ncbi.nlm.nih.gov/books/NBK25501/"
+  verify:
+    tool: "list_pubmed_articles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.ncbi.nlm.nih.gov/books/NBK25501/"
+    format: "openapi-3"
+    sha256: "adcacfc5a46506e207d7dde919b1a66efb35980683543dc0f59131e10f309c48"
+    licence: "Vendor API specification at ncbi.nlm.nih.gov"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.ncbi.nlm.nih.gov/books/NBK25501/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

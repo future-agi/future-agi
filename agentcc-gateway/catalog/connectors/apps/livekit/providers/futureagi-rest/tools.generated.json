@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.livekit.io/reference/server/server-apis/",
+    "sha256": "2ddf581fd59ac37307395cce4119dd28a7cf1bb6bae3fcf033011cae326be1c5"
+  },
+  "tools": [
+    {
+      "name": "list_lk_rooms",
+      "title": "List LiveKit lk rooms",
+      "description": "Retrieve a paginated list of lk rooms from LiveKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.RoomService/Rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lk rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lk_room",
+      "title": "Get LiveKit lk room",
+      "description": "Fetch full details for one LiveKit lk room by room_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.RoomService/Rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "LiveKit lk room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lk_room",
+      "title": "Create LiveKit lk room",
+      "description": "Create a new lk room record in LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/twirp/livekit.RoomService/Rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "WebRTC room name"
+          },
+          "empty_timeout": {
+            "type": "integer",
+            "description": "Idle close timeout seconds"
+          },
+          "max_participants": {
+            "type": "integer",
+            "description": "Participant cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lk_room",
+      "title": "Update LiveKit lk room",
+      "description": "Update fields on an existing LiveKit lk room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/twirp/livekit.RoomService/Rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "LiveKit lk room identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "WebRTC room name"
+          },
+          "empty_timeout": {
+            "type": "integer",
+            "description": "Idle close timeout seconds"
+          },
+          "max_participants": {
+            "type": "integer",
+            "description": "Participant cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lk_room",
+      "title": "Delete LiveKit lk room",
+      "description": "Permanently delete a lk room from LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/twirp/livekit.RoomService/Rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "LiveKit lk room identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lk_egresses",
+      "title": "List LiveKit lk egresses",
+      "description": "Retrieve a paginated list of lk egresses from LiveKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.Egress/Jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lk egresses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lk_egress",
+      "title": "Get LiveKit lk egress",
+      "description": "Fetch full details for one LiveKit lk egress by egress_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.Egress/Jobs/{egress_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "egress_id": {
+            "type": "string",
+            "description": "LiveKit lk egress identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "egress_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lk_egress",
+      "title": "Create LiveKit lk egress",
+      "description": "Create a new lk egress record in LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/twirp/livekit.Egress/Jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Recorded room name"
+          },
+          "layout": {
+            "type": "string",
+            "description": "grid or speaker-light"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lk_egress",
+      "title": "Delete LiveKit lk egress",
+      "description": "Permanently delete a lk egress from LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/twirp/livekit.Egress/Jobs/{egress_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "egress_id": {
+            "type": "string",
+            "description": "LiveKit lk egress identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "egress_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sip_trunks",
+      "title": "List LiveKit sip trunks",
+      "description": "Retrieve a paginated list of sip trunks from LiveKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.SIP/Trunks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sip trunks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sip_trunk",
+      "title": "Get LiveKit sip trunk",
+      "description": "Fetch full details for one LiveKit sip trunk by sip_trunk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.SIP/Trunks/{sip_trunk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sip_trunk_id": {
+            "type": "string",
+            "description": "LiveKit sip trunk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "sip_trunk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sip_trunk",
+      "title": "Create LiveKit sip trunk",
+      "description": "Create a new sip trunk record in LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/twirp/livekit.SIP/Trunks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Inbound or outbound SIP trunk title"
+          },
+          "numbers": {
+            "type": "array",
+            "description": "Associated E.164 DID numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "name",
+          "numbers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sip_trunk",
+      "title": "Delete LiveKit sip trunk",
+      "description": "Permanently delete a sip trunk from LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/twirp/livekit.SIP/Trunks/{sip_trunk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sip_trunk_id": {
+            "type": "string",
+            "description": "LiveKit sip trunk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "sip_trunk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agent_dispatches",
+      "title": "List LiveKit agent dispatches",
+      "description": "Retrieve a paginated list of agent dispatches from LiveKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.AgentDispatchService/Dispatches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agent dispatches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agent_dispatch",
+      "title": "Get LiveKit agent dispatch",
+      "description": "Fetch full details for one LiveKit agent dispatch by dispatch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/twirp/livekit.AgentDispatchService/Dispatches/{dispatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dispatch_id": {
+            "type": "string",
+            "description": "LiveKit agent dispatch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "dispatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agent_dispatch",
+      "title": "Create LiveKit agent dispatch",
+      "description": "Create a new agent dispatch record in LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/twirp/livekit.AgentDispatchService/Dispatches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "type": "string",
+            "description": "Target WebRTC room"
+          },
+          "agent_name": {
+            "type": "string",
+            "description": "Voice AI worker name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "room",
+          "agent_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agent_dispatch",
+      "title": "Delete LiveKit agent dispatch",
+      "description": "Permanently delete a agent dispatch from LiveKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/twirp/livekit.AgentDispatchService/Dispatches/{dispatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dispatch_id": {
+            "type": "string",
+            "description": "LiveKit agent dispatch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "dispatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mute_livekit_track",
+      "title": "Mute LiveKit participant track",
+      "description": "Server-side mute a participant's microphone or camera track inside a room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/twirp/livekit.RoomService/MutePublishedTrack"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "type": "string",
+            "description": "Room name"
+          },
+          "identity": {
+            "type": "string",
+            "description": "Participant identity"
+          },
+          "track_sid": {
+            "type": "string",
+            "description": "Track SID"
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Mute flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "room",
+          "identity",
+          "track_sid",
+          "muted"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dial_livekit_sip_participant",
+      "title": "Dial outbound SIP caller into LiveKit",
+      "description": "Bridge an outbound PSTN phone call directly into a LiveKit WebRTC voice room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/twirp/livekit.SIP/CreateSIPParticipant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sip_trunk_id": {
+            "type": "string",
+            "description": "Outbound trunk ID"
+          },
+          "sip_call_to": {
+            "type": "string",
+            "description": "Callee E.164 phone"
+          },
+          "room_name": {
+            "type": "string",
+            "description": "Target LiveKit room"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud-api.livekit.io",
+        "required": [
+          "sip_trunk_id",
+          "sip_call_to",
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

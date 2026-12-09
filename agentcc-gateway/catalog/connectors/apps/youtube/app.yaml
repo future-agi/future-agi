@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "youtube"
+version: "1.0.0"
+name: "YouTube"
+description: "Search videos, read channel and video statistics, inspect playlists, and list comment threads."
+vendor:
+  name: "YouTube"
+  domains:
+    - "googleapis.com"
+    - "youtube.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-media"
+  - "video"
+tags:
+  - "marketing"
+  - "social-media"
+  - "video"
+docsUrl: "https://developers.google.com/youtube/v3/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.google.com/youtube/v3/docs"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.google.com/youtube/v3/docs"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

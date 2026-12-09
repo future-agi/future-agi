@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "applitools"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/applitools/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Eyes-Api-Key"
+      secret: true
+      label: "Applitools Eyes API key"
+      help: "API credential from your Applitools Eyes developer settings."
+      helpUrl: "https://applitools.com/docs/api-ref/"
+  verify:
+    tool: "list_eyes_batches"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://applitools.com/docs/api-ref/"
+    format: "openapi-3"
+    sha256: "c58e3caa62bfb1d989be687c683da05297288c29119ef0e5dbf9eb9048cb5a49"
+    licence: "Vendor API specification at applitools.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://applitools.com/docs/api-ref/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

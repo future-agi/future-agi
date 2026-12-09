@@ -1,0 +1,182 @@
+[
+  {
+    "app": "personio",
+    "oauthModel": "cimd",
+    "appConsoleUrl": "https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview",
+    "appType": "per-user client id from Personal settings (Personio MCP tab); no secret",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "mcp:access"
+    ],
+    "sources": [
+      "https://app.personio.com/.well-known/oauth-protected-resource",
+      "https://login.personio.com/.well-known/oauth-authorization-server",
+      "https://support.personio.de/hc/en-us/articles/38314656674333-Personio-MCP-server-Beta-access-overview"
+    ],
+    "mcpUrl": "https://app.personio.com/mcp"
+  },
+  {
+    "app": "evernote",
+    "oauthModel": "dcr",
+    "appType": "dcr-only",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "read",
+      "create",
+      "write",
+      "delete"
+    ],
+    "sources": [
+      "https://dev.evernote.com/mcp",
+      "https://dev.evernote.com/mcp/authentication",
+      "https://dev.evernote.com/mcp/tools",
+      "https://mcp.evernote.com/.well-known/oauth-protected-resource",
+      "https://accounts.evernote.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.evernote.com/mcp"
+  },
+  {
+    "app": "freshbooks",
+    "oauthModel": "dcr",
+    "appType": "none (DCR; no pre-registered console needed)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "mcp:all:read",
+      "offline_access"
+    ],
+    "sources": [
+      "https://support.freshbooks.com/hc/en-us/articles/47907329443597-How-does-the-FreshBooks-connector-in-Claude-work",
+      "https://mcp.freshbooks.com/.well-known/oauth-protected-resource/v1",
+      "https://auth.freshbooks.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.freshbooks.com/v1"
+  },
+  {
+    "app": "have-i-been-pwned",
+    "oauthModel": "cimd",
+    "appType": "hosted MCP, OAuth (CIMD + DCR, no pre-registration console)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "hibp.mcp"
+    ],
+    "sources": [
+      "https://haveibeenpwned.com/.well-known/mcp/server-card.json",
+      "https://haveibeenpwned.com/.well-known/oauth-protected-resource",
+      "https://haveibeenpwned.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://haveibeenpwned.com/mcp"
+  },
+  {
+    "app": "kit",
+    "oauthModel": "dcr",
+    "appType": "hosted MCP, streamable http, OAuth with DCR (no pre-registration console needed)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "public"
+    ],
+    "sources": [
+      "https://developers.kit.com/mcp/kit-mcp.md",
+      "https://app.kit.com/.well-known/oauth-protected-resource",
+      "https://app.kit.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://app.kit.com/mcp"
+  },
+  {
+    "app": "kustomer",
+    "oauthModel": "dcr",
+    "appConsoleUrl": "none (no OAuth app console; an org admin installs the Kustomer MCP server app from the Application Store)",
+    "appType": "vendor_mcp (hosted, streamable HTTP, read-only tools)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "org.permission.customer.read",
+      "org.permission.conversation.read",
+      "offline_access"
+    ],
+    "sources": [
+      "https://developer.kustomer.com/docs/ai/mcp-server",
+      "https://server.mcp.kustomerapp.com/.well-known/oauth-protected-resource",
+      "https://server.mcp.kustomerapp.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://server.mcp.kustomerapp.com/mcp"
+  },
+  {
+    "app": "tableau",
+    "oauthModel": "cimd",
+    "appType": "none (CIMD, no pre-registration)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "tableau:mcp:datasource:read",
+      "tableau:mcp:workbook:read",
+      "tableau:mcp:workbook:create",
+      "tableau:mcp:workbook:write",
+      "tableau:mcp:view:read",
+      "tableau:mcp:view:download",
+      "tableau:mcp:pulse:read",
+      "tableau:mcp:insight:create",
+      "tableau:mcp:content:read",
+      "tableau:mcp:knowledge:read",
+      "tableau:mcp:knowledge:write",
+      "tableau:content:read",
+      "tableau:workbooks:create",
+      "tableau:workbooks:download",
+      "tableau:workbooks:update",
+      "tableau:file_uploads:create",
+      "tableau:packages:read",
+      "tableau:projects:read",
+      "tableau:mcp_site_settings:read",
+      "tableau:viz_data_service:read",
+      "tableau:views:download",
+      "tableau:views:embed",
+      "tableau:insight_definitions_metrics:read",
+      "tableau:insight_metrics:read",
+      "tableau:metric_subscriptions:read",
+      "tableau:insights:read",
+      "tableau:insight_brief:create",
+      "tableau:knowledge:read",
+      "tableau:knowledge:write",
+      "tableau:entitlements:read",
+      "tableau:permissions:read"
+    ],
+    "sources": [
+      "https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp",
+      "https://tableau.github.io/tableau-mcp/docs/intro",
+      "https://mcp.tableau.com/.well-known/oauth-protected-resource",
+      "https://sso.online.tableau.com/.well-known/oauth-authorization-server"
+    ],
+    "mcpUrl": "https://mcp.tableau.com"
+  },
+  {
+    "app": "webex",
+    "oauthModel": "preregistered",
+    "appConsoleUrl": "https://developer.webex.com/my-apps/new/integration",
+    "appType": "Webex OAuth Integration (client id and secret; redirect {FA origin}/agentcc/mcp/connect/callback/)",
+    "redirectUrl": "{FA origin}/agentcc/mcp/connect/callback/",
+    "scopes": [
+      "spark:mcp",
+      "meeting:schedules_read",
+      "meeting:schedules_write",
+      "meeting:participants_read",
+      "meeting:summaries_read",
+      "meeting:recordings_read",
+      "meeting:transcripts_read",
+      "spark:messages_write",
+      "spark:messages_read",
+      "spark:rooms_write",
+      "spark:rooms_read",
+      "spark:memberships_read",
+      "spark:memberships_write",
+      "spark:webhooks_write",
+      "Identity:Organization",
+      "Identity:Config"
+    ],
+    "sources": [
+      "https://developer.webex.com/mcp/docs/webex-suite-mcp-server",
+      "https://developer.webex.com/mcp/docs/connect-mcp-server",
+      "https://developer.webex.com/mcp/docs/webex-agentic-mcp-servers-claude-desktop",
+      "https://mcp.webexapis.com/.well-known/oauth-protected-resource/mcp/webex-suite",
+      "https://mcp.webexapis.com/.well-known/oauth-authorization-server",
+      "https://developer.webex.com/docs/run-an-oauth-integration"
+    ],
+    "mcpUrl": "https://mcp.webexapis.com/mcp/webex-suite"
+  }
+]

@@ -1,0 +1,10 @@
+src/sections/gateway/mcp/servers/ServersTab.w07-restore.test.jsx
+src/sections/gateway/mcp/servers/ToolsGrid.g24dLayout.test.jsx
+src/sections/gateway/mcp/servers/ToolsGrid.hover.test.jsx
+src/sections/gateway/mcp/servers/ToolsGrid.r8.test.jsx
+src/sections/gateway/mcp/servers/ToolsGrid.test.jsx
+src/sections/gateway/mcp/servers/ToolsGrid.toolDetails.test.jsx
+src/sections/gateway/mcp/servers/ToolsGrid.toolStats.g2b.test.jsx
+src/sections/gateway/mcp/servers/ToolsGrid.toolStats.test.jsx
+src/sections/gateway/mcp/servers/catalog.test.js
+src/sections/gateway/mcp/servers/registryPrefill.test.js

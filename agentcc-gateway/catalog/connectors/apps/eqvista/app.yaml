@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "eqvista"
+version: "1.0.0"
+name: "Eqvista Equity"
+description: "Equity management platform for cap tables, electronic share certificates, and 409A valuations."
+vendor:
+  name: "Eqvista"
+  domains:
+    - "eqvista.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "equity"
+  - "cap-table"
+  - "valuations"
+tags:
+  - "eqvista"
+  - "val-409a"
+  - "options"
+  - "shareholders"
+docsUrl: "https://eqvista.com/help-center/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://eqvista.com/help-center/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

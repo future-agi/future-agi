@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "finch-hr"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/finch-hr/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Finch API key"
+      help: "API credential from your Finch developer settings."
+      helpUrl: "https://developer.tryfinch.com"
+  verify:
+    tool: "list_finch_individuals"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.tryfinch.com"
+    format: "openapi-3"
+    sha256: "54fefbec3c90bf73f49a03490c6d18a3460a980925548ca06c9adfb4f2f270ce"
+    licence: "Vendor API specification at tryfinch.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.tryfinch.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

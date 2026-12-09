@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.activepieces.com/docs",
+    "sha256": "f932d9fb1cf91a06b1b05c3922b1b6271aa95a73337497680473baf29aa177bb"
+  },
+  "tools": [
+    {
+      "name": "list_ap_flows",
+      "title": "List Activepieces ap flows",
+      "description": "Retrieve a paginated list of ap flows from Activepieces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ap flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ap_flow",
+      "title": "Get Activepieces ap flow",
+      "description": "Fetch full details for one Activepieces ap flow by ap_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows/{ap_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_flow_id": {
+            "type": "string",
+            "description": "Activepieces ap flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "ap_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ap_flow",
+      "title": "Create Activepieces ap flow",
+      "description": "Create a new ap flow record in Activepieces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Flow name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "display_name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ap_flow",
+      "title": "Update Activepieces ap flow",
+      "description": "Update fields on an existing Activepieces ap flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/flows/{ap_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_flow_id": {
+            "type": "string",
+            "description": "Activepieces ap flow identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Flow name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "ap_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ap_flow",
+      "title": "Delete Activepieces ap flow",
+      "description": "Permanently delete a ap flow from Activepieces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/flows/{ap_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_flow_id": {
+            "type": "string",
+            "description": "Activepieces ap flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "ap_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ap_connections",
+      "title": "List Activepieces ap connections",
+      "description": "Retrieve a paginated list of ap connections from Activepieces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/app-connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ap connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ap_connection",
+      "title": "Get Activepieces ap connection",
+      "description": "Fetch full details for one Activepieces ap connection by ap_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/app-connections/{ap_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_connection_id": {
+            "type": "string",
+            "description": "Activepieces ap connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "ap_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ap_connection",
+      "title": "Create Activepieces ap connection",
+      "description": "Create a new ap connection record in Activepieces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/app-connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connection slug"
+          },
+          "piece_name": {
+            "type": "string",
+            "description": "Piece package name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "name",
+          "piece_name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ap_connection",
+      "title": "Delete Activepieces ap connection",
+      "description": "Permanently delete a ap connection from Activepieces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/app-connections/{ap_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_connection_id": {
+            "type": "string",
+            "description": "Activepieces ap connection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "ap_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ap_flow_runs",
+      "title": "List Activepieces ap flow runs",
+      "description": "Retrieve a paginated list of ap flow runs from Activepieces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flow-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ap flow runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ap_flow_run",
+      "title": "Get Activepieces ap flow run",
+      "description": "Fetch full details for one Activepieces ap flow run by ap_flow_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flow-runs/{ap_flow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "ap_flow_run_id": {
+            "type": "string",
+            "description": "Activepieces ap flow run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "project_id",
+          "ap_flow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ap_flow_runs",
+      "title": "Search Activepieces ap flow runs",
+      "description": "Search and filter Activepieces ap flow runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flow-runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ap flow runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ap_folders",
+      "title": "List Activepieces ap folders",
+      "description": "Retrieve a paginated list of ap folders from Activepieces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ap folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ap_folder",
+      "title": "Get Activepieces ap folder",
+      "description": "Fetch full details for one Activepieces ap folder by ap_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders/{ap_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_folder_id": {
+            "type": "string",
+            "description": "Activepieces ap folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "ap_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ap_folder",
+      "title": "Create Activepieces ap folder",
+      "description": "Create a new ap folder record in Activepieces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "display_name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ap_folder",
+      "title": "Update Activepieces ap folder",
+      "description": "Update fields on an existing Activepieces ap folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/folders/{ap_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ap_folder_id": {
+            "type": "string",
+            "description": "Activepieces ap folder identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "ap_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_ap_flow",
+      "title": "Publish Activepieces flow",
+      "description": "Lock and activate the latest draft version of an Activepieces flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows/{flow_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "retry_ap_flow_run",
+      "title": "Retry failed Activepieces run",
+      "description": "Replay a failed flow run from the failing step or start.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flow-runs/{run_id}/retry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Flow run ID"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "ON_LATEST_VERSION or FROM_FAILED_STEP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.activepieces.com",
+        "required": [
+          "run_id",
+          "strategy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

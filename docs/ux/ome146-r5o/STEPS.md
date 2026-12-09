@@ -1,0 +1,26 @@
+# OME-146 r5O shots
+
+- 24c-legacy-missing-1440x900-base.png
+- 24c-legacy-missing-1440x900-tip.png
+- 24c-legacy-missing-390x844-base.png
+- 24c-legacy-missing-390x844-tip.png
+- 24c-legacy-saved-1440x900-base.png
+- 24c-legacy-saved-1440x900-tip.png
+- 24c-legacy-saved-390x600-base.png
+- 24c-legacy-saved-390x600-tip.png
+- 24c-verify-hide-390x600-tip.png
+- 24c-verify-no-example-390x844-tip.png
+- 24c-verify-production-390x600-tip.png
+- 24c-verify-variants-390x844-tip.png
+- 35k-12m-390x844-base.png
+- 35k-12m-390x844-tip.png
+- 35k-emails-390x844-base.png
+- 35k-emails-390x844-tip.png
+- 35k-metric-1440x900-base.png
+- 35k-metric-1440x900-tip.png
+- 35k-percentage-390x600-base.png
+- 35k-percentage-390x600-tip.png
+- 35k-project-390x600-base.png
+- 35k-project-390x600-tip.png
+- 35k-threshold-390x844-base.png
+- 35k-threshold-390x844-tip.png

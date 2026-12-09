@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "agile-crm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/agile-crm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Agile CRM API key"
+      help: "API credential from your Agile CRM developer settings."
+      helpUrl: "https://github.com/agilecrm/rest-api"
+  verify:
+    tool: "list_agile_contacts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://github.com/agilecrm/rest-api"
+    format: "openapi-3"
+    sha256: "97707e68b759afc60ff51c38c4a14e55ecea5463f66fe40e70b7e8402e11fefb"
+    licence: "Vendor API specification at agilecrm.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://github.com/agilecrm/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

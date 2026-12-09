@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "supermetrics"
+version: "1.0.0"
+name: "Supermetrics"
+description: "Marketing intelligence queries unifying paid media, SEO, and web analytics data."
+vendor:
+  name: "Supermetrics"
+  domains:
+    - "supermetrics.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "marketing-analytics"
+  - "reporting"
+  - "data-connectors"
+tags:
+  - "supermetrics"
+  - "marketing-bi"
+  - "queries"
+  - "attribution"
+docsUrl: "https://supermetrics.com/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://supermetrics.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

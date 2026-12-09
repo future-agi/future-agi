@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "equifax-commercial"
+version: "1.0.0"
+name: "Equifax Commercial"
+description: "Commercial credit risk scoring, small business financial exchange data, and income verification API."
+vendor:
+  name: "Equifax"
+  domains:
+    - "equifax.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "credit-bureau"
+  - "underwriting"
+  - "risk"
+tags:
+  - "equifax"
+  - "commercial-credit"
+  - "financial-risk"
+  - "verification"
+docsUrl: "https://developer.equifax.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.equifax.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

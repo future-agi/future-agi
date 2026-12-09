@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mavenoid"
+version: "1.0.0"
+name: "Mavenoid"
+description: "AI technical troubleshooting and self-service support platform for physical consumer hardware."
+vendor:
+  name: "Mavenoid"
+  domains:
+    - "mavenoid.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "hardware-support"
+  - "troubleshooting"
+  - "ai-support"
+tags:
+  - "diagnostics"
+  - "hardware-cx"
+  - "self-service"
+  - "flows"
+docsUrl: "https://docs.mavenoid.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mavenoid.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

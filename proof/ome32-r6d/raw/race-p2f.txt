@@ -1,0 +1,22 @@
+== models-privacy (9df5b3c4 vs 2ff7821f)
+base tests {'pass': 756, 'skip': 1} packages {'pass': 2}
+tip  tests {'pass': 759, 'skip': 2} packages {'pass': 2}
+PASS_TO_FAIL 0
+FAIL_TO_PASS 0
+tip fails 0
+base fails 0
+new at tip 4
+  ('github.com/futureagi/agentcc-gateway/internal/models', 'TestEchoWorkCopyIsCurrent') pass
+  ('github.com/futureagi/agentcc-gateway/internal/models', 'TestEchoWorkSourceFailsOnUncountedWork') pass
+  ('github.com/futureagi/agentcc-gateway/internal/models', 'TestRedactSecretEchoesWorkGateFailsARescanningMutant') pass
+  ('github.com/futureagi/agentcc-gateway/internal/models', 'TestRedactSecretEchoesWorkIsLinearInTheInput') pass
+missing at tip 0
+== server (9df5b3c4 vs 2ff7821f)
+base tests {'pass': 1961, 'skip': 1} packages {'pass': 1}
+tip  tests {'pass': 1961, 'skip': 1} packages {'pass': 1}
+PASS_TO_FAIL 0
+FAIL_TO_PASS 0
+tip fails 0
+base fails 0
+new at tip 0
+missing at tip 0

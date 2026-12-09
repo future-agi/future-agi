@@ -23,35 +23,11 @@ from .chat_message import ChatMessageModel
 from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
-from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
-from .eval_result_store import SimulateEvalResult
-from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
-from .harness_benchmark import (
-    BenchmarkAccessStatus,
-    BenchmarkImportStatus,
-    BenchmarkTaskSelectionMode,
-    HarnessBenchmarkImport,
-    HarnessPrivateBenchmarkListing,
-)
+from .eval_config import SimulateEvalConfig
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
-from .harness_image_world import HarnessImageWorldInspection
-from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
-from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
-from .harness_release import (
-    HarnessAgentBinding,
-    HarnessDesignDocument,
-    HarnessEnvironmentRelease,
-    HarnessReleaseLock,
-    HarnessRunManifest,
-    HarnessSuiteRelease,
-    HostedAgentSpec,
-)
-from .harness_scenario_batches import HarnessScenarioBatch, ScenarioSource
-from .harness_scenario_tags import HarnessScenarioTags
-from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -65,6 +41,10 @@ from .harness_versioning import (
     HarnessTaskSplit,
     HarnessTaskSplitChoice,
     TaskSplit,
+)
+from .harness_versioning_backfill import (
+    HarnessVersioningBackfillOutcome,
+    HarnessVersioningBackfillProgress,
 )
 from .hosted_harness import (
     HostedHarnessArtifact,
@@ -91,6 +71,7 @@ from .readiness_fix import ReadinessFixRun
 from .rl_session import RlSession
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
+from .sandbox_harness_job import SandboxHarnessJob
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
 from .simulation_phone_number import SimulationPhoneNumber
@@ -161,13 +142,13 @@ __all__ = [
     "HarnessSuiteMember",
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
-    "HarnessTaskSplit",
-    "HarnessTaskSplitChoice",
-    "TaskSplit",
+    "HarnessVersioningBackfillOutcome",
+    "HarnessVersioningBackfillProgress",
     "PromptTrial",
     "SimulatorAgent",
     "RlSession",
     "RunTest",
+    "SandboxHarnessJob",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
     "TestExecution",

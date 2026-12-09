@@ -1,0 +1,743 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.meilisearch.com/docs",
+    "sha256": "c52015743e0c96ab777847e30f4fdc6ed6ab71689f840e95eb2a86b475e53ffa"
+  },
+  "tools": [
+    {
+      "name": "list_search_indexes",
+      "title": "List Meilisearch search indexes",
+      "description": "Retrieve a paginated list of search indexes from Meilisearch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/indexes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum search indexes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_search_index",
+      "title": "Get Meilisearch search index",
+      "description": "Fetch full details for one Meilisearch search index by search_index_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/indexes/{search_index_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_index_id": {
+            "type": "string",
+            "description": "Meilisearch search index identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "search_index_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_search_index",
+      "title": "Create Meilisearch search index",
+      "description": "Create a new search index record in Meilisearch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/indexes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Index unique identifier"
+          },
+          "primary_key": {
+            "type": "string",
+            "description": "Document primary key field"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_search_index",
+      "title": "Update Meilisearch search index",
+      "description": "Update fields on an existing Meilisearch search index.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/indexes/{search_index_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_index_id": {
+            "type": "string",
+            "description": "Meilisearch search index identifier"
+          },
+          "uid": {
+            "type": "string",
+            "description": "Index unique identifier"
+          },
+          "primary_key": {
+            "type": "string",
+            "description": "Document primary key field"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "search_index_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_search_index",
+      "title": "Delete Meilisearch search index",
+      "description": "Permanently delete a search index from Meilisearch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/indexes/{search_index_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_index_id": {
+            "type": "string",
+            "description": "Meilisearch search index identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "search_index_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_index_documents",
+      "title": "List Meilisearch index documents",
+      "description": "Retrieve a paginated list of index documents from Meilisearch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/indexes/{index_uid}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uid": {
+            "type": "string",
+            "description": "Index UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum index documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "index_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_index_document",
+      "title": "Get Meilisearch index document",
+      "description": "Fetch full details for one Meilisearch index document by index_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/indexes/{index_uid}/documents/{index_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uid": {
+            "type": "string",
+            "description": "Index UID"
+          },
+          "index_document_id": {
+            "type": "string",
+            "description": "Meilisearch index document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "index_uid",
+          "index_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_index_document",
+      "title": "Create Meilisearch index document",
+      "description": "Create a new index document record in Meilisearch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/indexes/{index_uid}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uid": {
+            "type": "string",
+            "description": "Index UID"
+          },
+          "documents": {
+            "type": "array",
+            "description": "JSON documents to index",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "index_uid",
+          "documents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_index_document",
+      "title": "Update Meilisearch index document",
+      "description": "Update fields on an existing Meilisearch index document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/indexes/{index_uid}/documents/{index_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uid": {
+            "type": "string",
+            "description": "Index UID"
+          },
+          "index_document_id": {
+            "type": "string",
+            "description": "Meilisearch index document identifier"
+          },
+          "documents": {
+            "type": "array",
+            "description": "JSON documents to index",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "index_uid",
+          "index_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_index_document",
+      "title": "Delete Meilisearch index document",
+      "description": "Permanently delete a index document from Meilisearch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/indexes/{index_uid}/documents/{index_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uid": {
+            "type": "string",
+            "description": "Index UID"
+          },
+          "index_document_id": {
+            "type": "string",
+            "description": "Meilisearch index document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "index_uid",
+          "index_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meili_api_keys",
+      "title": "List Meilisearch meili api keys",
+      "description": "Retrieve a paginated list of meili api keys from Meilisearch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meili api keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meili_api_key",
+      "title": "Get Meilisearch meili api key",
+      "description": "Fetch full details for one Meilisearch meili api key by meili_api_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/keys/{meili_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meili_api_key_id": {
+            "type": "string",
+            "description": "Meilisearch meili api key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "meili_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_meili_api_key",
+      "title": "Create Meilisearch meili api key",
+      "description": "Create a new meili api key record in Meilisearch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Key name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Allowed actions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "indexes": {
+            "type": "array",
+            "description": "Scoped index UIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "name",
+          "actions",
+          "indexes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_meili_api_key",
+      "title": "Update Meilisearch meili api key",
+      "description": "Update fields on an existing Meilisearch meili api key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/keys/{meili_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meili_api_key_id": {
+            "type": "string",
+            "description": "Meilisearch meili api key identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Key name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Allowed actions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "indexes": {
+            "type": "array",
+            "description": "Scoped index UIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "meili_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_indexing_tasks",
+      "title": "List Meilisearch indexing tasks",
+      "description": "Retrieve a paginated list of indexing tasks from Meilisearch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uids": {
+            "type": "string",
+            "description": "Comma-separated index UIDs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum indexing tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_indexing_task",
+      "title": "Get Meilisearch indexing task",
+      "description": "Fetch full details for one Meilisearch indexing task by indexing_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks/{indexing_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uids": {
+            "type": "string",
+            "description": "Comma-separated index UIDs"
+          },
+          "indexing_task_id": {
+            "type": "string",
+            "description": "Meilisearch indexing task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "indexing_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_indexing_tasks",
+      "title": "Search Meilisearch indexing tasks",
+      "description": "Search and filter Meilisearch indexing tasks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uids": {
+            "type": "string",
+            "description": "Comma-separated index UIDs"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for indexing tasks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_meili_hybrid",
+      "title": "Search Meilisearch index",
+      "description": "Execute typo-tolerant full-text or semantic hybrid search with facets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/indexes/{index_uid}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index_uid": {
+            "type": "string",
+            "description": "Index UID"
+          },
+          "q": {
+            "type": "string",
+            "description": "Search query string"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Facet filter expression"
+          },
+          "hybrid": {
+            "type": "object",
+            "description": "Semantic ratio and embedder"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "index_uid",
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "multi_search_indexes",
+      "title": "Federated multi-index search",
+      "description": "Run a single federated search across multiple Meilisearch indexes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/multi-search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queries": {
+            "type": "array",
+            "description": "Array of per-index search specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meilisearch.com",
+        "required": [
+          "queries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -114,6 +114,32 @@ describe("serializeEvalConfig", () => {
       }).filters,
     ).toBe(filters);
   });
+
+  it("preserves explicit saved version pins in config and config.run_config while omitting them when unpinned", () => {
+    const pinned = serializeEvalConfig({
+      templateId: "template-1",
+      name: "groundedness",
+      model: "turing_large",
+      versionId: "ver-1",
+      pinned_version_id: "ver-1",
+      versionPin: "v1",
+      config: { version_pin: "v1" },
+    });
+    expect(pinned.config.version_pin).toBe("v1");
+    expect(pinned.config.run_config.version_pin).toBe("v1");
+    expect(pinned.config.run_config.pinned_version_id).toBe("ver-1");
+
+    const unpinned = serializeEvalConfig({
+      templateId: "template-1",
+      name: "groundedness",
+      model: "turing_large",
+      versionId: null,
+      config: {},
+    });
+    expect(unpinned.config).not.toHaveProperty("version_pin");
+    expect(unpinned.config.run_config).not.toHaveProperty("version_pin");
+    expect(unpinned.config.run_config).not.toHaveProperty("pinned_version_id");
+  });
 });
 
 describe("getDecisionRunConfigOverrides", () => {

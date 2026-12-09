@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ada-cx"
+version: "1.0.0"
+name: "Ada"
+description: "Enterprise AI customer service agent resolving web, voice, and email inquiries autonomously."
+vendor:
+  name: "Ada Support"
+  domains:
+    - "ada.cx"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ai-support"
+  - "cx-automation"
+  - "customer-support"
+tags:
+  - "ai-agent"
+  - "deflection"
+  - "knowledge"
+  - "automation"
+docsUrl: "https://docs.ada.cx/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ada.cx/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

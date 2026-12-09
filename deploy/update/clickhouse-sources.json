@@ -24,9 +24,90 @@
     {
       "pattern": "scripts/**",
       "reason": "Scan developer and release production drivers for literal schema/mutation statements, excluding only verified test fixtures."
+    },
+    {
+      "pattern": "docs/release/sql/0108_app_organization_fk_cascade.sql",
+      "reason": "OME-18 0108 PostgreSQL remedy SQL, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/common.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/drift.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/order.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/reverse.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/workload.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/final/remedy-final.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/schema/run.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
+    },
+    {
+      "pattern": "proof/ome18-0108/tests/run.sh",
+      "reason": "OME-18 0108 PostgreSQL proof script, not ClickHouse; keep literal schema/mutation statements in the scan."
     }
   ],
   "exclusions": [
+    {
+      "pattern": "docs/release/sql/0108_app_organization_fk_cascade.sql",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "b4177bf8f8dcfd6bfc1d8fb87ba6952ebd0a54fb66c3e51f28a95c730ebcbda9"
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/common.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "2be32387429132e066a629c51063664f077ffda756bd76099a67f6521ca65f1a"
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/drift.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "7194643857a1f61f9472102049e7c35a188bcf31f2f6aa11bf1422561cb8ae47"
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/order.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "04ea53a1204bfed1b8b3a356826cbed1d0fddfd66da24c8e4b8f44e38de96f14"
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/reverse.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "d7f84603f01cca95414c803d03491883a0409994428de2a60007a551d8e8e45c"
+    },
+    {
+      "pattern": "proof/ome18-0108/adversarial/workload.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "a1c8203457a0144a34def51c323d617e6aae2f9edd4f75be227eb17f8de09f90"
+    },
+    {
+      "pattern": "proof/ome18-0108/final/remedy-final.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "6df1224dcdcb848a645d4532e8d82e2a24924392901f5b098b85f9fac5cdc326"
+    },
+    {
+      "pattern": "proof/ome18-0108/schema/run.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "b468f43c7e6cf47384986ddbe49f4278cee37f1203275201ac4fdef9d31c146a"
+    },
+    {
+      "pattern": "proof/ome18-0108/tests/run.sh",
+      "reason": "OME-18 0108 remedy statement source; reviewed by release-lead under owner delegation 87db1166 (RL-SIGNOFF 42d20c30); digest-bound, so any byte change re-triggers the gate",
+      "sha256": "414615018fd50faf841ff2de4a9072632992333ee9b7102ce617dc966e54c1c9"
+    },
     {
       "pattern": "scripts/verify-eval-sampling-native.py",
       "reason": "Inspected synthetic sampling SQL correctness fixture: CREATE TABLE runs only inside a temporary clickhouse local process, never a shipping server/schema migration.",
@@ -334,8 +415,8 @@
     },
     {
       "pattern": "agentcc-gateway/internal/guardrails/mcpsec/toolguard_test.go",
-      "reason": "Inspected testing.T tool guard injection fixtures; only this exact test blob is excluded.",
-      "sha256": "d6598c6921e9e4c8ade1dbe318949977778111072431ec10a4345e4d28f3d414"
+      "reason": "Inspected testing.T tool guard injection fixtures; this blob holds no statement, and the v1.58.0 blob it replaces held one DROP TABLE sample argument for the guard; only this exact test blob is excluded.",
+      "sha256": "3e82f98523fb0fd529fa2052cfad29ade81fb267a3d37b0fb2aff4d44becc086"
     },
     {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/postgres_integration_test.go",
@@ -363,29 +444,9 @@
       "sha256": "5b07c307516303c563206aeeb72b970bb66b190133d719d6d37ba54bfc9753a4"
     },
     {
-      "pattern": "fi-collector/test/standalone/seed.sql",
-      "reason": "Only the standalone development Compose service mounts this seed, as a PostgreSQL init script for the collector's authentication and project lookup. It does not run against ClickHouse or in the root deployment.",
-      "sha256": "d9af60c4b9e489bf289c5aaf6ef88362c0144163b0f34f8135e711f2167cccf0"
-    },
-    {
-      "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
-      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): it creates a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. This CREATE VIEW is executed by pgx there and uses pg_sleep to delay the cold billing-mode lookup; it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"
-    },
-    {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
-      "sha256": "380296074028267689938d1834932767fd27a7957da94b2c0d978e1211a77b9b"
-    },
-    {
-      "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
-      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "1433220333e203b5f56306923575850292ab86f097706c78f216d29f715242a1"
-    },
-    {
-      "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
-      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint.",
+      "sha256": "c23e3a70ea8513b7dc8e2854aa18e97a44297e28b4ea10a84f6046352f8d5525"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
@@ -398,19 +459,9 @@
       "sha256": "8c3c09c59b71eab7e175f0afec5dcaa9e2ad329ce5c1ef5d96077df672d74c7e"
     },
     {
-      "pattern": "fi-collector/pkg/server/project_version_clickhouse_integration_test.go",
-      "reason": "Inspected testing.T disposable ClickHouse fixture, not a shipping entrypoint: observedDatabases creates a per-test database and drops it in t.Cleanup; the test runs the first statement of the shipped 015 traces schema (CREATE TABLE IF NOT EXISTS traces) inside that database only, then reads the spans and traces rows back.",
-      "sha256": "ed0c995fb15e07c9422e04950c9b96a716cbd370cba0304c9a71731912f3a696"
-    },
-    {
-      "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
-      "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
-      "sha256": "c2e41549ffc7f60765378f101716bd181be2afc9e2d926ec0436982c67f1f7ac"
-    },
-    {
       "pattern": "futureagi/conftest.py",
       "reason": "Inspected pytest collection and disposable database fixtures, not product startup.",
-      "sha256": "9917fbc5c3bc0630555485dc37fbf706b0ace207537e9b893c3dd961a2ae324f"
+      "sha256": "21914531ab4eb72fc72197578017b178f1b1e5585ae000cd49721bd60ad598f4"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
@@ -449,18 +500,158 @@
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",
-      "reason": "Test settings initialize disposable PostgreSQL databases, not product ClickHouse bootstrap.",
-      "sha256": "bcfd9f8454a26c1ee2bb5f2372c273e04d746f9e097b3ee44d9d913714f49ea4"
+      "reason": "Test-only settings: when TESTING=true it creates the ClickHouse test database (CREATE DATABASE IF NOT EXISTS); not product bootstrap.",
+      "sha256": "9af0dee6f2dc543caaa6b19a91e6c93a8cc15324e6044989ac69b956e93eb24b"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
       "reason": "Inspected PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL.",
-      "sha256": "4c13a5fce6b43c3be0c663400c8200b5fd3dd4ca312058e1b84ae6c3a3ec5ef1"
+      "sha256": "b067ca4e50078f77d098bde16193d61baedc3ef0994d9901e31a90c2eb2cba3a"
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS message do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added Jev error mapping, API key expiry messages and managed-refusal display mappings (status/code to message key, retry and remedy) do not execute SQL. No removed ClickHouse operation. Re-inspected after 8194e95bf8 (KEY_NAME_EXISTS wording) and 23c698fdb9 (stopped-run refusal wording): both change message text only.",
+      "sha256": "253f58d9fc69d6bd015e8b2feae73654a470cc0144f28167e531e16eeb28de3a"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/a2a/server_withheld_answer_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "bb3e8b96136fc5deceb1140cdca4729b7eddc0b9b6f8ccef1a7310af249600cb"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/guardrails/plugin_org_check_defaults_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "2496a0e034c1428621df1a7902b4478d5765ecf9c970804c3c327ba60868e2a3"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/guardrails/plugin_org_post_leakage_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "64f05b5664939ea571b71beeeffe88960aab9fd6fb6a831f912f310bb7d6ed2b"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/guardrails/request_tool_calls_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "2144e2fa239c2e8905d629f458c27171c42ab6f46d5c31b328cbdc0716cff460"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/providers/openai/responses_answer_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "672d963baccb209bbcc3789b5f4e978347bc67cb0a92c7e5bea64551a2ea53e3"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/a2a_withheld_answer_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "ee20dd416bed79c0ae22cf82eaadfd8724427e88caf35b624155dca255ddf7f9"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/answer_for_checks_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "3adeb30745b1a32f23095502a10c8c8dc210394367ea3636a26d0b595420850c"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/genai_stream_end_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "9a6543013fe18fd3dd2f535c0204372187cd0beb1548b638d37026a4c7bd7727"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/guardrail_answer_reach_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "afcbedeb8aa9df3045963c129f5735f6d076af0b1b192184935d9412214f8e00"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/guardrail_post_block_answer_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "d686dbd5ef2ba9d522cd3751f56596223c93d551909c29ff0b35c883e08ed4da"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/guardrail_post_block_surfaces_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "38cdb3db7483d61abfdea612264e56a55cca3d9cadf08cc2339d0df2ad2628e2"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/guardrail_stream_hold_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "d55753fd5e66ab2ebf7f7e4bd0a5cbcfde1750b62b50165b04c4a4481b4b36fa"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/native_computer_use_classification_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "e9b26a5fd9b32120e83e868390010cc852f026ebf5d4cb8a279edd4ac171a090"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/stream_hold_deadline_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: 'DROP TABLE users' is model-answer or tool-argument text checked by string matching; no database client.",
+      "sha256": "c816585852d890f0bec4615efedfb87f4d012d69c8545824608d89e3c31013ba"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/coding_agent_key_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "f52e026f4dcd0dda353e21820c1b14c36864c96e1b6a854dc28b560759f6f5d5"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/eligibility_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "87a34e5557a6c892a22451927949759ee4a348accfa73108e6f7c46122ce4283"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/grant_organization_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "8caecdd8db4d3be7fa64792b50970c46948a38d1f89e81eeda2715f7ea409d5f"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/grants_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "d9cf3e7c8f33e9b1f26ef40db57bbbc2f5f83eec4fb7a56b2ae8384afe8c83fe"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/personal_workspace_pg_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "02bcc2e32b43cc073bdcb34ec445dc3a41d108639366ca2e858679618f54c613"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/personal_write_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "2358403925c99f64ff93b55df8d0d69125d7dfc2ae8f1850b8c0cc7e959ab432"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pgresolver_secret_pg_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "1978659cf01c30450378bf57b48649b1b392d99cf31167ead075d22e231200f6"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/retirement_transport_733_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixtures (pgx) on a private test database or schema; not a shipping entrypoint.",
+      "sha256": "8e230758d544e0eb4b3de90fe1da70f852980512fd1d975f0be69118b981d00f"
+    },
+    {
+      "pattern": "agentcc-gateway/scripts/billing-scenarios/lib.sh",
+      "reason": "Inspected scenario-harness shell library: creates the scenario PostgreSQL database through Django's _nodb_cursor; no ClickHouse.",
+      "sha256": "47e78d615b7cd3a0c945e0708e0b69bdb7a1da7a7546581fe43fc578eb0651a4"
+    },
+    {
+      "pattern": "agentcc-gateway/scripts/scenarios/gates/lib/django_live.sh",
+      "reason": "Inspected scenario-harness shell library: creates the scenario PostgreSQL database through Django's _nodb_cursor; no ClickHouse.",
+      "sha256": "c9860bdcbd56afd4258b1a95a89a0242ffbe6bd5bad0421e9a5fe28a1711d099"
+    },
+    {
+      "pattern": "scripts/omega-hub/dev-down.sh",
+      "reason": "Inspected local Hub dev-stack teardown: drops the developer PostgreSQL database on the local test stack; no ClickHouse.",
+      "sha256": "3a2c2c05293fb6e596e38e9dd75b7696010781ea52c39bbf3dc37f0945d2bb4d"
+    },
+    {
+      "pattern": "scripts/omega-hub/dev-up.sh",
+      "reason": "Inspected local Hub dev-stack setup: creates the developer PostgreSQL database on the local test stack; no ClickHouse.",
+      "sha256": "22fea0b63122739241d830e551839370120b64550e53bd3c998c53a89c35253a"
+    },
+    {
+      "pattern": "futureagi/omega_hub/tests/test_semver.py",
+      "reason": "Inspected pytest module; the hit is docstring prose about PostgreSQL deferred-trigger behavior, not a statement.",
+      "sha256": "c638612cc42ed512de9b9e4c39e8e885ab49fbdba4663d15735c8f3555dedca7"
+    },
+    {
+      "pattern": "agentcc-gateway/internal/server/responses_background_output_checks_test.go",
+      "reason": "Inspected testing.T guardrail fixtures: the text 'DROP TABLE' appears only in strings.Contains checks on model answers; no database client.",
+      "sha256": "4a58609a1cf3a98d03e31a3aac69bb54c95739f0874342ef3b1cc094e3d5a3d7"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -469,13 +660,43 @@
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/integration_test.go",
-      "reason": "Inspected blob (re-pinned after the fixture binds 127.0.0.1:0 and reads the server's bound addresses): CREATE TABLE occurs only as JSON response data from mockStorage's system.tables handler; clickHouseInfo hashes create_table_query, never executes it. Shared test helpers can forward INSERT requests to a supplied test backend, but never use this response as SQL. No prior blob or removed operation.",
+      "reason": "Inspected added blob: CREATE TABLE occurs only as JSON response data from mockStorage's system.tables handler; clickHouseInfo hashes create_table_query, never executes it. Shared test helpers can forward INSERT requests to a supplied test backend, but never use this response as SQL. No prior blob or removed operation.",
       "sha256": "ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d"
+    },
+    {
+      "pattern": "fi-collector/test/standalone/seed.sql",
+      "reason": "Only the standalone development Compose service mounts this seed, as a PostgreSQL init script for the collector's authentication and project lookup. It does not run against ClickHouse or in the root deployment.",
+      "sha256": "d9af60c4b9e489bf289c5aaf6ef88362c0144163b0f34f8135e711f2167cccf0"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): it creates a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. This CREATE VIEW is executed by pgx there and uses pg_sleep to delay the cold billing-mode lookup; it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "1433220333e203b5f56306923575850292ab86f097706c78f216d29f715242a1"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
+    },
+    {
+      "pattern": "fi-collector/pkg/server/project_version_clickhouse_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse fixture, not a shipping entrypoint: observedDatabases creates a per-test database and drops it in t.Cleanup; the test runs the first statement of the shipped 015 traces schema (CREATE TABLE IF NOT EXISTS traces) inside that database only, then reads the spans and traces rows back.",
+      "sha256": "ed0c995fb15e07c9422e04950c9b96a716cbd370cba0304c9a71731912f3a696"
+    },
+    {
+      "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
+      "sha256": "c2e41549ffc7f60765378f101716bd181be2afc9e2d926ec0436982c67f1f7ac"
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
       "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation.",
-      "sha256": "2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c"
+      "sha256": "806416209f19c033d10ae1d70cf95430d5b4a3ac4f3961e623456fd450762efa"
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",

@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://matterport.github.io/showcase-sdk/",
+    "sha256": "dd6c4832df7648950e809119b968bf2c6c790ae5338087c2223ea2544281641d"
+  },
+  "tools": [
+    {
+      "name": "list_twin_models",
+      "title": "List Matterport twin models",
+      "description": "Retrieve a paginated list of twin models from Matterport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum twin models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_twin_model",
+      "title": "Get Matterport twin model",
+      "description": "Fetch full details for one Matterport twin model by model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport twin model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_twin_models",
+      "title": "Search Matterport twin models",
+      "description": "Search and filter Matterport twin models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for twin models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_twin_model",
+      "title": "Update Matterport twin model",
+      "description": "Update fields on an existing Matterport twin model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/models/graph/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport twin model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "3D spatial scan title"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public, unlisted, or private"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_twin_model",
+      "title": "Delete Matterport twin model",
+      "description": "Permanently delete a twin model from Matterport.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/models/graph/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport twin model identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mattertags",
+      "title": "List Matterport mattertags",
+      "description": "Retrieve a paginated list of mattertags from Matterport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}/mattertags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mattertags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mattertag",
+      "title": "Get Matterport mattertag",
+      "description": "Fetch full details for one Matterport mattertag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}/mattertags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Matterport mattertag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mattertag",
+      "title": "Create Matterport mattertag",
+      "description": "Create a new mattertag record in Matterport.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/models/graph/models/{model_id}/mattertags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "3D hotspot callout heading"
+          },
+          "anchor_position": {
+            "type": "object",
+            "description": "XYZ 3D coordinates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "label",
+          "anchor_position"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mattertag",
+      "title": "Update Matterport mattertag",
+      "description": "Update fields on an existing Matterport mattertag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/models/graph/models/{model_id}/mattertags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Matterport mattertag identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "3D hotspot callout heading"
+          },
+          "anchor_position": {
+            "type": "object",
+            "description": "XYZ 3D coordinates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mattertag",
+      "title": "Delete Matterport mattertag",
+      "description": "Permanently delete a mattertag from Matterport.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/models/graph/models/{model_id}/mattertags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Matterport mattertag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_model_rooms",
+      "title": "List Matterport model rooms",
+      "description": "Retrieve a paginated list of model rooms from Matterport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum model rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_model_room",
+      "title": "Get Matterport model room",
+      "description": "Fetch full details for one Matterport model room by room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}/rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Matterport model room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_model_room",
+      "title": "Update Matterport model room",
+      "description": "Update fields on an existing Matterport model room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/models/graph/models/{model_id}/rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Matterport model room identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Measured room name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bim_add_ons",
+      "title": "List Matterport bim add ons",
+      "description": "Retrieve a paginated list of bim add ons from Matterport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bim add ons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bim_add_on",
+      "title": "Get Matterport bim add on",
+      "description": "Fetch full details for one Matterport bim add on by addon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}/addons/{addon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "addon_id": {
+            "type": "string",
+            "description": "Matterport bim add on identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "addon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bim_add_on",
+      "title": "Create Matterport bim add on",
+      "description": "Create a new bim add on record in Matterport.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/models/graph/models/{model_id}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          },
+          "addon_type": {
+            "type": "string",
+            "description": "floorplan, matterpak, or e57"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id",
+          "addon_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_room_dimensions",
+      "title": "Extract Matterport room dimensions",
+      "description": "Retrieve LiDAR-measured ceiling height, floor area, and perimeter per room.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/graph/models/{model_id}/dimensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_twin_space",
+      "title": "Archive Matterport 3D space",
+      "description": "Move an inactive property digital twin into cold archive storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/models/graph/models/{model_id}/archive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Matterport space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matterport.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

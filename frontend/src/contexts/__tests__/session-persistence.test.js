@@ -178,6 +178,35 @@ describe("the tab's pinned org is the last-resort owner", () => {
   });
 });
 
+describe("switchWorkspace landing", () => {
+  beforeEach(() => {
+    axios.post.mockReset();
+    assigned.length = 0;
+    axios.post.mockResolvedValue({
+      data: { workspace: { id: "ws-2", name: "Two" }, user_role: "Admin" },
+    });
+  });
+
+  it("lands on the page the caller names, after the same switch", async () => {
+    sessionStorage.setItem("organizationId", ORG_A);
+    const { result } = renderHook(() => useWorkspace(), {
+      wrapper: WorkspaceProvider,
+    });
+    await act(() =>
+      result.current.switchWorkspace("ws-2", "ws-1", {
+        redirectTo: "/dashboard/console/agents/a1",
+      }),
+    );
+
+    expect(axios.post).toHaveBeenCalledWith("/workspaces/switch/", {
+      old_workspace_id: "ws-1",
+      new_workspace_id: "ws-2",
+    });
+    expect(readSessionWorkspaceForOrg(ORG_A)?.id).toBe("ws-2");
+    expect(assigned).toEqual(["/dashboard/console/agents/a1"]);
+  });
+});
+
 describe("logging out must leave nothing for the next user in the tab", () => {
   // sessionStorage survives navigation within a tab and logout() itself only
   // removes the 2FA and user-id keys, so the org and workspace rows are cleared

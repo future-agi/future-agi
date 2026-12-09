@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "vast-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vast-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Vast.ai API key"
+      help: "API credential from your Vast.ai developer settings."
+      helpUrl: "https://docs.vast.ai/api-reference/introduction"
+  verify:
+    tool: "list_vast_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.vast.ai/api-reference/introduction"
+    format: "openapi-3"
+    sha256: "17b52b8c56830d80ca38d7faa28c59a7679844df7a872a8c688f53bc6be1bbb1"
+    licence: "Vendor API specification at vast.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.vast.ai/api-reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "shareworks-mcp"
+version: "1.0.0"
+name: "Morgan Stanley Shareworks MCP"
+description: "Inspect public-company RSU vesting schedules, ESPP enrollments, and blackout periods via MCP."
+vendor:
+  name: "Morgan Stanley at Work"
+  domains:
+    - "shareworks.com"
+    - "morganstanley.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "equity"
+  - "stock-plans"
+  - "hr-compensation"
+tags:
+  - "shareworks"
+  - "rsu"
+  - "espp"
+  - "mcp"
+docsUrl: "https://www.morganstanley.com/atwork"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.morganstanley.com/atwork"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

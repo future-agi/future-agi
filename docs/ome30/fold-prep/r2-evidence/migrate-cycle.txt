@@ -1,0 +1,260 @@
+$ git -C /srv/fleet/work/w1 rev-parse e44e566f^{tree}
+fb797eac70403bf768ce22d4a01708e20865a070
+exit=0
+$ git -C /srv/fleet/work/w1 rev-parse e44e566f:futureagi
+86eb2e6a53d3994181df231f34d1e6f49d9a1286
+exit=0
+$ git -C /srv/fleet/work/w1 rev-parse HEAD:futureagi
+86eb2e6a53d3994181df231f34d1e6f49d9a1286
+exit=0
+$ git -C /srv/fleet/work/w1 worktree add --quiet --detach /home/fleet/scratch/o30f2/migrate e44e566f1b8fa833001e9fc4184dc6d02920f075
+exit=0
+
+$ docker exec futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d postgres -c "CREATE DATABASE o30f2_migrate_cycle"
+CREATE DATABASE
+exit=0
+
+$ cd /home/fleet/scratch/o30f2/migrate/futureagi
+
+$ source /home/fleet/scratch/o30f2/migrate-tools/cycle-env.sh
+
+$ python /home/fleet/scratch/o30f2/migrate-tools/verify_db.py
+Django default database does not match the isolated rehearsal database
+exit=1
+
+The first check stopped before connecting: DATABASE_URL alone does not set the Django default database name under tfc.settings.test.
+
+$ export PG_DB=o30f2_migrate_cycle PG_TEST_DB=o30f2_migrate_cycle
+
+$ python /home/fleet/scratch/o30f2/migrate-tools/verify_db.py
+Django database verified: o30f2_migrate_cycle
+exit=0
+
+[A1] Full forward, shipped 0108
+
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py migrate --run-syncdb
+django.db.utils.OperationalError: out of shared memory
+exit=1
+
+[A1 Retry] Resume full forward, shipped 0108
+
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py migrate --run-syncdb
+HINT:  You might need to increase max_locks_per_transaction.
+django.db.utils.OperationalError: out of shared memory
+HINT:  You might need to increase max_locks_per_transaction.
+exit=1
+
+[A1 Fallback] Targeted forward, shipped 0108, after full migration hit shared lock limits
+
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py migrate prism 0108_mcp_upstream_client_per_app
+  Applying prism.0030_request_log_v2... OK
+  Applying prism.0031_request_log_v2_indexes... OK
+  Applying prism.0032_request_attempt... OK
+  Applying prism.0033_managed_upstream_key... OK
+  Applying prism.0034_request_outcome... OK
+  Applying prism.0035_mcp_credential... OK
+  Applying prism.0036_mcp_tool_call... OK
+  Applying prism.0037_mcp_tool_revision... OK
+  Applying prism.0038_mcp_approval... OK
+  Applying prism.0039_mcp_registry... OK
+  Applying prism.0040_mcp_oauth...Traceback (most recent call last):
+HINT:  You might need to increase max_locks_per_transaction.
+  File "/home/fleet/scratch/o30f2/venv/lib/python3.12/site-packages/django/core/management/commands/migrate.py", line 357, in handle
+  File "/home/fleet/scratch/o30f2/venv/lib/python3.12/site-packages/django/db/migrations/executor.py", line 135, in migrate
+  File "/home/fleet/scratch/o30f2/venv/lib/python3.12/site-packages/django/db/migrations/executor.py", line 167, in _migrate_all_forwards
+  File "/home/fleet/scratch/o30f2/venv/lib/python3.12/site-packages/django/db/migrations/executor.py", line 255, in apply_migration
+django.db.utils.OperationalError: out of shared memory
+HINT:  You might need to increase max_locks_per_transaction.
+exit=1
+
+[Lock diagnostics]
+
+$ docker exec futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle -c "SHOW max_locks_per_transaction"
+64
+exit=0
+No shared PostgreSQL settings were changed. Retrying after shared lock pressure falls.
+
+[A1 Resume after lock pressure falls, attempt 1]
+
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python -u manage.py migrate --run-syncdb
+  Applying prism.0107_mcp_registration_host... OK
+  Applying prism.0108_mcp_upstream_client_per_app... OK
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE CASCADE
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [X] 0108_mcp_upstream_client_per_app
+exit=0
+
+[A2: Remedy on shipped 0108]
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py update_safety_0108 --sql - < /home/fleet/scratch/o30f2/migrate/docs/release/sql/0108_app_organization_fk_cascade.sql
+UPDATE-SAFETY-0108 outcome=already-cascades
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE CASCADE
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [X] 0108_mcp_upstream_client_per_app
+exit=0
+
+[B1: Backward to 0107]
+$ env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py migrate prism 0107_mcp_registration_host
+  Unapplying prism.0108_mcp_upstream_client_per_app...
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+(no row)
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+exit=0
+
+[B1 Re-probe] The first evidence filter omitted the unchecked 0108 line; corrected the filter and reran both read-only checks.
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+(no row)
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [ ] 0108_mcp_upstream_client_per_app
+exit=0
+
+[B2: Remedy at 0107]
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py update_safety_0108 --sql - < /home/fleet/scratch/o30f2/migrate/docs/release/sql/0108_app_organization_fk_cascade.sql
+UPDATE-SAFETY-0108 outcome=not-applicable
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+(no row)
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [ ] 0108_mcp_upstream_client_per_app
+exit=0
+
+[C1: Forward with verified first-body fixture and real 0108 recorder entry]
+$ env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python /home/fleet/scratch/o30f2/migrate-tools/apply_first_body.py
+Applied first body: prism.0108_mcp_upstream_client_per_app (fixture Git blob aed7a753eaf15255d7a94df685002bb3405f452a)
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE NO ACTION
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [X] 0108_mcp_upstream_client_per_app
+exit=0
+
+[C2: Remedy on first body]
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py update_safety_0108 --sql - < /home/fleet/scratch/o30f2/migrate/docs/release/sql/0108_app_organization_fk_cascade.sql
+UPDATE-SAFETY-0108 outcome=applied
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE CASCADE
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [X] 0108_mcp_upstream_client_per_app
+exit=0
+
+[C3: Repeat remedy on repaired first body]
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py update_safety_0108 --sql - < /home/fleet/scratch/o30f2/migrate/docs/release/sql/0108_app_organization_fk_cascade.sql
+UPDATE-SAFETY-0108 outcome=already-cascades
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE CASCADE
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [X] 0108_mcp_upstream_client_per_app
+exit=0
+
+[D1: Backward from repaired first body to 0107 using the shipped migration]
+$ env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py migrate prism 0107_mcp_registration_host
+  Unapplying prism.0108_mcp_upstream_client_per_app...
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+(no row)
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [ ] 0108_mcp_upstream_client_per_app
+exit=0
+
+[D2: Forward to the shipped 0108 again]
+$ env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py migrate prism 0108_mcp_upstream_client_per_app
+  Applying prism.0108_mcp_upstream_client_per_app...
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE CASCADE
+exit=0
+
+$ python manage.py showmigrations prism
+
+[D2 Re-probe] The prior harness invocation timed out after the forward migration completed; rerunning the read-only checks at the shipped leaf.
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE CASCADE
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [X] 0108_mcp_upstream_client_per_app
+exit=0
+
+[D3: Remedy after restoration of the shipped leaf]
+$ SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py update_safety_0108 --sql - < /home/fleet/scratch/o30f2/migrate/docs/release/sql/0108_app_organization_fk_cascade.sql
+UPDATE-SAFETY-0108 outcome=already-cascades
+exit=0
+
+$ docker exec -i futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d o30f2_migrate_cycle < /home/fleet/scratch/o30f2/migrate-tools/catalog.sql
+agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ ON DELETE CASCADE
+exit=0
+
+$ python manage.py showmigrations prism
+ [X] 0107_mcp_registration_host
+ [X] 0108_mcp_upstream_client_per_app
+exit=0
+
+[Cleanup]
+
+$ docker exec futureagi-test-test-db-1 psql -XAt -v ON_ERROR_STOP=1 -U test_user -d postgres -c "DROP DATABASE o30f2_migrate_cycle"
+DROP DATABASE
+exit=0
+
+$ git -C /srv/fleet/work/w1 worktree remove --force /home/fleet/scratch/o30f2/migrate
+exit=0
+
+[Setup diagnostics: cause of the initial database-name mismatch]
+
+$ env -u PG_DB python /home/fleet/scratch/o30f2/migrate-tools/verify_db.py
+
+Django default database does not match the isolated rehearsal database
+
+exit=1
+
+$ env -u PG_TEST_DB python /home/fleet/scratch/o30f2/migrate-tools/verify_db.py
+
+Django database verified: o30f2_migrate_cycle
+
+exit=0
+
+These checks were run before cleanup with both overrides initially set. PG_DB controls the default name.

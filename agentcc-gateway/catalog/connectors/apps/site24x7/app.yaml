@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "site24x7"
+version: "1.0.0"
+name: "Site24x7"
+description: "Manage Site24x7 infrastructure monitors, threshold profiles, maintenance windows, and IT automation."
+vendor:
+  name: "Zoho Corporation"
+  domains:
+    - "site24x7.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "infrastructure-monitoring"
+  - "apm"
+  - "uptime-monitoring"
+tags:
+  - "site24x7"
+  - "monitors"
+  - "apm"
+  - "status"
+docsUrl: "https://www.site24x7.com/help/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.site24x7.com/help/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "clinicaltrials-gov"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/clinicaltrials-gov/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "ClinicalTrials.gov API key"
+      help: "API credential from your ClinicalTrials.gov developer settings."
+      helpUrl: "https://clinicaltrials.gov/data-api/api"
+  verify:
+    tool: "list_nct_studies"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://clinicaltrials.gov/data-api/api"
+    format: "openapi-3"
+    sha256: "365119a892777c8d19fc98a5ede32d2a66e703625cbc6ed2a57bfa36f7b6277d"
+    licence: "Vendor API specification at clinicaltrials.gov"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://clinicaltrials.gov/data-api/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,14 @@
+BEGIN;
+CREATE TEMP TABLE synthetic_saved_org ON COMMIT DROP AS
+  SELECT * FROM public.accounts_organization
+  WHERE id = '01801080-0000-4000-8000-000000000002';
+DELETE FROM public.accounts_organization
+ WHERE id = '01801080-0000-4000-8000-000000000002';
+SELECT 'after DELETE in open transaction' step, count(*) surviving_clients
+ FROM public.agentcc_mcp_upstream_client
+ WHERE app_organization_id = '01801080-0000-4000-8000-000000000002';
+INSERT INTO public.accounts_organization SELECT * FROM synthetic_saved_org;
+COMMIT;
+SELECT 'after COMMIT and parent reinsert' step, count(*) surviving_clients
+ FROM public.agentcc_mcp_upstream_client
+ WHERE app_organization_id = '01801080-0000-4000-8000-000000000002';

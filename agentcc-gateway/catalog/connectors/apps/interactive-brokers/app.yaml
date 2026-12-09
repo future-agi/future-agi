@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "interactive-brokers"
+version: "1.0.0"
+name: "Interactive Brokers"
+description: "Institutional multi-asset brokerage API spanning global equities, options, futures, bonds, and FX."
+vendor:
+  name: "Interactive Brokers"
+  domains:
+    - "interactivebrokers.com"
+    - "ibkr.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "brokerage"
+  - "trading"
+  - "capital-markets"
+tags:
+  - "ibkr"
+  - "equities"
+  - "futures"
+  - "fx"
+  - "portfolio"
+docsUrl: "https://www.interactivebrokers.com/campus/ibkr-api-page/cpapi-v1/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.interactivebrokers.com/campus/ibkr-api-page/cpapi-v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -3,27 +3,17 @@ import json
 import math
 import time
 
-import jinja2
 import structlog
 from django.conf import settings
-from jinja2.sandbox import SandboxedEnvironment
+from jinja2.exceptions import UndefinedError
 
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.jinja_utils import (
-    PLACEHOLDER_PATTERN,
-    SpacedPlaceholderPositionError,
-    SpacedPlaceholderUnclassifiableError,
-    bind_spaced_placeholders,
-    bind_spaced_placeholders_as_text,
-    nest_dotted_value,
-    render_variables,
-    replace_placeholders_literally,
-)
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
     detect_and_build_media_blocks,
+    note_video_links,
     response_format_schema,
 )
 from agentic_eval.core.utils.model_config import ModelConfigs
@@ -32,6 +22,9 @@ from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
+
+from .template_render import render_prompt
+from .template_sandbox import build_prompt_environment
 
 logger = structlog.get_logger(__name__)
 
@@ -91,7 +84,10 @@ class CustomPromptEvaluator(LLM):
     This evaluator can be configured with custom examples and instructions.
     """
 
-    _fractional_score_threshold: float | None = None
+    paid_call_started = False
+
+    # A custom model that cannot be reached is named as the judge.
+    endpoint_model_role = "judge model"
 
     def __init__(
         self,
@@ -125,14 +121,10 @@ class CustomPromptEvaluator(LLM):
         # Multi-message support: full message chain from the LLM-as-a-judge editor
         self._messages = kwargs.get("messages")
         self._few_shot_examples = kwargs.get("few_shot_examples")
-        # Sandboxed: templates are user-authored; a plain Environment lets
-        # `{{ ''.__class__.__mro__[1].__subclasses__() }}` reach subprocess/os
-        # (SSTI -> RCE). PreserveUndefined keeps unmapped `{{ var }}` literal.
-        self.env = SandboxedEnvironment(
-            variable_start_string="{{",
-            variable_end_string="}}",
-            undefined=PreserveUndefined,
-        )
+        # Immutable, fail-closed sandbox for user-authored templates. Values
+        # enter through render variables only, never through template source.
+        # Keep text semantics (no HTML autoescape) and unmapped placeholders.
+        self.env = build_prompt_environment(PreserveUndefined)
         self.provider = kwargs.get("provider", None)
         self.check_internet = kwargs.get("check_internet", False)
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
@@ -144,6 +136,10 @@ class CustomPromptEvaluator(LLM):
             model_name=model,
             provider=self.provider,
             api_key=api_key,
+            # One key: a managed binding resolved by the caller puts the
+            # judge in managed-route mode; each judge call is admitted on
+            # its own, with the binding's organization and workspace.
+            model_route=kwargs.get("model_route"),
         )
 
     @property
@@ -230,56 +226,12 @@ class CustomPromptEvaluator(LLM):
         fallback_kwargs: dict | None = None,
         part: str = "message",
     ) -> str:
-        """Render a fragment with the same edge-case handling as rule_prompt.
+        """Render System/editor text through the same value-free preparation.
 
-        `safe_context.pop(...)` below mutates in-place, so a key consumed by
-        an earlier turn is gone here; `fallback_kwargs` is the recovery source.
-
-        A spaced field used anywhere but on its own raises
-        ``JudgeTemplateRenderError``. A template that cannot be tokenized is
-        sent as plain text with the spaced values filled in.
+        Later turns retain the base context shaping and spaced-name fallback;
+        a sandbox refusal or output-limit error must propagate to the caller.
         """
-        if not template_str:
-            return template_str
-        # Spaced names are not valid Jinja identifiers; bind their values as
-        # render variables so mapped data is never compiled as template text.
-        try:
-            to_render, bindings = bind_spaced_placeholders(
-                template_str, safe_context, fallback_kwargs, env=self.env
-            )
-        except SpacedPlaceholderUnclassifiableError as exc:
-            _log_template_fallback(template_str, part, exc.reason)
-            to_render, bindings = bind_spaced_placeholders_as_text(
-                template_str, safe_context, fallback_kwargs
-            )
-            self._nest_dotted_keys(to_render, safe_context)
-            return replace_placeholders_literally(to_render, safe_context, bindings)
-        except SpacedPlaceholderPositionError as exc:
-            raise _spaced_field_position_error(template_str, part, exc) from exc
-        self._nest_dotted_keys(to_render, safe_context)
-
-        try:
-            return self.env.from_string(to_render).render(
-                **render_variables(safe_context, bindings, self.env)
-            )
-        except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
-            # Sandbox rejection or parse failure: str.replace fallback so the
-            # payload reaches the LLM as literal text instead of crashing.
-            _log_template_fallback(template_str, part, "sent_as_literal_text")
-            return replace_placeholders_literally(to_render, safe_context, bindings)
-
-    @staticmethod
-    def _nest_dotted_keys(template_str: str, safe_context: dict) -> None:
-        """Nest flat ``a.b`` keys so Jinja resolves ``{{a.b}}`` as attribute access.
-
-        Numeric segments become list indices.
-        """
-        for var_name in PLACEHOLDER_PATTERN.findall(template_str):
-            stripped = var_name.strip()
-            if " " not in stripped and "." in stripped and stripped in safe_context:
-                parts = stripped.split(".")
-                value = safe_context.pop(stripped)
-                nest_dotted_value(safe_context, parts, value)
+        return render_prompt(self.env, template_str, safe_context, fallback_kwargs)
 
     @staticmethod
     def _normalize_choice(value, choices):
@@ -418,65 +370,17 @@ class CustomPromptEvaluator(LLM):
         # Render the rule prompt with the template context using Jinja2
         # IMPORTANT: Use a local variable to avoid mutating self.rule_prompt (which would break reuse)
         try:
-            # Pre-process: variable names with spaces (e.g., {{TTS Testing}})
-            # are not valid Jinja identifiers. Point them at generated render
-            # variables so their values are data, never compiled.
+            # Alias mapped names, not values, in real print tags only. JSON
+            # inputs retain the base Jinja-mode loop behaviour. The helper
+            # bounds emitted text and refuses unsafe access before any LLM call.
             safe_context = dict(template_context)
-            unreadable = False
-            try:
-                prompt_to_render, spaced_bindings = bind_spaced_placeholders(
-                    self.rule_prompt, safe_context, kwargs, env=self.env
-                )
-            except SpacedPlaceholderUnclassifiableError as exc:
-                # Jinja cannot read this template: send it as plain text.
-                unreadable = True
-                _log_template_fallback(self.rule_prompt, "rule prompt", exc.reason)
-                prompt_to_render, spaced_bindings = bind_spaced_placeholders_as_text(
-                    self.rule_prompt, safe_context, kwargs
-                )
-            except SpacedPlaceholderPositionError as exc:
-                raise _spaced_field_position_error(
-                    self.rule_prompt, "rule prompt", exc
-                ) from exc
-            self._nest_dotted_keys(prompt_to_render, safe_context)
-
-            # In Jinja mode, parse JSON strings to native objects right
-            # before rendering so {% for %} loops work correctly.
-            if self.template_format == "jinja":
-                for key in list(safe_context.keys()):
-                    val = safe_context[key]
-                    if isinstance(val, str):
-                        stripped = val.strip()
-                        if (stripped.startswith("[") and stripped.endswith("]")) or (
-                            stripped.startswith("{") and stripped.endswith("}")
-                        ):
-                            try:
-                                safe_context[key] = json.loads(val)
-                            except (ValueError, json.JSONDecodeError):
-                                pass
-
-            try:
-                if unreadable:
-                    rendered_prompt = replace_placeholders_literally(
-                        prompt_to_render, safe_context, spaced_bindings
-                    )
-                else:
-                    template = self.env.from_string(prompt_to_render)
-                    rendered_prompt = template.render(
-                        **render_variables(safe_context, spaced_bindings, self.env)
-                    )
-            except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
-                # Parse failure or sandbox rejection: str.replace fallback.
-                _log_template_fallback(
-                    self.rule_prompt, "rule prompt", "sent_as_literal_text"
-                )
-                rendered_prompt = replace_placeholders_literally(
-                    prompt_to_render, safe_context, spaced_bindings
-                )
-            except Exception as exc:
-                raise _template_render_error(
-                    self.rule_prompt, "rule prompt", exc
-                ) from exc
+            rendered_prompt = render_prompt(
+                self.env,
+                self.rule_prompt,
+                safe_context,
+                kwargs,
+                parse_json=self.template_format == "jinja",
+            )
 
             # Append data section with XML-tagged values for clarity
             if template_context:
@@ -535,11 +439,14 @@ class CustomPromptEvaluator(LLM):
         # Two-stage: fast regex for image URLs, then batch detect_input_type.
         # Supports image, images, audio, PDF.
         input_data_types = kwargs.get("input_data_types", {})
+        # Inputs that were video links: the result says the judge saw only the link.
+        video_links: list[str] = []
         media_blocks, detected_media_types = detect_and_build_media_blocks(
             inputs=kwargs,
             required_keys=required_keys,
             input_data_types=input_data_types,
             image_urls=kwargs.get("image_urls"),
+            video_links=video_links,
         )
 
         gt_blocks = kwargs.get("ground_truth_blocks") or []
@@ -572,6 +479,9 @@ class CustomPromptEvaluator(LLM):
                 _log_template_fallback(
                     self.system_prompt, "system prompt", "sent_unrendered"
                 )
+            except UndefinedError:
+                # Preserve the whole authored turn for benign missing variables.
+                # Security refusals and output-limit failures must still escape.
                 system_content = self.system_prompt
         else:
             system_content = self._system_message()
@@ -615,10 +525,7 @@ class CustomPromptEvaluator(LLM):
                 if content.strip():
                     try:
                         rendered = self._render_template(content, safe_context, kwargs)
-                    except JudgeTemplateRenderError:
-                        raise
-                    except Exception:  # noqa: BLE001 - logged; raw turn as on dev
-                        _log_template_fallback(content, "message", "sent_unrendered")
+                    except UndefinedError:
                         rendered = content
                     messages.append({"role": role, "content": rendered})
 
@@ -673,6 +580,27 @@ class CustomPromptEvaluator(LLM):
                 self.token_usage.update(turing_client.token_usage)
                 self.cost.update(turing_client.cost)
             else:
+                if ModelConfigs.is_turing(self._model) and self._managed_route_active():
+                    # Improvement disables the legacy Turing transport, not
+                    # its modality rules. Resolve from the original model on
+                    # every row (a text row after audio must not retain XL).
+                    from ee.turing.client import TuringClient
+                    from model_hub.services.model_route import bind_managed_route
+
+                    effective_model = TuringClient.resolve_model(
+                        self._model, detected_media_types
+                    )
+                    route = self.model_route
+                    if effective_model != route.model_name:
+                        self._bind_model_route(bind_managed_route(
+                            organization_id=route.organization_id,
+                            workspace_id=route.workspace_id,
+                            model_name=effective_model,
+                            provider=route.provider,
+                            operation=route.operation,
+                            port=route.port,
+                        ))
+                    self.model_name = effective_model
                 chat_completion_response = self.call_llm(
                     prompt=messages,
                     provider=self.provider,
@@ -791,7 +719,9 @@ class CustomPromptEvaluator(LLM):
                 else result_value == "Fail"
             ),
             "metadata": metadata,
-            "reason": chat_completion_response_json["explanation"],
+            "reason": note_video_links(
+                chat_completion_response_json["explanation"], video_links
+            ),
             "runtime": eval_runtime_ms,
             "model": self._model,
             "metrics": [

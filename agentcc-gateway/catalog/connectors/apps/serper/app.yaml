@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "serper"
+version: "1.0.0"
+name: "Serper.dev"
+description: "Query low-latency Google SERP web, news, scholar, images, and places JSON results via."
+vendor:
+  name: "Serper.dev"
+  domains:
+    - "serper.dev"
+eeCategory: "research"
+group: "other"
+categories:
+  - "search"
+tags:
+  - "ai-search"
+  - "search"
+docsUrl: "https://serper.dev/playground"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://serper.dev/playground"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://serper.dev/playground"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

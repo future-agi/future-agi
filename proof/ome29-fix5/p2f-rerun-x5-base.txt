@@ -1,0 +1,190 @@
+2026/11/27 17:37:55 INFO parsed litellm pricing data loaded=4466 skipped=536
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.16s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (69.84s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.08s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (11.79s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.24s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (11.63s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (11.37s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (12.73s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.38s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.06s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.32s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.12s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (69.73s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.22s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (11.62s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.19s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (12.08s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (11.52s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (12.09s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (12.80s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.80s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.81s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.84s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+    org_ipacl_test.go:167: gateway did not start
+    org_ipacl_test.go:326: gateway output:
+        2026/11/27 17:42:43 INFO parsed litellm pricing data loaded=4466 skipped=536
+        2026/11/27 17:42:43 WARN MCP disabled: set AGENTCC_MCP_STATE_KEYS to enable MCP by default
+        {"time":"2026-11-27T17:42:43.265280772Z","level":"INFO","msg":"agentcc gateway initializing","version":"0.1.0","config_file":"/tmp/TestOrgIPACLUpdateAppliesToNextRequestbudgets_only_via_control_1194150719/001/gateway.yaml"}
+        {"time":"2026-11-27T17:42:43.265469411Z","level":"INFO","msg":"provider registered","name":"openai","format":"openai","base_url":"http://127.0.0.1:41065","local":true}
+        {"time":"2026-11-27T17:42:43.26556128Z","level":"INFO","msg":"provider registry initialized","providers":1,"models_mapped":1,"router_enabled":false}
+        {"time":"2026-11-27T17:42:43.267173333Z","level":"WARN","msg":"Budgets and rate limits are kept in memory: they reset when the gateway restarts and are not shared between replicas. Set AGENTCC_REDIS_ADDRESS to keep them.","redis":"not configured"}
+        {"time":"2026-11-27T17:42:43.267475148Z","level":"WARN","msg":"request-log spool off: no Redis, so request logs the control plane cannot take are lost on restart"}
+        {"time":"2026-11-27T17:42:43.267556647Z","level":"INFO","msg":"ip acl enabled","scope":"org","node_rules":false}
+        {"time":"2026-11-27T17:42:43.267720205Z","level":"INFO","msg":"auth enabled","config_keys":0}
+        {"time":"2026-11-27T17:42:43.267785712Z","level":"INFO","msg":"control plane sync enabled","interval":"100ms","startup_sync":true,"key_sync_grace":"30s"}
+        {"time":"2026-11-27T17:42:43.268024568Z","level":"INFO","msg":"budgets enabled","scope":"node+org","default_period":"","redis":false,"shared_global_levels":false}
+        {"time":"2026-11-27T17:42:43.268168599Z","level":"INFO","msg":"tool policy enabled","scope":"org","node_rules":false}
+        {"time":"2026-11-27T17:42:43.270011554Z","level":"INFO","msg":"connectivity check: provider reachable","provider":"openai","status":200}
+        {"time":"2026-11-27T17:42:43.272742553Z","level":"WARN","msg":"spend seed failed, retrying","attempt":1,"max":5,"backoff":2000000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:42:43.300147998Z","level":"INFO","msg":"model database initialized","models":4472}
+        {"time":"2026-11-27T17:42:43.300414389Z","level":"INFO","msg":"model validation enabled"}
+        {"time":"2026-11-27T17:42:43.300647308Z","level":"WARN","msg":"run budgets have no Redis: a call that sends a run budget is refused (503 budget_state_unavailable) unless its org sets budgets.fail_mode=open"}
+        {"time":"2026-11-27T17:42:43.300752394Z","level":"WARN","msg":"scoped key budgets have no Redis: each replica counts a key's spend on its own"}
+        {"time":"2026-11-27T17:42:43.300828346Z","level":"WARN","msg":"managed.upstream_user_hash_key is not set: managed requests send an unkeyed sha256 of the org id as the upstream user; set AGENTCC_MANAGED_USER_HASH_KEY"}
+        {"time":"2026-11-27T17:42:45.27681382Z","level":"WARN","msg":"spend seed failed, retrying","attempt":2,"max":5,"backoff":3000000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:42:48.280811167Z","level":"WARN","msg":"spend seed failed, retrying","attempt":3,"max":5,"backoff":4500000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:42:52.783830868Z","level":"WARN","msg":"spend seed failed, retrying","attempt":4,"max":5,"backoff":6750000000,"error":"spend sync: response status=false"}
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+    org_ipacl_test.go:167: gateway did not start
+    org_ipacl_test.go:326: gateway output:
+        2026/11/27 17:42:57 INFO parsed litellm pricing data loaded=4466 skipped=536
+        2026/11/27 17:42:58 WARN MCP disabled: set AGENTCC_MCP_STATE_KEYS to enable MCP by default
+        2026/11/27 17:42:58 WARN control plane sync_interval clamped to 60s configured=0s
+        {"time":"2026-11-27T17:42:58.059156017Z","level":"INFO","msg":"agentcc gateway initializing","version":"0.1.0","config_file":"/tmp/TestOrgIPACLUpdateAppliesToNextRequestguardrails_via_admin_API559471348/001/gateway.yaml"}
+        {"time":"2026-11-27T17:42:58.059379765Z","level":"INFO","msg":"provider registered","name":"openai","format":"openai","base_url":"http://127.0.0.1:41871","local":true}
+        {"time":"2026-11-27T17:42:58.059472312Z","level":"INFO","msg":"provider registry initialized","providers":1,"models_mapped":1,"router_enabled":false}
+        {"time":"2026-11-27T17:42:58.061512845Z","level":"WARN","msg":"Budgets and rate limits are kept in memory: they reset when the gateway restarts and are not shared between replicas. Set AGENTCC_REDIS_ADDRESS to keep them.","redis":"not configured"}
+        {"time":"2026-11-27T17:42:58.061585098Z","level":"WARN","msg":"request-log spool off: no Redis, so request logs the control plane cannot take are lost on restart"}
+        {"time":"2026-11-27T17:42:58.061739576Z","level":"INFO","msg":"ip acl enabled","scope":"org","node_rules":false}
+        {"time":"2026-11-27T17:42:58.061836284Z","level":"INFO","msg":"auth enabled","config_keys":0}
+        {"time":"2026-11-27T17:42:58.061900613Z","level":"INFO","msg":"control plane sync enabled","interval":"1m0s","startup_sync":true,"key_sync_grace":"30s"}
+        {"time":"2026-11-27T17:42:58.062191675Z","level":"INFO","msg":"budgets enabled","scope":"org","node_rules":false,"redis":false}
+        {"time":"2026-11-27T17:42:58.064191732Z","level":"INFO","msg":"connectivity check: provider reachable","provider":"openai","status":200}
+        {"time":"2026-11-27T17:42:58.066682381Z","level":"WARN","msg":"spend seed failed, retrying","attempt":1,"max":5,"backoff":2000000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:42:58.080564864Z","level":"INFO","msg":"guardrails enabled","pre_guardrails":0,"post_guardrails":0,"registry_size":11}
+        {"time":"2026-11-27T17:42:58.080660105Z","level":"INFO","msg":"tool policy enabled","scope":"org","node_rules":false}
+        {"time":"2026-11-27T17:42:58.110188408Z","level":"INFO","msg":"model database initialized","models":4472}
+        {"time":"2026-11-27T17:42:58.110296603Z","level":"INFO","msg":"model validation enabled"}
+        {"time":"2026-11-27T17:42:58.110446134Z","level":"WARN","msg":"run budgets have no Redis: a call that sends a run budget is refused (503 budget_state_unavailable) unless its org sets budgets.fail_mode=open"}
+        {"time":"2026-11-27T17:42:58.110519556Z","level":"WARN","msg":"scoped key budgets have no Redis: each replica counts a key's spend on its own"}
+        {"time":"2026-11-27T17:42:58.110574373Z","level":"WARN","msg":"managed.upstream_user_hash_key is not set: managed requests send an unkeyed sha256 of the org id as the upstream user; set AGENTCC_MANAGED_USER_HASH_KEY"}
+        {"time":"2026-11-27T17:43:00.07035307Z","level":"WARN","msg":"spend seed failed, retrying","attempt":2,"max":5,"backoff":3000000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:43:03.074247593Z","level":"WARN","msg":"spend seed failed, retrying","attempt":3,"max":5,"backoff":4500000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:43:07.579754281Z","level":"WARN","msg":"spend seed failed, retrying","attempt":4,"max":5,"backoff":6750000000,"error":"spend sync: response status=false"}
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+    org_ipacl_test.go:167: gateway did not start
+    org_ipacl_test.go:326: gateway output:
+        2026/11/27 17:43:12 INFO parsed litellm pricing data loaded=4466 skipped=536
+        2026/11/27 17:43:12 WARN MCP disabled: set AGENTCC_MCP_STATE_KEYS to enable MCP by default
+        {"time":"2026-11-27T17:43:12.911582135Z","level":"INFO","msg":"agentcc gateway initializing","version":"0.1.0","config_file":"/tmp/TestOrgIPACLUpdateAppliesToNextRequestguardrails_via_control_pl2683829242/001/gateway.yaml"}
+        {"time":"2026-11-27T17:43:12.911973732Z","level":"INFO","msg":"provider registered","name":"openai","format":"openai","base_url":"http://127.0.0.1:33749","local":true}
+        {"time":"2026-11-27T17:43:12.912128049Z","level":"INFO","msg":"provider registry initialized","providers":1,"models_mapped":1,"router_enabled":false}
+        {"time":"2026-11-27T17:43:12.913386897Z","level":"WARN","msg":"Budgets and rate limits are kept in memory: they reset when the gateway restarts and are not shared between replicas. Set AGENTCC_REDIS_ADDRESS to keep them.","redis":"not configured"}
+        {"time":"2026-11-27T17:43:12.91345347Z","level":"WARN","msg":"request-log spool off: no Redis, so request logs the control plane cannot take are lost on restart"}
+        {"time":"2026-11-27T17:43:12.913538371Z","level":"INFO","msg":"ip acl enabled","scope":"org","node_rules":false}
+        {"time":"2026-11-27T17:43:12.913590189Z","level":"INFO","msg":"auth enabled","config_keys":0}
+        {"time":"2026-11-27T17:43:12.91369247Z","level":"INFO","msg":"control plane sync enabled","interval":"100ms","startup_sync":true,"key_sync_grace":"30s"}
+        {"time":"2026-11-27T17:43:12.913828036Z","level":"INFO","msg":"budgets enabled","scope":"org","node_rules":false,"redis":false}
+        {"time":"2026-11-27T17:43:12.916190719Z","level":"INFO","msg":"connectivity check: provider reachable","provider":"openai","status":200}
+        {"time":"2026-11-27T17:43:12.918574649Z","level":"WARN","msg":"spend seed failed, retrying","attempt":1,"max":5,"backoff":2000000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:43:12.932555419Z","level":"INFO","msg":"guardrails enabled","pre_guardrails":0,"post_guardrails":0,"registry_size":11}
+        {"time":"2026-11-27T17:43:12.932643318Z","level":"INFO","msg":"tool policy enabled","scope":"org","node_rules":false}
+        {"time":"2026-11-27T17:43:12.958625568Z","level":"INFO","msg":"model database initialized","models":4472}
+        {"time":"2026-11-27T17:43:12.958742776Z","level":"INFO","msg":"model validation enabled"}
+        {"time":"2026-11-27T17:43:12.958853797Z","level":"WARN","msg":"run budgets have no Redis: a call that sends a run budget is refused (503 budget_state_unavailable) unless its org sets budgets.fail_mode=open"}
+        {"time":"2026-11-27T17:43:12.958886787Z","level":"WARN","msg":"scoped key budgets have no Redis: each replica counts a key's spend on its own"}
+        {"time":"2026-11-27T17:43:12.958910037Z","level":"WARN","msg":"managed.upstream_user_hash_key is not set: managed requests send an unkeyed sha256 of the org id as the upstream user; set AGENTCC_MANAGED_USER_HASH_KEY"}
+        {"time":"2026-11-27T17:43:14.92140318Z","level":"WARN","msg":"spend seed failed, retrying","attempt":2,"max":5,"backoff":3000000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:43:17.924465357Z","level":"WARN","msg":"spend seed failed, retrying","attempt":3,"max":5,"backoff":4500000000,"error":"spend sync: response status=false"}
+        {"time":"2026-11-27T17:43:22.426777565Z","level":"WARN","msg":"spend seed failed, retrying","attempt":4,"max":5,"backoff":6750000000,"error":"spend sync: response status=false"}
+--- FAIL: TestOrgIPACLUpdateAppliesToNextRequest (86.13s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.52s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (11.92s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (17.52s)
+    --- FAIL: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (15.05s)
+    --- FAIL: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (15.06s)
+    --- FAIL: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (15.06s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (18.15s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.81s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.93s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.81s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (72.02s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.89s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (12.25s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.72s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (12.04s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (11.76s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (12.36s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.51s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.43s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.87s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.55s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (72.48s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.70s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (12.27s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.93s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (12.28s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (12.01s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (12.29s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.49s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.77s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.86s)
+FAIL
+FAIL	github.com/futureagi/agentcc-gateway/cmd/agentcc	610.860s
+FAIL
+exit 1

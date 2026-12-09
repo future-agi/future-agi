@@ -149,6 +149,9 @@ class FakeStack:
         # Outcomes
         self.authorized = True
         self.command_errors: dict[str, BaseException] = {}
+        # What a command prints, as Django's management commands do: to
+        # sys.stdout as it is when the command runs. A callable runs instead.
+        self.command_output: dict[str, object] = {}
         self.setup_error: BaseException | None = None
         self.native_exit: object = 0
         self.metrics_exit: object = 0
@@ -218,6 +221,12 @@ class FakeStack:
     def call_command(self, name, **options):
         self.log.append(f"command {name}")
         self.commands.append((name, options))
+        output = self.command_output.get(name, "")
+        if callable(output):
+            output()
+        else:
+            sys.stdout.write(output)
+            sys.stdout.flush()
         if name in self.command_errors:
             raise self.command_errors[name]
         if name == "migrate":
@@ -859,6 +868,123 @@ class FingerprintTest(StackTest):
             bootstrap.unapplied_migrations(migrations),
             {"accounts/0002_user_flags", "tracer/0001_initial"},
         )
+
+
+# Django's migrate at verbosity 1: each "Applying" is written and flushed
+# before the migration runs, its " OK" after.
+MIGRATE_OUTPUT = (
+    "Operations to perform:\n"
+    "  Apply all migrations: accounts, tracer\n"
+    "Running migrations:\n"
+    "  Applying accounts.0001_initial..."
+    " OK\n"
+    "  Applying accounts.0002_user_flags..."
+    " OK\n"
+    "  Applying tracer.0001_initial..."
+    " OK\n"
+)
+
+
+class MigrateProgressTest(StackTest):
+    """A first migrate takes minutes; every line it prints reaches the log
+    as a "[bootstrap] " line, each migration numbered against the total, and
+    a long migration gets a heartbeat instead of silence."""
+
+    env = SERVICES
+
+    def test_each_migration_is_logged_in_order_with_its_number_and_the_total(self):
+        self.stack.command_output["migrate"] = MIGRATE_OUTPUT
+        self.stack.command_output["seed_system_evals"] = "seeded 3 evals\n"
+
+        bootstrap.main()
+
+        lines = self.lines()
+        start = lines.index("[bootstrap] migrate ...")
+        done = next(
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("[bootstrap] migrate done in ")
+        )
+        migrate_lines = lines[start + 1 : done]
+        self.assertEqual(
+            [line.rsplit(" (", 1)[0] for line in migrate_lines],
+            [
+                "[bootstrap] migrate: Operations to perform:",
+                "[bootstrap] migrate: Apply all migrations: accounts, tracer",
+                "[bootstrap] migrate: Running migrations:",
+                "[bootstrap] migrate 1/3: Applying accounts.0001_initial... OK",
+                "[bootstrap] migrate 2/3: Applying accounts.0002_user_flags... OK",
+                "[bootstrap] migrate 3/3: Applying tracer.0001_initial... OK",
+            ],
+        )
+        for line in migrate_lines[3:]:
+            self.assertRegex(line, r" \(\d+s elapsed\)$")
+        # bin/install counts the "Applying " lines of the app log: one each.
+        self.assertEqual(sum("Applying " in line for line in lines), 3)
+        # Other commands' output is left as it was.
+        self.assertIn("seeded 3 evals", lines)
+        self.assertIs(sys.stdout, self.out)
+
+    def test_a_long_migration_gets_a_heartbeat_naming_it(self):
+        clock = [100.0]
+        self.patch(
+            bootstrap,
+            "time",
+            SimpleNamespace(monotonic=lambda: clock[0]),
+        )
+        progress = bootstrap.MigrateProgress(self.out, total=3)
+        progress.write("[bootstrap] migrate ...\n")
+        progress.write("  Applying accounts.0001_initial... OK\n")
+        progress.write("  Applying accounts.0002_user_flags...")
+        clock[0] += bootstrap.MIGRATE_HEARTBEAT_SECONDS - 1
+        progress.heartbeat()  # output was recent: nothing to add
+        clock[0] += 76
+        progress.heartbeat()
+
+        self.assertEqual(
+            self.lines()[-1],
+            "[bootstrap] migrate still running after 1m 45s: 1 of 3 applied; "
+            "accounts.0002_user_flags in progress",
+        )
+        progress.write(" OK\n")
+        self.assertEqual(
+            self.lines()[-1],
+            "[bootstrap] migrate 2/3: Applying accounts.0002_user_flags... OK "
+            "(1m 45s elapsed)",
+        )
+        # Not counted as an applied migration by bin/install.
+        self.assertEqual(sum("Applying " in line for line in self.lines()), 2)
+
+    def test_the_heartbeat_runs_while_migrate_is_silent(self):
+        self.patch(bootstrap, "MIGRATE_HEARTBEAT_SECONDS", 0.01)
+        out = self.out
+
+        def slow_migration():
+            sys.stdout.write("  Applying accounts.0001_initial...")
+            sys.stdout.flush()
+            deadline = time.monotonic() + 5
+            while "still running" not in out.getvalue():
+                self.assertLess(time.monotonic(), deadline, "no heartbeat")
+                time.sleep(0.01)
+            sys.stdout.write(" OK\n")
+
+        self.stack.command_output["migrate"] = slow_migration
+
+        bootstrap.main()
+
+        self.assertRegex(
+            out.getvalue(),
+            r"\[bootstrap\] migrate still running after \d+s: 0 of 3 applied; "
+            r"accounts\.0001_initial in progress",
+        )
+        self.assertIn(
+            "[bootstrap] migrate 1/3: Applying accounts.0001_initial... OK",
+            out.getvalue(),
+        )
+        # The heartbeat stops with migrate.
+        after = out.getvalue()
+        time.sleep(0.05)
+        self.assertEqual(out.getvalue(), after)
 
 
 class ConfigureDjangoTest(StackTest):

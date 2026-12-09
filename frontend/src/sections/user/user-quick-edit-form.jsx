@@ -13,7 +13,6 @@ import DialogTitle from "@mui/material/DialogTitle";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import { countries } from "src/assets/data";
-// import { USER_STATUS_OPTIONS } from "src/_mock";
 
 import Iconify from "src/components/iconify";
 import { useSnackbar } from "src/components/snackbar";

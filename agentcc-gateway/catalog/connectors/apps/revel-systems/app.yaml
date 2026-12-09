@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "revel-systems"
+version: "1.0.0"
+name: "Revel Systems"
+description: "Cloud iPad POS platform for multi-location retail and quick-service establishments."
+vendor:
+  name: "Shift4"
+  domains:
+    - "revelsystems.com"
+    - "revelup.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "retail-pos"
+  - "hospitality-pos"
+  - "inventory"
+tags:
+  - "ipad-pos"
+  - "establishments"
+  - "inventory"
+  - "orders"
+docsUrl: "https://developer.revelsystems.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.revelsystems.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

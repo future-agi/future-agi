@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dify-ai"
+version: "1.0.0"
+name: "Dify"
+description: "Open-source LLM application studio for RAG knowledge bases and AI chatflows."
+vendor:
+  name: "LangGenius"
+  domains:
+    - "dify.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-apps"
+  - "rag"
+  - "ai-workflows"
+tags:
+  - "dify"
+  - "knowledge-base"
+  - "chatflows"
+  - "agents"
+docsUrl: "https://docs.dify.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dify.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "recurly"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/recurly/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Recurly API credential"
+      help: "Credential from your Recurly developer dashboard."
+      helpUrl: "https://recurly.com/developers/api/v2021-02-25/"
+  verify:
+    tool: "list_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://recurly.com/developers/api/v2021-02-25/"
+    format: "openapi-3"
+    sha256: "c62690488a14ccfdf8e3d81bea6a3639162bfa62d6f83253b7195ed5ed307a87"
+    licence: "Vendor API specification at recurly.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://recurly.com/developers/api/v2021-02-25/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

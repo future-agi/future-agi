@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "twenty-crm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/twenty-crm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Twenty API key"
+      help: "API credential from your Twenty developer settings."
+      helpUrl: "https://twenty.com/developers/section/rest-api"
+  verify:
+    tool: "list_twenty_people"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://twenty.com/developers/section/rest-api"
+    format: "openapi-3"
+    sha256: "12a2ddd196c5f7e9b200d33f14b932a919e12d54340c0e58da72de7cc7b57639"
+    licence: "Vendor API specification at twenty.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://twenty.com/developers/section/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

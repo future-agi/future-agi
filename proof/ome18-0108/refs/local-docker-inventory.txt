@@ -1,0 +1,17 @@
++ docker ps -a --format <name, configured image, status>
+o18-test-db-1	postgres:16-alpine	Up 14 minutes (healthy)
+o18-test-redis-1	redis:7-alpine	Up 14 minutes (healthy)
+o18-test-minio-1	ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z	Up 14 minutes (healthy)
+o18-test-clickhouse-1	clickhouse/clickhouse-server:25.3-alpine	Up 14 minutes (healthy)
+
++ docker image ls --no-trunc --format <repository, tag, image ID, creation time>
+postgres	16-alpine	sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d	2026-11-18 21:32:50 +0000 UTC
+redis	7-alpine	sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe	2026-11-09 20:09:32 +0000 UTC
+clickhouse/clickhouse-server	25.3-alpine	sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62	2026-02-02 15:05:51 +0000 UTC
+ghcr.io/coollabsio/minio	<none>	sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9	2025-10-27 15:37:25 +0000 UTC
+
++ docker image inspect --format <image ID, OCI revision> on unique local image IDs
+sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9\tda2e68be8d27b8fc647e4849048e9b39990407c6
+sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe\t
+sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62\t<no value>
+sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d\t

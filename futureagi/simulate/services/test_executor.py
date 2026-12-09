@@ -6,11 +6,14 @@ import json
 import os
 import re
 import traceback
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
 from itertools import chain
+from threading import Event, Thread
 from typing import Any
-from uuid import UUID, uuid4, uuid5
+from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 import structlog
 
@@ -21,16 +24,14 @@ try:
 except ImportError:
     ToolEvalAgent = _ee_stub("ToolEvalAgent")
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import close_old_connections, transaction
-from django.db.models import DateTimeField, F, Sum, Value
+from django.db import close_old_connections, connection, connections, transaction
+from django.db.models import Count, DateTimeField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from evaluations.usage_step import step_event_id
 from simulate.models.call_log_entry import CallLogEntry
-from simulate.services.regrade_snapshot import (
-    GRADING_SNAPSHOT_KEY,
-    build_grading_snapshot,
-)
+from simulate.services.usage_publish import publish_acknowledged
 
 # from simulate.services.call_monitor import CallMonitor
 try:
@@ -313,6 +314,12 @@ from simulate.temporal.activities.xl import (
     stringify_leaf,
     walk_subject_path,
 )
+from simulate.utils.ended_reason import (
+    EndedReasonSource,
+    end_calls_with_reason,
+    set_ended_reason,
+    without_ended_reason_source,
+)
 from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
@@ -335,6 +342,7 @@ from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.tenant_scope import workspace_scope_q
 
 try:
     from ee.usage.models.usage import APICallType
@@ -359,6 +367,15 @@ except ImportError:
         return SimpleNamespace(allowed=True, reason=None)
 
 
+# The reason a call shows when the usage check itself failed. The error itself
+# goes to the server log.
+USAGE_CHECK_FAILED = "The usage check could not be completed, so the call was ended."
+# What a voice call shows as the reason it ended when it fails on an error.
+# The error itself goes to the server log.
+CALL_STOPPED = "The call stopped because of an error. Re-run it."
+CALL_COULD_NOT_START = "The call could not start because of an error. Re-run it."
+
+
 try:
     from ee.usage.utils.usage_entries import (
         deduct_cost_for_request,
@@ -371,6 +388,788 @@ except ImportError:
 
     def log_and_deduct_cost_for_api_request(*args, **kwargs):
         return None
+
+
+# A run whose saved dataset rows are all gone is refused with this sentence.
+SAVED_ROWS_NONE_LEFT = (
+    "None of the dataset rows saved for this test are available any more. "
+    "Clear the row selection or pick rows again."
+)
+
+# A run that needs the voice services, on an install with no Vapi API key, is
+# refused with this sentence.
+VOICE_PROVIDER_KEY_MISSING = (
+    "Voice simulations need a Vapi API key. Add VAPI_API_KEY to this install, "
+    "then run again."
+)
+
+
+class VoiceProviderKeyMissing(ValueError):
+    """The voice services were asked for on an install with no Vapi API key."""
+
+
+def _build_voice_service_manager(system_voice_provider):
+    """The voice services for ``system_voice_provider``.
+
+    Building them for Vapi with no ``VAPI_API_KEY`` set raises
+    ``VoiceProviderKeyMissing``, whose message names the missing key in plain
+    words; any other failure is raised as it is.
+    """
+    try:
+        return VoiceServiceManager(system_voice_provider=system_voice_provider)
+    except ValueError as error:
+        key_missing = not os.getenv("VAPI_API_KEY")
+        if system_voice_provider == ProviderChoices.VAPI and key_missing:
+            raise VoiceProviderKeyMissing(VOICE_PROVIDER_KEY_MISSING) from error
+        raise
+
+
+PROMPT_CHAT_ACTIVITY_TIMEOUT = 1800
+PROMPT_CHAT_USAGE_RUN_KEY = "prompt_chat_usage_run_id"
+PROMPT_CHAT_CLAIM_KEY = "prompt_chat_claim_token"
+PROMPT_CHAT_LEGACY_KEY = "prompt_chat_legacy_dispatch"
+PROMPT_CHAT_RECEIPTS_KEY = "prompt_chat_usage_receipts"
+PROMPT_CHAT_TURNS_KEY = "prompt_chat_usage_turns"
+PROMPT_CHAT_TERMINAL_KEY = "prompt_chat_terminal"
+PROMPT_CHAT_ACTIVE_STATUSES = (
+    CallExecution.CallStatus.ONGOING,
+    CallExecution.CallStatus.ANALYZING,
+)
+
+
+# A Temporal activity can time out while the synchronous provider call is
+# still running. A separate, renewable liveness lease covers that interval.
+_PROMPT_CHAT_LIVENESS_INTERVAL = 20
+_PROMPT_CHAT_LIVENESS_TTL = 120
+
+
+def _prompt_chat_db_time() -> float:
+    # All workers compare liveness on the same clock, independent of the
+    # application clock used for the original activity deadline.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT EXTRACT(EPOCH FROM clock_timestamp())")
+        return float(cursor.fetchone()[0])
+
+
+def _prompt_chat_turn_can_complete(attempt: dict, now: float) -> bool:
+    if attempt.get("recover_after", 0) > now:
+        return True
+    live = attempt.get("live_sends", {})
+    return bool(live and max(live.values()) > _prompt_chat_db_time())
+
+
+class PromptChatUsagePublishError(RuntimeError):
+    """A prompt chat event has not been acknowledged by the publisher."""
+
+
+class PromptChatUsagePersistenceError(RuntimeError):
+    """Provider work could not be recorded; the delivery must retry."""
+
+
+@dataclass
+class PromptChatUsage:
+    """Record and settle one prompt chat claim across activity deliveries."""
+
+    run_id: str | None
+    claim_token: str | None = None
+    receipt_key: str | None = None
+    legacy_attempted: bool = False
+    terminal: bool = False
+    settlement_deferred: bool = False
+    legacy_dispatch: str | None = None
+    _send_owner: str = field(default_factory=lambda: str(uuid4()), init=False)
+    _stop_liveness: Event | None = field(default=None, init=False, repr=False)
+    _liveness_started: bool = field(default=False, init=False, repr=False)
+
+    @classmethod
+    def from_call(cls, call_execution: CallExecution) -> "PromptChatUsage":
+        metadata = call_execution.call_metadata or {}
+        return cls(
+            run_id=metadata.get(PROMPT_CHAT_USAGE_RUN_KEY),
+            claim_token=metadata.get(PROMPT_CHAT_CLAIM_KEY),
+            legacy_dispatch=metadata.get(PROMPT_CHAT_LEGACY_KEY),
+        )
+
+    @classmethod
+    def saved_legacy_dispatch(
+        cls, call_execution: CallExecution, *, allow_reopen: bool = False
+    ) -> "PromptChatUsage | None":
+        """Restore a call-ID-only dispatch, including a previously absent run ID."""
+        metadata = call_execution.call_metadata or {}
+        if metadata.get(PROMPT_CHAT_CLAIM_KEY) is not None or (
+            PROMPT_CHAT_USAGE_RUN_KEY not in metadata and not metadata.get(PROMPT_CHAT_LEGACY_KEY)
+        ):
+            return None
+        saved = cls.from_call(call_execution)
+        if (
+            allow_reopen
+            and (saved.run_id is not None or saved.legacy_dispatch is not None)
+            and saved._settlement_key(call_execution) in metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {})
+        ):
+            # A synchronous start may deliberately reopen an already settled
+            # call. Temporal redeliveries always keep the original identity.
+            return None
+        return saved
+
+    def bind_legacy_dispatch(self, metadata: dict) -> None:
+        """Pin the identity of an unkeyed legacy delivery at its locked start."""
+        dispatch = metadata.get(PROMPT_CHAT_LEGACY_KEY)
+        receipts = metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {})
+        if dispatch is None:
+            # A pre-upgrade worker may already have recorded an unfrozen
+            # journal under its locally generated key. Adopt it if unambiguous.
+            unfinished = [
+                key.removeprefix("unkeyed:")
+                for key, journal in metadata.get(PROMPT_CHAT_TURNS_KEY, {}).items()
+                if key.startswith("unkeyed:")
+                and not journal.get("detached")
+                and not journal.get("receipt")
+                and key not in receipts
+            ]
+            dispatch = unfinished[0] if len(unfinished) == 1 else None
+        if dispatch is None or f"unkeyed:{dispatch}" in receipts:
+            # A completed legacy dispatch deliberately reopened by a synchronous
+            # rerun needs a new identity. Ordinary retries never reopen it.
+            dispatch = str(uuid4())
+        self.legacy_dispatch = metadata[PROMPT_CHAT_LEGACY_KEY] = dispatch
+
+    def matches(
+        self, call_execution: CallExecution, *, session_id: str | None = None
+    ) -> bool:
+        metadata = call_execution.call_metadata or {}
+        current_session = metadata.get("chat_session_id") or metadata.get(
+            "vapi_chat_session_id"
+        )
+        return (
+            self.claim_token == metadata.get(PROMPT_CHAT_CLAIM_KEY)
+            and self.run_id == metadata.get(PROMPT_CHAT_USAGE_RUN_KEY)
+            and (session_id is None or session_id == current_session)
+        )
+
+    def _event_key(self, call_execution: CallExecution) -> str:
+        if self.receipt_key is None:
+            self.receipt_key = _text_call_event_id(call_execution, self.run_id)
+            if self.receipt_key is None:
+                # The receipt has a local key; the event still gets a fresh ID.
+                nonce = (
+                    uuid5(NAMESPACE_OID, self.claim_token)
+                    if self.claim_token
+                    else self.legacy_dispatch or uuid4()
+                )
+                self.receipt_key = f"unkeyed:{nonce}"
+        return self.receipt_key
+
+    def _attempt_key(self, call_execution: CallExecution) -> str:
+        # The dispatcher claim uniquely identifies an attempt even when the
+        # workflow run ID is unreadable. Pre-claim payloads use their event key.
+        if self.claim_token is not None:
+            return f"claim:{uuid5(NAMESPACE_OID, self.claim_token)}"
+        return self._event_key(call_execution)
+
+    @staticmethod
+    def _pending_sends(attempt: dict) -> dict:
+        if "pending_sends" in attempt:
+            return attempt["pending_sends"]
+        if "recover_after" in attempt:
+            # A worker running the previous code may still return.
+            return {
+                key: {"legacy": attempt["recover_after"]}
+                for key, turn in attempt.get("turns", {}).items()
+                if not turn["turns"]
+            }
+        return {}
+
+    def _watch_send(self, pending: dict, turn_key: str) -> None:
+        pending.setdefault(turn_key, {})[self._send_owner] = (
+            int(timezone.now().timestamp()) + PROMPT_CHAT_ACTIVITY_TIMEOUT
+        )
+
+    @staticmethod
+    def _save_pending_sends(attempt: dict, pending: dict) -> None:
+        if pending:
+            attempt["pending_sends"] = pending
+            attempt["recover_after"] = max(
+                expiry for sends in pending.values() for expiry in sends.values()
+            )
+        else:
+            attempt.pop("pending_sends", None)
+            attempt.pop("recover_after", None)
+        live = attempt.get("live_sends", {})
+        if live:
+            owners = {owner for sends in pending.values() for owner in sends}
+            remaining = {
+                owner: expiry for owner, expiry in live.items() if owner in owners
+            }
+            if remaining:
+                attempt["live_sends"] = remaining
+            else:
+                attempt.pop("live_sends", None)
+
+    @contextmanager
+    def maintain_turn_liveness(self, call_execution: CallExecution):
+        """Keep the sweep from mistaking a blocked worker for a lost one."""
+        stopped = self._stop_liveness = Event()
+        try:
+            yield
+        finally:
+            stopped.set()
+            self._stop_liveness = None
+            if self._liveness_started:
+                self._update_send_liveness(call_execution, stopped, release=True)
+                self._liveness_started = False
+
+    def _update_send_liveness(
+        self, call_execution: CallExecution, stopped: Event, *, release: bool = False
+    ) -> None:
+        try:
+            with transaction.atomic():
+                current = (
+                    CallExecution.all_objects.select_for_update(skip_locked=not release)
+                    .filter(pk=call_execution.pk)
+                    .first()
+                )
+                if current is None or (stopped.is_set() and not release):
+                    return
+                attempt = self._attempt_record(current)
+                live = attempt.get("live_sends", {})
+                if self._send_owner not in live:
+                    return
+                if release:
+                    del live[self._send_owner]
+                    if not live:
+                        del attempt["live_sends"]
+                elif not attempt.get("receipt"):
+                    live[self._send_owner] = (
+                        _prompt_chat_db_time() + _PROMPT_CHAT_LIVENESS_TTL
+                    )
+                else:
+                    return
+                current.save(update_fields=["call_metadata"])
+        except Exception:
+            # Cleanup is best effort: a lost worker's heartbeat expires even
+            # if its connection failed. It cannot mask the delivery outcome.
+            logger.exception(
+                "prompt_chat_send_liveness_update_failed",
+                call_execution_id=str(call_execution.pk),
+            )
+
+    def _renew_send_liveness(self, call_execution: CallExecution, stopped: Event) -> None:
+        while not stopped.wait(_PROMPT_CHAT_LIVENESS_INTERVAL):
+            try:
+                self._update_send_liveness(call_execution, stopped)
+            finally:
+                # Do not hold another database connection while the provider waits.
+                connections.close_all()
+
+    def reserve_turn(
+        self, call_execution: CallExecution, index: int, *, session_id: str | None
+    ) -> bool:
+        """Protect an in-flight model reply before calling either provider."""
+        from simulate.services.chat_sim import prompt_chat_write_is_current
+
+        try:
+            with transaction.atomic():
+                current = CallExecution.all_objects.select_for_update().get(
+                    pk=call_execution.pk
+                )
+                if not prompt_chat_write_is_current(
+                    current,
+                    self,
+                    allowed_statuses=(CallExecution.CallStatus.ONGOING,),
+                    session_id=session_id,
+                ):
+                    return False
+                metadata = current.call_metadata or {}
+                ledger = metadata.setdefault(PROMPT_CHAT_TURNS_KEY, {})
+                attempt = ledger.setdefault(self._attempt_key(current), {})
+                if attempt.get("receipt"):
+                    return False
+                turn_key = str(index)
+                prior = attempt.get("turns", {}).get(turn_key)
+                if prior is not None and prior["turns"]:
+                    # Replaying missing transcript rows cannot change usage.
+                    return True
+                pending = self._pending_sends(attempt)
+                self._watch_send(pending, turn_key)
+                self._save_pending_sends(attempt, pending)
+                if self._stop_liveness is not None:
+                    attempt.setdefault("live_sends", {})[self._send_owner] = (
+                        _prompt_chat_db_time() + _PROMPT_CHAT_LIVENESS_TTL
+                    )
+                current.call_metadata = metadata
+                current.save(update_fields=["call_metadata"])
+            if self._stop_liveness is not None and not self._liveness_started:
+                Thread(
+                    target=self._renew_send_liveness,
+                    args=(call_execution, self._stop_liveness),
+                    daemon=True,
+                ).start()
+                self._liveness_started = True
+            return True
+        except Exception as error:
+            raise PromptChatUsagePersistenceError(
+                "Prompt chat provider turn could not be reserved"
+            ) from error
+
+    def record_turn(
+        self, call_execution: CallExecution, index: int, tokens: int, *, complete: bool
+    ) -> bool:
+        """Commit provider work; return False if recovery already closed the turn."""
+        attempt_key = self._attempt_key(call_execution)
+        turn_key = str(index)
+        try:
+            with transaction.atomic():
+                current = CallExecution.all_objects.select_for_update().get(
+                    pk=call_execution.pk
+                )
+                metadata = current.call_metadata or {}
+                ledger = metadata.setdefault(PROMPT_CHAT_TURNS_KEY, {})
+                attempt = ledger.setdefault(attempt_key, {})
+                turns = attempt.setdefault("turns", {})
+                prior = turns.get(turn_key)
+                if prior is not None and prior["turns"]:
+                    return True
+                if attempt.get("receipt"):
+                    logger.warning(
+                        "prompt_chat_late_turn_refused",
+                        reason="receipt_frozen",
+                        call_execution_id=str(current.id),
+                    )
+                    return False
+                if prior is not None and not complete:
+                    # We cannot distinguish a lost provider reply from a
+                    # send that never happened. Make the ambiguity visible.
+                    logger.warning(
+                        "prompt_chat_provider_turn_replaying",
+                        reason="provider_result_unconfirmed",
+                        call_execution_id=str(current.id),
+                    )
+                same_claim = self.claim_token == metadata.get(PROMPT_CHAT_CLAIM_KEY)
+                run = self.run_id
+                if same_claim and self.claim_token is not None:
+                    run = metadata.get(PROMPT_CHAT_USAGE_RUN_KEY, run)
+                attempt.setdefault("run", run)
+                if "event_key" not in attempt:
+                    attempt["event_key"] = (
+                        _text_call_event_id(current, run) or self._event_key(current)
+                    )
+                if not same_claim:
+                    attempt["detached"] = True
+                pending = self._pending_sends(attempt)
+                # The first complete result resolves this logical turn for
+                # all deliveries. Failure only closes the failing send.
+                if prior is None or complete:
+                    turns[turn_key] = {"amount": tokens, "turns": int(complete)}
+                if complete:
+                    pending.pop(turn_key, None)
+                else:
+                    self._watch_send(pending, turn_key)
+                self._save_pending_sends(attempt, pending)
+                current.call_metadata = metadata
+                current.save(update_fields=["call_metadata"])
+                return True
+        except Exception as error:
+            raise PromptChatUsagePersistenceError(
+                "Prompt chat provider turn could not be recorded"
+            ) from error
+
+    def finish_unsuccessful_send(self, call_execution: CallExecution, index: int) -> None:
+        """Release this delivery's wait, leaving any overlapping send intact."""
+        try:
+            with transaction.atomic():
+                current = CallExecution.all_objects.select_for_update().get(
+                    pk=call_execution.pk
+                )
+                attempt = self._attempt_record(current)
+                pending = attempt.get("pending_sends", {})
+                key = str(index)
+                sends = pending.get(key, {})
+                if self._send_owner not in sends:
+                    return
+                del sends[self._send_owner]
+                if not sends:
+                    del pending[key]
+                self._save_pending_sends(attempt, pending)
+                current.save(update_fields=["call_metadata"])
+        except Exception as error:
+            raise PromptChatUsagePersistenceError(
+                "Prompt chat provider send could not be closed"
+            ) from error
+
+    def _attempt_record(self, call_execution: CallExecution) -> dict:
+        metadata = call_execution.call_metadata or {}
+        return metadata.get(PROMPT_CHAT_TURNS_KEY, {}).get(
+            self._attempt_key(call_execution), {}
+        )
+
+    def has_recorded_turns(self, call_execution: CallExecution) -> bool:
+        return bool(self._attempt_record(call_execution).get("turns"))
+
+    def seed_pre_journal_transcript(self, locked_call: CallExecution) -> None:
+        """Carry an older workflow's stored prefix into its first durable journal."""
+        metadata = locked_call.call_metadata or {}
+        attempt_key = self._attempt_key(locked_call)
+        if attempt_key in metadata.get(PROMPT_CHAT_TURNS_KEY, {}):
+            return
+        if not (metadata.get("chat_session_id") or metadata.get("vapi_chat_session_id")):
+            return
+        event_key = self._event_key(locked_call)
+        if event_key in metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {}):
+            return
+
+        stored = ChatMessageModel.no_workspace_objects.filter(
+            call_execution=locked_call, has_sdk_prompt_receipt=False
+        ).aggregate(
+            amount=Sum("tokens"),
+            turns=Count("pk", filter=Q(role=ChatMessageModel.RoleChoices.USER)),
+            replies=Count("pk", filter=Q(role=ChatMessageModel.RoleChoices.ASSISTANT)),
+        )
+        if not stored["turns"]:
+            return
+
+        # The prefix includes the original opening. Keep it in the opening
+        # slot so a replacement provider session does not add another opening.
+        # Later logical turns start after the persisted assistant replies.
+        metadata.setdefault(PROMPT_CHAT_TURNS_KEY, {})[attempt_key] = {
+            "run": self.run_id,
+            "event_key": event_key,
+            "turns": {"0": {"amount": stored["amount"] or 0, "turns": stored["turns"]}},
+            "stored_through": stored["replies"],
+        }
+        locked_call.call_metadata = metadata
+
+    def stored_through(self, call_execution: CallExecution) -> int:
+        return self._attempt_record(call_execution).get("stored_through", 0)
+
+    def mark_turn_stored(self, locked_call: CallExecution, index: int) -> None:
+        # Save this with the transcript, not with the independent usage write.
+        # A gap in stored messages must not cause reuse of a later turn's index.
+        attempt = self._attempt_record(locked_call)
+        if attempt and index > attempt.get("stored_through", 0):
+            attempt["stored_through"] = index
+            locked_call.save(update_fields=["call_metadata"])
+
+    def detach_recorded_usage(self, locked_call: CallExecution) -> None:
+        """Retain the old claim's settlement identity when rerun resets it."""
+        attempt = self._attempt_record(locked_call)
+        if attempt and not attempt.get("receipt"):
+            attempt.setdefault("run", self.run_id)
+            attempt.setdefault("event_key", self._event_key(locked_call))
+            attempt["detached"] = True
+
+    def _settlement_key(self, call_execution: CallExecution) -> str:
+        # Another delivery of the same claim may have frozen a receipt when
+        # the workflow run was (un)readable. Do not create a second receipt.
+        attempt = self._attempt_record(call_execution)
+        return (
+            attempt.get("receipt") or attempt.get("event_key") or self._event_key(call_execution)
+        )
+
+    def _recorded_totals(self, call_execution: CallExecution) -> tuple[int, int] | None:
+        turns = self._attempt_record(call_execution).get("turns")
+        if not turns:
+            return None
+        return (
+            sum(turn["amount"] for turn in turns.values()),
+            sum(turn["turns"] for turn in turns.values()),
+        )
+
+    def totals(self, call_execution: CallExecution) -> tuple[int, int]:
+        metadata = call_execution.call_metadata or {}
+        receipt = metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {}).get(
+            self._settlement_key(call_execution)
+        )
+        if receipt is not None:
+            return receipt["amount"], receipt["turns"]
+        recorded = self._recorded_totals(call_execution)
+        if recorded is not None:
+            return recorded
+        # Older terminal deliveries may only have their persisted transcript.
+        messages = ChatMessageModel.objects.filter(
+            call_execution=call_execution, has_sdk_prompt_receipt=False
+        )
+        return (
+            messages.aggregate(total=Sum("tokens"))["total"] or 0,
+            messages.filter(role=ChatMessageModel.RoleChoices.USER).count(),
+        )
+
+    def freeze_receipt(
+        self,
+        call_execution: CallExecution,
+        *,
+        persist: bool = False,
+        unstored_usage: tuple[int, int] = (0, 0),
+    ) -> str | None:
+        """Append on a locked row unless a logical turn can still complete."""
+        key = self._settlement_key(call_execution)
+        metadata = call_execution.call_metadata or {}
+        receipts = metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {})
+        existing = receipts.get(key)
+        if existing is not None:
+            recorded = self._recorded_totals(call_execution)
+            if recorded is not None and recorded != (
+                existing["amount"], existing["turns"]
+            ):
+                logger.info("prompt_chat_usage_tally_ignored", reason="receipt_frozen")
+            self.receipt_key = key
+            return key
+
+        attempt_record = self._attempt_record(call_execution)
+        if _prompt_chat_turn_can_complete(attempt_record, timezone.now().timestamp()):
+            return None
+
+        self.receipt_key = key
+        amount, turns = self.totals(call_execution)
+        tokens, extra_turns = unstored_usage
+        receipt = {
+            "run": attempt_record.get("run", self.run_id),
+            "amount": amount + tokens,
+            "turns": turns + extra_turns,
+            "state": "pending",
+        }
+        attempt_record = self._attempt_record(call_execution)
+        if attempt_record:
+            attempt_record["receipt"] = key
+        call_execution.call_metadata = {
+            **metadata,
+            PROMPT_CHAT_RECEIPTS_KEY: {**receipts, key: receipt},
+        }
+        if persist:
+            call_execution.save(update_fields=["call_metadata"])
+        return key
+
+    def freeze_recorded_receipt(
+        self, locked_call: CallExecution, *, session_id: str | None
+    ) -> str | None:
+        # A stale or failed attempt can settle its ledger, but the locked
+        # row's transcript might belong to another claim.
+        metadata = locked_call.call_metadata or {}
+        receipts = metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {})
+        if self._settlement_key(locked_call) in receipts:
+            return self.freeze_receipt(locked_call)
+        if self._recorded_totals(locked_call) is None:
+            return None
+        current_session = metadata.get("chat_session_id") or metadata.get("vapi_chat_session_id")
+        if (
+            not locked_call.deleted
+            and locked_call.status in PROMPT_CHAT_ACTIVE_STATUSES
+            and self._attempt_key(locked_call)
+            == PromptChatUsage.from_call(locked_call)._attempt_key(locked_call)
+            and (
+                session_id != current_session
+                or self.run_id != metadata.get(PROMPT_CHAT_USAGE_RUN_KEY)
+            )
+        ):
+            # Only the active delivery can settle this shared journal. A
+            # run can be adopted before its delivery installs a new session.
+            return None
+        return self.freeze_receipt(locked_call, persist=True)
+
+
+def preserve_unjournaled_prompt_chat(locked_call: CallExecution) -> None:
+    """Seed a legacy transcript before settlement or deletion, under the call lock."""
+    metadata = locked_call.call_metadata or {}
+    run = metadata.get(PROMPT_CHAT_USAGE_RUN_KEY)
+    if (
+        not isinstance(run, str)
+        or not run
+        or not (metadata.get("chat_session_id") or metadata.get("vapi_chat_session_id"))
+        or any(key in metadata for key in (
+            PROMPT_CHAT_TURNS_KEY, PROMPT_CHAT_RECEIPTS_KEY, PROMPT_CHAT_TERMINAL_KEY,
+        ))
+        or locked_call.simulation_call_type != CallExecution.SimulationCallType.TEXT
+        or locked_call.test_execution.run_test.source_type != RunTest.SourceTypes.PROMPT
+    ):
+        return
+
+    # Only a deterministic event ID can deduplicate with a publication from
+    # before receipts. Existing usage records also disqualify the fallback:
+    # their turns may already be represented in the transcript.
+    usage = PromptChatUsage.from_call(locked_call)
+    usage.receipt_key = _text_call_event_id(locked_call, run)
+    if usage.receipt_key is not None:
+        usage.seed_pre_journal_transcript(locked_call)
+
+
+def recover_prompt_chat_receipts(
+    locked_call: CallExecution, *, delivery: PromptChatUsage | None = None
+) -> None:
+    """Freeze journals that no longer have an active owner, under the call lock."""
+    metadata = locked_call.call_metadata or {}
+    # A terminal handoff stops the provider loop even if the transcript store
+    # was interrupted. Sweep its usage as soon as outstanding sends resolve.
+    active = not locked_call.deleted and (
+        locked_call.status == CallExecution.CallStatus.ONGOING
+        or (
+            locked_call.status == CallExecution.CallStatus.ANALYZING
+            and PROMPT_CHAT_TERMINAL_KEY not in metadata
+        )
+    )
+    if not active and delivery is None:
+        preserve_unjournaled_prompt_chat(locked_call)
+    journals = metadata.get(PROMPT_CHAT_TURNS_KEY, {})
+    if not journals:
+        return
+    current = PromptChatUsage.from_call(locked_call)
+    current_key = current._attempt_key(locked_call)
+    delivery_key = delivery._attempt_key(locked_call) if delivery is not None else None
+    receipts = metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {})
+    updated = False
+    now = timezone.now().timestamp()
+    for attempt_key, attempt in journals.items():
+        if attempt.get("receipt") or not attempt.get("turns"):
+            continue
+        if delivery_key is not None and delivery_key != attempt_key:
+            continue
+        if attempt_key == current_key:
+            if active:
+                continue
+            owner = current
+        elif (
+            attempt.get("detached")
+            or delivery_key == attempt_key
+            or (not active and attempt.get("event_key"))
+        ):
+            # Detached journals retain their identity even after the call's
+            # current run is replaced. A redelivery can also recover an older
+            # journal written before that identity was persisted in metadata.
+            owner = delivery
+        else:
+            continue
+
+        if _prompt_chat_turn_can_complete(attempt, now):
+            continue
+        key = attempt.get("event_key") or (owner._event_key(locked_call) if owner else None)
+        if key is None:
+            continue
+        turns = attempt["turns"].values()
+        if key not in receipts:
+            if any(not turn["turns"] for turn in turns):
+                logger.warning(
+                    "prompt_chat_provider_turn_unresolved",
+                    reason="provider_result_unconfirmed",
+                    call_execution_id=str(locked_call.id),
+                )
+            receipts[key] = {
+                "run": attempt.get("run", owner.run_id if owner else None),
+                "amount": sum(turn["amount"] for turn in turns),
+                "turns": sum(turn["turns"] for turn in turns),
+                "state": "pending",
+            }
+        attempt["receipt"] = key
+        updated = True
+    if updated:
+        metadata[PROMPT_CHAT_RECEIPTS_KEY] = receipts
+        locked_call.save(update_fields=["call_metadata"])
+
+
+def _text_call_event_id(call_execution: CallExecution, run_id: str | None) -> str | None:
+    return step_event_id(
+        {"evaluated": call_execution.id, "run": run_id, "evaluator": "text_call"}
+    )
+
+
+def _text_call_event(
+    call_execution: CallExecution, amount: int, turns: int, event_id: str | None
+):
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return None
+
+    return emit, UsageEvent(
+        **({"event_id": event_id} if event_id else {}),
+        org_id=str(call_execution.test_execution.run_test.organization_id),
+        event_type=BillingEventType.TEXT_CALL,
+        amount=amount,
+        properties={
+            "source": "simulate",
+            "source_id": str(call_execution.id),
+            "turns": turns,
+            "total_tokens": amount,
+        },
+    )
+
+
+def _publish_text_call_event(call_execution, emit, event, *, retry: bool) -> None:
+    try:
+        try:
+            emit(event)
+        except Exception:
+            if not retry:
+                raise
+            # A timeout can follow acceptance. Retry the same event object.
+            emit(event)
+    except Exception:
+        logger.warning(
+            "text_call_usage_emit_failed",
+            reason="publish_failed",
+            call_execution_id=str(call_execution.id),
+        )
+        raise PromptChatUsagePublishError("Text call usage publish failed") from None
+
+
+def flush_prompt_chat_receipts(
+    call_execution: CallExecution, key: str | None = None
+) -> bool:
+    """Send committed usage, irrespective of the current claim on the call.
+
+    Only the receipt ledger is updated here. Concurrent deliveries may send
+    the same event; the consumer accepts it once under that receipt's event ID.
+    Return whether a specific key was found in the durable ledger.
+    """
+    # A committed receipt remains owed after a soft delete.
+    rows = CallExecution.all_objects.filter(pk=call_execution.pk)
+    metadata = rows.values_list("call_metadata", flat=True).get() or {}
+    receipts = metadata.get(PROMPT_CHAT_RECEIPTS_KEY, {})
+    publish_error = None
+    for receipt_key, receipt in receipts.items():
+        if (key is not None and key != receipt_key) or receipt["state"] != "pending":
+            continue
+
+        if receipt_key.startswith("unkeyed:"):
+            # Omit the ID on the first construction, then keep the generated
+            # ID so a lost acknowledgement cannot create another fresh event.
+            with transaction.atomic():
+                locked = rows.select_for_update().get()
+                ledger = locked.call_metadata[PROMPT_CHAT_RECEIPTS_KEY]
+                current = ledger[receipt_key]
+                if current["state"] != "pending":
+                    continue
+                event = _text_call_event(
+                    call_execution,
+                    current["amount"],
+                    current["turns"],
+                    current.get("event_id"),
+                )
+                if event is None:
+                    continue
+                if "event_id" not in current:
+                    ledger[receipt_key] = {**current, "event_id": str(event[1].event_id)}
+                    locked.save(update_fields=["call_metadata"])
+        else:
+            event = _text_call_event(
+                call_execution, receipt["amount"], receipt["turns"], receipt_key
+            )
+        if event is None:
+            continue
+        try:
+            _publish_text_call_event(call_execution, publish_acknowledged, event[1], retry=True)
+        except PromptChatUsagePublishError as error:
+            publish_error = error
+            continue
+        with transaction.atomic():
+            locked = rows.select_for_update().get()
+            ledger = locked.call_metadata[PROMPT_CHAT_RECEIPTS_KEY]
+            current = ledger[receipt_key]
+            if current["state"] == "pending":
+                ledger[receipt_key] = {**current, "state": "sent"}
+                locked.save(update_fields=["call_metadata"])
+    if publish_error is not None:
+        raise publish_error
+    return key in receipts
 
 
 class TestExecutor:
@@ -394,12 +1193,14 @@ class TestExecutor:
         Args:
             monitor_interval: How often to check test progress (seconds)
             initialize_voice_service: Whether to initialize voice-provider services.
+                Only a run that calls a voice agent needs them; with no Vapi
+                API key set, asking for them raises ``VoiceProviderKeyMissing``.
         """
         self.monitor_interval = monitor_interval
         self.running = False
         self.monitor_thread = None
         self.voice_service_manager = (
-            VoiceServiceManager(system_voice_provider=system_voice_provider)
+            _build_voice_service_manager(system_voice_provider)
             if initialize_voice_service and VoiceServiceManager
             else None
         )
@@ -514,7 +1315,12 @@ class TestExecutor:
                                 error_msg = f"Outbound call {call.id} is missing an api_key on AgentVersion {agent_version.id if agent_version else None}. Cancelling."
                                 logger.error(error_msg)
                                 call.status = CallExecution.CallStatus.FAILED
-                                call.ended_reason = "Configuration error: Missing API key for outbound call."
+                                set_ended_reason(
+                                    call,
+                                    "Configuration error: Missing API key for "
+                                    "outbound call.",
+                                    EndedReasonSource.FIXED,
+                                )
                                 call.completed_at = timezone.now()
                                 call.save()
                                 continue
@@ -552,10 +1358,12 @@ class TestExecutor:
                         # Mark call as failed for any error
                         try:
                             call.status = CallExecution.CallStatus.FAILED
-                            call.ended_reason = f"Error: {error_message[:10000]}"
+                            set_ended_reason(
+                                call, CALL_STOPPED, EndedReasonSource.FIXED
+                            )
                             call.completed_at = timezone.now()
                             call.call_metadata = call.call_metadata or {}
-                            call.call_metadata["error"] = error_message
+                            call.call_metadata["error"] = CALL_STOPPED
                             call.call_metadata["failure_reason"] = "api_error"
                             call.save(
                                 update_fields=[
@@ -733,6 +1541,26 @@ class TestExecutor:
                     "run_test_id": run_test_id,
                 }
 
+            # Resolve the saved selection before creating an execution. Rows are
+            # checked against all attached scenarios so executing a scenario
+            # subset still intersects, rather than rejects, the selection. Saved
+            # rows that are no longer available are skipped; the run is refused
+            # only when none of them is left.
+            selected_row_ids, skipped_row_count = self._saved_row_selection(run_test)
+            if skipped_row_count:
+                logger.warning(
+                    "saved_dataset_rows_skipped",
+                    run_test_id=str(run_test.id),
+                    skipped_row_count=skipped_row_count,
+                    remaining_row_count=len(selected_row_ids),
+                )
+                if not selected_row_ids:
+                    return {
+                        "success": False,
+                        "error": SAVED_ROWS_NONE_LEFT,
+                        "run_test_id": run_test_id,
+                    }
+
             # Create TestExecution record in a separate transaction
             try:
                 # Get simulator agent and agent definition
@@ -751,34 +1579,10 @@ class TestExecutor:
                 else:
                     simulator_agent = run_test.simulator_agent
 
-                from simulate.services.harness_usage import (
-                    NATIVE_RUN_BUDGET_KEY,
-                    is_cloud_billing_active,
-                )
+                execution_metadata = {}
+                if selected_row_ids:
+                    execution_metadata["skipped_dataset_row_count"] = skipped_row_count
 
-                should_track_budget = track_run_budget
-                if should_track_budget is None:
-                    should_track_budget = False
-                    if agent_definition is not None:
-                        from simulate.services.hosted_runner import agent_field_for_run
-
-                        should_track_budget = (
-                            agent_field_for_run(
-                                run_test, "agent_type", agent_definition.agent_type
-                            )
-                            == AgentDefinition.AgentTypeChoices.VOICE
-                        )
-
-                exec_meta: dict[str, Any] = {
-                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-                }
-                if should_track_budget and (
-                    max_credits is not None or is_cloud_billing_active()
-                ):
-                    exec_meta[NATIVE_RUN_BUDGET_KEY] = {
-                        "max_credits": max_credits,
-                        "eval_cost_usd": "0.0000",
-                    }
                 test_execution_record = TestExecution.objects.create(
                     run_test=run_test,
                     status=TestExecution.ExecutionStatus.PENDING,
@@ -789,7 +1593,7 @@ class TestExecutor:
                     simulator_agent=simulator_agent,
                     agent_definition=agent_definition,
                     agent_version=agent_version,
-                    execution_metadata=exec_meta,
+                    execution_metadata=execution_metadata,
                 )
             except Exception as e:
                 logger.error(f"Error creating TestExecution record: {str(e)}")
@@ -825,6 +1629,10 @@ class TestExecutor:
                     scenario_objects[scenario_id] = scenario
 
                     row_ids = self._parse_dataset_scenario(scenario)
+                    if selected_row_ids:
+                        row_ids = [
+                            row_id for row_id in row_ids if row_id in selected_row_ids
+                        ]
                     # Convert row IDs to call data format
                     calls_to_make = [
                         {"row_id": row_id, "metadata": {}} for row_id in row_ids
@@ -936,6 +1744,7 @@ class TestExecutor:
                 "status": "started",
                 "total_scenarios": len(scenario_ids),
                 "total_calls": total_calls,
+                "skipped_dataset_row_count": skipped_row_count,
             }
 
         except ObjectDoesNotExist:
@@ -1072,12 +1881,48 @@ class TestExecutor:
             logger.error(f"Error parsing dataset scenario {scenario.id}: {str(e)}")
             return []
 
+    def _saved_row_selection(self, run_test: RunTest) -> tuple[set[str], int]:
+        """The saved dataset rows a run can still run, and how many it skips.
+
+        A saved row runs while it is a live row of a live dataset that a
+        scenario attached to the run test uses, with that scenario and dataset
+        in the run test's organization and, by the shared workspace rule, its
+        workspace: a default workspace also covers rows with no workspace. A
+        saved id that is not a UUID, or names no such row, is skipped. With no
+        rows saved this returns an empty set and 0, and every row runs.
+        """
+        saved_row_ids = {
+            str(UUID(str(row_id))) if _is_uuid(row_id) else str(row_id)
+            for row_id in run_test.dataset_row_ids or []
+        }
+        row_ids = {row_id for row_id in saved_row_ids if _is_uuid(row_id)}
+        if not row_ids:
+            return set(), len(saved_row_ids)
+        workspace = run_test.workspace
+        attached_dataset_ids = run_test.scenarios.filter(
+            workspace_scope_q(workspace),
+            organization=run_test.organization,
+        ).values_list("dataset_id", flat=True)
+        available_row_ids = {
+            str(row_id)
+            for row_id in Row.objects.filter(
+                workspace_scope_q(workspace, "dataset__workspace"),
+                id__in=row_ids,
+                dataset_id__in=attached_dataset_ids,
+                dataset__organization=run_test.organization,
+                dataset__deleted=False,
+            ).values_list("id", flat=True)
+        }
+        return available_row_ids, len(saved_row_ids) - len(available_row_ids)
+
     def _get_row_data_and_generate_prompt(
         self,
         row_id: str,
         base_prompt: str,
         agent_version: AgentVersion | None,
         call_type: str | None = None,
+        *,
+        organization_id=None,
     ) -> dict[str, Any]:
         """
         Get row data from dataset and generate dynamic prompt
@@ -1085,13 +1930,21 @@ class TestExecutor:
         Args:
             row_id: ID of the Row from dataset
             base_prompt: The base prompt template from simulator agent
+            organization_id: When given, read the row only from a dataset of
+                this organization (the execution's). Callers that run with no
+                workspace bound, such as the runner's /batch ingest, pass it:
+                Row has no workspace of its own, so no manager filters it
+                (T6 #7e). A row of another organization reads as missing.
 
         Returns:
             Dict containing row data and dynamic prompt
         """
         try:
             # Get the row
-            row = Row.objects.get(id=row_id)
+            rows = Row.objects.filter(id=row_id)
+            if organization_id is not None:
+                rows = rows.filter(dataset__organization_id=organization_id)
+            row = rows.get()
 
             # Get all cells for this row
             cells = Cell.objects.filter(row=row)
@@ -2255,7 +3108,9 @@ class TestExecutor:
 
         Requires Redis — ``check_usage`` is Redis-backed. If Redis is
         unavailable the ``except`` branch fails closed (returns
-        ``allowed=False``), which is the safer default.
+        ``allowed=False``), which is the safer default. Its reason is the
+        fixed ``USAGE_CHECK_FAILED``: callers store the reason on the call,
+        so the exception's text goes only to the log.
 
         Args:
             organization: Organization object.
@@ -2282,7 +3137,7 @@ class TestExecutor:
 
         except Exception as e:
             logger.error(f"Error checking call balance: {str(e)}")
-            return False, 0, 0, f"Error checking balance: {str(e)}"
+            return False, 0, 0, USAGE_CHECK_FAILED
 
     def _validate_call_prerequisites(
         self, run_test: RunTest, scenario: Scenarios, call_data: dict[str, Any]
@@ -2514,7 +3369,7 @@ class TestExecutor:
                     prompt=fallback_prompt,
                     voice_provider=validated_data.get("voice_provider", "elevenlabs"),
                     voice_name=validated_data.get("voice_name", "marissa"),
-                    model=validated_data.get("model", "gpt-4"),
+                    model=validated_data.get("model", "gpt-4o"),
                     llm_temperature=validated_data.get("llm_temperature", 0.7),
                     initial_message=validated_data.get("initial_message", "Hi!"),
                     max_call_duration_in_minutes=validated_data.get(
@@ -2694,8 +3549,10 @@ class TestExecutor:
                 # Update call execution status without clobbering call_metadata written
                 # by locked_call_metadata_update (failure_code='usage_exhausted').
                 call_execution.status = CallExecution.CallStatus.FAILED
-                call_execution.ended_reason = (
-                    balance_error[:10000] if balance_error else "Insufficient balance"
+                set_ended_reason(
+                    call_execution,
+                    balance_error[:10000] if balance_error else "Insufficient balance",
+                    EndedReasonSource.USAGE,
                 )
                 call_execution.ended_at = timezone.now()
                 call_execution.save(
@@ -2841,7 +3698,6 @@ class TestExecutor:
                 metadata["call_direction"] = "outbound"
                 metadata["user_assistant_id"] = snapshot.get("assistant_id")
                 metadata["user_phone_number"] = call_execution_phone_number
-                metadata["user_api_key"] = snapshot.get("api_key")
 
             # Ensure call_data metadata is a dictionary
             call_metadata = call_data.get("metadata", {})
@@ -2892,8 +3748,9 @@ class TestExecutor:
 
                 # Update call execution status to failed
                 call_execution.status = CallExecution.CallStatus.FAILED
-                error_msg = f"{str(e)}"
-                call_execution.ended_reason = error_msg[:10000]
+                set_ended_reason(
+                    call_execution, CALL_COULD_NOT_START, EndedReasonSource.FIXED
+                )
                 call_execution.ended_at = timezone.now()
                 call_execution.save()
 
@@ -2906,7 +3763,7 @@ class TestExecutor:
                     "end_time": None,
                     "duration": None,
                     "success": False,
-                    "error": f"{str(e)}",
+                    "error": CALL_COULD_NOT_START,
                 }
 
             # Step 8: Update CallExecution record
@@ -3101,10 +3958,15 @@ class TestExecutor:
 
             cancelled_calls = 0
             failed_cancellations = 0
-            call_executions.update(
+            end_calls_with_reason(
+                call_executions,
+                "Cancelled by user",
+                EndedReasonSource.FIXED,
                 status=CallExecution.CallStatus.CANCELLED,
-                ended_reason="Cancelled by user",
             )
+            # A fresh queryset: the loop below reads the calls as they are now,
+            # not the rows cached by the loop above.
+            call_executions = call_executions.all()
 
             logger.info(
                 f"Cancelled {cancelled_calls} CallExecution records, {failed_cancellations} failed"
@@ -3373,10 +4235,12 @@ class TestExecutor:
                 # Mark call as failed for any error
                 try:
                     call_execution.status = CallExecution.CallStatus.FAILED
-                    call_execution.ended_reason = f"Error: {error_message[:10000]}"  # Truncate long error messages
+                    set_ended_reason(
+                        call_execution, CALL_STOPPED, EndedReasonSource.FIXED
+                    )
                     call_execution.ended_at = timezone.now()
                     call_execution.call_metadata = call_execution.call_metadata or {}
-                    call_execution.call_metadata["error"] = error_message
+                    call_execution.call_metadata["error"] = CALL_STOPPED
                     call_execution.call_metadata["failure_reason"] = "api_error"
                     call_execution.save(
                         update_fields=[
@@ -3522,8 +4386,16 @@ class TestExecutor:
                         call_execution.duration_seconds = 0
                         call_execution.status = CallExecution.CallStatus.FAILED
                     ended_reason = call_data.ended_reason
-                    call_execution.ended_reason = (
-                        ended_reason[:10000] if ended_reason else None
+                    # Bland keeps its error message in the same field.
+                    voice_provider = voice_service_manager.system_voice_provider
+                    set_ended_reason(
+                        call_execution,
+                        ended_reason[:10000] if ended_reason else None,
+                        (
+                            EndedReasonSource.PROVIDER_ERROR
+                            if voice_provider == ProviderChoices.BLAND
+                            else EndedReasonSource.PROVIDER
+                        ),
                     )
 
                 # Store cost information
@@ -3737,10 +4609,15 @@ class TestExecutor:
                 # Store metadata if available
                 if call_data.metadata:
                     # Merge with existing metadata
+                    # The provider's metadata never sets where the end reason
+                    # came from.
                     existing_metadata = call_execution.call_metadata or {}
-                    existing_metadata |= call_data.metadata.get(provider_key, {})
+                    existing_metadata |= without_ended_reason_source(
+                        call_data.metadata.get(provider_key, {})
+                    )
                     call_execution.call_metadata = (
-                        existing_metadata | call_data.metadata
+                        existing_metadata
+                        | without_ended_reason_source(call_data.metadata)
                     )
 
                 call_execution.transcript_available = call_data.transcript_available
@@ -3924,30 +4801,26 @@ class TestExecutor:
 
     @staticmethod
     def _deduct_call_cost(
-        call_execution: CallExecution, *, attempt_messages_only: bool = False
+        call_execution: CallExecution,
+        *,
+        prompt_usage: PromptChatUsage | None = None,
     ):
-        """
-        Deduct cost for completed voice call based on duration
-
-        Args:
-            call_execution: CallExecution object with duration information
-            attempt_messages_only: For a text call, charge only the messages
-                stored since ``started_at`` (this attempt's), not those of
-                earlier attempts a rerun kept. Native chats pass True.
-        """
+        """Record call usage; prompt callers publish separately from the ledger."""
         try:
             # Get organization from the call execution
             organization = call_execution.test_execution.run_test.organization
 
             if call_execution.simulation_call_type == SimulationCallType.TEXT:
-                no_of_fagi_agent_turns, total_tokens = text_call_usage_totals(
-                    call_execution, since_start=attempt_messages_only
-                )
-
-                # Legacy charge, kept apart from the usage event below: a
-                # failed legacy write must not drop the call's only TEXT_CALL
-                # event.
-                try:
+                usage = prompt_usage or PromptChatUsage.from_call(call_execution)
+                receipts = (call_execution.call_metadata or {}).get(PROMPT_CHAT_RECEIPTS_KEY, {})
+                receipt = receipts.get(usage.receipt_key) if prompt_usage is not None else None
+                if receipt is not None:
+                    # A terminal SDK handoff names its own receipt even when
+                    # the call has a separate dispatch journal.
+                    total_tokens, no_of_fagi_agent_turns = receipt["amount"], receipt["turns"]
+                else:
+                    total_tokens, no_of_fagi_agent_turns = usage.totals(call_execution)
+                if prompt_usage is None or not prompt_usage.legacy_attempted:
                     api_call_type_instance, created = APICallType.objects.get_or_create(
                         name="text_call",
                         defaults={
@@ -3962,6 +4835,10 @@ class TestExecutor:
                         "reference_id": str(call_execution.id),
                         "source": "text_call",
                     }
+                    if prompt_usage is not None:
+                        # If storage rolls back after the adapter was invoked,
+                        # the attempt still emits but does not invoke it again.
+                        prompt_usage.legacy_attempted = True
                     deduct_cost_for_request(
                         organization=organization,
                         api_call_type="text_call",
@@ -3975,28 +4852,21 @@ class TestExecutor:
                     logger.info(
                         f"Successfully deducted cost for chat call {call_execution.id}"
                     )
-                except Exception:
-                    logger.exception(
-                        "text_call_legacy_charge_failed",
-                        call_execution_id=str(call_execution.id),
-                    )
 
-                # Dual-write: the TEXT_CALL usage event of a completed chat.
-                # Every emit for one attempt (this one run twice, or a
-                # partial-usage charge) carries the same event_id. No
-                # tokens, no event.
-                try:
-                    emit_text_call_usage(
+                if prompt_usage is not None:
+                    return
+                event = _text_call_event(
+                    call_execution,
+                    total_tokens,
+                    no_of_fagi_agent_turns,
+                    _text_call_event_id(call_execution, usage.run_id),
+                )
+                if event is not None:
+                    metadata = call_execution.call_metadata or {}
+                    _publish_text_call_event(
                         call_execution,
-                        org_id=str(organization.id),
-                        total_tokens=total_tokens,
-                        turns=no_of_fagi_agent_turns,
-                        outcome="completed",
-                    )
-                except Exception:
-                    logger.exception(
-                        "text_call_usage_event_failed",
-                        call_execution_id=str(call_execution.id),
+                        *event,
+                        retry=PROMPT_CHAT_USAGE_RUN_KEY in metadata,
                     )
 
                 return
@@ -4077,6 +4947,9 @@ class TestExecutor:
             except Exception:
                 pass
 
+        except PromptChatUsagePublishError:
+            # Legacy callers do not have an activity receipt to retry.
+            pass
         except Exception as e:
             logger.error(f"Error deducting call cost for {call_execution.id}: {str(e)}")
             traceback.print_exc()
@@ -5432,8 +6305,19 @@ class TestExecutor:
             #     else []
             # )
             scenario_ids = call_execution.test_execution.scenario_ids
+            # Grading runs with no workspace bound, so the manager adds no tenant
+            # filter. Every scenario, column and dataset read here is limited to
+            # the execution's own organization. An id of another organization's
+            # scenario, stored before execute checked scenario_ids (T6 #7e), then
+            # adds none of its columns to the cell-read gate below and no name
+            # to the mismatch message.
+            organization_id = call_execution.test_execution.run_test.organization_id
             scenario_column_order_qs = (
-                Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+                Scenarios.objects.filter(
+                    id__in=scenario_ids,
+                    organization_id=organization_id,
+                    deleted=False,
+                )
                 .select_related("dataset")
                 .values_list("dataset__column_order", flat=True)
             )
@@ -5539,14 +6423,17 @@ class TestExecutor:
                         column_scenario_name = None
                         try:
                             column = Column.objects.select_related("dataset").get(
-                                id=value, deleted=False
+                                id=value,
+                                dataset__organization_id=organization_id,
+                                deleted=False,
                             )
                             column_name = column.name
                             if column.dataset:
                                 column_dataset_name = column.dataset.name
                                 # Find which scenario uses this dataset
                                 column_scenario = Scenarios.objects.get(
-                                    dataset=column.dataset
+                                    dataset=column.dataset,
+                                    organization_id=organization_id,
                                 )
                                 if column_scenario:
                                     column_scenario_name = column_scenario.name
@@ -5556,7 +6443,9 @@ class TestExecutor:
                         # Get test scenario names for context
                         test_scenarios = list(
                             Scenarios.objects.filter(
-                                id__in=scenario_ids, deleted=False
+                                id__in=scenario_ids,
+                                organization_id=organization_id,
+                                deleted=False,
                             ).values_list("name", flat=True)
                         )
                         test_scenarios_str = (
@@ -5692,8 +6581,8 @@ class TestExecutor:
                 template=eval_template,
                 org=organization,
                 model=eval_config.model,
-                kb_id=eval_config.kb_id,
-                error_localizer=eval_config.error_localizer and not check_run,
+                kb_id=eval_config.kb_id_id,
+                error_localizer=eval_config.error_localizer,
                 workspace=call_execution.test_execution.run_test.workspace,
                 source=source,
                 call_context=_call_context,

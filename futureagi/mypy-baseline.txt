@@ -6008,6 +6008,7 @@ tracer/services/trace_investigation.py:0: error: Value of type "object" is not i
 tracer/services/trace_investigation.py:0: error: Value of type "object" is not indexable  [index]
 tracer/services/trace_investigation.py:0: error: Value of type "object" is not indexable  [index]
 tracer/services/trace_investigation.py:0: error: Value of type "object" is not indexable  [index]
+tracer/services/users_list_manager.py:0: error: 'Settings' object has no attribute 'EXACT_GRAPH_MIN_REMAINING_MS'  [misc]
 tracer/services/users_list_manager.py:0: error: 'Settings' object has no attribute 'USER_LIST_PAGE_WALL_MS'  [misc]
 tracer/services/users_list_manager.py:0: error: All conditional function variants must have identical signatures  [misc]
 tracer/services/users_list_manager.py:0: error: Argument "allowed_eval_config_ids_by_project" to "build_eval_query" of "UserListQueryBuilder" has incompatible type "dict[str, list[str]]"; expected "dict[str, list[str] | tuple[str, ...]] | None"  [arg-type]

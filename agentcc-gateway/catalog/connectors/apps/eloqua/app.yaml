@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "eloqua"
+version: "1.0.0"
+name: "Oracle Eloqua"
+description: "Enterprise cross-channel B2B marketing automation with campaign canvases and CDOs."
+vendor:
+  name: "Oracle"
+  domains:
+    - "eloqua.com"
+    - "oracle.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketing-automation"
+  - "enterprise-marketing"
+  - "campaigns"
+tags:
+  - "eloqua"
+  - "enterprise"
+  - "segments"
+  - "cdo"
+docsUrl: "https://docs.oracle.com/en/cloud/saas/marketing/eloqua-develop/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oracle.com/en/cloud/saas/marketing/eloqua-develop/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

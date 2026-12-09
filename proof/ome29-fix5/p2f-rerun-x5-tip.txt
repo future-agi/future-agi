@@ -1,0 +1,114 @@
+2026/11/27 17:48:09 INFO parsed litellm pricing data loaded=4466 skipped=536
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (12.84s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (72.41s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (12.12s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (12.19s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.66s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (12.21s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.89s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (12.35s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.77s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.71s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.69s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.50s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (69.80s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.01s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (11.70s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.58s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (12.25s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (11.42s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (11.83s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.11s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.26s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.09s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.02s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (68.04s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.07s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (11.56s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.08s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (11.60s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (11.19s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (11.54s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.02s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.06s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.17s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.04s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (67.96s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.07s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (11.53s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.18s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (11.53s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (11.15s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (11.51s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.20s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (12.15s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.25s)
+=== RUN   TestOrgIPACLAppliesWithGlobalIPACLDisabled
+--- PASS: TestOrgIPACLAppliesWithGlobalIPACLDisabled (11.38s)
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API
+=== RUN   TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync
+--- PASS: TestOrgIPACLUpdateAppliesToNextRequest (68.72s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_admin_API (11.32s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/defaults_via_control_plane_sync (11.66s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_admin_API (11.22s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/budgets_only_via_control_plane_sync (11.73s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_admin_API (11.25s)
+    --- PASS: TestOrgIPACLUpdateAppliesToNextRequest/guardrails_via_control_plane_sync (11.54s)
+=== RUN   TestR7KeyAllowedIPsEveryPipelineRoute
+--- PASS: TestR7KeyAllowedIPsEveryPipelineRoute (11.22s)
+=== RUN   TestR7OrgIPACLReadsTheTrustedClientIP
+--- PASS: TestR7OrgIPACLReadsTheTrustedClientIP (11.17s)
+=== RUN   TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch
+--- PASS: TestR7OrgIPACLEveryKeyGatedRouteWithTheNodeSwitch (11.18s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/cmd/agentcc	576.993s
+exit 0

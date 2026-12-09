@@ -103,7 +103,7 @@ def other_org(db, organization):
     WorkspaceMembership.no_workspace_objects.create(
         user=user_b,
         workspace=workspace_b,
-        role="Workspace Owner",
+        role="workspace_admin",
         level=Level.OWNER,
         is_active=True,
         organization_membership=membership,

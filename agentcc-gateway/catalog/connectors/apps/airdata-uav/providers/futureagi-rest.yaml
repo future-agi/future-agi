@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "airdata-uav"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/airdata-uav/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "AirData UAV API key"
+      help: "API credential from your AirData UAV developer settings."
+      helpUrl: "https://app.airdata.com/wiki/Help/API"
+  verify:
+    tool: "list_uav_flights"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://app.airdata.com/wiki/Help/API"
+    format: "openapi-3"
+    sha256: "b584f60dd0a5b35b6c859a1029075661f7450ffe8730df4acf88de7b9930e8e1"
+    licence: "Vendor API specification at airdata.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://app.airdata.com/wiki/Help/API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

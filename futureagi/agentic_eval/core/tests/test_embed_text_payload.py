@@ -154,18 +154,34 @@ class TestEmbedTextPayload:
 
 
 class FakeVectorDB:
-    """Records the query vectors and answers with one stored feedback row."""
+    """Records the reads and answers with one stored feedback row.
+
+    The feedback lookup reads through ``execute_read`` with the scoped SQL
+    and gets ``(id, vector, metadata keys, metadata values, distance)`` rows.
+    """
 
     def __init__(self):
-        self.queries = []
+        self.reads = []
 
-    def vector_similarity_search(self, table_name, query_vector, *args, **kwargs):
-        self.queries.append(query_vector)
-        return [("row", {"item_id": "fb-1", "feedback_comment": "too vague"}, 0.1)]
+    def execute_read(self, query, params):
+        self.reads.append((query, params))
+        return [
+            (
+                "row",
+                list(VECTOR),
+                ["item_id", "feedback_comment"],
+                ["fb-1", "too vague"],
+                0.1,
+            )
+        ]
 
 
 class TestFewShotRetrievalWithStructuredInputs:
-    """The few-shot lookup each eval runs, end to end, with JSON eval inputs."""
+    """The few-shot lookup each eval runs, end to end, with JSON eval inputs.
+
+    Feedback retrieval is scoped to an organization and a workspace and
+    returns nothing without both, so each lookup names the two.
+    """
 
     @pytest.fixture
     def manager(self, client, monkeypatch):
@@ -215,10 +231,15 @@ class TestFewShotRetrievalWithStructuredInputs:
                 inputs=[eval_input],
                 input_cols=["input"],
                 organization_id="org-1",
+                workspace_id="ws-1",
             )
 
         assert examples == [[{"item_id": "fb-1", "feedback_comment": "too vague"}]]
         assert service.payloads == [{"text": [str(eval_input)], "input_type": "text"}]
+        assert manager.db_client.reads
+        for _, params in manager.db_client.reads:
+            assert params["feedback_organization_id"] == "org-1"
+            assert params["feedback_workspace_id"] == "ws-1"
 
     @pytest.mark.parametrize(
         "eval_input",
@@ -233,7 +254,9 @@ class TestFewShotRetrievalWithStructuredInputs:
                 inputs=[eval_input],
                 input_cols=["input"],
                 organization_id="org-1",
+                workspace_id="ws-1",
             )
 
         assert examples == []
         assert service.payloads == []
+        assert manager.db_client.reads == []

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "eligible-api"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/eligible-api/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Eligible API key"
+      help: "API credential from your Eligible developer settings."
+      helpUrl: "https://eligible.com/docs/"
+  verify:
+    tool: "list_coverage_all_checks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://eligible.com/docs/"
+    format: "openapi-3"
+    sha256: "ced6d50e344dd5b7c45b844a5e546f332ec879f0579fbb6d80f6c5c86bc0c999"
+    licence: "Vendor API specification at eligible.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://eligible.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

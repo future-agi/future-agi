@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "hetzner-cloud"
+version: "1.0.0"
+name: "Hetzner Cloud"
+description: "Provision Hetzner Cloud servers, block volumes, floating IPs, and private networks."
+vendor:
+  name: "Hetzner Online"
+  domains:
+    - "hetzner.com"
+    - "hetzner.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "infrastructure"
+  - "vps"
+tags:
+  - "hetzner"
+  - "servers"
+  - "volumes"
+  - "firewalls"
+docsUrl: "https://docs.hetzner.cloud"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hetzner.cloud"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

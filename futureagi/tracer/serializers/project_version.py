@@ -1,6 +1,3 @@
-from typing import cast
-
-from django.db.models import Q
 from rest_framework import serializers
 
 from model_hub.models.develop_annotations import Annotations
@@ -37,33 +34,14 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        request = self.context.get("request")
-        if not request:
-            return
+        from tracer.serializers.relation_scope import scope_relations
 
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
-        )
-        if not organization:
-            return
-
-        project_scope = Q(organization=organization)
-        workspace = getattr(request, "workspace", None)
-        if workspace:
-            if getattr(workspace, "is_default", False):
-                project_scope &= (
-                    Q(workspace=workspace)
-                    | Q(
-                        workspace__is_default=True, workspace__organization=organization
-                    )
-                    | Q(workspace__isnull=True)
-                )
-            else:
-                project_scope &= Q(workspace=workspace)
-
-        project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-        self.fields["project"].queryset = project_manager.filter(
-            project_scope, deleted=False
+        scope_relations(
+            self,
+            {
+                "project": ("organization", "workspace"),
+                "annotations": ("organization", "workspace"),
+            },
         )
         # A run may only point at an annotation of the request organization and
         # workspace; annotations use the same field names as projects.

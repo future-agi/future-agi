@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cube.dev/docs",
+    "sha256": "3032c43b487201e551f3b41cce896f5d6ab39ab92e8034360d0cbb40877c0307"
+  },
+  "tools": [
+    {
+      "name": "list_cube_deployments",
+      "title": "List Cube Cloud cube deployments",
+      "description": "Retrieve a paginated list of cube deployments from Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cube deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cube_deployment",
+      "title": "Get Cube Cloud cube deployment",
+      "description": "Fetch full details for one Cube Cloud cube deployment by cube_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{cube_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_deployment_id": {
+            "type": "string",
+            "description": "Cube Cloud cube deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "cube_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cube_deployment",
+      "title": "Create Cube Cloud cube deployment",
+      "description": "Create a new cube deployment record in Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "aws, gcp, or azure"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "name",
+          "cloud",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cube_deployment",
+      "title": "Update Cube Cloud cube deployment",
+      "description": "Update fields on an existing Cube Cloud cube deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deployments/{cube_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_deployment_id": {
+            "type": "string",
+            "description": "Cube Cloud cube deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "aws, gcp, or azure"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "cube_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cube_deployment",
+      "title": "Delete Cube Cloud cube deployment",
+      "description": "Permanently delete a cube deployment from Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/deployments/{cube_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_deployment_id": {
+            "type": "string",
+            "description": "Cube Cloud cube deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "cube_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pre_aggregations",
+      "title": "List Cube Cloud pre aggregations",
+      "description": "Retrieve a paginated list of pre aggregations from Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pre-aggregations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pre aggregations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pre_aggregation",
+      "title": "Get Cube Cloud pre aggregation",
+      "description": "Fetch full details for one Cube Cloud pre aggregation by pre_aggregation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pre-aggregations/{pre_aggregation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pre_aggregation_id": {
+            "type": "string",
+            "description": "Cube Cloud pre aggregation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "pre_aggregation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pre_aggregation",
+      "title": "Create Cube Cloud pre aggregation",
+      "description": "Create a new pre aggregation record in Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pre-aggregations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_name": {
+            "type": "string",
+            "description": "Cube name"
+          },
+          "pre_agg_name": {
+            "type": "string",
+            "description": "Pre-aggregation name"
+          },
+          "refresh_key": {
+            "type": "string",
+            "description": "Refresh interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "cube_name",
+          "pre_agg_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pre_aggregation",
+      "title": "Update Cube Cloud pre aggregation",
+      "description": "Update fields on an existing Cube Cloud pre aggregation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pre-aggregations/{pre_aggregation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pre_aggregation_id": {
+            "type": "string",
+            "description": "Cube Cloud pre aggregation identifier"
+          },
+          "cube_name": {
+            "type": "string",
+            "description": "Cube name"
+          },
+          "pre_agg_name": {
+            "type": "string",
+            "description": "Pre-aggregation name"
+          },
+          "refresh_key": {
+            "type": "string",
+            "description": "Refresh interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "pre_aggregation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cube_views",
+      "title": "List Cube Cloud cube views",
+      "description": "Retrieve a paginated list of cube views from Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meta/views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cube views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cube_view",
+      "title": "Get Cube Cloud cube view",
+      "description": "Fetch full details for one Cube Cloud cube view by cube_view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meta/views/{cube_view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "cube_view_id": {
+            "type": "string",
+            "description": "Cube Cloud cube view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "cube_view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cube_views",
+      "title": "Search Cube Cloud cube views",
+      "description": "Search and filter Cube Cloud cube views by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meta/views/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cube views"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cube_access_tokens",
+      "title": "List Cube Cloud cube access tokens",
+      "description": "Retrieve a paginated list of cube access tokens from Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/security/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cube access tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cube_access_token",
+      "title": "Get Cube Cloud cube access token",
+      "description": "Fetch full details for one Cube Cloud cube access token by cube_access_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/security/tokens/{cube_access_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_access_token_id": {
+            "type": "string",
+            "description": "Cube Cloud cube access token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "cube_access_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cube_access_token",
+      "title": "Create Cube Cloud cube access token",
+      "description": "Create a new cube access token record in Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/security/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Token label"
+          },
+          "security_context": {
+            "type": "object",
+            "description": "Tenant security context"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "name",
+          "security_context"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cube_access_token",
+      "title": "Delete Cube Cloud cube access token",
+      "description": "Permanently delete a cube access token from Cube Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/security/tokens/{cube_access_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_access_token_id": {
+            "type": "string",
+            "description": "Cube Cloud cube access token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "cube_access_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "load_cube_query",
+      "title": "Load Cube semantic query",
+      "description": "Execute a JSON measures and dimensions query via Cube REST API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cubejs-api/v1/load"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "measures": {
+            "type": "array",
+            "description": "Cube measure names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dimensions": {
+            "type": "array",
+            "description": "Cube dimension names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "time_dimensions": {
+            "type": "array",
+            "description": "Time ranges",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "measures"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rebuild_pre_aggregations",
+      "title": "Rebuild Cube pre-aggregations",
+      "description": "Trigger an asynchronous cache rebuild for selected pre-aggregations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cubejs-api/v1/pre-aggregations/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "selector": {
+            "type": "object",
+            "description": "Pre-aggregation selector"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubecloud.dev",
+        "required": [
+          "selector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
++ compare all-ref counts, archived files, and proof script syntax
+no/absent 232
+yes/NEW 9
+yes/OLD 8
+   250 /srv/fleet/work/w1/proof/ome18-0108/refs/all-ref-tips.tsv
+   247 /srv/fleet/work/w1/proof/ome18-0108/refs/remote-refs.tsv
+  2768 /srv/fleet/work/w1/proof/ome18-0108/refs/all-reachable-commits.tsv
+    18 /srv/fleet/work/w1/proof/ome18-0108/refs/ref-application-matrix.tsv
+    15 /srv/fleet/work/w1/proof/ome18-0108/refs/stack-evidence.tsv
+  3298 total
+
++ credential-shape screen across proof output (count only)
+0
+
++ ls archive files
+all-reachable-commits.tsv
+all-ref-tips.tsv
+archive-validation.txt
+blob-history.txt
+board-corroboration.sh
+board-corroboration.txt
+board-excerpts.txt
+board-live-excerpts.txt
+build-definitions.txt
+build-path-usage-by-commit.txt
+build-path-variants.tsv
+build-proof.sh
+candidate-objects.txt
+fetch.txt
+fleet-excerpts.txt
+git-proof.sh
+history-proof.sh
+image-publication-routes.txt
+in-tree-record-inventory.txt
+local-docker-inventory.txt
+local-refs.tsv
+proof-checks.txt
+reachable-history-summary.txt
+records-proof.sh
+ref-application-matrix.tsv
+ref-inventory.txt
+ref-migration-gates.txt
+release-ref-scope.txt
+relevant-ref-tips.txt
+remote-completeness.txt
+remote-refs.tsv
+stack-evidence.tsv
+startup-routes.txt
+targeted-proof.sh
++ classify historical publication/startup file blob counts, old-history-build-paths.tsv
+1 24 .github/workflows/base-image-publish.yml
+1 24 .github/workflows/build-image-multiarch.yml
+1 24 .github/workflows/e2e-ci.yml
+1 24 .github/workflows/release-backend.yml
+1 24 .github/workflows/release-images.yml
+1 24 .github/workflows/release-please.yml
+1 24 .github/workflows/standalone-ci.yml
+1 24 bin/e2e
+1 24 deploy/docker-compose.hosted.yml
+1 24 deploy/helm/futureagi/templates/hosted-migration-job.yaml
+1 24 deploy/standalone/bin/bootstrap.py
+1 24 futureagi/agentcc/hosted_migrations.py
+1 24 futureagi/agentcc/management/commands/hosted_gateway_migrate.py
+1 24 futureagi/entrypoint.sh
+1 24 futureagi/tfc/management/commands/bootstrap_install.py
+1 24 release-please-config.json

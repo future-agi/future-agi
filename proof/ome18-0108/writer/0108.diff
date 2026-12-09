@@ -1,0 +1,63 @@
+diff --git a/futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py b/futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+index aed7a753e..7533f9720 100644
+--- a/futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++++ b/futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+@@ -1,6 +1,47 @@
+ import django.db.models.deletion
+ from django.db import migrations, models
+ 
++# Django creates app_organization's foreign key with no ON DELETE in the
++# database (NO ACTION, DEFERRABLE INITIALLY DEFERRED); its collector cascades.
++# After a rollback, the previous image's Organization hard erase does not know
++# this field, so its deferred check would refuse the commit for any organization
++# that owns per-app clients. The database cascades instead, still deferred.
++# The constraint keeps Django's own (hashed) name, looked up here, and Django's
++# migration state is unchanged: the model already says CASCADE.
++_REPLACE_APP_ORGANIZATION_FK = """
++DO $$
++DECLARE
++    fk_name text;
++    fk_count integer := 0;
++BEGIN
++    FOR fk_name IN
++        SELECT c.conname
++          FROM pg_constraint c
++          JOIN pg_attribute a
++            ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
++         WHERE c.conrelid = 'agentcc_mcp_upstream_client'::regclass
++           AND c.contype = 'f'
++           AND a.attname = 'app_organization_id'
++    LOOP
++        fk_count := fk_count + 1;
++        EXECUTE format(
++            'ALTER TABLE agentcc_mcp_upstream_client DROP CONSTRAINT %%I', fk_name
++        );
++        EXECUTE format(
++            'ALTER TABLE agentcc_mcp_upstream_client ADD CONSTRAINT %%I '
++            'FOREIGN KEY (app_organization_id) REFERENCES accounts_organization(id) '
++            '%s DEFERRABLE INITIALLY DEFERRED',
++            fk_name
++        );
++    END LOOP;
++    IF fk_count <> 1 THEN
++        RAISE EXCEPTION
++            'expected one foreign key on agentcc_mcp_upstream_client.app_organization_id, found %%', fk_count;
++    END IF;
++END
++$$;
++"""
++
+ 
+ class Migration(migrations.Migration):
+     dependencies = [
+@@ -24,6 +65,10 @@ class Migration(migrations.Migration):
+                 to="accounts.organization",
+             ),
+         ),
++        migrations.RunSQL(
++            sql=_REPLACE_APP_ORGANIZATION_FK % "ON DELETE CASCADE",
++            reverse_sql=_REPLACE_APP_ORGANIZATION_FK % "ON DELETE NO ACTION",
++        ),
+         migrations.AddField(
+             model_name="agentccmcpupstreamclient",
+             name="metadata_digest",

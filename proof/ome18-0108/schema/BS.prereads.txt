@@ -1,0 +1,30 @@
+ p1_duplicate_issuer_redirect_pairs 
+------------------------------------
+                                  1
+(1 row)
+
+ p2_upstream_clients 
+---------------------
+                   5
+(1 row)
+
+ r1_per_app_clients 
+--------------------
+                  3
+(1 row)
+
+ r2_per_app_clients_at_old_callback 
+------------------------------------
+                                  0
+(1 row)
+
+ r3_orphaned_per_app_clients 
+-----------------------------
+                           0
+(1 row)
+
+                            conname                             | condeferrable | condeferred | confdeltype 
+----------------------------------------------------------------+---------------+-------------+-------------
+ agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ | t             | t           | c
+(1 row)
+

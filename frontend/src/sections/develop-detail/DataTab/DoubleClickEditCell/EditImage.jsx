@@ -143,7 +143,10 @@ const EditImage = ({
                 }}
               >
                 <IconButton onClick={handleZoomIn}>
-                  <Iconify icon="solar:magnifier-zoom-in-linear" color="common.white" />
+                  <Iconify
+                    icon="solar:magnifier-zoom-in-linear"
+                    color="common.white"
+                  />
                 </IconButton>
                 <IconButton>
                   <input
@@ -163,7 +166,10 @@ const EditImage = ({
                   <Iconify icon="solar:refresh-linear" color="common.white" />
                 </IconButton>
                 <IconButton onClick={handleDelete}>
-                  <Iconify icon="solar:trash-bin-trash-bold" color="common.white" />
+                  <Iconify
+                    icon="solar:trash-bin-trash-bold"
+                    color="common.white"
+                  />
                 </IconButton>
               </Box>
             </Box>

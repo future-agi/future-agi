@@ -62,19 +62,19 @@ const SettingsLayout = React.memo(() => {
               ? [
                   {
                     path: "/dashboard/settings/usage-summary",
-                    title: "Usage Summary",
+                    title: "Usage summary",
                     icon: ICONS.Summary,
                   },
                 ]
               : []),
             {
               path: "/dashboard/settings/user-management",
-              title: "User Management",
+              title: "User management",
               icon: ICONS.Management,
             },
             {
-              path: "/dashboard/settings/ai-providers",
-              title: "AI providers",
+              path: "/dashboard/gateway/providers",
+              title: "AI providers (BYOK)",
               icon: ICONS.Providers,
             },
             // {
@@ -115,13 +115,13 @@ const SettingsLayout = React.memo(() => {
       ...(isOwnerOrAdmin
         ? [
             {
-              path: "/dashboard/settings/integrations",
-              title: "Integrations",
+              path: "/dashboard/gateway/connectors",
+              title: "Connectors & Integrations",
               icon: ICONS.Integrations,
             },
             {
               path: "/dashboard/settings/mcp-server",
-              title: "MCP Server",
+              title: "MCP server",
               icon: ICONS.MCPServer,
             },
           ]
@@ -131,7 +131,7 @@ const SettingsLayout = React.memo(() => {
         ? [
             {
               path: "/dashboard/settings/org-settings",
-              title: "Org Settings",
+              title: "Org settings",
               icon: ICONS.Security,
             },
           ]

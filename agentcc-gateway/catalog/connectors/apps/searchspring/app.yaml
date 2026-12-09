@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "searchspring"
+version: "1.0.0"
+name: "Searchspring"
+description: "Ecommerce search, merchandising, and personalization suite giving retailers grid-level control."
+vendor:
+  name: "Athos Commerce"
+  domains:
+    - "searchspring.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-search"
+  - "merchandising"
+  - "retail"
+tags:
+  - "site-search"
+  - "visual-merch"
+  - "facets"
+  - "ecommerce"
+docsUrl: "https://docs.searchspring.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.searchspring.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

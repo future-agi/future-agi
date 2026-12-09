@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "reamaze"
+version: "1.0.0"
+name: "Re:amaze"
+description: "Ecommerce helpdesk, live chat, and automated customer messaging for multi-brand stores."
+vendor:
+  name: "GoDaddy"
+  domains:
+    - "reamaze.com"
+    - "reamaze.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "ecommerce-support"
+  - "live-chat"
+tags:
+  - "ecommerce-cx"
+  - "helpdesk"
+  - "chat"
+  - "cues"
+docsUrl: "https://www.reamaze.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.reamaze.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

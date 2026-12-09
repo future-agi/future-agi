@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "qualtrics"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/qualtrics/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-TOKEN"
+      secret: true
+      label: "Qualtrics XM API key"
+      help: "API credential from your Qualtrics XM developer settings."
+      helpUrl: "https://api.qualtrics.com/"
+  verify:
+    tool: "list_xm_surveys"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.qualtrics.com/"
+    format: "openapi-3"
+    sha256: "7b2e5f1a49bce1117ffa7fd1368ea39a4f158cf9d2f76019f23cb8ab86aa498a"
+    licence: "Vendor API specification at qualtrics.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.qualtrics.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

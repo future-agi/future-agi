@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "delighted"
+version: "1.0.0"
+name: "Delighted"
+description: "Self-serve NPS, CSAT, and CES customer feedback platform with automated survey triggers."
+vendor:
+  name: "Qualtrics"
+  domains:
+    - "delighted.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cx-surveys"
+  - "nps"
+  - "csat"
+tags:
+  - "nps"
+  - "csat"
+  - "ces"
+  - "feedback"
+docsUrl: "https://app.delighted.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.delighted.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

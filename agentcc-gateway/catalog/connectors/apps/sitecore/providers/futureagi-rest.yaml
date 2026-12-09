@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sitecore"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sitecore/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Sitecore XM Cloud API key"
+      help: "API credential from your Sitecore XM Cloud developer settings."
+      helpUrl: "https://doc.sitecore.com/xmc/en/developers/xm-cloud/"
+  verify:
+    tool: "list_xm_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://doc.sitecore.com/xmc/en/developers/xm-cloud/"
+    format: "openapi-3"
+    sha256: "2de7ac85612e67cba6271f401446ac814a35488897f6c7cc7e6a5d85b94a0143"
+    licence: "Vendor API specification at sitecore.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://doc.sitecore.com/xmc/en/developers/xm-cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

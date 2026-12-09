@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.anrok.com/",
+    "sha256": "bdfd6fc8b6bdd065dc467704ecb0158206934b0057b9f012dc052b630ca0502d"
+  },
+  "tools": [
+    {
+      "name": "list_anrok_txns",
+      "title": "List Anrok anrok txns",
+      "description": "Retrieve a paginated list of anrok txns from Anrok.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_date": {
+            "type": "string",
+            "description": "Filter date YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anrok txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anrok_txn",
+      "title": "Get Anrok anrok txn",
+      "description": "Fetch full details for one Anrok anrok txn by anrok_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/transactions/{anrok_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_date": {
+            "type": "string",
+            "description": "Filter date YYYY-MM-DD"
+          },
+          "anrok_txn_id": {
+            "type": "string",
+            "description": "Anrok anrok txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "anrok_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anrok_txn",
+      "title": "Create Anrok anrok txn",
+      "description": "Create a new anrok txn record in Anrok.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/seller/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_date": {
+            "type": "string",
+            "description": "Filter date YYYY-MM-DD"
+          },
+          "id": {
+            "type": "string",
+            "description": "External invoice ID"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "customer_address": {
+            "type": "object",
+            "description": "Buyer billing address"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "SaaS product lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "id",
+          "currency_code",
+          "customer_address",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_anrok_txn",
+      "title": "Delete Anrok anrok txn",
+      "description": "Permanently delete a anrok txn from Anrok.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/seller/transactions/{anrok_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_date": {
+            "type": "string",
+            "description": "Filter date YYYY-MM-DD"
+          },
+          "anrok_txn_id": {
+            "type": "string",
+            "description": "Anrok anrok txn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "anrok_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anrok_products",
+      "title": "List Anrok anrok products",
+      "description": "Retrieve a paginated list of anrok products from Anrok.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anrok products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anrok_product",
+      "title": "Get Anrok anrok product",
+      "description": "Fetch full details for one Anrok anrok product by anrok_product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/products/{anrok_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "anrok_product_id": {
+            "type": "string",
+            "description": "Anrok anrok product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "anrok_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anrok_product",
+      "title": "Create Anrok anrok product",
+      "description": "Create a new anrok product record in Anrok.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/seller/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product catalog SKU"
+          },
+          "tax_category": {
+            "type": "string",
+            "description": "SAAS/SUPPORT/IMPLEMENT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "product_id",
+          "tax_category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anrok_product",
+      "title": "Update Anrok anrok product",
+      "description": "Update fields on an existing Anrok anrok product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/seller/products/{anrok_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "anrok_product_id": {
+            "type": "string",
+            "description": "Anrok anrok product identifier"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product catalog SKU"
+          },
+          "tax_category": {
+            "type": "string",
+            "description": "SAAS/SUPPORT/IMPLEMENT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "anrok_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anrok_jurisdictions",
+      "title": "List Anrok anrok jurisdictions",
+      "description": "Retrieve a paginated list of anrok jurisdictions from Anrok.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/jurisdictions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexus_status": {
+            "type": "string",
+            "description": "COLLECTING/EXCEEDED/MONITORING"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anrok jurisdictions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anrok_jurisdiction",
+      "title": "Get Anrok anrok jurisdiction",
+      "description": "Fetch full details for one Anrok anrok jurisdiction by anrok_jurisdiction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/jurisdictions/{anrok_jurisdiction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexus_status": {
+            "type": "string",
+            "description": "COLLECTING/EXCEEDED/MONITORING"
+          },
+          "anrok_jurisdiction_id": {
+            "type": "string",
+            "description": "Anrok anrok jurisdiction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "anrok_jurisdiction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_anrok_jurisdictions",
+      "title": "Search Anrok anrok jurisdictions",
+      "description": "Search and filter Anrok anrok jurisdictions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/jurisdictions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexus_status": {
+            "type": "string",
+            "description": "COLLECTING/EXCEEDED/MONITORING"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for anrok jurisdictions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anrok_exemp_ids",
+      "title": "List Anrok anrok exemp ids",
+      "description": "Retrieve a paginated list of anrok exemp ids from Anrok.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exempt": {
+            "type": "boolean",
+            "description": "Filter tax-exempt buyers"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anrok exemp ids per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anrok_exemp_id",
+      "title": "Get Anrok anrok exemp id",
+      "description": "Fetch full details for one Anrok anrok exemp id by anrok_exemp_id_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/seller/customers/{anrok_exemp_id_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exempt": {
+            "type": "boolean",
+            "description": "Filter tax-exempt buyers"
+          },
+          "anrok_exemp_id_id": {
+            "type": "string",
+            "description": "Anrok anrok exemp id identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "anrok_exemp_id_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anrok_exemp_id",
+      "title": "Create Anrok anrok exemp id",
+      "description": "Create a new anrok exemp id record in Anrok.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/seller/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exempt": {
+            "type": "boolean",
+            "description": "Filter tax-exempt buyers"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "vat_id": {
+            "type": "string",
+            "description": "Validated EU/UK VAT ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anrok_exemp_id",
+      "title": "Update Anrok anrok exemp id",
+      "description": "Update fields on an existing Anrok anrok exemp id.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/seller/customers/{anrok_exemp_id_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exempt": {
+            "type": "boolean",
+            "description": "Filter tax-exempt buyers"
+          },
+          "anrok_exemp_id_id": {
+            "type": "string",
+            "description": "Anrok anrok exemp id identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "vat_id": {
+            "type": "string",
+            "description": "Validated EU/UK VAT ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "anrok_exemp_id_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anrok_ephemeral_calc",
+      "title": "Estimate Anrok SaaS Tax",
+      "description": "Calculate ephemeral SaaS sales tax and VAT quote without persisting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/seller/transactions/createEphemeral"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "customer_address": {
+            "type": "object",
+            "description": "Destination address"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "currency_code",
+          "customer_address",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_anrok_return_adj",
+      "title": "Void Anrok Tax Transaction",
+      "description": "Void a previously reported invoice transaction on refund or credit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/seller/transactions/{tx_id}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_id": {
+            "type": "string",
+            "description": "Anrok transaction ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anrok.com",
+        "required": [
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

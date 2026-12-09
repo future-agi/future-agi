@@ -23,10 +23,12 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from unittest import mock
 
-from deploy.tests.test_update_apply import FakeInstallation, Group
+from deploy.tests.test_update_apply import FakeInstallation, Group, PEPPER_LINE, put_remedy_sql
 from deploy.tests.test_update_compatibility import bind_proof, restore_release
 from deploy.tests.test_update_standalone_backup import Daemon, archive_bytes
 from deploy.tests.test_update_trust import release as release_record
+from deploy.update import remedy_0108
+from deploy.update.apply import PostApplyRemedyStopped
 from deploy.update.automatic import AutomaticLifecycle, BackupConfiguration
 from deploy.update.baseline import BaselineStore, StructuralObservation
 from deploy.update.compatibility import Observations, RuntimeImage, topology_profile
@@ -275,6 +277,29 @@ class RecordedInstallation(FakeInstallation):
                 if c['Config'].get('Labels', {}).get('com.docker.compose.project') == self.project]
 
     def compose_run(self, *args, **kwargs):
+        if args[-len(remedy_0108.COMMAND):] == remedy_0108.COMMAND:
+            assert args == ('exec', '-T', '-e', 'SERVICE_TYPE=bootstrap', '-e',
+                            'STARTUP_DB_MUTATION_MODE=operator', 'app', *remedy_0108.COMMAND)
+            assert kwargs['input'] == (self.root / remedy_0108.SQL_PATH).read_bytes()
+            assert sha(kwargs['input']) == remedy_0108.SQL_SHA256
+            assert kwargs['check'] is False
+            self.daemon.events.append(['remedy', self.env['FUTURE_AGI_VERSION']])
+            if self.daemon.fault == 'kill_mid_remedy':
+                # The host process dies while the remedy is in flight.
+                persist_data(self.root, self.daemon)
+                os._exit(79)
+            if self.daemon.fault == 'remedy_commit_unknown':
+                return CommandResult([], 3, remedy_0108.OUTCOME_PREFIX + 'stopped-commit-unknown\n', '')
+            if self.daemon.fault == 'remedy_stop':
+                marker = 'synthetic-PW-MARKER-0108'
+                return CommandResult([], 3, marker + '\n' + remedy_0108.OUTCOME_PREFIX + 'stopped-key-action\n',
+                                     marker)
+            if self.daemon.fault == 'interrupt_mid_remedy':
+                from deploy.update.apply import Interrupted
+                raise Interrupted()
+            # Django startup noise on both streams, with a synthetic secret on stderr.
+            return CommandResult([], 0, 'Watching for file changes\n' + remedy_0108.OUTCOME_PREFIX + 'already-cascades\n',
+                                 'INFO startup postgresql://u:synthetic-PW-MARKER-0108@h/db\n')
         if args[0] == 'pull':
             self.daemon.events.append(['pull', self.env['FUTURE_AGI_VERSION']])
             self.local_images.update({self.resolved_images()['app']: image_id(self.env['FUTURE_AGI_VERSION'])})
@@ -508,6 +533,8 @@ def process_tick(root, artifacts, operation='tick', fault='', hooks=None):
             def diagnosed(*a, **kw):
                 try:
                     return apply(*a, **kw)
+                except PostApplyRemedyStopped:
+                    raise  # The real CLI renders the sanitized line once.
                 except Exception:
                     import traceback
                     traceback.print_exc()
@@ -585,6 +612,12 @@ def process_tick(root, artifacts, operation='tick', fault='', hooks=None):
              mock.patch('deploy.update.runner.guarded_updater', side_effect=engine), \
              mock.patch('deploy.update.apply.Updater._automatic_runtime', side_effect=runtime), \
              mock.patch('deploy.update.apply._now', side_effect=lambda: now().strftime('%Y-%m-%dT%H:%M:%SZ')):
+            if operation == 'run':
+                from deploy.update import __main__ as cli
+                with mock.patch.object(cli, 'HostRunner', return_value=runner):
+                    code = cli.main(['--root', str(root), 'run'])
+                persist_data(root, daemon)
+                raise SystemExit(code)
             result = runner.tick()
         result = {'disposition': result.disposition, 'reasons': [r.value for r in result.reason_codes],
                   'code': result.code, 'forward': result.forward_result}
@@ -781,12 +814,15 @@ class AutomaticIntegrationTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='automatic-engine-state-')
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        put_remedy_sql(self.root)
         for name, raw in layout_files().items():
             path = self.root/name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
-        # This example has no keys; release required_env remains enforced separately.
-        (self.root/'.env').write_text('FUTURE_AGI_VERSION=v1.51.0\nSECRET=unchanged\n')
+        # The enrolled source already has a synthetic configured pepper;
+        # an unattended apply is not allowed to generate one.
+        self.source_env = ('FUTURE_AGI_VERSION=v1.51.0\nSECRET=unchanged\n' + PEPPER_LINE).encode()
+        (self.root/'.env').write_bytes(self.source_env)
         (self.root/'update.conf').write_text('\n'.join([
             'FUTURE_AGI_UPDATE_AUTOMATION_MODE=' + mode, 'FUTURE_AGI_UPDATE_ENABLED=false',
             'FUTURE_AGI_UPDATE_MAINTENANCE_WINDOW=' + window, 'FUTURE_AGI_UPDATE_PROBE_TIMEOUT_SECONDS=90',
@@ -802,8 +838,10 @@ class AutomaticIntegrationTests(unittest.TestCase):
         (self.root/'publisher-visible').write_text(VERSIONS[1])
 
     def worker(self, operation='tick', fault='', expected=0):
+        # Keep worker diagnostics off the CLI stderr for the exact-line test.
+        watchdog = '' if operation == 'run' else 'faulthandler.dump_traceback_later(30, repeat=True); '
         script = ('import sys, faulthandler; from pathlib import Path; sys.path.insert(0,sys.argv[1]); '
-                  'faulthandler.dump_traceback_later(30, repeat=True); '
+                  + watchdog +
                   'from deploy.tests.test_update_automatic_integration import process_tick; '
                   'process_tick(Path(sys.argv[2]),Path(sys.argv[3]),sys.argv[4],sys.argv[5])')
         try:
@@ -817,6 +855,8 @@ class AutomaticIntegrationTests(unittest.TestCase):
                 diagnostic = diagnostic.decode('utf-8', errors='replace')
             raise RuntimeError('component_worker_timeout\n' + diagnostic) from exc
         self.assertEqual(done.returncode, expected, done.stderr + done.stdout)
+        if operation == 'run':
+            return done
         if expected != 0:
             return None
         result = json.loads((self.root/'worker-result.json').read_text())
@@ -852,6 +892,7 @@ class AutomaticIntegrationTests(unittest.TestCase):
         self.assertEqual(self.registration, (self.store.path/'registration.json').read_bytes())
         self.assertFalse((self.store.path/'facts.json').exists())
         self.assertEqual([e for e in self.events() if e[0] == 'up'], [['up', v] for v in VERSIONS[1:]])
+        self.assertEqual([e for e in self.events() if e[0] == 'remedy'], [['remedy', v] for v in VERSIONS[1:]])
         inventories = [json.loads(p.read_bytes()) for p in (self.root/'backups').glob('*/inventory.json')]
         self.assertEqual(len(inventories), 2)
         self.assertEqual({i['expectation']['source_version']: i['binding']['images']['app'] for i in inventories},
@@ -859,6 +900,196 @@ class AutomaticIntegrationTests(unittest.TestCase):
         self.assertEqual(inventories[0]['binding']['volumes'], inventories[1]['binding']['volumes'])
         self.assertNotEqual(inventories[0]['archives']['app-data']['sha256'], inventories[1]['archives']['app-data']['sha256'])
         self.assertEqual(read_env(self.root/'.env')['SECRET'], 'unchanged')
+
+    CONTINUE_LINE = ('UPDATE-SAFETY-0108 remedy: already-cascades '
+                     '(foreign key agentcc_mcp_upstream_client.app_organization_id)')
+
+    def ledger_phase(self):
+        from deploy.update.recovery import RecoveryLedger
+        attempt_id = self.store.read_state().active_attempt_id or BaselineStore(self.store).current().attempt_id
+        return RecoveryLedger.open(self.root/'backups'/attempt_id).phase
+
+    def remedies(self):
+        return [e for e in self.events() if e[0] == 'remedy']
+
+    def apply_events(self):
+        return [(e.event.state, e.post_apply_remedy) for e in self.store.read_events() if e.event.kind == 'apply']
+
+    def test_recovery_after_a_kill_past_the_success_decision_rechecks_the_remedy_once(self):
+        # Killed after the durable success decision: before the receipt, before the
+        # head, before the terminal record, and while the remedy itself runs.
+        for fault, code in (('decision_without_receipt', 71), ('receipt_before_head', 72),
+                            ('terminal_before_head', 73), ('kill_mid_remedy', 79)):
+            with self.subTest(fault=fault):
+                if fault != 'decision_without_receipt':
+                    self.setUp()
+                self.worker(fault=fault, expected=code)
+                ran = len(self.remedies())
+                self.assertEqual(ran, 1 if fault == 'kill_mid_remedy' else 0)
+                self.assertNotEqual(self.ledger_phase(), 'succeeded')
+                done = self.worker('run')
+                report = json.loads(done.stdout)
+                self.assertEqual((report['code'], report['disposition'], report['forward_result']),
+                                 (0, 'applied', 'succeeded'), done.stderr)
+                self.assertEqual(self.remedies(), [['remedy', VERSIONS[1]]] * (ran + 1))
+                self.assertEqual(done.stderr.splitlines(), [self.CONTINUE_LINE])
+                self.assertEqual(self.apply_events()[-1], ('succeeded', self.CONTINUE_LINE))
+                self.assertEqual(self.ledger_phase(), 'succeeded')
+                self.assertEqual(BaselineStore(self.store).current().release.version, VERSIONS[1])
+                self.assertEqual([e for e in self.events() if e[0] == 'up'], [['up', VERSIONS[1]]])
+                # Done: the next tick neither recovers nor runs the remedy again.
+                self.assertIn(self.worker()['disposition'], ('skipped', 'current'))
+                self.assertEqual(len(self.remedies()), ran + 1)
+
+    def test_a_stopped_or_unknown_recovery_remedy_fails_the_run_and_is_checked_again(self):
+        stop = ('UPDATE-SAFETY-0108 remedy stopped: stopped-key-action; foreign key '
+                'agentcc_mcp_upstream_client.app_organization_id was not changed. See docs/release/UPDATE-SAFETY-0108.md')
+        unknown = ('UPDATE-SAFETY-0108 remedy stopped: stopped-commit-unknown; the result for foreign key '
+                   'agentcc_mcp_upstream_client.app_organization_id is unknown. See docs/release/UPDATE-SAFETY-0108.md')
+        self.worker(fault='decision_without_receipt', expected=71)
+        for count, (fault, line) in enumerate((('remedy_stop', stop), ('remedy_commit_unknown', unknown)), 1):
+            with self.subTest(fault=fault):
+                done = self.worker('run', fault=fault, expected=2)
+                report = json.loads(done.stdout)
+                self.assertEqual((report['code'], report['disposition'], report['forward_result'],
+                                  report['reason_codes']), (2, 'failed', 'succeeded', ['process_failed']))
+                self.assertEqual(done.stderr.splitlines(), [line])
+                self.assertNotIn('synthetic-PW-MARKER-0108', done.stdout + done.stderr)
+                # Exactly one remedy run per recovery, no retry on a stop or an unknown result.
+                self.assertEqual(self.remedies(), [['remedy', VERSIONS[1]]] * count)
+                self.assertEqual(self.apply_events()[-1], ('failed', line))
+                self.assertEqual(self.ledger_phase(), 'success_metadata_committed')
+                head = BaselineStore(self.store).current()
+                self.assertEqual(head.release.version, VERSIONS[1])
+                self.assertIsNone(self.store.read_state().active_attempt_id)
+                public = json.loads((self.root/'public'/self.store.read_registration().binding.slot_id/'status.json').read_bytes())
+                self.assertEqual(public['operation']['state'], 'failed')
+                self.assertEqual(public['safety']['operator_action'], 'inspect_host')
+        raw = b''.join(p.read_bytes() for p in (self.store.path/'events').glob('*.json'))
+        self.assertNotIn(b'synthetic-PW-MARKER-0108', raw)
+        self.assertNotIn(remedy_0108.OUTCOME_PREFIX.encode(), raw)
+        # Nothing marks the stop as handled: the next tick checks once more and finishes.
+        done = self.worker('run')
+        self.assertEqual(json.loads(done.stdout)['disposition'], 'applied', done.stderr)
+        self.assertEqual(done.stderr.splitlines(), [self.CONTINUE_LINE])
+        self.assertEqual(len(self.remedies()), 3)
+        self.assertEqual(self.ledger_phase(), 'succeeded')
+        self.assertEqual([e for e in self.events() if e[0] == 'up'], [['up', VERSIONS[1]]])
+
+    def test_recovery_checks_the_remedy_pin_before_any_database_contact(self):
+        self.worker(fault='decision_without_receipt', expected=71)
+        sql = self.root/remedy_0108.SQL_PATH
+        pinned = sql.read_bytes()
+        sql.write_bytes(pinned.replace(b'COMMIT;', b'COMMIT; -- changed'))
+        done = self.worker('run', expected=2)
+        self.assertEqual(done.stderr.splitlines(), [
+            'UPDATE-SAFETY-0108 remedy stopped: stopped-sql-changed; foreign key '
+            'agentcc_mcp_upstream_client.app_organization_id was not changed. See docs/release/UPDATE-SAFETY-0108.md'])
+        self.assertEqual(json.loads(done.stdout)['disposition'], 'failed')
+        self.assertEqual(self.remedies(), [])  # nothing reached the app service
+        self.assertEqual(self.ledger_phase(), 'success_metadata_committed')
+        sql.write_bytes(pinned)
+        self.assertEqual(json.loads(self.worker('run').stdout)['disposition'], 'applied')
+        self.assertEqual(self.remedies(), [['remedy', VERSIONS[1]]])
+
+    def test_an_interrupted_forward_remedy_is_never_reported_as_success(self):
+        unknown = ('UPDATE-SAFETY-0108 remedy stopped: stopped-runner-failed; the result for foreign key '
+                   'agentcc_mcp_upstream_client.app_organization_id is unknown. See docs/release/UPDATE-SAFETY-0108.md')
+        done = self.worker('run', fault='interrupt_mid_remedy', expected=130)
+        report = json.loads(done.stdout)
+        self.assertEqual((report['disposition'], report['forward_result'], report['reason_codes']),
+                         ('failed', 'succeeded', ['operation_interrupted']))
+        self.assertEqual(done.stderr.splitlines(), [unknown])
+        self.assertEqual(self.apply_events()[-1], ('failed', unknown))
+        self.assertEqual(self.ledger_phase(), 'success_metadata_committed')
+        done = self.worker('run')
+        self.assertEqual(json.loads(done.stdout)['disposition'], 'applied', done.stderr)
+        self.assertEqual(self.remedies(), [['remedy', VERSIONS[1]]] * 2)
+        self.assertEqual(self.ledger_phase(), 'succeeded')
+        raw = b''.join(p.read_bytes() for p in (self.store.path/'events').glob('*.json'))
+        self.assertNotIn(b'synthetic-PW-MARKER-0108', raw)
+        self.assertNotIn(b'synthetic-PW-MARKER-0108', (done.stdout + done.stderr).encode())
+
+    def test_an_interrupted_recovery_remedy_is_failed_and_checked_again(self):
+        unknown = ('UPDATE-SAFETY-0108 remedy stopped: stopped-runner-failed; the result for foreign key '
+                   'agentcc_mcp_upstream_client.app_organization_id is unknown. See docs/release/UPDATE-SAFETY-0108.md')
+        self.worker(fault='decision_without_receipt', expected=71)
+        done = self.worker('run', fault='interrupt_mid_remedy', expected=130)
+        report = json.loads(done.stdout)
+        self.assertEqual((report['disposition'], report['forward_result'], report['reason_codes']),
+                         ('failed', 'succeeded', ['operation_interrupted']))
+        self.assertEqual(done.stderr.splitlines(), [unknown])
+        self.assertEqual(self.apply_events()[-1], ('failed', unknown))
+        self.assertEqual(self.ledger_phase(), 'success_metadata_committed')
+        self.assertEqual(BaselineStore(self.store).current().release.version, VERSIONS[1])
+        done = self.worker('run')
+        self.assertEqual(json.loads(done.stdout)['disposition'], 'applied', done.stderr)
+        self.assertEqual(self.remedies(), [['remedy', VERSIONS[1]]] * 2)
+        self.assertEqual(self.ledger_phase(), 'succeeded')
+
+    def test_a_forward_remedy_stop_is_checked_again_by_the_next_tick(self):
+        self.worker('run', fault='remedy_stop', expected=2)
+        self.assertEqual(self.ledger_phase(), 'success_metadata_committed')
+        done = self.worker('run')
+        self.assertEqual(json.loads(done.stdout)['disposition'], 'applied', done.stderr)
+        self.assertEqual(self.remedies(), [['remedy', VERSIONS[1]]] * 2)
+        self.assertEqual(self.ledger_phase(), 'succeeded')
+        self.assertEqual([e for e in self.events() if e[0] == 'up'], [['up', VERSIONS[1]]])
+
+    def test_automatic_success_keeps_and_records_the_remedy_line(self):
+        line = ('UPDATE-SAFETY-0108 remedy: already-cascades '
+                '(foreign key agentcc_mcp_upstream_client.app_organization_id)')
+        done = self.worker('run')
+        report = json.loads(done.stdout)
+        self.assertEqual((report['code'], report['disposition'], report['forward_result']), (0, 'applied', 'succeeded'))
+        self.assertEqual(done.stderr.splitlines(), [line])
+        applied = [event for event in self.store.read_events() if event.event.kind == 'apply']
+        self.assertEqual([(event.event.state, event.post_apply_remedy) for event in applied], [('succeeded', line)])
+        raw = b''.join(p.read_bytes() for p in (self.store.path/'events').glob('*.json'))
+        self.assertNotIn(remedy_0108.OUTCOME_PREFIX.encode(), raw)
+        self.assertEqual([e for e in self.events() if e[0] == 'remedy'], [['remedy', VERSIONS[1]]])
+
+    def test_remedy_stop_fails_run_but_preserves_accepted_rollout(self):
+        from deploy.update.receipt import StateDir
+        from deploy.update.recovery import RecoveryLedger
+
+        done = self.worker('run', fault='remedy_stop', expected=2)
+        self.assertEqual(done.stderr.splitlines(), [
+            'UPDATE-SAFETY-0108 remedy stopped: stopped-key-action; '
+            'foreign key agentcc_mcp_upstream_client.app_organization_id was not changed. '
+            'See docs/release/UPDATE-SAFETY-0108.md'])
+        report = json.loads(done.stdout)
+        self.assertEqual((report['code'], report['disposition'], report['forward_result'], report['fallback_result']),
+                         (2, 'failed', 'succeeded', 'none'))
+        self.assertEqual(report['reason_codes'], ['process_failed'])
+        self.assertEqual([event.post_apply_remedy for event in self.store.read_events() if event.post_apply_remedy],
+                         [done.stderr.rstrip('\n')])
+        self.assertNotIn('synthetic-PW-MARKER-0108', done.stdout)
+        head = BaselineStore(self.store).current()
+        self.assertEqual(head.release.version, VERSIONS[1])
+        self.assertEqual(self.store.read_attempt(head.attempt_id).outcome, 'succeeded')
+        state = self.store.read_state()
+        self.assertIsNone(state.active_attempt_id)
+        self.assertIsNone(state.failed_target_latch)
+        ledger = RecoveryLedger.open(self.root/'backups'/head.attempt_id)
+        self.assertEqual(ledger.direction, 'success_decided')
+        self.assertEqual(ledger.phase, 'success_metadata_committed')  # the next tick checks again
+        engine_state = StateDir(self.root)
+        self.assertIsNone(engine_state.read_journal())
+        self.assertEqual([json.loads(p.read_bytes())['status'] for p in engine_state.receipts()], ['succeeded'])
+        self.assertEqual(read_env(self.root/'.env')['FUTURE_AGI_VERSION'], VERSIONS[1])
+        target = json.loads((self.root/'recorded-daemon.json').read_bytes())
+        self.assertEqual(target['images']['app'], image_id(VERSIONS[1]))
+        events = self.events()
+        self.assertEqual([e for e in events if e[0] == 'up'], [['up', VERSIONS[1]]])
+        self.assertEqual([e for e in events if e[0] == 'remedy'], [['remedy', VERSIONS[1]]])
+        self.assertFalse(any(e[:2] == ['helper', 'extract'] for e in events))
+        public = json.loads((self.root/'public'/self.store.read_registration().binding.slot_id/'status.json').read_bytes())
+        self.assertEqual((public['operation']['state'], public['operation']['reason_codes']),
+                         ('failed', ['process_failed']))
+        self.assertEqual(public['last_run']['effective_version'], VERSIONS[1])
+        self.assertEqual(public['safety']['readiness'], 'passed')
+        self.assertEqual(public['safety']['restore_state'], 'not_needed')
 
     def test_refusals_do_not_rollout_or_advance(self):
         result = self.worker(fault='capacity_unknown')
@@ -1017,9 +1248,12 @@ class AutomaticIntegrationTests(unittest.TestCase):
                 control = self.store.read_control()
                 self.worker(fault=fault, expected=code)
                 before = self.events()
+                pending = self.ledger_phase() != 'succeeded'
                 result = self.worker(fault='unavailable_after_success' if fault != 'head_after_commit' else '')
                 self.assertIn(result['disposition'], ('applied', 'skipped'), result)
-                self.assertEqual(self.events(), before)
+                # Metadata replay starts nothing; only the remedy is checked once more.
+                self.assertEqual(self.events(), before + ([['remedy', VERSIONS[1]]] if pending else []))
+                self.assertEqual(self.ledger_phase(), 'succeeded')
                 self.assertEqual(BaselineStore(self.store).current().release.version, VERSIONS[1])
                 self.assertIsNone(self.store.read_state().active_attempt_id)
                 public=json.loads((self.root/'public'/self.store.read_registration().binding.slot_id/'status.json').read_bytes())
@@ -1087,16 +1321,34 @@ class AutomaticIntegrationTests(unittest.TestCase):
                 self.assertTrue((self.store.path/'transitions'/(attempt_id+'-accepted.json')).is_file())
                 self.store.change_control('disable', now())
                 before = self.events()
+                pending = RecoveryLedger.open(self.root/'backups'/attempt_id).phase != 'succeeded'
                 context, daemon_calls, installation = self._tick_with_unavailable_registered_daemon()
-                self.assertEqual(context.result['disposition'], 'applied', context.result)
                 self.assertEqual(context.result['forward'], 'succeeded')
-                self.assertEqual(daemon_calls, [])
-                installation.assert_not_called()
                 self.assertEqual(context.daemon.calls, [])
                 self.assertEqual(self.events(), before)
                 self.assertEqual(BaselineStore(self.store).current().release.version, VERSIONS[1])
                 self.assertIsNone(self.store.read_state().active_attempt_id)
                 self.assertIsNone(self.store.read_state().failed_target_latch)
+                if pending:
+                    # Metadata completes without Docker. The remedy re-check is the
+                    # only live step; with no daemon its result is unknown: failed.
+                    self.assertEqual(context.result['disposition'], 'failed', context.result)
+                    self.assertEqual(context.result['reasons'], ['process_failed'])
+                    installation.assert_called_once()
+                    self.assertEqual(RecoveryLedger.open(self.root/'backups'/attempt_id).phase,
+                                     'success_metadata_committed')
+                    public = json.loads((self.root/'public'/self.store.read_registration().binding.slot_id/'status.json').read_bytes())
+                    self.assertEqual(public['operation']['state'], 'failed')
+                    self.assertEqual(public['last_run']['outcome'], 'succeeded')
+                    self.assertEqual(public['versions']['running_release'], VERSIONS[1])
+                    # With the daemon back, the next tick checks the remedy once and finishes.
+                    self.assertEqual(self.worker()['disposition'], 'applied')
+                    self.assertEqual([e for e in self.events() if e[0] == 'remedy'][-1:], [['remedy', VERSIONS[1]]])
+                    before = self.events()
+                else:
+                    self.assertEqual(context.result['disposition'], 'applied', context.result)
+                    self.assertEqual(daemon_calls, [])
+                    installation.assert_not_called()
                 self.assertEqual(RecoveryLedger.open(self.root/'backups'/attempt_id).phase, 'succeeded')
                 self.assertEqual(len(context.runner.engine_state.history(context.inst.identity())), 1)
                 public = json.loads((self.root/'public'/self.store.read_registration().binding.slot_id/'status.json').read_bytes())
@@ -1145,11 +1397,17 @@ class AutomaticIntegrationTests(unittest.TestCase):
         accepted.write_bytes(retained)
         accepted.chmod(0o600)
         replay, daemon_calls, installation = self._tick_with_unavailable_registered_daemon()
-        self.assertEqual(replay.result['disposition'], 'applied', replay.result)
-        self.assertEqual(daemon_calls, [])
-        installation.assert_not_called()
+        # Metadata completes without Docker; the remedy re-check then needs the live
+        # installation, and with no daemon its result is unknown: a failed run.
+        self.assertEqual(replay.result['disposition'], 'failed', replay.result)
+        self.assertEqual(replay.result['forward'], 'succeeded')
+        installation.assert_called_once()
         self.assertEqual(self.events(), before)
         self.assertIsNone(self.store.read_state().active_attempt_id)
+        self.assertEqual(self.ledger_phase(), 'success_metadata_committed')
+        self.assertEqual(self.worker()['disposition'], 'applied')
+        self.assertEqual(self.remedies(), [['remedy', VERSIONS[1]]])
+        self.assertEqual(self.ledger_phase(), 'succeeded')
 
     def test_restore_decided_recovery_still_requires_live_registered_binding(self):
         from deploy.update.recovery import RecoveryLedger

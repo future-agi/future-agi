@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sam-gov"
+version: "1.0.0"
+name: "SAM.gov Federal Data"
+description: "Search US federal RFP opportunities, UEI registrations, and debarment lists on SAM.gov."
+vendor:
+  name: "U.S. General Services Administration"
+  domains:
+    - "sam.gov"
+    - "gsa.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "govcon"
+  - "procurement"
+tags:
+  - "samgov"
+  - "rfp"
+  - "uei"
+  - "federal-contracts"
+docsUrl: "https://open.gsa.gov/api/get-opportunities-public-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://open.gsa.gov/api/get-opportunities-public-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

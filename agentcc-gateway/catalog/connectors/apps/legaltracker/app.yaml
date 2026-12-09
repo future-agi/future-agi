@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "legaltracker"
+version: "1.0.0"
+name: "Thomson Legal Tracker"
+description: "Enterprise matter management, legal spend analytics, and outside counsel e-billing software."
+vendor:
+  name: "Thomson Reuters"
+  domains:
+    - "legal.thomsonreuters.com"
+    - "legaltracker.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-ops"
+  - "ebilling"
+  - "enterprise"
+tags:
+  - "legal-tracker"
+  - "serengeti"
+  - "outside-counsel"
+  - "matters"
+docsUrl: "https://legal.thomsonreuters.com/en/products/legal-tracker"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://legal.thomsonreuters.com/en/products/legal-tracker"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

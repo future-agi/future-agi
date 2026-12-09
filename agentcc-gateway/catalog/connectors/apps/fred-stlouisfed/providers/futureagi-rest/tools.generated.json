@@ -1,0 +1,541 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://fred.stlouisfed.org/docs/api/fred/",
+    "sha256": "5ff94896141e23d400bb94c16f46613e3d4572f94acb39b51e51df9f86fa463f"
+  },
+  "tools": [
+    {
+      "name": "list_fred_series",
+      "title": "List FRED Economic Data fred series",
+      "description": "Retrieve a paginated list of fred series from FRED Economic Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fred series per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fred_series_item",
+      "title": "Get FRED Economic Data fred series item",
+      "description": "Fetch full details for one FRED Economic Data fred series item by series_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/series/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "FRED Economic Data fred series item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fred_series",
+      "title": "Search FRED Economic Data fred series",
+      "description": "Search and filter FRED Economic Data fred series by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/series/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fred series"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fred_releases",
+      "title": "List FRED Economic Data fred releases",
+      "description": "Retrieve a paginated list of fred releases from FRED Economic Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fred releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fred_release",
+      "title": "Get FRED Economic Data fred release",
+      "description": "Fetch full details for one FRED Economic Data fred release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "FRED Economic Data fred release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fred_releases",
+      "title": "Search FRED Economic Data fred releases",
+      "description": "Search and filter FRED Economic Data fred releases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/releases/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fred releases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fred_categories",
+      "title": "List FRED Economic Data fred categories",
+      "description": "Retrieve a paginated list of fred categories from FRED Economic Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/category"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fred categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fred_category",
+      "title": "Get FRED Economic Data fred category",
+      "description": "Fetch full details for one FRED Economic Data fred category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/category/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "FRED Economic Data fred category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fred_categories",
+      "title": "Search FRED Economic Data fred categories",
+      "description": "Search and filter FRED Economic Data fred categories by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/category/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fred categories"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fred_tags",
+      "title": "List FRED Economic Data fred tags",
+      "description": "Retrieve a paginated list of fred tags from FRED Economic Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fred tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fred_tag",
+      "title": "Get FRED Economic Data fred tag",
+      "description": "Fetch full details for one FRED Economic Data fred tag by tag_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/tags/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_name": {
+            "type": "string",
+            "description": "FRED Economic Data fred tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fred_tags",
+      "title": "Search FRED Economic Data fred tags",
+      "description": "Search and filter FRED Economic Data fred tags by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/tags/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fred tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_series_observations",
+      "title": "Fetch FRED time-series observations",
+      "description": "Download historical numeric observations with optional YoY % change transform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/series/observations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "FRED series code e.g. FEDFUNDS or UNRATE"
+          },
+          "observation_start": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          },
+          "units": {
+            "type": "string",
+            "description": "lin, chg, pch, or pc1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_release_calendar",
+      "title": "Fetch upcoming FRED macro releases",
+      "description": "Retrieve scheduled future economic data release dates from FRED.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/releases/dates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_release_dates_with_no_data": {
+            "type": "boolean",
+            "description": "Include upcoming scheduled dates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "include_release_dates_with_no_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_vintage_dates",
+      "title": "Fetch FRED data revision vintages",
+      "description": "List ALFRED historical revision dates for a macroeconomic indicator.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/series/vintagedates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "FRED series ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_category_series",
+      "title": "List FRED series inside category",
+      "description": "Return top macroeconomic indicators belonging to a FRED taxonomy node.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fred/category/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "integer",
+            "description": "FRED category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stlouisfed.org",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

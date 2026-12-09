@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "talkdesk"
+version: "1.0.0"
+name: "Talkdesk"
+description: "Cloud contact center platform featuring Studio IVR flows, ring groups, and call analytics."
+vendor:
+  name: "Talkdesk"
+  domains:
+    - "talkdesk.com"
+    - "talkdeskapp.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "contact-center"
+  - "ccaas"
+  - "customer-support"
+tags:
+  - "ccaas"
+  - "studio"
+  - "ring-groups"
+  - "voice"
+docsUrl: "https://developers.talkdesk.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.talkdesk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

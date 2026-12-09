@@ -1,0 +1,2823 @@
+[
+  {
+    "item": 6,
+    "scenario": "webhook-test-warning",
+    "build": "after",
+    "width": 1440,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "expandedToast": true,
+        "toastText": "Test not delivered: slack_requests answered HTTP 500: Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. Show less",
+        "inlineWarningText": "Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready.",
+        "inlineResultText": "Test to slack_requests https://example.org/services/T000/B000/xyz Not delivered HTTP 500 Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. View deliveries Dismiss",
+        "receiver500Shown": true
+      },
+      "overlayBox": {
+        "x": 1004,
+        "y": 597.9,
+        "width": 420,
+        "height": 220.1
+      },
+      "inlineFeedbackBox": {
+        "x": 233,
+        "y": 202,
+        "width": 977,
+        "height": 32
+      },
+      "targets": {
+        "viewDeliveries": {
+          "rendered": true,
+          "text": "View deliveries",
+          "box": {
+            "x": 1222,
+            "y": 170,
+            "width": 113,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1278.5,
+            "y": 186,
+            "hit": "target"
+          }
+        },
+        "resultCard": {
+          "rendered": true,
+          "text": "Test to slack_requests https://example.org/services/T000/B000/xyz Not delivered HTTP 500 Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. View deliveries Dismiss",
+          "box": {
+            "x": 216,
+            "y": 121,
+            "width": 1208,
+            "height": 130
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": {
+            "x": 233,
+            "y": 202,
+            "width": 977,
+            "height": 32
+          },
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 820,
+            "y": 186,
+            "hit": "target"
+          }
+        },
+        "createWebhook": {
+          "rendered": true,
+          "text": "Create webhook",
+          "box": {
+            "x": 1306,
+            "y": 20,
+            "width": 118,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1365,
+            "y": 36,
+            "hit": "target"
+          }
+        }
+      },
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i6-webhook-test-warning-after-1440.png",
+        "/srv/fleet/work/r14a/shots/i6-webhook-test-warning-followup-after-1440.png"
+      ],
+      "followupTap": {
+        "attempted": true,
+        "pathname": "/dashboard/gateway/webhooks/delivery",
+        "correctWebhookFilter": true
+      },
+      "network": {
+        "postCount": 1,
+        "patchCount": 0,
+        "writes": [
+          {
+            "method": "POST",
+            "operation": "send-test",
+            "webhookIdMatches": true,
+            "body": null
+          }
+        ],
+        "scopedDeliveryGetCount": 1
+      }
+    },
+    "verdict_hint": "Delivery follow-up navigated to the correct webhook filter with no toast hit on the control."
+  },
+  {
+    "item": 6,
+    "scenario": "logs-copy-reference",
+    "build": "after",
+    "width": 1440,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "text": "Reference copied",
+        "exactGradeReceipt": true
+      },
+      "clipboardMatches": true,
+      "beforeCopyTargets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 750,
+            "y": 141,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 773,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 918.3,
+            "y": 141,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 937.3,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 750,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 828.1,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 918.3,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 996.4,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 1286,
+            "y": 12,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1339,
+            "y": 28,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 1163,
+            "y": 12,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1220.5,
+            "y": 28,
+            "hit": "target"
+          }
+        }
+      },
+      "overlayBox": {
+        "x": 384,
+        "y": 824,
+        "width": 320,
+        "height": 58
+      },
+      "inlineFeedbackBox": null,
+      "targets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 750,
+            "y": 141,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 773,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 918.3,
+            "y": 141,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 937.3,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 750,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 828.1,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 918.3,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 996.4,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 1286,
+            "y": 12,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1339,
+            "y": 28,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 1163,
+            "y": 12,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1220.5,
+            "y": 28,
+            "hit": "target"
+          }
+        }
+      },
+      "network": {
+        "postCount": 0,
+        "patchCount": 0,
+        "expectedLogDetailGetCount": 1
+      },
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i6-logs-copy-reference-after-1440.png"
+      ]
+    },
+    "verdict_hint": "Copy succeeds, confirmation is visible, and neither summary label is overlapped."
+  },
+  {
+    "item": 6,
+    "scenario": "logs-copy-link",
+    "build": "after",
+    "width": 1440,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "text": "Request link copied",
+        "exactGradeReceipt": true
+      },
+      "clipboardMatches": true,
+      "beforeCopyTargets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 750,
+            "y": 141,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 773,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 918.3,
+            "y": 141,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 937.3,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 750,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 828.1,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 918.3,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 996.4,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 1286,
+            "y": 12,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1339,
+            "y": 28,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 1163,
+            "y": 12,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1220.5,
+            "y": 28,
+            "hit": "target"
+          }
+        }
+      },
+      "overlayBox": {
+        "x": 384,
+        "y": 824,
+        "width": 320,
+        "height": 58
+      },
+      "inlineFeedbackBox": null,
+      "targets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 750,
+            "y": 141,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 773,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 918.3,
+            "y": 141,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 937.3,
+            "y": 148,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 750,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 828.1,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 918.3,
+            "y": 156,
+            "width": 156.3,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 996.4,
+            "y": 165,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 1286,
+            "y": 12,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1339,
+            "y": 28,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 1163,
+            "y": 12,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 1220.5,
+            "y": 28,
+            "hit": "target"
+          }
+        }
+      },
+      "network": {
+        "postCount": 0,
+        "patchCount": 0,
+        "expectedLogDetailGetCount": 1
+      },
+      "shots": ["/srv/fleet/work/r14a/shots/i6-logs-copy-link-after-1440.png"]
+    },
+    "verdict_hint": "Copy succeeds, confirmation is visible, and neither summary label is overlapped."
+  },
+  {
+    "item": 6,
+    "scenario": "webhook-test-warning",
+    "build": "after",
+    "width": 390,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "expandedToast": true,
+        "toastText": "Test not delivered: slack_requests answered HTTP 500: Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. Show less",
+        "inlineWarningText": "Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready.",
+        "inlineResultText": "Test to slack_requests https://example.org/services/T000/B000/xyz Not delivered HTTP 500 Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. View deliveries Dismiss",
+        "receiver500Shown": true
+      },
+      "overlayBox": {
+        "x": 16,
+        "y": 218,
+        "width": 358,
+        "height": 223.2
+      },
+      "inlineFeedbackBox": {
+        "x": 33,
+        "y": 312,
+        "width": 324,
+        "height": 80
+      },
+      "targets": {
+        "viewDeliveries": {
+          "rendered": true,
+          "text": "View deliveries",
+          "box": {
+            "x": 33,
+            "y": 404,
+            "width": 113,
+            "height": 32
+          },
+          "toastIntersection": {
+            "x": 33,
+            "y": 404,
+            "width": 113,
+            "height": 32
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 89.5,
+            "y": 420,
+            "hit": "toast"
+          }
+        },
+        "resultCard": {
+          "rendered": true,
+          "text": "Test to slack_requests https://example.org/services/T000/B000/xyz Not delivered HTTP 500 Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. View deliveries Dismiss",
+          "box": {
+            "x": 16,
+            "y": 231,
+            "width": 358,
+            "height": 266
+          },
+          "toastIntersection": {
+            "x": 16,
+            "y": 231,
+            "width": 358,
+            "height": 210.2
+          },
+          "toastCoveragePercent": 79,
+          "inlineFeedbackIntersection": {
+            "x": 33,
+            "y": 312,
+            "width": 324,
+            "height": 80
+          },
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 195,
+            "y": 364,
+            "hit": "toast"
+          }
+        },
+        "createWebhook": {
+          "rendered": true,
+          "text": "Create webhook",
+          "box": {
+            "x": 16,
+            "y": 134,
+            "width": 118,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 75,
+            "y": 150,
+            "hit": "target"
+          }
+        }
+      },
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i6-webhook-test-warning-after-390.png",
+        "/srv/fleet/work/r14a/shots/i6-webhook-test-warning-followup-after-390.png"
+      ],
+      "followupTap": {
+        "attempted": true,
+        "pathname": "/dashboard/gateway/webhooks",
+        "correctWebhookFilter": false
+      },
+      "network": {
+        "postCount": 1,
+        "patchCount": 0,
+        "writes": [
+          {
+            "method": "POST",
+            "operation": "send-test",
+            "webhookIdMatches": true,
+            "body": null
+          }
+        ],
+        "scopedDeliveryGetCount": 0
+      }
+    },
+    "verdict_hint": "Delivery follow-up did not navigate; toast intercepted 9/9 sampled points."
+  },
+  {
+    "item": 6,
+    "scenario": "logs-copy-reference",
+    "build": "after",
+    "width": 390,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "text": "Reference copied",
+        "exactGradeReceipt": true
+      },
+      "clipboardMatches": true,
+      "beforeCopyTargets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 201.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 220.5,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 109.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 201.5,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 281.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "overlayBox": {
+        "x": 16,
+        "y": 151,
+        "width": 358,
+        "height": 49
+      },
+      "inlineFeedbackBox": null,
+      "targets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 201.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 201.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 220.5,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 196,
+            "width": 159.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 109.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 201.5,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 201.5,
+            "y": 196,
+            "width": 159.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 281.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "network": {
+        "postCount": 0,
+        "patchCount": 0,
+        "expectedLogDetailGetCount": 1
+      },
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i6-logs-copy-reference-after-390.png"
+      ]
+    },
+    "verdict_hint": "Copy succeeds, but the feedback overlaps: durationLabel, tokensLabel."
+  },
+  {
+    "item": 6,
+    "scenario": "logs-copy-link",
+    "build": "after",
+    "width": 390,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "text": "Request link copied",
+        "exactGradeReceipt": true
+      },
+      "clipboardMatches": true,
+      "beforeCopyTargets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 201.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 220.5,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 109.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 201.5,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 281.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "overlayBox": {
+        "x": 16,
+        "y": 151,
+        "width": 358,
+        "height": 49
+      },
+      "inlineFeedbackBox": null,
+      "targets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 201.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 201.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 220.5,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 196,
+            "width": 159.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 109.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 201.5,
+            "y": 196,
+            "width": 159.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 201.5,
+            "y": 196,
+            "width": 159.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 281.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "network": {
+        "postCount": 0,
+        "patchCount": 0,
+        "expectedLogDetailGetCount": 1
+      },
+      "shots": ["/srv/fleet/work/r14a/shots/i6-logs-copy-link-after-390.png"]
+    },
+    "verdict_hint": "Copy succeeds, but the feedback overlaps: durationLabel, tokensLabel."
+  },
+  {
+    "item": 6,
+    "scenario": "webhook-test-warning",
+    "build": "after",
+    "width": 360,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "expandedToast": true,
+        "toastText": "Test not delivered: slack_requests answered HTTP 500: Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. Show less",
+        "inlineWarningText": "Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready.",
+        "inlineResultText": "Test to slack_requests https://example.org/services/T000/B000/xyz Not delivered HTTP 500 Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. View deliveries Dismiss",
+        "receiver500Shown": true
+      },
+      "overlayBox": {
+        "x": 16,
+        "y": 218,
+        "width": 328,
+        "height": 263.2
+      },
+      "inlineFeedbackBox": {
+        "x": 33,
+        "y": 312,
+        "width": 294,
+        "height": 96
+      },
+      "targets": {
+        "viewDeliveries": {
+          "rendered": true,
+          "text": "View deliveries",
+          "box": {
+            "x": 33,
+            "y": 420,
+            "width": 113,
+            "height": 32
+          },
+          "toastIntersection": {
+            "x": 33,
+            "y": 420,
+            "width": 113,
+            "height": 32
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 89.5,
+            "y": 436,
+            "hit": "toast"
+          }
+        },
+        "resultCard": {
+          "rendered": true,
+          "text": "Test to slack_requests https://example.org/services/T000/B000/xyz Not delivered HTTP 500 Receiver answered HTTP 500: upstream timeout. Check the configured webhook receiver and confirm the endpoint is reachable before you send a test. Unexpected delays can occur when the receiving service is unavailable. Send another test after its operator confirms the service is ready. View deliveries Dismiss",
+          "box": {
+            "x": 16,
+            "y": 231,
+            "width": 328,
+            "height": 282
+          },
+          "toastIntersection": {
+            "x": 16,
+            "y": 231,
+            "width": 328,
+            "height": 250.2
+          },
+          "toastCoveragePercent": 88.7,
+          "inlineFeedbackIntersection": {
+            "x": 33,
+            "y": 312,
+            "width": 294,
+            "height": 96
+          },
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 180,
+            "y": 372,
+            "hit": "toast"
+          }
+        },
+        "createWebhook": {
+          "rendered": true,
+          "text": "Create webhook",
+          "box": {
+            "x": 16,
+            "y": 134,
+            "width": 118,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 75,
+            "y": 150,
+            "hit": "target"
+          }
+        }
+      },
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i6-webhook-test-warning-after-360.png",
+        "/srv/fleet/work/r14a/shots/i6-webhook-test-warning-followup-after-360.png"
+      ],
+      "followupTap": {
+        "attempted": true,
+        "pathname": "/dashboard/gateway/webhooks",
+        "correctWebhookFilter": false
+      },
+      "network": {
+        "postCount": 1,
+        "patchCount": 0,
+        "writes": [
+          {
+            "method": "POST",
+            "operation": "send-test",
+            "webhookIdMatches": true,
+            "body": null
+          }
+        ],
+        "scopedDeliveryGetCount": 0
+      }
+    },
+    "verdict_hint": "Delivery follow-up did not navigate; toast intercepted 9/9 sampled points."
+  },
+  {
+    "item": 6,
+    "scenario": "logs-copy-reference",
+    "build": "after",
+    "width": 360,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "text": "Reference copied",
+        "exactGradeReceipt": true
+      },
+      "clipboardMatches": true,
+      "beforeCopyTargets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 186.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 205.5,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 102.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 186.5,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 258.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "overlayBox": {
+        "x": 16,
+        "y": 151,
+        "width": 328,
+        "height": 49
+      },
+      "inlineFeedbackBox": null,
+      "targets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 186.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 186.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 205.5,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 196,
+            "width": 144.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 102.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 186.5,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 186.5,
+            "y": 196,
+            "width": 144.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 258.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "network": {
+        "postCount": 0,
+        "patchCount": 0,
+        "expectedLogDetailGetCount": 1
+      },
+      "shots": [
+        "/srv/fleet/work/r14a/shots/i6-logs-copy-reference-after-360.png"
+      ]
+    },
+    "verdict_hint": "Copy succeeds, but the feedback overlaps: durationLabel, tokensLabel."
+  },
+  {
+    "item": 6,
+    "scenario": "logs-copy-link",
+    "build": "after",
+    "width": 360,
+    "observed": {
+      "feedback": {
+        "placement": "toast",
+        "text": "Request link copied",
+        "exactGradeReceipt": true
+      },
+      "clipboardMatches": true,
+      "beforeCopyTargets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 186.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 205.5,
+            "y": 188,
+            "hit": "target"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 102.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 186.5,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 258.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "overlayBox": {
+        "x": 16,
+        "y": 151,
+        "width": 328,
+        "height": 49
+      },
+      "inlineFeedbackBox": null,
+      "targets": {
+        "durationLabel": {
+          "rendered": true,
+          "text": "Duration",
+          "box": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 181,
+            "width": 46,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 53,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "tokensLabel": {
+          "rendered": true,
+          "text": "Tokens",
+          "box": {
+            "x": 186.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastIntersection": {
+            "x": 186.5,
+            "y": 181,
+            "width": 38,
+            "height": 14
+          },
+          "toastCoveragePercent": 100,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast",
+            "toast"
+          ],
+          "center": {
+            "x": 205.5,
+            "y": 188,
+            "hit": "toast"
+          }
+        },
+        "durationValue": {
+          "rendered": true,
+          "text": "300 ms",
+          "box": {
+            "x": 30,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 30,
+            "y": 196,
+            "width": 144.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 102.3,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "tokensValue": {
+          "rendered": true,
+          "text": "300 in / 100 out",
+          "box": {
+            "x": 186.5,
+            "y": 196,
+            "width": 144.5,
+            "height": 18
+          },
+          "toastIntersection": {
+            "x": 186.5,
+            "y": 196,
+            "width": 144.5,
+            "height": 4
+          },
+          "toastCoveragePercent": 22.2,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "toast",
+            "toast",
+            "toast",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 258.8,
+            "y": 205,
+            "hit": "target"
+          }
+        },
+        "copyReference": {
+          "rendered": true,
+          "text": "Copy reference",
+          "box": {
+            "x": 140,
+            "y": 58,
+            "width": 106,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 193,
+            "y": 74,
+            "hit": "target"
+          }
+        },
+        "copyLink": {
+          "rendered": true,
+          "text": "Copy request link",
+          "box": {
+            "x": 17,
+            "y": 58,
+            "width": 115,
+            "height": 32
+          },
+          "toastIntersection": null,
+          "toastCoveragePercent": 0,
+          "inlineFeedbackIntersection": null,
+          "sampleHits": [
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target",
+            "target"
+          ],
+          "center": {
+            "x": 74.5,
+            "y": 74,
+            "hit": "target"
+          }
+        }
+      },
+      "network": {
+        "postCount": 0,
+        "patchCount": 0,
+        "expectedLogDetailGetCount": 1
+      },
+      "shots": ["/srv/fleet/work/r14a/shots/i6-logs-copy-link-after-360.png"]
+    },
+    "verdict_hint": "Copy succeeds, but the feedback overlaps: durationLabel, tokensLabel."
+  }
+]

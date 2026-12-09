@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.lottiefiles.com/",
+    "sha256": "24607998dc8450d16c2536797ec4eec7a7d23cae0dfeb72f69c63de0b5ffc5d8"
+  },
+  "tools": [
+    {
+      "name": "list_lottie_animations",
+      "title": "List LottieFiles lottie animations",
+      "description": "Retrieve a paginated list of lottie animations from LottieFiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lottie animations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lottie_animation",
+      "title": "Get LottieFiles lottie animation",
+      "description": "Fetch full details for one LottieFiles lottie animation by animation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations/{animation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "LottieFiles lottie animation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lottie_animations",
+      "title": "Search LottieFiles lottie animations",
+      "description": "Search and filter LottieFiles lottie animations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for lottie animations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lottie_animation",
+      "title": "Create LottieFiles lottie animation",
+      "description": "Create a new lottie animation record in LottieFiles.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/animations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Motion asset title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Workspace folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "name",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lottie_animation",
+      "title": "Update LottieFiles lottie animation",
+      "description": "Update fields on an existing LottieFiles lottie animation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/animations/{animation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "LottieFiles lottie animation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Motion asset title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Workspace folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lottie_animation",
+      "title": "Delete LottieFiles lottie animation",
+      "description": "Permanently delete a lottie animation from LottieFiles.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/animations/{animation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "LottieFiles lottie animation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dotlottie_builds",
+      "title": "List LottieFiles dotlottie builds",
+      "description": "Retrieve a paginated list of dotlottie builds from LottieFiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations/{animation_id}/dotlottie"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Lottie animation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dotlottie builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dotlottie_build",
+      "title": "Get LottieFiles dotlottie build",
+      "description": "Fetch full details for one LottieFiles dotlottie build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations/{animation_id}/dotlottie/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Lottie animation ID"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "LottieFiles dotlottie build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dotlottie_build",
+      "title": "Create LottieFiles dotlottie build",
+      "description": "Create a new dotlottie build record in LottieFiles.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/animations/{animation_id}/dotlottie"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Lottie animation ID"
+          },
+          "compression_level": {
+            "type": "integer",
+            "description": "Zip compression level 1-9"
+          },
+          "theme_id": {
+            "type": "string",
+            "description": "Color theme variant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_color_palettes",
+      "title": "List LottieFiles color palettes",
+      "description": "Retrieve a paginated list of color palettes from LottieFiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations/{animation_id}/palettes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Lottie animation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum color palettes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_color_palette",
+      "title": "Get LottieFiles color palette",
+      "description": "Fetch full details for one LottieFiles color palette by palette_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations/{animation_id}/palettes/{palette_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Lottie animation ID"
+          },
+          "palette_id": {
+            "type": "string",
+            "description": "LottieFiles color palette identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id",
+          "palette_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_color_palette",
+      "title": "Create LottieFiles color palette",
+      "description": "Create a new color palette record in LottieFiles.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/animations/{animation_id}/palettes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Lottie animation ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dark or light theme palette name"
+          },
+          "colors": {
+            "type": "array",
+            "description": "Hex color replacements",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id",
+          "name",
+          "colors"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_color_palette",
+      "title": "Delete LottieFiles color palette",
+      "description": "Permanently delete a color palette from LottieFiles.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/animations/{animation_id}/palettes/{palette_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Lottie animation ID"
+          },
+          "palette_id": {
+            "type": "string",
+            "description": "LottieFiles color palette identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id",
+          "palette_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_handoff_links",
+      "title": "List LottieFiles handoff links",
+      "description": "Retrieve a paginated list of handoff links from LottieFiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/handoffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum handoff links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_handoff_link",
+      "title": "Get LottieFiles handoff link",
+      "description": "Fetch full details for one LottieFiles handoff link by handoff_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/handoffs/{handoff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handoff_id": {
+            "type": "string",
+            "description": "LottieFiles handoff link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "handoff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_handoff_link",
+      "title": "Create LottieFiles handoff link",
+      "description": "Create a new handoff link record in LottieFiles.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/handoffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Animation ID to publish"
+          },
+          "cdn_enabled": {
+            "type": "boolean",
+            "description": "Serve via global dotLottie CDN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id",
+          "cdn_enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_handoff_link",
+      "title": "Delete LottieFiles handoff link",
+      "description": "Permanently delete a handoff link from LottieFiles.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/handoffs/{handoff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handoff_id": {
+            "type": "string",
+            "description": "LottieFiles handoff link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "handoff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "optimize_lottie_json",
+      "title": "Optimize Lottie JSON payload",
+      "description": "Strip unused keyframes and precision decimals to shrink Lottie file size.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/animations/{animation_id}/optimize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Animation ID"
+          },
+          "target_format": {
+            "type": "string",
+            "description": "json or dotlottie"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lottie_cdn_stats",
+      "title": "Get LottieFiles CDN metrics",
+      "description": "Read global asset loads and bandwidth usage for a published animation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/animations/{animation_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_id": {
+            "type": "string",
+            "description": "Animation ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lottiefiles.com",
+        "required": [
+          "animation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

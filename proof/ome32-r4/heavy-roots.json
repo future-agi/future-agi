@@ -1,0 +1,24 @@
+{
+ "base": {
+  "spendguard_modes": {
+   "TestSpendGuardLaunchEnvelopeParity/cat2=false": "pass",
+   "TestSpendGuardLaunchEnvelopeParity/cat2=true": "pass"
+  },
+  "cat2_source_on": {},
+  "cat2_all_descendants": {
+   "pass": 14864
+  },
+  "heavy_started_no_terminal": 0
+ },
+ "tip": {
+  "spendguard_modes": {
+   "TestSpendGuardLaunchEnvelopeParity/cat2=false": "pass",
+   "TestSpendGuardLaunchEnvelopeParity/cat2=true": "pass"
+  },
+  "cat2_source_on": {},
+  "cat2_all_descendants": {
+   "pass": 14864
+  },
+  "heavy_started_no_terminal": 0
+ }
+}

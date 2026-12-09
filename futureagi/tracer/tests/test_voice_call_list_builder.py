@@ -1219,7 +1219,8 @@ def test_eval_query_replays_legacy_latest_state_without_final():
     assert "coalesce(argMax(tuple(deleted), _peerdb_version).1, 0)" in s
     assert "argMax(tuple(status), _peerdb_version).1 AS latest_status" in s
     assert "WHERE latest_is_deleted = 0" in s
-    assert "FINAL" not in s
+    # Only the bounded not-assessed span lookup uses FINAL.
+    assert "FINAL" not in s.replace("FROM spans FINAL", "")
 
 
 @pytest.mark.unit
@@ -1244,7 +1245,8 @@ def test_eval_query_uses_direct_write_v2_latest_state_shape():
     assert "argMax(is_deleted, _version) AS latest_is_deleted" in s
     assert "'completed' AS latest_status" in s
     assert "_peerdb" not in s
-    assert "FINAL" not in s
+    # Only the bounded not-assessed span lookup uses FINAL.
+    assert "FINAL" not in s.replace("FROM spans FINAL", "")
 
 
 @pytest.mark.unit

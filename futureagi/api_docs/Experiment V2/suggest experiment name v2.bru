@@ -23,10 +23,10 @@ docs {
 
   Generates a suggested experiment name for a dataset.
 
-  Format: `DS_{dataset_name}_exp_{yy/mm/dd}[_vN]`
+  Format: `{dataset_name} experiment, {d Mon yyyy}[ (N)]`
 
   - Uses server UTC date
-  - Versioned: `_v2`, `_v3`, etc. when multiple experiments already exist
+  - Numbered: ` (2)`, ` (3)`, etc. when multiple experiments already exist
     for the same dataset on the same day
   - Max 98 characters total; dataset name is cropped if needed (min 4 chars)
 
@@ -34,7 +34,7 @@ docs {
   ```json
   {
     "data": {
-      "suggested_name": "DS_MyDataset_exp_26/03/03"
+      "suggested_name": "MyDataset experiment, 3 Mar 2026"
     },
     "status": 200
   }

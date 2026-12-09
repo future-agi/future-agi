@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "onepassword-events"
+version: "1.0.0"
+name: "1Password Enterprise"
+description: "Enterprise password management, Connect secrets vaults, and sign-in audit event streaming."
+vendor:
+  name: "1Password"
+  domains:
+    - "1password.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "secrets"
+  - "password-manager"
+  - "security"
+tags:
+  - "onepassword"
+  - "vaults"
+  - "siem-events"
+docsUrl: "https://developer.1password.com/docs/connect/connect-api-reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.1password.com/docs/connect/connect-api-reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

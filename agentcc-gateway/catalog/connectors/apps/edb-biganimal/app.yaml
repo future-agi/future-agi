@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "edb-biganimal"
+version: "1.0.0"
+name: "EDB BigAnimal"
+description: "Provision EDB BigAnimal Postgres Advanced Server clusters, distributed HA groups, and cloud regions."
+vendor:
+  name: "EnterpriseDB"
+  domains:
+    - "enterprisedb.com"
+    - "biganimal.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "enterprise-db"
+  - "databases"
+tags:
+  - "edb"
+  - "biganimal"
+  - "postgres"
+  - "epas"
+docsUrl: "https://www.enterprisedb.com/docs/biganimal/latest/reference/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.enterprisedb.com/docs/biganimal/latest/reference/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

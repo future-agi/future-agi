@@ -1,0 +1,173 @@
+// OME-403: every script door (the Your code card, a waiting run's local
+// script command, the Upload results tile) follows this one switch. The
+// generated scripts (run_and_upload.py / run_and_upload.ts) call the
+// /model-hub/experiment-runs/ REST routes directly and install published
+// packages today, so SDK_RUN_COMMANDS_PUBLISHED is true.
+//
+// Keep the gate intact: if SDK_RUN_COMMANDS_PUBLISHED is set to false, Your
+// code falls back to YourCodeRunnerPanel (SDK_NOT_PUBLISHED_LINE), the other
+// doors hold with SDK_UPLOAD_NEEDS_CLI_LINE, and a staging build may still
+// open them with a hash-pinned release-candidate wheel
+// (VITE_SDK_PRERELEASE_INSTALL: an absolute https URL ending in
+// .whl#sha256=<64 lowercase hex>).
+// Ask sdkCommandsAvailable(), never the constant, whether the doors are open.
+export const SDK_RUN_COMMANDS_MIN_VERSION = "0.8.0";
+export const SDK_RUN_COMMANDS_PUBLISHED = true;
+
+/** Shown with every Python script command. */
+export const SDK_INSTALL_LINE =
+  "pip install -U futureagi fi-instrumentation-otel requests";
+/** What the fallback Your code panel says when the publish switch is off. */
+export const SDK_NOT_PUBLISHED_LINE =
+  "Run an experiment here in Future AGI, or use the Your code script below. It needs Python 3 and the packages in its install line and uploads the results itself.";
+/** The fallback panel's line when no in-product run can be offered here. */
+export const SDK_RUNNER_ONLY_LINE =
+  "Use the Your code script below. It needs Python 3 and the packages in its install line and uploads the results itself.";
+/** What every other held door says when the publish switch is off. */
+export const SDK_UPLOAD_NEEDS_CLI_LINE =
+  "To run from your own code now, pick Your code: its script needs Python 3 and the packages in its install line and uploads the results itself.";
+/** The Your code docs page, and its link text. */
+export const YOUR_CODE_DOCS_URL =
+  "https://github.com/future-agi/future-agi/blob/main/docs/experiments/your-code.md";
+export const YOUR_CODE_DOCS_TEXT = "How Your code works";
+/** Its section for administrators (opening the SDK doors on a deployment). */
+export const YOUR_CODE_ADMIN_URL = `${YOUR_CODE_DOCS_URL}#for-administrators`;
+export const SDK_RC_LABEL = "Release candidate (0.8.0), staging test build";
+export const SDK_RC_HTTPS_LINE =
+  "Use the https URL shown; plain http is not supported in this build.";
+
+// https, a plain host (no credentials), a path of safe characters ending in
+// .whl, then #sha256= and exactly 64 lowercase hex characters. Nothing else:
+// no query, no whitespace, quotes, backticks, $ ; | & < > ( ) or newline.
+const RC_PATTERN =
+  /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?(?:\/[A-Za-z0-9._~%+@:=,-]+)*\/[A-Za-z0-9._~%+@:=,-]*\.whl#sha256=([0-9a-f]{64})$/;
+
+const warned = new Set();
+
+/**
+ * The configured release-candidate wheel as `{ url, sha256 }`, or null when it
+ * is unset, blank or not the one valid shape (a bad value warns once).
+ * Read at call time: window.__FUTURE_AGI_CONFIG__ first, then the build.
+ */
+export function sdkPrereleaseSource() {
+  const NAME = "VITE_SDK_PRERELEASE_INSTALL";
+  const runtime =
+    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const fromRuntime = runtime[NAME];
+  const raw =
+    typeof fromRuntime === "string" && fromRuntime.trim()
+      ? fromRuntime
+      : import.meta.env?.[NAME];
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const m = RC_PATTERN.exec(raw);
+  if (!m) {
+    if (!warned.has(raw)) {
+      warned.add(raw);
+      // eslint-disable-next-line no-console
+      console.warn(
+        `${NAME} ignored: it must be an https URL ending in .whl#sha256=<64 lowercase hex>.`,
+      );
+    }
+    return null;
+  }
+  return { url: raw, sha256: m[1] };
+}
+
+/** True when the script doors are open: published, or a valid release candidate. */
+export function sdkCommandsAvailable({
+  published = SDK_RUN_COMMANDS_PUBLISHED,
+} = {}) {
+  return published === true || sdkPrereleaseSource() !== null;
+}
+
+/**
+ * The install lines for the open doors: `{ install }` once published (or with
+ * no valid release candidate), plus `sha256Line`, `label` and `httpsLine`
+ * when the release-candidate wheel opened them.
+ */
+export function sdkInstallInfo({
+  published = SDK_RUN_COMMANDS_PUBLISHED,
+} = {}) {
+  const rc = published === true ? null : sdkPrereleaseSource();
+  if (!rc) return { install: SDK_INSTALL_LINE };
+  return {
+    install: `pip install -U "futureagi @ ${rc.url}" fi-instrumentation-otel requests`,
+    sha256Line: `SHA-256: ${rc.sha256}`,
+    label: SDK_RC_LABEL,
+    httpsLine: SDK_RC_HTTPS_LINE,
+  };
+}
+/** Where the script reads its credentials from. */
+export const SDK_CREDENTIALS_LINE =
+  "Set FI_API_KEY and FI_SECRET_KEY (and FI_BASE_URL for self-hosted installs) in your environment before running the script.";
+
+const PY_TARGET = "agent.py:target";
+const TS_TARGET = "src/app.ts:target";
+
+/** The keys an uploaded line may carry (the first of the first three names its row). */
+export const UPLOAD_LINE_FIELDS = Object.freeze([
+  "example_id",
+  "id",
+  "number",
+  "trial",
+  "output",
+  "error",
+  "latency_ms",
+  "cost_usd",
+  "trace_id",
+  "scores",
+]);
+export const UPLOAD_LINE_FORMAT =
+  "One JSON object per line. Each line names its row (example_id, id or number) and may carry trial, output, error, latency_ms, cost_usd, trace_id and scores.";
+
+const word = (v) => {
+  const s = String(v);
+  return /^[A-Za-z0-9_.:/=@%+-]+$/.test(s)
+    ? s
+    : `'${s.replace(/'/g, `'\\''`)}'`;
+};
+const flag = (out, name, value) => {
+  if (value != null && String(value) !== "") out.push(name, word(value));
+};
+const scriptHead = (lang) =>
+  lang === "typescript"
+    ? "npx tsx run_and_upload.ts"
+    : "python run_and_upload.py";
+const defaultTarget = (lang) =>
+  lang === "typescript" ? TS_TARGET : PY_TARGET;
+
+/** `python run_and_upload.py --agent TARGET [--run RUN_ID]` (or TS). */
+export function sdkRunCodeCommand({ target, runId, lang = "python" } = {}) {
+  const out = [
+    scriptHead(lang),
+    "--agent",
+    word(target || defaultTarget(lang)),
+  ];
+  flag(out, "--run", runId);
+  return out.join(" ");
+}
+
+/** The two script lines for a waiting run: start it, and retry failed rows. */
+export function sdkWaitingRunCommands({
+  target,
+  runId,
+  lang = "python",
+} = {}) {
+  const t = word(target || defaultTarget(lang));
+  const head = scriptHead(lang);
+  return {
+    run: `${head} --agent ${t} --run ${word(runId)}`,
+    resume: `${head} --agent ${t} --rows failed --run ${word(runId)}`,
+  };
+}
+
+/** `python run_and_upload.py --agent TARGET [--run RUN_ID]` (or TS). */
+export function sdkUploadCommand({ target, runId, lang = "python" } = {}) {
+  const out = [
+    scriptHead(lang),
+    "--agent",
+    word(target || defaultTarget(lang)),
+  ];
+  flag(out, "--run", runId);
+  return out.join(" ");
+}

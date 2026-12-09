@@ -168,7 +168,11 @@ def _assert_scalar_replay(
             in replay
         )
         assert "tupleElement(latest_metric_state, 5) = 1" in live
-        assert "tupleElement(latest_metric_state, 6) AS breakdown_value" in live
+        value = "tupleElement(latest_metric_state, 6)"
+        if breakdown_map == "attrs_number":
+            # Numeric labels use ClickHouse's Float64 text, like grouped reads.
+            value = f"toString({value})"
+        assert f"{value} AS breakdown_value" in live
     else:
         assert "breakdown_value" not in sql
     assert "SELECT *" not in sql and ".*" not in sql
@@ -326,7 +330,7 @@ def test_public_and_worker_dispatch_latest_sql_and_exact_provenance(worker, grou
     if not worker:
         assert (
             cache.call_args.args[1]["trace_snapshot_semantics"]
-            == "physical-latest-complete-series-v2"
+            == "sampled-complete-series-v3"
         )
 
 
@@ -338,7 +342,7 @@ def test_complete_series_cache_identity_cannot_reuse_or_mutate_old_snapshot(
     assert response.status_code == 200
     namespace, identity = probe.call_args.args
     assert namespace == "dashboard-query"
-    assert identity["trace_snapshot_semantics"] == "physical-latest-complete-series-v2"
+    assert identity["trace_snapshot_semantics"] == "sampled-complete-series-v3"
     old_identity = deepcopy(identity)
     if old_tag is None:
         old_identity.pop("trace_snapshot_semantics")
@@ -525,6 +529,7 @@ def test_scalar_latest_state_rechecks_exact_partial_hour_window_after_replay():
         "mapContains( custom_metric_source.attrs_number, %(custom_metric_attr_key)s ), "
         "custom_metric_source.attrs_number[ %(custom_metric_attr_key)s ], "
         "mapContains(custom_metric_source.attrs_string, %(_custom_bd_key_0)s), "
+        # AVG is unweighted: the winner carries no sampling probability.
         "custom_metric_source.attrs_string[%(_custom_bd_key_0)s] )"
     )
 
@@ -862,6 +867,8 @@ def test_native_filtered_dashboard_latest_population_parity(
             f"{aggregate}(attrs_number['latency_ms']) AS {column}"
             for aggregate, column in zip(expressions, columns, strict=True)
         )
+        # Unsampled fixture and unweighted aggregates: an exact, unlabeled value.
+        + ", 0 AS estimated"
         + f""" FROM spans FINAL WHERE project_id = %(project)s AND is_deleted = 0
           AND start_time >= toDateTime64(%(start)s, 6, 'UTC') AND start_time < toDateTime64(%(end)s, 6, 'UTC')
           AND mapContains(attrs_number, 'latency_ms') AND mapContains(attrs_string, 'session.id')
@@ -947,8 +954,9 @@ def _partial_group_config():
     return config
 
 
-def _prepare_partial_groups(config):
+def _prepare_partial_groups(config, *, include_period_aggregate=False):
     builder = _builder(config)
+    builder.include_period_aggregate = include_period_aggregate
     return builder, view.DashboardViewSet._prepare_metric_queries(builder)
 
 
@@ -1020,8 +1028,11 @@ def test_actual_public_disjoint_fetches_order_labels_deadline_and_capped_series(
 ):
     config = _partial_group_config()
     original = deepcopy(config)
-    builder, queries = _prepare_partial_groups(config)
+    # Compile the same period-aware contract as the public and exact-worker
+    # paths; bucket-only SQL is still covered by the compiler tests above.
+    builder, queries = _prepare_partial_groups(config, include_period_aggregate=True)
     groups = builder.group_prepared_metric_queries(queries)
+    assert [indices for indices, _ in groups] == [(0, 3), (1, 4), (2,)]
     by_sql = {
         plan.sql if plan else queries[indices[0]][1]: (indices, plan)
         for indices, plan in groups
@@ -1046,13 +1057,23 @@ def test_actual_public_disjoint_fetches_order_labels_deadline_and_capped_series(
             return []
         return [
             {
+                # Reuse a real bucket timestamp for the period row: its
+                # discriminator, not its timestamp, must keep values separate.
                 "time_bucket": END.replace(hour=0),
+                "is_period_aggregate": int(is_period),
                 "breakdown_value": f"series_{series:03}",
                 **{
-                    column: (None if series == 0 else float(index - 3))
+                    column: (
+                        None
+                        if series == 0
+                        else float(1000 + index + series)
+                        if is_period
+                        else float(index - 3)
+                    )
                     for column, index in zip(plan.value_columns, indices, strict=True)
                 },
             }
+            for is_period in (False, True)
             for series in range(257)
         ]
 
@@ -1072,6 +1093,7 @@ def test_actual_public_disjoint_fetches_order_labels_deadline_and_capped_series(
     for index, metric in enumerate(metrics):
         if index == 2:
             assert all(point["value"] is None for point in metric["series"][0]["data"])
+            assert metric["series"][0]["aggregate_value"] is None
         else:
             assert len(metric["series"]) == settings.DASHBOARD_BREAKDOWN_MAX_SERIES
             assert metric["series_total"] == 257
@@ -1079,7 +1101,20 @@ def test_actual_public_disjoint_fetches_order_labels_deadline_and_capped_series(
             assert {s["name"] for s in metric["series"]} <= {
                 f"series_{i:03}" for i in range(257)
             }
+            # Every bucket value is equal, so summed buckets cannot tell the
+            # series apart; the exact period value (rising with the series
+            # index) decides the cut. series_000 has no period value and ranks
+            # by its empty buckets, last.
+            expected_names = [f"series_{i:03}" for i in range(256, 0, -1)]
+            expected_names.append("series_000")
+            assert [series["name"] for series in metric["series"]] == expected_names[
+                : settings.DASHBOARD_BREAKDOWN_MAX_SERIES
+            ]
             for series in metric["series"]:
+                series_index = int(series["name"].rsplit("_", 1)[1])
+                assert series["aggregate_value"] == (
+                    None if series_index == 0 else float(1000 + index + series_index)
+                )
                 values = [p["value"] for p in series["data"] if p["value"] is not None]
                 assert values == (
                     [] if series["name"] == "series_000" else [float(index - 3)]
@@ -1181,9 +1216,23 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
         datetime.fromisoformat(config["time_range"][key])
         for key in ("custom_start", "custom_end")
     ]
+
+    def aggregate(values, operation):
+        return (
+            sum(values) / len(values)
+            if operation == "avg"
+            else min(values)
+            if operation == "min"
+            else max(values)
+            if operation == "max"
+            else sorted(values)[int(len(values) * {"p25": 0.25, "p50": 0.5}[operation])]
+        )
+
     expected_rows = []
+    expected_period_values = []
     for metric in config["metrics"]:
         grain_values = defaultdict(list)
+        period_values = defaultdict(list)
         for row in winners:
             time = datetime.fromisoformat(row["start_time"]).replace(tzinfo=UTC)
             numbers, strings = row["attrs_number"], row["attrs_string"]
@@ -1202,23 +1251,23 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
             grain_values[(time.date().isoformat(), strings["session.id"])].append(
                 numbers[metric["attribute_key"]]
             )
+            period_values[strings["session.id"]].append(
+                numbers[metric["attribute_key"]]
+            )
         expected = []
         for (day, breakdown), values in sorted(grain_values.items()):
-            op = metric["aggregation"]
-            value = (
-                sum(values) / len(values)
-                if op == "avg"
-                else min(values)
-                if op == "min"
-                else max(values)
-                if op == "max"
-                else sorted(values)[int(len(values) * {"p25": 0.25, "p50": 0.5}[op])]
-            )
+            value = aggregate(values, metric["aggregation"])
             expected.append(
                 {"time_bucket": day, "breakdown_value": breakdown, "value": value}
             )
         expected_rows.append(expected)
-    builder, queries = _prepare_partial_groups(config)
+        expected_period_values.append(
+            {
+                breakdown: aggregate(values, metric["aggregation"])
+                for breakdown, values in period_values.items()
+            }
+        )
+    builder, queries = _prepare_partial_groups(config, include_period_aggregate=True)
     groups = builder.group_prepared_metric_queries(queries)
     assert [indices for indices, _ in groups] == [(0, 3), (1, 4), (2,)]
     by_sql = {
@@ -1237,14 +1286,21 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
         for index, (_, actual) in zip(indices, results, strict=True):
             normalized = [
                 {
-                    **row,
+                    "breakdown_value": row["breakdown_value"],
+                    "value": row["value"],
                     "time_bucket": datetime.fromisoformat(row["time_bucket"])
                     .date()
                     .isoformat(),
                 }
                 for row in actual
+                if not row["is_period_aggregate"]
             ]
             assert normalized == expected_rows[index]
+            periods = [row for row in actual if row["is_period_aggregate"]]
+            assert len(periods) == len(expected_period_values[index])
+            assert {
+                row["breakdown_value"]: row["value"] for row in periods
+            } == expected_period_values[index]
         return rows
 
     # Session transport owns one local RMT; do not concurrently call its client.

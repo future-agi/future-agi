@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "relay-app"
+version: "1.0.0"
+name: "Relay.app"
+description: "Human-in-the-loop AI workflow playbooks with approval checkpoints and runs."
+vendor:
+  name: "Relay.app"
+  domains:
+    - "relay.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ai-workflows"
+  - "human-in-the-loop"
+  - "automation"
+tags:
+  - "relay"
+  - "playbooks"
+  - "approvals"
+  - "ai-automation"
+docsUrl: "https://docs.relay.app"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.relay.app"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

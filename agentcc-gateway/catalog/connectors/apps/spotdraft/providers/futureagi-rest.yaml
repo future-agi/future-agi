@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "spotdraft"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/spotdraft/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "client-secret"
+      secret: true
+      label: "SpotDraft API key"
+      help: "API credential from your SpotDraft developer settings."
+      helpUrl: "https://docs.spotdraft.com/"
+  verify:
+    tool: "list_sd_contracts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.spotdraft.com/"
+    format: "openapi-3"
+    sha256: "00a4049a06409a99fdbe1718a895f844281b4f705043b22bd1637d3db6b52957"
+    licence: "Vendor API specification at spotdraft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.spotdraft.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

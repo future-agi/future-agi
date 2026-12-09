@@ -17,13 +17,18 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
-        def parse_items(v):
+        def _p(v):
+            if v is None: return []
             if isinstance(v, str):
                 try:
-                    parsed = json.loads(v)
-                    return [parsed] if isinstance(parsed, (str, int, float)) else parsed
-                except (ValueError, TypeError): return [x.strip() for x in v.split("\n") if x.strip()]
+                    p = json.loads(v)
+                except (json.JSONDecodeError, ValueError):
+                    return [x.strip() for x in v.split("\n") if x.strip()]
+                if isinstance(p, list): return p
+                if isinstance(p, (tuple, set)): return list(p)
+                return [] if p is None else [p]
             if isinstance(v, list): return v
+            if isinstance(v, (tuple, set)): return list(v)
             return [str(v)]
         ret = parse_items(kwargs.get("output", output))
         ref = parse_items(kwargs.get("expected", expected))

@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.airbase.com/reference",
+    "sha256": "614dcd4cc210bfa306141bfe4470b84e13b6bc6b4fc11d43eafc989cf4e9dfee"
+  },
+  "tools": [
+    {
+      "name": "list_airbase_spend_reqs",
+      "title": "List Airbase airbase spend reqs",
+      "description": "Retrieve a paginated list of airbase spend reqs from Airbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spend-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/DECLINED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbase spend reqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbase_spend_req",
+      "title": "Get Airbase airbase spend req",
+      "description": "Fetch full details for one Airbase airbase spend req by airbase_spend_req_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spend-requests/{airbase_spend_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/DECLINED"
+          },
+          "airbase_spend_req_id": {
+            "type": "string",
+            "description": "Airbase airbase spend req identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "airbase_spend_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_airbase_spend_req",
+      "title": "Create Airbase airbase spend req",
+      "description": "Create a new airbase spend req record in Airbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spend-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/DECLINED"
+          },
+          "title": {
+            "type": "string",
+            "description": "Spend request summary"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor UUID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Requested amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "title",
+          "vendor_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_airbase_spend_req",
+      "title": "Update Airbase airbase spend req",
+      "description": "Update fields on an existing Airbase airbase spend req.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spend-requests/{airbase_spend_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/DECLINED"
+          },
+          "airbase_spend_req_id": {
+            "type": "string",
+            "description": "Airbase airbase spend req identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Spend request summary"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor UUID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Requested amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "airbase_spend_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airbase_bills",
+      "title": "List Airbase airbase bills",
+      "description": "Retrieve a paginated list of airbase bills from Airbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SCHEDULED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbase bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbase_bill",
+      "title": "Get Airbase airbase bill",
+      "description": "Fetch full details for one Airbase airbase bill by airbase_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bills/{airbase_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SCHEDULED/PAID"
+          },
+          "airbase_bill_id": {
+            "type": "string",
+            "description": "Airbase airbase bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "airbase_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_airbase_bill",
+      "title": "Create Airbase airbase bill",
+      "description": "Create a new airbase bill record in Airbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SCHEDULED/PAID"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor UUID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Invoice code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Bill total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "vendor_id",
+          "invoice_number",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_airbase_bill",
+      "title": "Delete Airbase airbase bill",
+      "description": "Permanently delete a airbase bill from Airbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/bills/{airbase_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SCHEDULED/PAID"
+          },
+          "airbase_bill_id": {
+            "type": "string",
+            "description": "Airbase airbase bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "airbase_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airbase_virt_cards",
+      "title": "List Airbase airbase virt cards",
+      "description": "Retrieve a paginated list of airbase virt cards from Airbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/virtual-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbase virt cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbase_virt_card",
+      "title": "Get Airbase airbase virt card",
+      "description": "Fetch full details for one Airbase airbase virt card by airbase_virt_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/virtual-cards/{airbase_virt_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CANCELLED"
+          },
+          "airbase_virt_card_id": {
+            "type": "string",
+            "description": "Airbase airbase virt card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "airbase_virt_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_airbase_virt_card",
+      "title": "Create Airbase airbase virt card",
+      "description": "Create a new airbase virt card record in Airbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/virtual-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CANCELLED"
+          },
+          "card_name": {
+            "type": "string",
+            "description": "Virtual card nickname"
+          },
+          "spend_limit": {
+            "type": "number",
+            "description": "Monthly limit USD"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Cardholder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "card_name",
+          "spend_limit",
+          "owner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_airbase_virt_card",
+      "title": "Update Airbase airbase virt card",
+      "description": "Update fields on an existing Airbase airbase virt card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/virtual-cards/{airbase_virt_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CANCELLED"
+          },
+          "airbase_virt_card_id": {
+            "type": "string",
+            "description": "Airbase airbase virt card identifier"
+          },
+          "card_name": {
+            "type": "string",
+            "description": "Virtual card nickname"
+          },
+          "spend_limit": {
+            "type": "number",
+            "description": "Monthly limit USD"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Cardholder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "airbase_virt_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airbase_reimburs",
+      "title": "List Airbase airbase reimburs",
+      "description": "Retrieve a paginated list of airbase reimburs from Airbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reimbursements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbase reimburs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbase_reimbur",
+      "title": "Get Airbase airbase reimbur",
+      "description": "Fetch full details for one Airbase airbase reimbur by airbase_reimbur_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reimbursements/{airbase_reimbur_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/PAID"
+          },
+          "airbase_reimbur_id": {
+            "type": "string",
+            "description": "Airbase airbase reimbur identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "airbase_reimbur_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_airbase_reimburs",
+      "title": "Search Airbase airbase reimburs",
+      "description": "Search and filter Airbase airbase reimburs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reimbursements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/PAID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for airbase reimburs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_airbase_card",
+      "title": "Lock Airbase Virtual Card",
+      "description": "Temporarily freeze or cancel an Airbase corporate virtual card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/virtual-cards/{card_id}/lock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Virtual card UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_airbase_gl_entries",
+      "title": "Fetch Airbase GL Sync Ledger",
+      "description": "Retrieve coded Airbase spend transactions ready for ERP sync.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounting/ledger-entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_status": {
+            "type": "string",
+            "description": "PENDING/SYNCED/ERROR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbase.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

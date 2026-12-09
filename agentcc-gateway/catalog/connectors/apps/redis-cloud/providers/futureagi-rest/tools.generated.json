@@ -1,0 +1,797 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.redis.com/latest/rc/api/",
+    "sha256": "5b999ac2cdb5176885d84a3d4313d784deceb98df6efadf00bb0298193665ebd"
+  },
+  "tools": [
+    {
+      "name": "list_redis_subscriptions",
+      "title": "List Redis Cloud redis subscriptions",
+      "description": "Retrieve a paginated list of redis subscriptions from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redis subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redis_subscription",
+      "title": "Get Redis Cloud redis subscription",
+      "description": "Fetch full details for one Redis Cloud redis subscription by subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Redis Cloud redis subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redis_subscription",
+      "title": "Create Redis Cloud redis subscription",
+      "description": "Create a new redis subscription record in Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Subscription name"
+          },
+          "cloudProviders": {
+            "type": "array",
+            "description": "Cloud provider regions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "databases": {
+            "type": "array",
+            "description": "Initial database specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "name",
+          "cloudProviders",
+          "databases"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_redis_subscription",
+      "title": "Update Redis Cloud redis subscription",
+      "description": "Update fields on an existing Redis Cloud redis subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Redis Cloud redis subscription identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscription name"
+          },
+          "cloudProviders": {
+            "type": "array",
+            "description": "Cloud provider regions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "databases": {
+            "type": "array",
+            "description": "Initial database specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_redis_subscription",
+      "title": "Delete Redis Cloud redis subscription",
+      "description": "Permanently delete a redis subscription from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Redis Cloud redis subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_redis_databases",
+      "title": "List Redis Cloud redis databases",
+      "description": "Retrieve a paginated list of redis databases from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscription_id}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redis databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redis_database",
+      "title": "Get Redis Cloud redis database",
+      "description": "Fetch full details for one Redis Cloud redis database by database_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscription_id}/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "Redis Cloud redis database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redis_database",
+      "title": "Create Redis Cloud redis database",
+      "description": "Create a new redis database record in Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/{subscription_id}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Redis database name"
+          },
+          "memoryLimitInGb": {
+            "type": "number",
+            "description": "Memory dataset size GB"
+          },
+          "replication": {
+            "type": "boolean",
+            "description": "Enable HA replication"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "name",
+          "memoryLimitInGb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_redis_database",
+      "title": "Update Redis Cloud redis database",
+      "description": "Update fields on an existing Redis Cloud redis database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscriptions/{subscription_id}/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "Redis Cloud redis database identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Redis database name"
+          },
+          "memoryLimitInGb": {
+            "type": "number",
+            "description": "Memory dataset size GB"
+          },
+          "replication": {
+            "type": "boolean",
+            "description": "Enable HA replication"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_redis_database",
+      "title": "Delete Redis Cloud redis database",
+      "description": "Permanently delete a redis database from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{subscription_id}/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "Redis Cloud redis database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_redis_acl_roles",
+      "title": "List Redis Cloud redis acl roles",
+      "description": "Retrieve a paginated list of redis acl roles from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/acl/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redis acl roles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redis_acl_role",
+      "title": "Get Redis Cloud redis acl role",
+      "description": "Fetch full details for one Redis Cloud redis acl role by role_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/acl/roles/{role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "description": "Redis Cloud redis acl role identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redis_acl_role",
+      "title": "Create Redis Cloud redis acl role",
+      "description": "Create a new redis acl role record in Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/acl/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "ACL role name"
+          },
+          "redisRules": {
+            "type": "array",
+            "description": "Command rule associations",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "name",
+          "redisRules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_redis_acl_role",
+      "title": "Delete Redis Cloud redis acl role",
+      "description": "Permanently delete a redis acl role from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/acl/roles/{role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "description": "Redis Cloud redis acl role identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_redis_peerings",
+      "title": "List Redis Cloud redis peerings",
+      "description": "Retrieve a paginated list of redis peerings from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscription_id}/peerings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redis peerings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redis_peering",
+      "title": "Get Redis Cloud redis peering",
+      "description": "Fetch full details for one Redis Cloud redis peering by peering_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscription_id}/peerings/{peering_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "peering_id": {
+            "type": "string",
+            "description": "Redis Cloud redis peering identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "peering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redis_peering",
+      "title": "Create Redis Cloud redis peering",
+      "description": "Create a new redis peering record in Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/{subscription_id}/peerings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "provider": {
+            "type": "string",
+            "description": "AWS or GCP"
+          },
+          "vpcId": {
+            "type": "string",
+            "description": "Target VPC ID"
+          },
+          "vpcCidr": {
+            "type": "string",
+            "description": "VPC CIDR block"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "provider",
+          "vpcId",
+          "vpcCidr"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_redis_peering",
+      "title": "Delete Redis Cloud redis peering",
+      "description": "Permanently delete a redis peering from Redis Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{subscription_id}/peerings/{peering_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "peering_id": {
+            "type": "string",
+            "description": "Redis Cloud redis peering identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "peering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "backup_redis_database",
+      "title": "Backup Redis Cloud database",
+      "description": "Export an on-demand RDB snapshot of a Redis Cloud database to cloud storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/{subscription_id}/databases/{database_id}/backup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "database_id": {
+            "type": "integer",
+            "description": "Database ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flush_redis_database",
+      "title": "Flush Redis Cloud database",
+      "description": "Remove all keys from a Redis Cloud Active-Active or Pro database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/subscriptions/{subscription_id}/databases/{database_id}/flush"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "database_id": {
+            "type": "integer",
+            "description": "Database ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redislabs.com",
+        "required": [
+          "subscription_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

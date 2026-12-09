@@ -1,0 +1,549 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://regrid.com/docs/api",
+    "sha256": "21ade110cfe7ad71b2bfb47c904fd209abcc93b16f60fa3d5b7d1c6053172dfe"
+  },
+  "tools": [
+    {
+      "name": "list_land_parcels",
+      "title": "List Regrid Parcels land parcels",
+      "description": "Retrieve a paginated list of land parcels from Regrid Parcels.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum land parcels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_land_parcel",
+      "title": "Get Regrid Parcels land parcel",
+      "description": "Fetch full details for one Regrid Parcels land parcel by ll_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/query/{ll_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ll_uuid": {
+            "type": "string",
+            "description": "Regrid Parcels land parcel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "ll_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_land_parcels",
+      "title": "Search Regrid Parcels land parcels",
+      "description": "Search and filter Regrid Parcels land parcels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/query/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for land parcels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zoning_districts",
+      "title": "List Regrid Parcels zoning districts",
+      "description": "Retrieve a paginated list of zoning districts from Regrid Parcels.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/zoning"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zoning districts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zoning_district",
+      "title": "Get Regrid Parcels zoning district",
+      "description": "Fetch full details for one Regrid Parcels zoning district by zoning_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/zoning/{zoning_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zoning_id": {
+            "type": "string",
+            "description": "Regrid Parcels zoning district identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "zoning_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zoning_districts",
+      "title": "Search Regrid Parcels zoning districts",
+      "description": "Search and filter Regrid Parcels zoning districts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/zoning/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for zoning districts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_parcel_owners",
+      "title": "List Regrid Parcels parcel owners",
+      "description": "Retrieve a paginated list of parcel owners from Regrid Parcels.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/owner"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum parcel owners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_parcel_owner",
+      "title": "Get Regrid Parcels parcel owner",
+      "description": "Fetch full details for one Regrid Parcels parcel owner by owner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/owner/{owner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "description": "Regrid Parcels parcel owner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "owner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_parcel_owners",
+      "title": "Search Regrid Parcels parcel owners",
+      "description": "Search and filter Regrid Parcels parcel owners by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/owner/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for parcel owners"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_county_schemas",
+      "title": "List Regrid Parcels county schemas",
+      "description": "Retrieve a paginated list of county schemas from Regrid Parcels.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/schema"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum county schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_county_schema",
+      "title": "Get Regrid Parcels county schema",
+      "description": "Fetch full details for one Regrid Parcels county schema by fips_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/schema/{fips_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fips_code": {
+            "type": "string",
+            "description": "Regrid Parcels county schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "fips_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_county_schemas",
+      "title": "Search Regrid Parcels county schemas",
+      "description": "Search and filter Regrid Parcels county schemas by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/schema/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for county schemas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_parcel_by_point",
+      "title": "Find Regrid parcel at GPS point",
+      "description": "Return GeoJSON parcel boundary, acreage, and tax owner at a lat/lng coordinate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/point"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "WGS84 latitude"
+          },
+          "lon": {
+            "type": "number",
+            "description": "WGS84 longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "lat",
+          "lon"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_parcel_by_apn",
+      "title": "Find Regrid parcel by APN",
+      "description": "Retrieve full county assessor attributes by Assessor Parcel Number and FIPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/apn"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parcelnumb": {
+            "type": "string",
+            "description": "Assessor Parcel Number"
+          },
+          "fips": {
+            "type": "string",
+            "description": "5-digit county FIPS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "parcelnumb",
+          "fips"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "intersect_parcel_polygon",
+      "title": "Query parcels inside GeoJSON area",
+      "description": "Find all land parcels intersecting a proposed solar or real estate polygon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/parcels/area"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geojson": {
+            "type": "object",
+            "description": "GeoJSON search polygon"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max returned parcels",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "geojson"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "typeahead_parcel_addr",
+      "title": "Autocomplete parcel street address",
+      "description": "Fast typeahead lookup matching US parcel addresses and Regrid UUIDs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/typeahead"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Partial street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.regrid.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

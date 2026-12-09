@@ -1,0 +1,17 @@
+first: F9 LEAK=49/49; R5 LEAK=0/49; TIP LEAK=0/49; TIP-race LEAK=0/49
+rewrite: F9 LEAK=0/14; R5 LEAK=0/14; TIP LEAK=0/14; TIP-race LEAK=0/14
+short: F9 LEAK=0/18; R5 LEAK=0/18; TIP LEAK=0/18; TIP-race LEAK=0/18
+chained: F9 LEAK=1/24; R5 LEAK=0/24; TIP LEAK=0/24; TIP-race LEAK=0/24
+total: F9 LEAK=50/105; R5 LEAK=0/105; TIP LEAK=0/105; TIP-race LEAK=0/105
+F9 vs f9cbb8b6: OK (0 differences; archived privacy annotations checked separately)
+R5 vs 0c7f99bc: OK (0 differences; archived privacy annotations checked separately)
+anchors: R5 LEAK=8/16
+anchor orders: R5 LEAK=1356/1416
+anchors: TIP LEAK=0/16
+anchor orders: TIP LEAK=0/1416
+anchors: TIP-race LEAK=0/16
+anchor orders: TIP-race LEAK=0/1416
+F9: PASS=8 FAIL=4 SKIP=0 BUILD_FAIL=0 disagree=0 order-diff=0 unrecognized=0 DATA-RACE=0 exit=1
+R5: PASS=14 FAIL=2 SKIP=0 BUILD_FAIL=0 disagree=0 order-diff=0 unrecognized=0 DATA-RACE=0 exit=1
+TIP: PASS=16 FAIL=0 SKIP=0 BUILD_FAIL=0 disagree=0 order-diff=0 unrecognized=0 DATA-RACE=0 exit=0
+TIP-race: PASS=16 FAIL=0 SKIP=0 BUILD_FAIL=0 disagree=0 order-diff=0 unrecognized=0 DATA-RACE=0 exit=0

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vendure"
+version: "1.0.0"
+name: "Vendure"
+description: "Modern TypeScript headless ecommerce framework exposing Admin and Shop catalog operations."
+vendor:
+  name: "Vendure GmbH"
+  domains:
+    - "vendure.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "headless-commerce"
+  - "open-source-ecommerce"
+  - "ecommerce"
+tags:
+  - "vendure"
+  - "typescript"
+  - "catalog"
+  - "orders"
+docsUrl: "https://docs.vendure.io/reference/graphql-api/admin/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vendure.io/reference/graphql-api/admin/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

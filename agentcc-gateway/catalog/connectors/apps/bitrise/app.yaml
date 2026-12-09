@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bitrise"
+version: "1.0.0"
+name: "Bitrise"
+description: "Build and distribute iOS, Android, and Flutter apps with Bitrise builds, artifacts, and secrets."
+vendor:
+  name: "Bitrise"
+  domains:
+    - "bitrise.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-ci"
+  - "ci-cd"
+  - "devtools"
+tags:
+  - "bitrise"
+  - "ios"
+  - "android"
+  - "artifacts"
+docsUrl: "https://api-docs.bitrise.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.bitrise.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

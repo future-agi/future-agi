@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stampli"
+version: "1.0.0"
+name: "Stampli"
+description: "AI-powered Accounts Payable automation with Billy AI invoice capture, coding, and ERP sync."
+vendor:
+  name: "Stampli"
+  domains:
+    - "stampli.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "accounting"
+  - "procurement"
+tags:
+  - "stampli"
+  - "billy-ai"
+  - "invoice-coding"
+  - "erp-sync"
+docsUrl: "https://developers.stampli.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.stampli.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

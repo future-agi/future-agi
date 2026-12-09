@@ -8,13 +8,15 @@ vi.mock("src/components/iconify", () => ({
   ),
 }));
 
+const fullSpanName =
+  "support_agent.run-with-a-long-synthetic-context-for-the-reply";
 const evals = [
   {
     id: "row-1",
     eval_name: "Knowledge gap handling",
     score: null,
     score_items: ["gap_acknowledged"],
-    spanName: "support_agent.run",
+    spanName: fullSpanName,
     spanId: "span-1",
   },
 ];
@@ -58,7 +60,7 @@ describe("EvalsTabView layout", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the full eval name, choice and span on hover when truncated", async () => {
+  it("shows the full eval name and choice on hover when truncated", async () => {
     restoreLayout = mockLayout({
       scrollWidth: 200,
       clientWidth: 80,
@@ -66,11 +68,7 @@ describe("EvalsTabView layout", () => {
     });
     render(<EvalsTabView evals={evals} onSelectSpan={() => {}} />);
 
-    for (const text of [
-      "Knowledge gap handling",
-      "gap_acknowledged",
-      "support_agent.run",
-    ]) {
+    for (const text of ["Knowledge gap handling", "gap_acknowledged"]) {
       const target = screen.getByText(text);
       fireEvent.mouseEnter(target);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(text);
@@ -79,6 +77,27 @@ describe("EvalsTabView layout", () => {
         expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
       );
     }
+  });
+
+  it("exposes a shortened span's full name through its title and hidden text", () => {
+    restoreLayout = mockLayout({
+      scrollWidth: 200,
+      clientWidth: 80,
+      rectWidth: 100,
+    });
+    render(<EvalsTabView evals={evals} onSelectSpan={() => {}} />);
+
+    const cell = screen.getByTitle(fullSpanName);
+    const label = cell.querySelector('[aria-hidden="true"]');
+    expect(label).not.toHaveTextContent(fullSpanName);
+    expect(screen.getByText(fullSpanName)).toHaveStyle({
+      position: "absolute",
+      width: "1px",
+      height: "1px",
+      overflow: "hidden",
+    });
+    fireEvent.mouseEnter(label);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("shows no tooltip when the text fits", () => {
@@ -93,7 +112,7 @@ describe("EvalsTabView layout", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
-  it("resizes a column by dragging its header edge, and double-click resets", () => {
+  it("resizes a column by dragging its header edge, and resets with two clicks", () => {
     restoreLayout = mockLayout({
       scrollWidth: 80,
       clientWidth: 80,

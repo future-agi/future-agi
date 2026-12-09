@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lindy-ai"
+version: "1.0.0"
+name: "Lindy"
+description: "Autonomous AI workflow assistants combining webhook triggers, tasks, and tools."
+vendor:
+  name: "Lindy AI"
+  domains:
+    - "lindy.ai"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ai-agents"
+  - "workflow-automation"
+  - "assistants"
+tags:
+  - "lindy"
+  - "ai-assistants"
+  - "triggers"
+  - "automation"
+docsUrl: "https://docs.lindy.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.lindy.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "keeper-security"
+version: "1.0.0"
+name: "Keeper Security PAM"
+description: "Zero-knowledge enterprise password vault, secrets manager, and privileged connection manager."
+vendor:
+  name: "Keeper Security"
+  domains:
+    - "keepersecurity.com"
+    - "keeper.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "pam"
+  - "secrets"
+  - "security"
+tags:
+  - "keeper"
+  - "vault"
+  - "zero-knowledge"
+docsUrl: "https://docs.keeper.io/en/secrets-manager"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.keeper.io/en/secrets-manager"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

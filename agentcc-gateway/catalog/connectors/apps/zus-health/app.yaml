@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "zus-health"
+version: "1.0.0"
+name: "Zus Health"
+description: "Aggregate shared patient health histories, UPI matching, and medication lenses on Zus Health."
+vendor:
+  name: "Zus Health"
+  domains:
+    - "zushealth.com"
+    - "zusapi.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "fhir"
+  - "shared-record"
+tags:
+  - "zus"
+  - "zap"
+  - "unified-patient"
+  - "builders"
+docsUrl: "https://docs.zushealth.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.zushealth.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

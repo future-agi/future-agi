@@ -27,7 +27,8 @@ from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadBuil
 
 def _assert_live_outside_collapse(sql):
     collapsed = " ".join(sql.split())
-    assert "FINAL" not in collapsed
+    # The only FINAL is the bounded late-span lookup (not-assessed projection).
+    assert "FINAL" not in collapsed.replace("FROM spans FINAL", "")
     assert "LIMIT 1 BY id" in collapsed or "GROUP BY id" in collapsed
     where_at = collapsed.rfind("WHERE latest_")
     limit_at = collapsed.find("LIMIT 1 BY id")

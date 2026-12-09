@@ -77,7 +77,10 @@ class TestCHMetricFilters:
         where, params = self._builder().translate([_has_eval_filter(True)])
         assert "tracer_eval_logger" in where
         assert "trace_id IN" in where
-        assert params == {}
+        # An unscoped builder reads no spans for the not-assessed check (no
+        # unscoped spans scan): only the persisted late-skip branch is bound.
+        assert set(params) == {"late_skip_reason"}
+        assert "FROM spans" not in where
 
     def test_has_eval_false_no_condition(self):
         from tracer.services.clickhouse.query_builders.filters import (

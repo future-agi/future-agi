@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ably"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ably/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Ably API key"
+      help: "API credential from your Ably developer settings."
+      helpUrl: "https://ably.com/docs/api/rest-api"
+  verify:
+    tool: "list_ably_channels"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://ably.com/docs/api/rest-api"
+    format: "openapi-3"
+    sha256: "d128837c91a97bd94acb0ae93c53f1f643bbe1495a588478408d897b342453cf"
+    licence: "Vendor API specification at ably.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://ably.com/docs/api/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

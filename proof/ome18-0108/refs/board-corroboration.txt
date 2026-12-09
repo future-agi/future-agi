@@ -1,0 +1,134 @@
++ mcp__plugin_fleet_board__tasks {"status":"done"}
+Tool returned capped JSON to /home/fleet/.claude/projects/-srv-fleet-work-w1/a349201d-4928-4ff0-bd1f-5e6bac6069c9/tool-results/mcp-plugin_fleet_board-tasks-1795838922625.txt
++ jq (query below), --arg branch hosted\ connect.\{0\,60\}\(round\ \|r\)\(8\|9\|10\|11\|12\|13\)\(\[\^0-9\]\|\$\)\|hosted-connect\(-ux\)\?-r\(8\|9\|10\|11\|12\|13\)\(\[\^0-9\]\|\$\)\|lens-hc-r\(8\|9\|10\|11\|12\|13\)\(\[\^0-9\]\|\$\)\|hosted-connect-0108-fix\|ome-30/\|lens-fin\|OME-30\|prism\ 0108\|hosted\ 0108\|31068b6a\|8400ed785\|b8117ee6\|0dbf4f3a\|gwaudit /home/fleet/.claude/projects/-srv-fleet-work-w1/a349201d-4928-4ff0-bd1f-5e6bac6069c9/tool-results/mcp-plugin_fleet_board-tasks-1795838922625.txt
+.result | length, (.[] | select((.title+" "+(.result//""))|test($branch;"i")) | [.id,.status,.title,(.result//"")] | @tsv)
+200
+16478	done	gwc2197 WRITER U2 hosted connect r8: vendor consent names the app, top copy fixes (3.91 → bar)	DONE. Branch lane/gateway-connectors-2197/hosted-connect-ux-r8, head a2f1e67e (pushed; no force, no merges, author+committer Future AGI except 3 fold patches keeping their original author).\n\nBase: SHA256SUMS all OK; git apply → tree 568a8fd205f2eeef69d60d7a94b5c43de86f8604 verified.\nCommits:\n- 06666
+16481	done	gwc2197 LENS (independent): blind grade of hosted connect pages after UX round 8	Result: FAIL. The average is 3.91, below the 4.0 bar. No step is below 3. The lowest step is 9, unconfirmed continue, at 3.\n\nBranch: lane/gateway-connectors-2197/lens-hc-r8, created from the walk head a2f1e67e8 and pushed (not forced). One commit, aab68b5a1, author Future AGI <oss@futureagi.com>. It
+16630	done	gwc2197 WRITER U2 hosted connect r9: unconfirmed page auto-checks + proof-failed shell + reused/declined/preview fixes (3.91 → bar)	Branch lane/gateway-connectors-2197/hosted-connect-ux-r9, head 954aa5686048d2fb2fbd60209423f1dd89c72286. Created from a2f1e67e after checking that 066665a1 has tree 568a8fd2. Pushed after every commit; no force, no merge commits. Author and committer on every commit: Future AGI <oss@futureagi.com>.\n
+16631	done	gwc2197 LENS (independent): blind grade of hosted connect pages after UX round 9	Verdict: FAIL. Average 3.91 (43/11); the bar is 4.00. No step is below 3. Lowest step: 3 (vendor consent, grade 3).\n\nBranch lane/gateway-connectors-2197/lens-hc-r9 @ f7a969b5, based on walk head 954aa568. One commit (Future AGI <oss@futureagi.com>, no trailers), only docs/ux/LENS-HOSTED-CONNECT-R9.m
+16645	done	gwc2197 WRITER hosted 0108: FK ON DELETE CASCADE deferrable + RELEASE_BOUNDARY 0108 (rollback-safe), by 21:30Z	DONE with CI gaps to close (see OPEN below). Branch lane/gateway-connectors-2197/hosted-connect-0108-fix @ 657e35f32a70e5dc55842b0bf780a790919fa6e8, pushed, no force. Author and committer are Future AGI <oss@futureagi.com>, no AI trailers. Verified that 066665a1 has tree 568a8fd2 and that the branch
+16701	done	gwc2197 WRITER U2 hosted connect r10: vendor consent names the app plainly + targeted copy fixes (r9 3.91, step 3 = 3)	Branch lane/gateway-connectors-2197/hosted-connect-ux-r10, head 8b1ad5c750a633d28e0e4b3f805567d242d6294f (from 954aa568; 066665a1 tree 568a8fd2 verified). Author/committer Future AGI <oss@futureagi.com>, no merges, no force; pushed after every commit.\nCommits:\n- 13a0a1219 test(mcpmock): mock vendor 
+16702	done	gwc2197 LENS (independent): blind grade of hosted connect pages after UX round 10	FAIL (avg 3.91, lowest step 9 at 3). Branch lane/gateway-connectors-2197/lens-hc-r10 @ 6c96201a2 (from walk head 8b1ad5c75), one commit by Future AGI <oss@futureagi.com>, only docs/ux/LENS-HOSTED-CONNECT-R10.md, pushed (no force).\nMethod: blind lens, Opus 5.5 workflow: 11 read-only graders (one per 
+16716	done	gwc2197 WRITER hosted 0108 follow-up: hard-erase registry, migration bridge line, test robustness, full-set PASS_TO_FAIL	DONE. Branch lane/gateway-connectors-2197/hosted-connect-0108-fix, fast-forwarded from 657e35f3 to 397e9f15 and pushed with no force. Author and committer on every commit are Future AGI <oss@futureagi.com>, with no AI trailers. Test fixes pushed at 21:05Z (25 min in).\n\nCOMMITS\n- b026a77a2 test.\n  - 
+16777	done	gwc2197 WRITER U2 hosted connect r11: unconfirmed-continue explains itself + trust lines (r10 3.91, step 9 = 3)	Branch lane/gateway-connectors-2197/hosted-connect-ux-r11, head 308b025f5f6e8f5e5ec2d0916759defcbe4e554b, created from 8b1ad5c7. Base checked: 066665a1 has tree 568a8fd2. Commits are by Future AGI <oss@futureagi.com>, with no merges and no force-push, and each was pushed right after it was made.\n- 9
+16778	done	gwc2197 LENS (independent): blind grade of hosted connect pages after UX round 11	FAIL: average 3.91 (43/11), lowest is step 3 (vendor consent) at 3, no step below 3. The bar needs avg >= 4. Raising step 3 to a 4 would make the average exactly 4.00.\nBranch: lane/gateway-connectors-2197/lens-hc-r11 @ 2b53e7299 (one commit on top of walk head 308b025f5, only docs/ux/LENS-HOSTED-CON
+17052	done	OME-30 hosted connect UX r12	OME-30 r12 WRITER — PARTIAL (time limit hit; gates incomplete, open findings below).\nBranch ome-30/hosted-connect-ux-r12, head a977791d3 (pushed; every commit pushed in order). format-patch: /srv/fleet/work/ome30-r12-patches/ (11 patches, 308b025f5..a977791d3).\nCommits (all nik13 <oss@futureagi.com>
+17206	done	OME-30 lens: hosted connect r12	PASS (avg 4.18, lowest 4). Branch ome-30/lens-hc-r12 @ 0435d7e92 (parent = walk head a977791d3, pin verified). One commit, only docs/ux/LENS-HOSTED-CONNECT-R12.md, Future AGI <oss@futureagi.com> author+committer, no trailers. Method: Workflow wf_2514d807-c88 (Opus 5.5 high, read-only PNG-only agents
+17774	done	OME-30 finisher lens: Opus review of the GPT finisher head 3d4c2846	VERDICT: ACCEPT (no P1). Branch ome-30/lens-fin, head ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d. One commit: REVIEW-OME30-FIN.md only, parent 3d4c2846e, nik13 <oss@futureagi.com> author and committer, no trailers. Format-patch: `git format-patch -1 ea326fdcd`; the --stdout sha256 is 4059555453677cd2c
+17945	done	OME-30 UX r13: lens r12 top-5 polish on hosted connect (from 3d4c2846)	Branch ome-30/hosted-connect-r13 (from 3d4c2846e03f6fe01975a6e65b40e399e5446569), head 9d05a4e92b0a50b90b83ce720271f87737a1cfb1, pushed after every commit. nik13 <oss@futureagi.com> is author and committer on every commit; no merges, no force, no trailers, no migration.\nCommits:\n- 3b31f95a9918 item1
+
++ git show --name-status --format=%H,%P,%s for each grade-only tip
+aab68b5a1d60347f087a4f3e29f056b9c50dd40e a2f1e67e81ab805a81f8b7300a19fb318756fac2 docs(ux): independent grade of the hosted connect end-user pages
+
+A	docs/ux/LENS-HOSTED-CONNECT-R8.md
+f7a969b57de4def97768e86012542242b61c2136 954aa5686048d2fb2fbd60209423f1dd89c72286 docs(ux): independent grade of the hosted connect end-user pages
+
+A	docs/ux/LENS-HOSTED-CONNECT-R9.md
+6c96201a23188eacec20f19155f9af974316b830 8b1ad5c750a633d28e0e4b3f805567d242d6294f docs(ux): independent grade of the hosted connect end-user pages
+
+A	docs/ux/LENS-HOSTED-CONNECT-R10.md
+2b53e72990c4413e84d7a402744afcc99a0bc716 308b025f5f6e8f5e5ec2d0916759defcbe4e554b docs(ux): independent grade of the hosted connect end-user pages
+
+A	docs/ux/LENS-HOSTED-CONNECT-R11.md
+0435d7e9245df83fedf66f7c3934152dfe15fedb a977791d3daff29b9a88808caa389b9f1172185f docs(ux): independent grade of the hosted connect end-user pages
+
+A	docs/ux/LENS-HOSTED-CONNECT-R12.md
+355e7822c03878d32e3a7194fd5703814fbddecf 9d05a4e92b0a50b90b83ce720271f87737a1cfb1 docs(ux): independent grade of the hosted connect end-user pages
+
+A	docs/ux/LENS-HOSTED-CONNECT-R13.md
+ea326fdcd5bf463a57ff0c4ac121fdaee3eaad8d 3d4c2846e03f6fe01975a6e65b40e399e5446569 docs: independent review of the hosted connect r12 finisher head
+
+A	REVIEW-OME30-FIN.md
+
++ git show r13 walk writer result, finisher lens, and r13 grade read-only setup lines (credential screen applied)
++ git -C /srv/fleet/work/w1 show 9d05a4e9:docs/ux/hosted-connect-r13/RESULT.md | grep -niE stack\|standalone\|image\|worktree\|compose\|Method\|evidence\|INPUT\|test
+24:   - Test: `agentcc/tests/test_hosted_connect_r13_permissions.py::test_pages_explain_account_access_without_a_tool_list[start|continue|after-waiting]`.
+33:   - Tests: the five tests in `agentcc/tests/test_hosted_connect_r13_waiting.py`, plus `test_hosted_connect_pages.py::test_the_last_waiting_page_without_a_way_back_makes_try_again_primary`.
+38:   - Test: `agentcc/tests/test_hosted_connect_r13_same_browser.py::test_sign_in_in_a_different_browser_explains_how_to_start_over`. The walk asserts step 8.
+41:   - Test: `agentcc/tests/test_hosted_connect_r13_decline.py::test_decline_reassures_and_explains_where_to_connect_later[with-retry|without-retry]`.
+56:   - Tests: `agentcc/tests/test_hosted_connect_r13_tap_targets.py::test_small_controls_have_a_real_touch_box[copy|footer]` and `::test_off_identity_has_readable_initials_and_distinct_marks[light|dark]`.
+63:- **Django pytest**, one tree at a time, on isolated Postgres and Redis (docker `futureagi-test`). I ran every `agentcc/tests/test_hosted_connect_*.py` plus `test_mcp_connect_callback.py`.
+68:    - `test_the_waiting_pages_wait_for_a_connection_and_show_it_is_checking` became `test_the_waiting_pages_show_when_the_wait_is_ongoing_or_over`.
+69:    - `test_a_confirmed_link_reached_from_the_waiting_page_says_it_was_confirmed` became `test_the_page_after_waiting_says_the_person_is_ready_to_connect`.
+70:    - `test_the_first_waiting_pages_and_the_last_are_unchanged` became `test_only_the_slow_wait_announces_its_status`.
+71:  - The fourth, `test_the_muted_row_stays_legible_in_dark_mode`, pinned the old opacity values. `test_off_identity_has_readable_initials_and_distinct_marks[dark]` replaces it.
+72:- **RED re-run at BASE:** I took the tip's tests and ran them on the BASE product code. All 16 new RED ids FAIL there, and all pass at the tip. Each item also had an independent verifier that re-ran its RED ids at BASE and rendered the pages at 1440 and 390 px, light and dark.
+73:- **Frontend:** no file under `frontend/` was touched, so vitest and eslint do not apply; no eslint config covers `e2e/`.
+76:- **ruff 0.17.3** (the Makefile pin): format and check are clean on the touched files. The one exception, I001 and format in `test_hosted_connect_pages.py`, was already present at BASE.
+77:- **Banned words** (charge|billing|credit|money|cost|double|paid) in test titles: 0.
+82:- **Stack:** Standalone with the mcp profile, the W08 selection and `E2E_HOSTED_CONNECT=1`.
+83:  - The images were built from BASE source on this VM. Then the tip's `futureagi/agentcc/views/hosted_connect.py` and `mcp_connect.py` were overlaid onto the app image. I checked by sha256 that the running files match the tip.
++ git -C /srv/fleet/work/w1 show ea326fdc:REVIEW-OME30-FIN.md | grep -niE stack\|standalone\|image\|worktree\|compose\|Method\|evidence\|INPUT\|test
+7:| 1. Finding (a): continue-page approval line | **PASS** | The predicate matches the client the POST selects in every sign-in that succeeds, and fails closed. The 6 cases are genuine REDs at base, and the 10 cases (plus 1 changed test) are GREEN at head. Walked-screen HTML is byte-identical. |
+9:| 3. Django gate, base vs head | **PASS (scoped)** | 48 test files that reach the change, about 1.4k ids: PASS_TO_FAIL = 0, FAIL_TO_PASS = 0. The writer's whole-suite totals are not reproducible from this diff. |
+15:- Writer claims came from `/srv/fleet/inputs/o30finlens/FIN-RESULT-17305.txt`. Its SHA256SUMS were checked and were OK.
+16:- I wrote none of this code. I changed no product or test file. All runs happened in scratch worktrees, which were restored to clean afterwards.
+28:Method: one Opus 5.5 (high) agent per check, each in its own worktrees. Check 1 had two agents, one reading code and one running tests and renders. Each check then had an adversarial verifier that tried to refute it. Pytest ran against two isolated compose stacks: slot A for check 1 and slot B for check 3, each with its own Postgres test DB, Redis, ClickHouse and MinIO. Each pytest run covered one tree at a time.
+49:  - The predicate calls `choose(cimd=True, dcr=True, auth_methods=None)`, the most permissive local call.
+51:  - So discovery cannot turn a public result into a confidential one. `auth_methods` matters only on the confidential path, where the predicate already returns `False`.
+54:The verifier tested this end to end with scratch scenarios at head, and logged the results in `v1-scenarios-head.log`:
+75:  - The new test asserts `vendor.requests == []`, no `AgentccMCPUpstreamClient` row and no `AgentccMCPConnectState` row after the GET.
+90:The test `test_the_continue_page_names_what_the_vendor_will_ask_to_approve` is parametrized as `client_kind` × `after_waiting`, at `test_hosted_connect_pages.py:2087-2088`. That gives 10 node ids, `[direct|confirmed]-[org|platform|declared|cimd|dcr]`, which are the writer's "ten cases". `test_a_confirmed_link_reached_from_the_waiting_page_says_it_was_confirmed` gains one assertion: no connect state after the GET.
+94:| Head test file on base code | `6 failed, 5 passed` (twice) | `check1b-base-red-run1/2.log` |
+96:| Same, re-run by the check 3 verifier | 6 failed | `v3-base-headtests.log` |
+103:- **Whole-file P2F.** PASS_TO_FAIL is empty. The only id that exists only at base is the old unparametrized test, which the 10 cases replace.
+105:### Mutation testing (verifier)
+121:- **Templates and assets.** No template, static or CSS file changed. The only `futureagi/` changes are the view, the service, the test and a doc reflow.
+122:- **Rendered HTML.** A scratch pytest rendered the continue page at both trees, with and without `?n=2` (`check1b-render/`, `check1b-render-sha256.txt`).
+129:  - the link-canary journal default ports in `e2e/lib/env.ts`, 28082/28083 → 28087/28088, which match the compose port moves.
+131:- **Not observed.** The e2e stack was not re-run here. "Walk green at head" is inferred from the code and the walk's assertions, not observed.
+151:- **Lines 579 and 617.** They move from `hosted-connect-end-user.spec.ts:141/:811` to `:217/:1360`. Those are the `test(` lines at head. 8ec93b096's FLOWS.md diff is just those 2 lines.
+152:- **Generator tests.** `node --test scripts/flow-catalog.test.mjs` passes 8/8 at BASE and at head. `flow-collection.test.mjs` passes 13/13 at both.
+153:- **Writer's claims.** "355 unique flows, generator tests 8/8, stock command blocked by the pre-existing duplicate" all hold.
+159:- I ran instead every test file named `agentcc/tests/test_hosted_connect*`, or containing `hosted_connect` or `mcp_upstream_oauth`. That is 48 files, the same list at both trees: 45 agentcc files plus `tests/test_env_reference.py`, `tfc/tests/test_migration_bridge_offline.py` and `tfc/tests/test_runpython_executor_alias.py`.
+160:- The verifier also ran `agentcc/tests/test_mcp_connect_callback.py`, which references the continue URL as a string: 28/28 passed at both trees.
+170:| Pytest summary | `4 failed, 1389 passed in 660.86s` | `4 failed, 1398 passed in 611.52s` |
+176:  - ONLY_BASE 1 (the old unparametrized test)
+178:- **Independent re-derivation.** The verifier re-parsed the raw JUnit XML and got the same sets. A targeted re-run at both trees (`test_hosted_connect_pages`, `test_mcp_upstream_oauth`, `test_hosted_connect_end_user_oauth`, `test_runpython_executor_alias`) gave `4 failed, 163 passed` at head and `4 failed, 154 passed` at base, with no changed outcome.
+180:  - `tfc/tests/test_runpython_executor_alias.py::ExecutorAliasTests::test_repository_migrations`
+181:  - `::ScopeRuntimeTests::test_all_callback_alias_expressions_accept_none` (3 subtests)
+186:  - The "12 fixed" cannot come from a diff that changes only `mcp_upstream_oauth.py`, `hosted_connect.py` and one test file. In this scope, FAIL_TO_PASS is 0.
+191:- `git diff --name-status a977791d3 3d4c2846e` lists 12 modified files: 8 under `e2e/` and 4 under `futureagi/agentcc/` (docs, services, tests, views).
+213:- Regeneration with keep-last drops that flow: 356 `@flow` tests now give 355 entries.
+222:1. **Untested predicate branches.** The tests do not exercise the `connector_k2.pilot` branch (`mcp_upstream_oauth.py:1630`), the `except ConnectorOAuthClientError` path (:1638), the view's `except connect.ConnectRefused` (`hosted_connect.py:1123`), or the `cimd=True`/`dcr=True` arguments. The test server is added by URL, so its spec is None. The `platform` and `declared` cases also replace `choose` entirely with a monkeypatch. Mutations of these branches survive, and a catalog-spec scenario would catch them.
+234:7. **Pre-existing test failures and a hygiene problem.**
+235:   - The two `test_runpython_executor_alias` failures listed in check 3 already fail at base.
+238:## Commands (representative; every run used a scratch worktree)
+245:python -m pytest -q -rA -p no:cacheprovider agentcc/tests/test_hosted_connect_pages.py::test_the_continue_page_names_what_the_vendor_will_ask_to_approve agentcc/tests/test_hosted_connect_pages.py::test_a_confirmed_link_reached_from_the_waiting_page_says_it_was_confirmed   # base (with the head test file) then head
+246:python -m pytest -q -p no:cacheprovider --junitxml=<tree>.xml <48 files>   # base then head, slot B
+247:python -m pytest --collect-only -q agentcc accounts
+248:yarn catalog ; yarn catalog:check ; node --test scripts/flow-catalog.test.mjs scripts/flow-collection.test.mjs
+254:- Django 5.1.15 and pytest 9.0.2.
+255:- Postgres 16 and ClickHouse 25.3 from the stock `docker-compose.test.yml` images.
++ git -C /srv/fleet/work/w1 show 355e7822:docs/ux/LENS-HOSTED-CONNECT-R13.md | grep -niE stack\|standalone\|image\|worktree\|compose\|Method\|evidence\|INPUT\|test
+5:**Inputs:** Only the listed PNGs in `docs/ux/hosted-connect-r13/` and the supplied `STEPS.md` file names, not the contents of `STEPS.md`.
+7:**Method:** One grader per step, one adversarial verifier per step, and one synthesizer. The review was blind to code, commit messages, other docs, and earlier grades. Screenshots show visible wording and layout, not button destinations or actual tap areas.
+
++ Git ls-tree exact migration at build/test commits explicitly named by board (including earlier OLD proof base and r13 overlaid base)
++ git -C /srv/fleet/work/w1 ls-tree a2f1e67e -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob aed7a753eaf15255d7a94df685002bb3405f452a	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree afc00c66 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob aed7a753eaf15255d7a94df685002bb3405f452a	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree 76d2ded10 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob aed7a753eaf15255d7a94df685002bb3405f452a	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree 3543a6bf9 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob aed7a753eaf15255d7a94df685002bb3405f452a	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree e8a04d31e -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob aed7a753eaf15255d7a94df685002bb3405f452a	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree 657e35f3 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob ad51537d5f809c611e11d056d03ef9d6bb6dd4d4	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree 4bfb1aad -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree 0202e760f -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree a977791d -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree 3d4c2846 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree fc057016 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree 9d05a4e9 -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
++ git -C /srv/fleet/work/w1 ls-tree ea326fdc -- futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+100644 blob 7533f972026cb725f3bea038d8d9dc40ac64004d	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py

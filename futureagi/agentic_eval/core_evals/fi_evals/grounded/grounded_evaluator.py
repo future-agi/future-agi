@@ -17,6 +17,8 @@ from .similarity import (
 
 
 class GroundedEvaluator(BaseEvaluator):
+    # All registered comparators operate locally.
+    paid_call_started = False
     _comparator: Comparator
     _failure_threshold = None
 

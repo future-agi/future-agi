@@ -1,0 +1,269 @@
+{
+  "area": "run-prompt",
+  "arm": "base",
+  "seeds": {
+    "provider": {
+      "endpoint": "/model-hub/api-keys/",
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "scenario": "ome146-run-prompt-0-dc0dca6e79b9",
+      "apiBase": "http://llm.e2e-public.test:8080/s/ome146-run-prompt-0-dc0dca6e79b9/-/v1"
+    },
+    "prompt": {
+      "endpoint": "/model-hub/prompt-templates/create-draft/",
+      "id": "647c4986-3217-4a3c-b914-a50bd60cb3a4",
+      "model": "gpt-4o-mini",
+      "variable": "name"
+    },
+    "dataset": {
+      "endpoint": "/model-hub/develops/create-dataset-manually/",
+      "cellEndpoint": "/model-hub/develops/42a6d440-e354-40a3-a90c-3deacdff1467/update_cell_value/",
+      "id": "42a6d440-e354-40a3-a90c-3deacdff1467",
+      "columns": ["question", "context"],
+      "rows": 2
+    },
+    "suffix": "0-dc0dca6e79b9",
+    "mock": {
+      "helper": "MockUpstream.baseUrl(scenario)",
+      "scenario": "ome146-run-prompt-0-dc0dca6e79b9",
+      "providerKey": "syntheticProviderKey([gpt-4o-mini])"
+    }
+  },
+  "issues": [],
+  "steps": [
+    {
+      "step": "01-workbench-landing",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v1%22%2C%22lastSaved%22%3A%222026-11-29T05%3A10%3A27.225568Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%22gc70imi61%22%7D%5D",
+      "reached": ["playground tab", "variables section", "run prompt control"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-workbench-landing-1440x900-light-landing.png"]
+    },
+    {
+      "step": "01-workbench-landing",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v1%22%2C%22lastSaved%22%3A%222026-11-29T05%3A10%3A27.225568Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%227uop1y8aq%22%7D%5D",
+      "reached": ["playground tab", "variables section", "run prompt control"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-workbench-landing-390x844-light-landing.png"]
+    },
+    {
+      "step": "01-workbench-landing",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v1%22%2C%22lastSaved%22%3A%222026-11-29T05%3A10%3A27.225568Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%22qvcmyfv3a%22%7D%5D",
+      "reached": ["playground tab", "variables section", "run prompt control"],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["01-workbench-landing-1440x900-dark-landing.png"]
+    },
+    {
+      "step": "02-missing-variable",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v1%22%2C%22lastSaved%22%3A%222026-11-29T05%3A10%3A27.225568Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%22hczzd3glc%22%7D%5D",
+      "reached": [
+        "run prompt control",
+        "open missing-variable prompt",
+        "missing-variable recovery prompt",
+        "fill missing variable action",
+        "variable recovery input"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "02-missing-variable-1440x900-light-missing-variable.png",
+        "02-missing-variable-1440x900-light-recovery-filled.png"
+      ]
+    },
+    {
+      "step": "02-missing-variable",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v1%22%2C%22lastSaved%22%3A%222026-11-29T05%3A10%3A27.225568Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%220tv3sv1tm%22%7D%5D",
+      "reached": [
+        "run prompt control",
+        "open missing-variable prompt",
+        "missing-variable recovery prompt",
+        "fill missing variable action",
+        "variable recovery input"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "02-missing-variable-390x844-light-missing-variable.png",
+        "02-missing-variable-390x844-light-recovery-filled.png"
+      ]
+    },
+    {
+      "step": "02-missing-variable",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v1%22%2C%22lastSaved%22%3A%222026-11-29T05%3A10%3A27.225568Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%22q33mx6ckf%22%7D%5D",
+      "reached": [
+        "run prompt control",
+        "open missing-variable prompt",
+        "missing-variable recovery prompt",
+        "fill missing variable action",
+        "variable recovery input"
+      ],
+      "observations": [],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "02-missing-variable-1440x900-dark-missing-variable.png",
+        "02-missing-variable-1440x900-dark-recovery-filled.png"
+      ]
+    },
+    {
+      "step": "03-run-output",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22id%22%3A%22g41lrcv4w%22%2C%22isDraft%22%3Atrue%2C%22version%22%3A%22v2%22%2C%22lastSaved%22%3A%222026-11-29T05%3A11%3A29.183568Z%22%2C%22isDefault%22%3Afalse%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%7D%5D",
+      "reached": ["variable input", "run filled prompt"],
+      "observations": [
+        "run steps: not visible within 60000 ms",
+        "mock echo output: not visible within 60000 ms"
+      ],
+      "toasts": [
+        "Couldn't run: version is requiredRetry",
+        "version is required"
+      ],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-run-output-1440x900-light-filled-variable.png",
+        "03-run-output-1440x900-light-output.png"
+      ]
+    },
+    {
+      "step": "03-run-output",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v2%22%2C%22lastSaved%22%3A%222026-11-29T05%3A10%3A27.225568Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%22ezw2s1kbn%22%7D%5D&tab=Playground",
+      "reached": ["variable input", "run filled prompt", "mock echo output"],
+      "observations": ["run steps: not visible within 60000 ms"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-run-output-390x844-light-filled-variable.png",
+        "03-run-output-390x844-light-output.png"
+      ]
+    },
+    {
+      "step": "03-run-output",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/workbench/create/647c4986-3217-4a3c-b914-a50bd60cb3a4?selected-versions=%5B%7B%22isDraft%22%3Afalse%2C%22version%22%3A%22v2%22%2C%22lastSaved%22%3A%222026-11-29T05%3A13%3A36.313048Z%22%2C%22labels%22%3A%5B%5D%2C%22originalTemplate%22%3A%22647c4986-3217-4a3c-b914-a50bd60cb3a4%22%2C%22id%22%3A%22rrxpo8rq7%22%7D%5D",
+      "reached": ["variable input", "run filled prompt", "mock echo output"],
+      "observations": ["run steps: not visible within 60000 ms"],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": [
+        "03-run-output-1440x900-dark-filled-variable.png",
+        "03-run-output-1440x900-dark-output.png"
+      ]
+    },
+    {
+      "step": "04-dataset-run-prompt",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/42a6d440-e354-40a3-a90c-3deacdff1467?tab=data",
+      "reached": [],
+      "observations": [
+        "dataset Run Prompt toolbar: not visible within 30000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["04-dataset-run-prompt-1440x900-light-dataset-landing.png"]
+    },
+    {
+      "step": "04-dataset-run-prompt",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/42a6d440-e354-40a3-a90c-3deacdff1467?tab=data",
+      "reached": [],
+      "observations": [
+        "dataset Run Prompt toolbar: not visible within 30000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["04-dataset-run-prompt-390x844-light-dataset-landing.png"]
+    },
+    {
+      "step": "04-dataset-run-prompt",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/42a6d440-e354-40a3-a90c-3deacdff1467?tab=data",
+      "reached": [],
+      "observations": [
+        "dataset Run Prompt toolbar: not visible within 30000 ms"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["04-dataset-run-prompt-1440x900-dark-dataset-landing.png"]
+    },
+    {
+      "step": "05-mapping-suggestions",
+      "viewport": "1440x900-light",
+      "url": "http://localhost:3100/dashboard/develop/42a6d440-e354-40a3-a90c-3deacdff1467?tab=data",
+      "reached": [],
+      "observations": [
+        "open dataset mapping drawer: target missing, disabled or not hittable"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["05-mapping-suggestions-1440x900-light-mapping-unavailable.png"]
+    },
+    {
+      "step": "05-mapping-suggestions",
+      "viewport": "390x844-light",
+      "url": "http://localhost:3100/dashboard/develop/42a6d440-e354-40a3-a90c-3deacdff1467?tab=data",
+      "reached": [],
+      "observations": [
+        "open dataset mapping drawer: target missing, disabled or not hittable"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["05-mapping-suggestions-390x844-light-mapping-unavailable.png"]
+    },
+    {
+      "step": "05-mapping-suggestions",
+      "viewport": "1440x900-dark",
+      "url": "http://localhost:3100/dashboard/develop/42a6d440-e354-40a3-a90c-3deacdff1467?tab=data",
+      "reached": [],
+      "observations": [
+        "open dataset mapping drawer: target missing, disabled or not hittable"
+      ],
+      "toasts": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "horizontalOverflowPx": 0,
+      "shots": ["05-mapping-suggestions-1440x900-dark-mapping-unavailable.png"]
+    }
+  ]
+}

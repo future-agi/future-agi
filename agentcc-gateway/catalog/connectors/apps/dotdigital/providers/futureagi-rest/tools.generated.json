@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.dotdigital.com/",
+    "sha256": "1a06338bde97348bc2c5051c8f1a99ded1f172440505b6b1573e53fb3f4742a2"
+  },
+  "tools": [
+    {
+      "name": "list_address_books",
+      "title": "List Dotdigital address books",
+      "description": "Retrieve a paginated list of address books from Dotdigital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/address-books"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum address books per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_address_book",
+      "title": "Get Dotdigital address book",
+      "description": "Fetch full details for one Dotdigital address book by address_book_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/address-books/{address_book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address_book_id": {
+            "type": "string",
+            "description": "Dotdigital address book identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "address_book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_address_book",
+      "title": "Create Dotdigital address book",
+      "description": "Create a new address book record in Dotdigital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/address-books"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Address book title"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "Private or Public"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_address_book",
+      "title": "Update Dotdigital address book",
+      "description": "Update fields on an existing Dotdigital address book.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/address-books/{address_book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address_book_id": {
+            "type": "string",
+            "description": "Dotdigital address book identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Address book title"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "Private or Public"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "address_book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_address_book",
+      "title": "Delete Dotdigital address book",
+      "description": "Permanently delete a address book from Dotdigital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/address-books/{address_book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address_book_id": {
+            "type": "string",
+            "description": "Dotdigital address book identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "address_book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dd_campaigns",
+      "title": "List Dotdigital dd campaigns",
+      "description": "Retrieve a paginated list of dd campaigns from Dotdigital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dd campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dd_campaign",
+      "title": "Get Dotdigital dd campaign",
+      "description": "Fetch full details for one Dotdigital dd campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Dotdigital dd campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dd_campaign",
+      "title": "Create Dotdigital dd campaign",
+      "description": "Create a new dd campaign record in Dotdigital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Email campaign title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "from_name": {
+            "type": "string",
+            "description": "Sender display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "name",
+          "subject",
+          "from_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dd_campaign",
+      "title": "Update Dotdigital dd campaign",
+      "description": "Update fields on an existing Dotdigital dd campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Dotdigital dd campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Email campaign title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "from_name": {
+            "type": "string",
+            "description": "Sender display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_automation_programs",
+      "title": "List Dotdigital automation programs",
+      "description": "Retrieve a paginated list of automation programs from Dotdigital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/programs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum automation programs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_automation_program",
+      "title": "Get Dotdigital automation program",
+      "description": "Fetch full details for one Dotdigital automation program by program_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/programs/{program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Dotdigital automation program identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_automation_program",
+      "title": "Create Dotdigital automation program",
+      "description": "Create a new automation program record in Dotdigital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/programs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Automation program name"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active or Draft"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_automation_program",
+      "title": "Update Dotdigital automation program",
+      "description": "Update fields on an existing Dotdigital automation program.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/programs/{program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Dotdigital automation program identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automation program name"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active or Draft"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insight_collections",
+      "title": "List Dotdigital insight collections",
+      "description": "Retrieve a paginated list of insight collections from Dotdigital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/contacts/insight-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insight collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insight_collection",
+      "title": "Get Dotdigital insight collection",
+      "description": "Fetch full details for one Dotdigital insight collection by collection_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/contacts/insight-data/{collection_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_name": {
+            "type": "string",
+            "description": "Dotdigital insight collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "collection_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insight_collection",
+      "title": "Create Dotdigital insight collection",
+      "description": "Create a new insight collection record in Dotdigital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/contacts/insight-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_name": {
+            "type": "string",
+            "description": "Insight data collection"
+          },
+          "records": {
+            "type": "array",
+            "description": "JSON insight rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "collection_name",
+          "records"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insight_collection",
+      "title": "Delete Dotdigital insight collection",
+      "description": "Permanently delete a insight collection from Dotdigital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/contacts/insight-data/{collection_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_name": {
+            "type": "string",
+            "description": "Dotdigital insight collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "collection_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enroll_dotdigital_program",
+      "title": "Enroll contacts in Dotdigital program",
+      "description": "Add contact IDs into a running Dotdigital omnichannel automation program.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/programs/enrolments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "integer",
+            "description": "Program ID"
+          },
+          "contacts": {
+            "type": "array",
+            "description": "Contact ID array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "program_id",
+          "contacts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dotdigital_campaign_summary",
+      "title": "Get Dotdigital campaign summary",
+      "description": "Fetch opens, clicks, hard bounces, and unsubscribes for a sent campaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns/{campaign_id}/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://r1-api.dotdigital.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

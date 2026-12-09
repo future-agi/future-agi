@@ -50,13 +50,7 @@ from simulate.services.hosted_harness_validation import (
     storable_jsonb_strings,
     validate_jsonb_strings,
 )
-from simulate.services.public_benchmark_runtime.grading import (
-    _sanitize_verdict_value,
-    sanitize_benchmark_verdict_payload,
-)
-from simulate.tasks.alk_sim import dispatch_worker_read
-from simulate.types import CallCallActors, is_worker_subject
-from simulate.utils.test_execution_utils import is_fix_check_run
+from simulate.utils.ended_reason import EndedReasonSource, set_ended_reason
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_object_url, get_storage_client
 
@@ -1024,7 +1018,13 @@ def _apply_receipt_to_call(
     scenario_key = getattr(allocation, "execution_key", None) or allocation.scenario_key
     call.status = _call_lifecycle_status(body)
     call_data = body.get("call")
-    call.ended_reason = (call_data or {}).get("stop_reason") or ""
+    # The receipt's stop_reason is the harness's own reason the call stopped;
+    # the metadata copied below keeps the source this sets.
+    set_ended_reason(
+        call,
+        (call_data or {}).get("stop_reason") or "",
+        EndedReasonSource.PROVIDER,
+    )
     resolved_modality = _resolve_scenario_modality(job, body)
     if call_data and call_data.get("recording_artifacts"):
         # A persisted audio recording is definitive evidence of a voice call,

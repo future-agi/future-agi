@@ -1,5 +1,15 @@
-import { Box, Button, Skeleton, Tab, Tabs, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Skeleton,
+  Tab,
+  Tabs,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
 import React, { useMemo, useState } from "react";
+import Iconify from "src/components/iconify";
 import Label from "src/components/label";
 import EvaluationTypeCard from "../EvaluationTypeCard";
 import PropTypes from "prop-types";
@@ -28,12 +38,25 @@ const evalTemplateTags = (evalItem) =>
     ? evalItem.eval_template_tags
     : [];
 
+// On a phone: one pane at a time, covering the drawer at full width.
+const phonePaneSx = {
+  position: "absolute",
+  inset: 0,
+  width: "100%",
+  height: "100%",
+  borderRight: "none",
+  backgroundColor: "background.paper",
+  zIndex: 20,
+};
+
 const EvaluationTypes = ({
   onClose,
   onOptionClick,
   datasetId,
   isNarrow = false,
 }) => {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const [searchText, setSearchText] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
 
@@ -105,6 +128,10 @@ const EvaluationTypes = ({
         borderRight: "1px solid",
         borderColor: "divider",
         overflowY: "auto",
+        // On a phone this pane is the drawer's only pane: it covers the whole
+        // drawer paper (position fixed, so the containing block) at full
+        // width over the evaluations list. From sm up it sits beside the list.
+        [theme.breakpoints.down("sm")]: phonePaneSx,
       }}
     >
       <Box
@@ -125,9 +152,21 @@ const EvaluationTypes = ({
           <Typography fontWeight={600} color="text.primary">
             Preset Evaluations
           </Typography>
-          <Button variant="soft" size="small" onClick={onClose}>
-            Close
-          </Button>
+          {isPhone ? (
+            <Button
+              variant="soft"
+              size="small"
+              onClick={onClose}
+              aria-label="Back to evaluations"
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+            >
+              Back
+            </Button>
+          ) : (
+            <Button variant="soft" size="small" onClick={onClose}>
+              Close
+            </Button>
+          )}
         </Box>
 
         <Box sx={{ px: "20px", pb: 2 }}>
@@ -147,7 +186,8 @@ const EvaluationTypes = ({
             borderColor: "divider",
           }}
         >
-          <Tabs sx={{ boxShadow: "none" }}
+          <Tabs
+            sx={{ boxShadow: "none" }}
             value={selectedCategory}
             onChange={(e, value) => setSelectedCategory(value)}
             TabScrollButtonProps={{
@@ -198,6 +238,7 @@ const EvaluationTypes = ({
           gridTemplateColumns: "repeat(2, 1fr)",
           gap: "8px",
           padding: "20px",
+          [theme.breakpoints.down("sm")]: { gridTemplateColumns: "1fr" },
         }}
       >
         {loadingEvalList && <EvalTypesSkeleton />}

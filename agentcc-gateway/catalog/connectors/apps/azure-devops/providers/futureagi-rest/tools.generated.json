@@ -1,0 +1,264 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/azure/devops/",
+    "sha256": "2cb2547292e823a8c3cc57efa7d9bd5c8cb8a94f0378824706e745156da3c47b"
+  },
+  "tools": [
+    {
+      "name": "list_projects",
+      "title": "List Azure DevOps projects",
+      "description": "List projects in an Azure DevOps organization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "vso.code_write",
+        "vso.work_write",
+        "vso.build"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/{organization}/_apis/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "description": "Azure DevOps org name"
+          },
+          "api-version": {
+            "type": "string",
+            "description": "7.1"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "organization"
+        ],
+        "x-origin": "https://dev.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_repositories",
+      "title": "List Azure Repos",
+      "description": "List Git repositories inside an Azure DevOps project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "vso.code_write",
+        "vso.work_write",
+        "vso.build"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/{organization}/{project}/_apis/git/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "api-version": {
+            "type": "string",
+            "description": "7.1"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "organization",
+          "project"
+        ],
+        "x-origin": "https://dev.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pull_requests",
+      "title": "List Azure DevOps pull requests",
+      "description": "List Git pull requests in an Azure DevOps repository.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "vso.code_write",
+        "vso.work_write",
+        "vso.build"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "repositoryId": {
+            "type": "string",
+            "description": "Repository ID or name"
+          },
+          "api-version": {
+            "type": "string",
+            "description": "7.1"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "organization",
+          "project",
+          "repositoryId"
+        ],
+        "x-origin": "https://dev.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pull_request",
+      "title": "Create Azure DevOps pull request",
+      "description": "Open a new Git pull request in an Azure DevOps repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "vso.code_write",
+        "vso.work_write",
+        "vso.build"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "repositoryId": {
+            "type": "string",
+            "description": "Repo ID"
+          },
+          "sourceRefName": {
+            "type": "string",
+            "description": "Source ref (refs/heads/...)"
+          },
+          "targetRefName": {
+            "type": "string",
+            "description": "Target ref (refs/heads/...)"
+          },
+          "title": {
+            "type": "string",
+            "description": "PR title"
+          },
+          "description": {
+            "type": "string",
+            "description": "PR description"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "organization",
+          "project",
+          "repositoryId",
+          "sourceRefName",
+          "targetRefName",
+          "title"
+        ],
+        "x-origin": "https://dev.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_builds",
+      "title": "List Azure Pipelines builds",
+      "description": "List recent CI/CD pipeline builds for an Azure DevOps project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "vso.code_write",
+        "vso.work_write",
+        "vso.build"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/{organization}/{project}/_apis/build/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "api-version": {
+            "type": "string",
+            "description": "7.1"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "organization",
+          "project"
+        ],
+        "x-origin": "https://dev.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

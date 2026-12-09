@@ -1,0 +1,71 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/openai-openapi.yaml.gz
+tools:
+  - name: list_models
+    title: List models
+    description: "List the models available to the API key."
+    operation: { operationId: listModels }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: get_model
+    title: Get model
+    description: "Get one model by id, for example `gpt-4o`."
+    operation: { operationId: retrieveModel }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: list_files
+    title: List files
+    description: "List files uploaded to the organization."
+    operation: { operationId: listFiles }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: get_file
+    title: Get file
+    description: "Get one file's metadata by id (file-...). Returns metadata only, not contents."
+    operation: { operationId: retrieveFile }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: list_batches
+    title: List batches
+    description: "List batch jobs."
+    operation: { operationId: listBatches }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: get_batch
+    title: Get batch
+    description: "Get one batch job by id (batch_...), with its status and counts."
+    operation: { operationId: retrieveBatch }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: list_fine_tuning_jobs
+    title: List fine-tuning jobs
+    description: "List fine-tuning jobs."
+    operation: { operationId: listPaginatedFineTuningJobs }
+    params:
+      exclude: [metadata]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: get_fine_tuning_job
+    title: Get fine-tuning job
+    description: "Get one fine-tuning job by id (ftjob-...)."
+    operation: { operationId: retrieveFineTuningJob }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: list_fine_tuning_events
+    title: List fine-tuning events
+    description: "List status events of one fine-tuning job."
+    operation: { operationId: listFineTuningEvents }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: list_vector_stores
+    title: List vector stores
+    description: "List vector stores."
+    operation: { operationId: listVectorStores }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+  - name: get_vector_store
+    title: Get vector store
+    description: "Get one vector store by id (vs_...)."
+    operation: { operationId: getVectorStore }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto

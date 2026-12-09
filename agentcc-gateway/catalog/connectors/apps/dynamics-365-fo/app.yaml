@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "dynamics-365-fo"
+version: "1.0.0"
+name: "Dynamics 365 Finance"
+description: "Enterprise Dynamics 365 Finance OData API for legal entities, ledger journals, and vendor invoices."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "dynamics.microsoft.com"
+    - "dynamics.com"
+    - "microsoft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "enterprise"
+tags:
+  - "dynamics-365"
+  - "finance-ops"
+  - "ax"
+  - "odata"
+docsUrl: "https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/data-entities/odata"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/data-entities/odata"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

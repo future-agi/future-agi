@@ -1,0 +1,807 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.paychex.com",
+    "sha256": "1b0e8443338cda5ec642bfc82d3756daad6e291e3db386728830469d296c338a"
+  },
+  "tools": [
+    {
+      "name": "list_paychex_workers",
+      "title": "List Paychex Flex paychex workers",
+      "description": "Retrieve a paginated list of paychex workers from Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paychex workers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paychex_worker",
+      "title": "Get Paychex Flex paychex worker",
+      "description": "Fetch full details for one Paychex Flex paychex worker by paychex_worker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/workers/{paychex_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "paychex_worker_id": {
+            "type": "string",
+            "description": "Paychex Flex paychex worker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "paychex_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paychex_worker",
+      "title": "Create Paychex Flex paychex worker",
+      "description": "Create a new paychex worker record in Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/companies/{company_id}/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "given_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "worker_type": {
+            "type": "string",
+            "description": "EMPLOYEE or CONTRACTOR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "given_name",
+          "family_name",
+          "worker_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paychex_worker",
+      "title": "Update Paychex Flex paychex worker",
+      "description": "Update fields on an existing Paychex Flex paychex worker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/companies/{company_id}/workers/{paychex_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "paychex_worker_id": {
+            "type": "string",
+            "description": "Paychex Flex paychex worker identifier"
+          },
+          "given_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "worker_type": {
+            "type": "string",
+            "description": "EMPLOYEE or CONTRACTOR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "paychex_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_paychex_worker",
+      "title": "Delete Paychex Flex paychex worker",
+      "description": "Permanently delete a paychex worker from Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/companies/{company_id}/workers/{paychex_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "paychex_worker_id": {
+            "type": "string",
+            "description": "Paychex Flex paychex worker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "paychex_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paychex_checks",
+      "title": "List Paychex Flex paychex checks",
+      "description": "Retrieve a paginated list of paychex checks from Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paychex checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paychex_check",
+      "title": "Get Paychex Flex paychex check",
+      "description": "Fetch full details for one Paychex Flex paychex check by paychex_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/checks/{paychex_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "paychex_check_id": {
+            "type": "string",
+            "description": "Paychex Flex paychex check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "paychex_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paychex_check",
+      "title": "Create Paychex Flex paychex check",
+      "description": "Create a new paychex check record in Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/companies/{company_id}/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "pay_period_id": {
+            "type": "string",
+            "description": "Pay period ID"
+          },
+          "earnings": {
+            "type": "array",
+            "description": "Check earning lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "worker_id",
+          "pay_period_id",
+          "earnings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paychex_check",
+      "title": "Update Paychex Flex paychex check",
+      "description": "Update fields on an existing Paychex Flex paychex check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/companies/{company_id}/checks/{paychex_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "paychex_check_id": {
+            "type": "string",
+            "description": "Paychex Flex paychex check identifier"
+          },
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "pay_period_id": {
+            "type": "string",
+            "description": "Pay period ID"
+          },
+          "earnings": {
+            "type": "array",
+            "description": "Check earning lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "paychex_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_paychex_check",
+      "title": "Delete Paychex Flex paychex check",
+      "description": "Permanently delete a paychex check from Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/companies/{company_id}/checks/{paychex_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "paychex_check_id": {
+            "type": "string",
+            "description": "Paychex Flex paychex check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "paychex_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pay_periods",
+      "title": "List Paychex Flex pay periods",
+      "description": "Retrieve a paginated list of pay periods from Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/payperiods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pay periods per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pay_period",
+      "title": "Get Paychex Flex pay period",
+      "description": "Fetch full details for one Paychex Flex pay period by pay_period_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/payperiods/{pay_period_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "pay_period_id": {
+            "type": "string",
+            "description": "Paychex Flex pay period identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "pay_period_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pay_periods",
+      "title": "Search Paychex Flex pay periods",
+      "description": "Search and filter Paychex Flex pay periods by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/payperiods/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pay periods"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_direct_deposits",
+      "title": "List Paychex Flex direct deposits",
+      "description": "Retrieve a paginated list of direct deposits from Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workers/{worker_id}/directdeposits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum direct deposits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_direct_deposit",
+      "title": "Get Paychex Flex direct deposit",
+      "description": "Fetch full details for one Paychex Flex direct deposit by direct_deposit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workers/{worker_id}/directdeposits/{direct_deposit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "direct_deposit_id": {
+            "type": "string",
+            "description": "Paychex Flex direct deposit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "worker_id",
+          "direct_deposit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_direct_deposit",
+      "title": "Create Paychex Flex direct deposit",
+      "description": "Create a new direct deposit record in Paychex Flex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workers/{worker_id}/directdeposits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "CHECKING or SAVINGS"
+          },
+          "routing_number": {
+            "type": "string",
+            "description": "Bank routing number"
+          },
+          "payment_type": {
+            "type": "string",
+            "description": "PERCENTAGE or FLAT_DOLLAR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "worker_id",
+          "account_type",
+          "routing_number",
+          "payment_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_direct_deposit",
+      "title": "Update Paychex Flex direct deposit",
+      "description": "Update fields on an existing Paychex Flex direct deposit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/workers/{worker_id}/directdeposits/{direct_deposit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "direct_deposit_id": {
+            "type": "string",
+            "description": "Paychex Flex direct deposit identifier"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "CHECKING or SAVINGS"
+          },
+          "routing_number": {
+            "type": "string",
+            "description": "Bank routing number"
+          },
+          "payment_type": {
+            "type": "string",
+            "description": "PERCENTAGE or FLAT_DOLLAR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "worker_id",
+          "direct_deposit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_paychex_pay_components",
+      "title": "List Paychex pay components",
+      "description": "Retrieve configured earning and deduction component IDs for a company.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/companies/{company_id}/paycomponents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_worker_communication",
+      "title": "Add Paychex worker contact info",
+      "description": "Store work email or phone number on a Paychex worker profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workers/{worker_id}/communications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "EMAIL or PHONE"
+          },
+          "uri": {
+            "type": "string",
+            "description": "Contact email or number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paychex.com",
+        "required": [
+          "worker_id",
+          "type",
+          "uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

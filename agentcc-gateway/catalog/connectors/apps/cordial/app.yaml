@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cordial"
+version: "1.0.0"
+name: "Cordial"
+description: "Cross-channel marketing platform for enterprise retail email, SMS, push, and data supplements."
+vendor:
+  name: "Cordial"
+  domains:
+    - "cordial.com"
+    - "cordial.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "cross-channel-marketing"
+  - "email-marketing"
+  - "sms-marketing"
+tags:
+  - "sculpt"
+  - "messaging"
+  - "supplements"
+  - "retail-marketing"
+docsUrl: "https://api.cordial.io/docs/v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.cordial.io/docs/v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,29 +1,39 @@
+import hashlib
+import hmac
 import json
 import uuid
 from typing import Any
 
 import structlog
+from django.conf import settings
+from django.core.cache import cache
 
-from evaluations.engine.refusals import (
-    INPUT_TOO_LARGE_NOT_SENT,
-    input_too_large_refusal,
-)
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
-
-logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    refuse_paused_custom_code_template,
+)
+from agentic_eval.core_evals.fi_utils.exceptions import CustomCodeEvalPausedError
+from evaluations.engine.instance import choice_score_override
+from evaluations.usage_step import step_event_id
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
+from model_hub.utils.scoring import (
+    ChoiceScoreOverrideError,
+    validate_choice_score_override,
+)
+from sdk.utils.api_errors import SDKAdmissionError
 from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
     _without_unconfigured_jev_label,
 )
-from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.evaluation_denials import EvaluationDenied
+from tracer.utils.inline_evals import trigger_inline_eval
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -42,6 +52,34 @@ class StandaloneEvaluationError(Exception):
         super().__init__(*args)
         self.completed_results: list[Any] | None = None
         self.failed_index: int | None = None
+
+
+class SDKUsageDenied(SDKAdmissionError, EvaluationDenied):
+    """A usage or billing refusal of an SDK evaluation, before any engine work.
+
+    SDK handlers answer it with SDKAdmissionError's typed envelope (code,
+    error_code, retryable and the usage fields). As an EvaluationDenied, a
+    refused batch item carries completed_results and failed_index, and an
+    async run records it as a denial that polling returns. An outage
+    (SDKAdmissionError.unavailable) is not a policy refusal and stays a plain
+    SDKAdmissionError.
+    """
+
+    def __init__(self, code, reason, *, metadata=None, usage_limit=False):
+        super().__init__(code, reason, metadata=metadata, usage_limit=usage_limit)
+        self.details = dict(self.metadata)
+
+    def _response(self, general_methods):
+        return self.to_response()
+
+
+def _refuse_paused_custom_code(eval_template):
+    """Refuse a paused custom code template before its cost is logged, as a
+    failed run: StandaloneEvaluationError carrying the pause message."""
+    try:
+        refuse_paused_custom_code_template(eval_template)
+    except CustomCodeEvalPausedError as e:
+        raise StandaloneEvaluationError(e) from e
 
 
 def _log_and_deduct_cost_for_standalone_eval(
@@ -76,11 +114,13 @@ def _log_and_deduct_cost_for_standalone_eval(
         check_usage = None
 
     if check_usage is not None:
-        usage_check = check_usage(str(user.organization.id), api_call_type)
+        try:
+            usage_check = check_usage(str(user.organization.id), api_call_type)
+        except Exception as exc:
+            logger.exception("SDK evaluation usage check failed")
+            raise SDKAdmissionError.unavailable() from exc
         if not usage_check.allowed:
-            from ee.usage.exceptions import UsageLimitExceeded
-
-            raise UsageLimitExceeded(usage_check)
+            raise SDKUsageDenied.from_usage_check(usage_check)
 
     if model:
         log_config.update({"model": str(model)})
@@ -89,22 +129,49 @@ def _log_and_deduct_cost_for_standalone_eval(
 
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
-        api_call_log_row = log_and_deduct_cost_for_api_request(
-            organization=user.organization,
-            api_call_type=api_call_type,
-            source="standalone_v2",
-            source_id=eval_template.id,
-            config=log_config,
-            workspace=workspace,
-        )
+        try:
+            api_call_log_row = log_and_deduct_cost_for_api_request(
+                organization=user.organization,
+                api_call_type=api_call_type,
+                source="standalone_v2",
+                source_id=eval_template.id,
+                config=log_config,
+                workspace=workspace,
+            )
+        except Exception as exc:
+            logger.exception("SDK evaluation cost admission failed")
+            raise SDKAdmissionError.unavailable() from exc
 
         if not api_call_log_row:
-            raise ValueError("API call not allowed : Error validating the api call.")
-
-        raise_if_rate_limited(api_call_log_row)
+            logger.warning(
+                "sdk_evaluation_ledger_row_missing",
+                organization_id=str(user.organization.id),
+            )
+            raise SDKAdmissionError.unavailable()
 
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
-            raise ValueError(f"API call not allowed: {api_call_log_row.status}")
+            refusal = {
+                APICallStatusChoices.RATE_LIMITED.value: (
+                    "RATE_LIMITED",
+                    "API rate limit reached. Retry after the rate-limit window resets.",
+                ),
+                APICallStatusChoices.INSUFFICIENT_CREDITS.value: (
+                    "INSUFFICIENT_CREDITS",
+                    "Insufficient credits. Add credits in Settings > Billing.",
+                ),
+                APICallStatusChoices.RESOURCE_LIMIT.value: (
+                    "RESOURCE_LIMIT",
+                    "Usage limit reached. Review your allowance in Billing/Usage.",
+                ),
+            }.get(api_call_log_row.status)
+            if refusal is not None:
+                raise SDKUsageDenied(*refusal)
+            logger.warning(
+                "sdk_evaluation_ledger_status_unexpected",
+                organization_id=str(user.organization.id),
+                ledger_status=str(api_call_log_row.status),
+            )
+            raise SDKAdmissionError.unavailable()
 
     # NOTE: No pre-eval UsageEvent emission. The cost isn't known until the
     # eval finishes, and UsageEvent.amount defaults to 1 — emitting here
@@ -151,7 +218,115 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
-def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
+def engine_runtime_config(eval_config):
+    """The runtime_config the engine runs an SDK evaluation with.
+
+    Downstream consumers (``create_eval_instance``) look at top-level keys
+    like ``run_config`` for AgentEvaluator overrides, but the SDK wraps user
+    input in ``params``. Every key in ``params`` (but a nested ``params``) is
+    lifted to the top level, over the outer keys, so multi-KB
+    (``knowledge_bases``), choice score and other runtime overrides work over
+    the SDK as well. ConfigureEvaluationsSerializer validates this same config.
+    """
+    params = (eval_config or {}).get("params") or {}
+    if isinstance(params, dict) and params:
+        return {
+            **(eval_config or {}),
+            **{k: v for k, v in params.items() if k not in ("params",)},
+        }
+    return eval_config
+
+
+def validate_sdk_choice_score_override(eval_template, eval_config) -> None:
+    """Refuse an invalid Choices score override in an SDK eval config.
+
+    The one save/request-time check of every SDK endpoint that takes an eval
+    config (configure-evaluations, evaluate, the CI/CD pipeline). The config
+    is checked as stored and as the engine runs it, ``engine_runtime_config``
+    with the keys in ``params`` lifted over it.
+
+    Raises:
+        ChoiceScoreOverrideError: a ValueError; an error found only in the
+            lifted config is prefixed "params: ".
+    """
+    validate_choice_score_override(eval_template, eval_config)
+    try:
+        validate_choice_score_override(
+            eval_template, engine_runtime_config(eval_config)
+        )
+    except ChoiceScoreOverrideError as e:
+        raise ChoiceScoreOverrideError(f"params: {e}") from e
+
+
+def external_platform_runtime_config(eval_config):
+    """The runtime_config an external-platform evaluation runs with.
+
+    The stored SDK config as is, except for its Choices score override: that
+    is the one of ``engine_runtime_config(eval_config)``, which SDK evaluate
+    applies and ``validate_sdk_choice_score_override`` checked, so an override
+    nested in ``params`` applies here too. No other key is lifted. When the
+    two overrides agree (every config without one included), the stored
+    config is returned unchanged (the same object).
+    """
+    override = choice_score_override(engine_runtime_config(eval_config))
+    if override == choice_score_override(eval_config):
+        return eval_config
+    run_config = eval_config.get("run_config")
+    return {
+        **{k: v for k, v in eval_config.items() if k != "choice_scores"},
+        "run_config": {
+            **(run_config if isinstance(run_config, dict) else {}),
+            "choice_scores": override,
+        },
+    }
+
+
+def _metadata_with_ran_on_model(result):
+    """The evaluator's metadata for the stored evaluation, with the model an
+    agent evaluator's client ran on added under ``ran_on_model``.
+
+    An agent evaluator's metadata is a JSON object string, and no SDK response
+    returns the stored metadata. Any other evaluator's metadata is kept as is.
+    """
+    ran_on_model = getattr(getattr(result, "evaluator", None), "ran_on_model", None)
+    if not isinstance(ran_on_model, str) or not ran_on_model:
+        return result.metadata
+    return json.dumps({**json.loads(result.metadata), "ran_on_model": ran_on_model})
+
+
+def stored_ran_on_model(metadata: object) -> str | None:
+    """The model a stored evaluation's metadata says its agent ran on, or None.
+
+    The metadata is a JSON object string, a dict, or anything else an older
+    evaluator stored; whatever it is, reading it never raises, and only a
+    model name comes back.
+    """
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return None
+    value = metadata.get("ran_on_model") if isinstance(metadata, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def _run_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    eval_config=None,
+    *,
+    evaluation_id: str | uuid.UUID | None = None,
+):
+    """Run one standalone evaluation and bill it.
+
+    ``evaluation_id`` is the async evaluation the worker runs. Its usage
+    events are keyed to it, so a run the worker repeats after a restart or a
+    retry emits the events it emitted before and is billed once. A call
+    without one is its own event.
+    """
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
     )
@@ -174,6 +349,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         raise ValueError(
             f"eval_type_id not found in EvalTemplate config for {eval_template.name}"
         )
+    _refuse_paused_custom_code(eval_template)
     # The SDK wraps user eval_config in {"params": {...}} (see
     # ConfigureEvaluationsSerializer / normalize_eval_runtime_config), so look
     # in both the top level (legacy/internal callers) and inside ``params``
@@ -186,19 +362,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         or _params.get("knowledge_base_id")
     )
 
-    # Build the runtime_config that is forwarded to the engine. Downstream
-    # consumers (``create_eval_instance``) look at top-level keys like
-    # ``run_config`` for AgentEvaluator overrides, but the SDK wraps user
-    # input in ``params``. Lift any non-schema keys from ``params`` to the
-    # top level so multi-KB (``knowledge_bases``) and other runtime overrides
-    # work over the SDK as well.
-    if isinstance(_params, dict) and _params:
-        _engine_runtime_config = {
-            **(eval_config or {}),
-            **{k: v for k, v in _params.items() if k not in ("params",)},
-        }
-    else:
-        _engine_runtime_config = eval_config
+    _engine_runtime_config = engine_runtime_config(eval_config)
 
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
@@ -291,7 +455,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         "runtime": result.runtime,
         "model": result.model_used,
         "metrics": result.metrics,
-        "metadata": result.metadata,
+        "metadata": _metadata_with_ran_on_model(result),
         "output": result.output_type,
         "value": result.value,
     }
@@ -336,7 +500,9 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         try:
             from ee.usage.utils.event_properties import token_usage_properties
         except ImportError:
-            token_usage_properties = lambda token_usage: {}
+
+            def token_usage_properties(token_usage):
+                return {}
 
         billing_config = None
         if BillingConfig is not None:
@@ -354,13 +520,22 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 _get_api_call_type(model), model, eval_template, _engine_runtime_config
             )
             evaluator = getattr(result, "evaluator", None)
+            # Keyed to the async evaluation the worker runs, when there is one.
+            step_id = step_event_id(
+                {
+                    "evaluated": evaluation_id,
+                    "run": evaluation_id,
+                    "evaluator": getattr(eval_template, "id", None),
+                }
+            )
             if (
                 emit is not None
                 and UsageEvent is not None
                 and not _emit_jev_usage(
                     evaluator,
                     org_id=str(user.organization.id),
-                    run_id=(
+                    run_id=step_id
+                    or (
                         str(api_call_log_row.log_id)
                         if api_call_log_row
                         else str(uuid.uuid4())
@@ -369,6 +544,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             ):
                 emit(
                     UsageEvent(
+                        **({"event_id": step_id} if step_id else {}),
                         org_id=str(user.organization.id),
                         event_type=_get_billing_event_type(
                             api_call_type,
@@ -426,26 +602,32 @@ def _create_evaluation(
     span_id,
     *,
     workspace=None,
-    on_created=None,
+    organization=None,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
     This result can be retrieved later for analysis.
 
-    ``on_created`` is called with the row as soon as it exists (the
-    Idempotency-Key claim records the id before anything later can fail).
+    Persist the access-checked caller organization and workspace explicitly,
+    without request-context fallback. Legacy callers retain their user organization.
+    Missing or inconsistent workspace bindings retain only the standalone result,
+    never replayable inline intent.
     """
-    from tfc.middleware.workspace_context import get_current_organization
-
-    status = (
-        StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
+    if organization is None:
+        organization = user.organization
+    inline_scope_bound = (
+        organization is not None
+        and workspace is not None
+        and workspace.organization_id == organization.pk
     )
+    # A returned verdict, including "Failed", means execution completed.
+    status = StatusChoices.COMPLETED
 
     # The request's organization and workspace, as the async path stores: the
     # span check, result lookup and inline eval all use them.
     evaluation = Evaluation.objects.create(
         user=user,
-        organization=get_current_organization() or user.organization,
+        organization=organization,
         workspace=workspace,
         eval_template=eval_template,
         input_data=inputs,
@@ -462,7 +644,7 @@ def _create_evaluation(
         error_localizer_enabled=error_localizer_enabled,
         trace_data=(
             {"span_id": span_id, "custom_eval_name": custom_eval_name}
-            if trace_eval
+            if trace_eval and inline_scope_bound
             else None
         ),
     )
@@ -488,8 +670,8 @@ def _run_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
-    on_evaluation_created=None,
-    on_charged=None,
+    *,
+    organization=None,
 ):
     result = _run_eval(eval_template, inputs, model, user, workspace, eval_config)
     if on_charged is not None:
@@ -507,7 +689,7 @@ def _run_standalone_eval(
         custom_eval_name,
         span_id,
         workspace=workspace,
-        on_created=on_evaluation_created,
+        organization=organization,
     )
     formatted_result = _format_standalone_eval_result(
         eval_template, result, evaluation.id
@@ -555,8 +737,8 @@ def _run_batched_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
-    on_evaluation_created=None,
-    on_charged=None,
+    *,
+    organization=None,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -589,7 +771,7 @@ def _run_batched_standalone_eval(
                 trace_eval,
                 custom_eval_name,
                 span_id,
-                **hook,
+                organization=organization,
             )
         except StandaloneEvaluationError as failure:
             refusal = input_too_large_refusal(failure)
@@ -605,6 +787,8 @@ def _run_batched_standalone_eval(
             results.append(_refused_batch_entry(eval_template, refusal))
             continue
         except EvaluationDenied as denial:
+            # Earlier items already ran and may be billed: the caller resumes
+            # at failed_index rather than rerunning the whole batch.
             denial.completed_results = results
             denial.failed_index = i
             raise
@@ -613,8 +797,65 @@ def _run_batched_standalone_eval(
     return results
 
 
+_PROTECT_HINT_TTL_SECONDS = 900
+
+
+def _protect_payload_digest(payload):
+    canonical_json = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical_json.encode()).hexdigest()
+
+
+def _protect_hmac(key: bytes, *fields: str) -> str:
+    mac = hmac.new(key, digestmod="sha256")
+    for field in fields:
+        encoded = field.encode()
+        mac.update(len(encoded).to_bytes(8, "big"))
+        mac.update(encoded)
+    return mac.hexdigest()
+
+
+def _mint_protect_usage_identity(
+    principal, hint, eval_template, protect_inputs, config_overrides, protect_flash
+):
+    digest = _protect_payload_digest(
+        {
+            "template_id": str(eval_template.id),
+            "template_updated_at": str(getattr(eval_template, "updated_at", None)),
+            "template_config_digest": _protect_payload_digest(eval_template.config),
+            "inputs": protect_inputs,
+            "config_overrides": config_overrides,
+            "protect_flash": protect_flash,
+        }
+    )
+    key = hmac.digest(settings.SECRET_KEY.encode(), b"sdk-protect-usage-id:v1", "sha256")
+    # Changed content is new work, even with the same hint: it gets its own id,
+    # not a conflict. A retry never extends the first accepted request's window.
+    fingerprint = _protect_hmac(key, "hint", *principal, hint, digest)
+    cache_key = f"protect-hint:{fingerprint}"
+    new_nonce = uuid.uuid4().hex
+    try:
+        cache.add(cache_key, new_nonce, timeout=_PROTECT_HINT_TTL_SECONDS)
+        nonce = cache.get(cache_key)
+    except Exception:
+        logger.warning("protect_usage_hint_ignored", reason="hint_cache_unavailable")
+        raise
+    if not isinstance(nonce, str) or not nonce:
+        logger.warning("protect_usage_hint_ignored", reason="hint_cache_unavailable")
+        return None
+    return _protect_hmac(key, "event", fingerprint, nonce)
+
+
 def _run_protect(
-    inputs, config, protect_flash, eval_id, user, sdk_uuid, workspace=None
+    inputs,
+    config,
+    protect_flash,
+    eval_id,
+    user,
+    sdk_uuid,
+    workspace=None,
+    *,
+    usage_principal=None,
+    check_hint=None,
 ):
     try:
         from evaluations.engine import EvalRequest, run_eval
@@ -623,11 +864,7 @@ def _run_protect(
         from model_hub.services.eval_template_as_of import template_as_of_version
 
         eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
-        if build_from_version_enabled():
-            resolved_version = eval_instance_module.resolve_version(
-                eval_template, organization=getattr(user, "organization", None)
-            )
-            eval_template = template_as_of_version(eval_template, resolved_version)
+        _refuse_paused_custom_code(eval_template)
 
         # Prepare inputs: fill missing required keys with the "input" text
         protect_inputs = dict(inputs) if inputs else {}
@@ -647,12 +884,30 @@ def _run_protect(
             workspace=workspace,
         )
 
+        config_overrides = config or {}
+        usage_identity = sdk_uuid
+        if check_hint and usage_principal:
+            try:
+                usage_identity = (
+                    _mint_protect_usage_identity(
+                        usage_principal,
+                        check_hint,
+                        eval_template,
+                        protect_inputs,
+                        config_overrides,
+                        protect_flash,
+                    )
+                    or sdk_uuid
+                )
+            except Exception:
+                logger.warning("protect_usage_hint_ignored", reason="hint_mint_failed")
+
         try:
             result = run_eval(
                 EvalRequest(
                     eval_template=eval_template,
                     inputs=protect_inputs,
-                    config_overrides=config or {},
+                    config_overrides=config_overrides,
                     model="protect_flash" if protect_flash else None,
                     # SDK v1 is also the gateway's runtime guardrail API.
                     # Preserve its verdict defaults, not evaluation errors.
@@ -720,7 +975,9 @@ def _run_protect(
             try:
                 from ee.usage.utils.event_properties import token_usage_properties
             except ImportError:
-                token_usage_properties = lambda token_usage: {}
+
+                def token_usage_properties(token_usage):
+                    return {}
 
             billing_config = None
             if BillingConfig is not None:
@@ -751,21 +1008,39 @@ def _run_protect(
                 credits = billing_config.calculate_ai_credits(actual_cost)
 
                 if emit is not None and UsageEvent is not None:
-                    emit(
-                        UsageEvent(
-                            org_id=str(user.organization.id),
-                            event_type=_get_api_call_type(
-                                "protect_flash" if protect_flash else "protect"
-                            ),
-                            amount=credits,
-                            properties={
-                                "source": "standalone_v2",
-                                "source_id": str(eval_template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(token_usage),
-                            },
-                        )
+                    # HTTP retries can share a usage identity without sharing an eval_id.
+                    request_event_id = step_event_id(
+                        {
+                            "evaluated": usage_identity,
+                            "run": usage_identity,
+                            "evaluator": getattr(eval_template, "id", None),
+                        }
                     )
+                    usage_event = UsageEvent(
+                        **({"event_id": request_event_id} if request_event_id else {}),
+                        org_id=str(user.organization.id),
+                        event_type=_get_api_call_type(
+                            "protect_flash" if protect_flash else "protect"
+                        ),
+                        amount=credits,
+                        properties={
+                            "source": "standalone_v2",
+                            "source_id": str(eval_template.id),
+                            "raw_cost_usd": str(actual_cost),
+                            **token_usage_properties(token_usage),
+                        },
+                    )
+                    # A failure may follow acceptance. Reuse the event and its ID.
+                    for _ in range(2):
+                        try:
+                            emit(usage_event)
+                        except Exception:
+                            continue
+                        break
+                    else:
+                        logger.warning(
+                            "protect_usage_emit_failed", reason="publish_failed"
+                        )
 
         except Exception:
             pass

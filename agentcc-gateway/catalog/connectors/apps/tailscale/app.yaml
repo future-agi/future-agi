@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tailscale"
+version: "1.0.0"
+name: "Tailscale"
+description: "Manage Tailscale tailnet devices, authorization, ACL policies, and pre-auth keys via Tailscale."
+vendor:
+  name: "Tailscale"
+  domains:
+    - "tailscale.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "networking"
+  - "security"
+tags:
+  - "engineering"
+  - "networking"
+  - "security"
+docsUrl: "https://tailscale.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tailscale.com/api"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://tailscale.com/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

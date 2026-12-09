@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "perfecto-mobile"
+version: "1.0.0"
+name: "Perforce Perfecto"
+description: "Automate Perforce Perfecto device reservations, Smart Reporting test runs, and repositories."
+vendor:
+  name: "Perforce"
+  domains:
+    - "perfecto.io"
+    - "perfectomobile.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-testing"
+  - "qa-testing"
+  - "enterprise-qa"
+tags:
+  - "perfecto"
+  - "smart-reporting"
+  - "real-devices"
+  - "appium"
+docsUrl: "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

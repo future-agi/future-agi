@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spiff"
+version: "1.0.0"
+name: "Spiff"
+description: "Real-time sales commission software giving account executives instant deal payout visibility."
+vendor:
+  name: "Salesforce"
+  domains:
+    - "spiff.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-commissions"
+  - "revops"
+  - "sales"
+tags:
+  - "icm"
+  - "commissions"
+  - "payouts"
+  - "revops"
+docsUrl: "https://docs.spiff.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.spiff.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

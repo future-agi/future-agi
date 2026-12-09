@@ -15,6 +15,7 @@ from model_hub.models.evals_metric import (
     EvalGroundTruth,
     EvalTemplate,
 )
+from model_hub.services import file_import_limits as limits
 from tfc.constants.roles import OrganizationRoles
 
 
@@ -221,6 +222,68 @@ class TestGroundTruthUploadAPI:
         result = response.data["result"]
         assert result["row_count"] == 2
         assert result["columns"] == ["input", "output"]
+
+    def test_upload_json_body_at_row_bound_is_accepted(
+        self, auth_client, eval_template, monkeypatch
+    ):
+        monkeypatch.setattr(limits, "MAX_GROUND_TRUTH_JSON_ROWS", 4)
+        response = auth_client.post(
+            self._url(eval_template.id),
+            {
+                "name": "at-bound",
+                "columns": ["input"],
+                "data": [{"input": f"row-{i}"} for i in range(4)],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert response.data["result"]["row_count"] == 4
+
+    def test_upload_json_body_over_row_bound_is_refused(
+        self, auth_client, eval_template, monkeypatch
+    ):
+        monkeypatch.setattr(limits, "MAX_GROUND_TRUTH_JSON_ROWS", 4)
+        response = auth_client.post(
+            self._url(eval_template.id),
+            {
+                "name": "over-bound",
+                "columns": ["input"],
+                "data": [{"input": f"row-{i}"} for i in range(5)],
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert (
+            "Ground truth data exceeds 4 rows. Split it into smaller uploads."
+            in str(response.data)
+        )
+        assert not EvalGroundTruth.objects.filter(eval_template=eval_template).exists()
+
+    def test_upload_file_is_not_bound_by_json_row_limit(
+        self, auth_client, eval_template, monkeypatch
+    ):
+        # The bound covers the JSON body only; file uploads keep their behaviour.
+        monkeypatch.setattr(limits, "MAX_GROUND_TRUTH_JSON_ROWS", 1)
+        csv_file = io.BytesIO(b"input,expected\na,b\nc,d\n")
+        csv_file.name = "two_rows.csv"
+        response = auth_client.post(
+            self._url(eval_template.id),
+            {"file": csv_file, "name": "file-rows"},
+            format="multipart",
+        )
+        assert response.status_code == 200, response.data
+        assert response.data["result"]["row_count"] == 2
+
+    def test_json_row_bound_reuses_file_import_row_bound(self):
+        from model_hub.services.ground_truth_service import GroundTruthService
+
+        assert limits.MAX_GROUND_TRUTH_JSON_ROWS == limits.MAX_IMPORT_ROWS == 100_000
+        rows = [{}] * limits.MAX_IMPORT_ROWS
+        assert GroundTruthService.check_json_row_count(rows) is None
+        error = GroundTruthService.check_json_row_count(rows + [{}])
+        assert error.message == (
+            "Ground truth data exceeds 100,000 rows. Split it into smaller uploads."
+        )
 
     def test_upload_empty_columns_rejected(self, auth_client, eval_template):
         response = auth_client.post(

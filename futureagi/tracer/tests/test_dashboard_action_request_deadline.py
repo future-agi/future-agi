@@ -258,15 +258,18 @@ def test_dashboard_query_passes_outer_deadline_to_shared_executor(
     )
     view = dashboard_view.DashboardViewSet.__new__(dashboard_view.DashboardViewSet)
     view._gm = _response_gm()
+    request = _request()
 
-    response = dashboard_view.DashboardViewSet.query(view, _request())
+    response = dashboard_view.DashboardViewSet.query(view, request)
 
     assert response.status_code == 200
+    # The requesting user scopes dataset widgets to the datasets they can see.
     execute.assert_called_once_with(
         {"metrics": [], "filters": [], "allow_sampled": False},
         mock.ANY,
         refresh=False,
         _read_deadline=deadline,
+        user=request.user,
     )
 
 
@@ -301,15 +304,17 @@ def test_dashboard_preview_passes_outer_deadline_to_shared_executor(monkeypatch)
         return_value=view._gm.success_response({"query_complete": True, "metrics": []})
     )
     monkeypatch.setattr(view, "_execute_ch_query_config", execute)
+    request = _request()
 
     response = dashboard_view.DashboardWidgetViewSet.preview_query(
         view,
-        _request(),
+        request,
     )
 
     assert response.status_code == 200
     assert execute.call_args.kwargs["_read_deadline"] is deadline
     assert execute.call_args.kwargs["refresh"] is False
+    assert execute.call_args.kwargs.get("user") == request.user
 
 
 @pytest.mark.unit

@@ -39,7 +39,7 @@ def test_user_code_example_without_project_uses_default_project_name(auth_client
 
     assert response.status_code == status.HTTP_200_OK
     code_example = response.json()["result"]
-    assert 'project_name="New Project"' in code_example
+    assert 'project_name="my-project"' in code_example
     assert 'user_id="newuser@example.com"' in code_example
 
 
@@ -128,7 +128,7 @@ def test_copied_user_example_sends_current_request_and_records_trace(
             }
         ]
         assert register.call_args.kwargs["project_name"] == (
-            observe_project.name if scoped else "New Project"
+            observe_project.name if scoped else "my-project"
         )
         spans = exporter.get_finished_spans()
         assert len(spans) == 1

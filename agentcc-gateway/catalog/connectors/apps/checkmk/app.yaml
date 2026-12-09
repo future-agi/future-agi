@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "checkmk"
+version: "1.0.0"
+name: "Checkmk"
+description: "Operate Checkmk infrastructure hosts, service discovery, host rules, and scheduled downtimes."
+vendor:
+  name: "Checkmk"
+  domains:
+    - "checkmk.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "infrastructure-monitoring"
+  - "observability"
+  - "hybrid-cloud"
+tags:
+  - "checkmk"
+  - "hosts"
+  - "downtimes"
+  - "discovery"
+docsUrl: "https://docs.checkmk.com/latest/en/rest_api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.checkmk.com/latest/en/rest_api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

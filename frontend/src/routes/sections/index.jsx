@@ -1,5 +1,4 @@
-import React, { Suspense, useLayoutEffect, useMemo } from "react";
-import { initGoogleAnalytics } from "src/utils/googleAnalytics";
+import React, { Suspense, useMemo } from "react";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useRoutes } from "react-router-dom";
@@ -7,6 +6,7 @@ import { Navigate, useRoutes } from "react-router-dom";
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
 import { dashboardRoutes } from "./dashboard";
+import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
 import { SplashScreen } from "src/components/loading-screen";
@@ -17,10 +17,30 @@ import {
 } from "src/hooks/useDeploymentMode";
 import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
+import { useFeatureRouteAnswer } from "src/routes/hooks/use-feature-route-answer";
+import { CAPABILITY } from "src/hooks/useCapabilities";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
+const GatewayOAuthConsent = lazyWithRetry(
+  () => import("src/pages/mcp/GatewayOAuthConsent"),
+);
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
+import { madeRealSurfaceIds } from "src/launch/madeReal";
+// Public capability links are routable when unreleased parts are shown, or
+// once the review surface is claimed. A prototype build retains its existing
+// preview route.
+const PROTOTYPE_BUILD =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true";
+const ReviewLinkPage =
+  PROTOTYPE_BUILD ||
+  SHOW_UNRELEASED_PARTS ||
+  madeRealSurfaceIds().has("dataset.collab.reviews")
+    ? lazyWithRetry(() => import("src/pages/review-link/ReviewLinkPage"))
+    : null;
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
@@ -37,10 +57,25 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  // Falcon AI Connectors is a route only where the deployment allows Falcon
+  // AI; before sign-in and until the capabilities answer, its URL is kept.
+  const falconAI = useFeatureRouteAnswer(CAPABILITY.FALCON_AI, {
+    enabled: Boolean(user),
+  });
+  // The Omega switch (sections/omega/shell/flags.js). With VITE_OMEGA_CONSOLE
+  // unset it follows the gateway probe main.jsx starts: while it is out the
+  // Omega paths are held on the loading screen, and the table is built again
+  // when it answers, so the routes and the nav's tabs appear together.
+  const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
-    () => dashboardRoutes(user, currentWorkspaceRole, { isCloud }),
-    [user, currentWorkspaceRole, isCloud],
+    () =>
+      dashboardRoutes(user, currentWorkspaceRole, {
+        isCloud,
+        falconAI,
+        omega: { enabled: omegaEnabled, pending: omegaPending },
+      }),
+    [user, currentWorkspaceRole, isCloud, falconAI, omegaEnabled, omegaPending],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
@@ -50,71 +85,106 @@ export default function Router() {
     rootTarget = paths.ossSetup;
   }
 
-  // Stable between renders, so the GA binding below only rebinds when the
-  // route tree actually changes.
-  const routes = useMemo(
-    () => [
-      {
-        path: "/",
-        element: <Navigate to={rootTarget} replace />,
-      },
-      {
-        path: paths.ossSetup,
-        element: (
+  const element = useRoutes([
+    {
+      path: "/",
+      // Where "/" goes depends on the Omega switch (usePostLoginPath), so it
+      // waits the probe out (2 s at most) rather than pick a page too early.
+      element: omegaPending ? (
+        <SplashScreen />
+      ) : (
+        <Navigate to={rootTarget} replace />
+      ),
+    },
+    {
+      path: paths.ossSetup,
+      element: (
+        <Suspense fallback={<SplashScreen />}>
+          <OssSetupView />
+        </Suspense>
+      ),
+    },
+    {
+      path: "/sos",
+      element: <SOSLoginPage />,
+    },
+
+    // MCP OAuth consent (standalone, no dashboard layout, requires auth)
+    {
+      path: "/mcp/authorize",
+      element: (
+        <AuthGuard>
           <Suspense fallback={<SplashScreen />}>
-            <OssSetupView />
+            <OAuthConsent />
           </Suspense>
-        ),
-      },
-      {
-        path: "/sos",
-        element: <SOSLoginPage />,
-      },
+        </AuthGuard>
+      ),
+    },
 
-      // MCP OAuth consent (standalone, no dashboard layout, requires auth)
-      {
-        path: "/mcp/authorize",
-        element: (
-          <AuthGuard>
-            <Suspense fallback={<SplashScreen />}>
-              <OAuthConsent />
-            </Suspense>
-          </AuthGuard>
-        ),
-      },
-
-      // Auth routes
-      ...authRoutes,
-
-      // Dashboard routes
-      ...dashboardRoutesArray,
-
-      // Shared resource viewer (public — no dashboard layout, no auth guard)
-      {
-        path: "/shared/:token",
-        element: (
+    // Gateway authorization server; distinct from the platform MCP flow.
+    {
+      path: "/gateway/mcp/authorize",
+      element: (
+        <AuthGuard>
           <Suspense fallback={<SplashScreen />}>
-            <SharedView />
+            <GatewayOAuthConsent />
           </Suspense>
-        ),
-      },
+        </AuthGuard>
+      ),
+    },
 
-      // Main routes
-      ...mainRoutes,
+    // Auth routes
+    ...authRoutes,
 
-      // No match 404
-      { path: "*", element: <Navigate to="/404" replace /> },
-    ],
-    [rootTarget, dashboardRoutesArray],
-  );
-  const element = useRoutes(routes);
+    // Dashboard routes
+    ...dashboardRoutesArray,
 
-  // Publish exactly the tree useRoutes committed, before passive redirects.
-  // Abandoned renders and the provisional deployment-mode tree never start GA.
-  useLayoutEffect(() => {
-    if (!isDeploymentModeLoading) return initGoogleAnalytics(routes);
-    return undefined;
-  }, [isDeploymentModeLoading, routes]);
+    // Omega Console: full width, outside the dashboard layout (flagged)
+    ...omegaStandaloneRoutes({ enabled: omegaEnabled, pending: omegaPending }),
+
+    // Shared resource viewer (public — no dashboard layout, no auth guard)
+    {
+      path: "/shared/:token",
+      element: (
+        <Suspense fallback={<SplashScreen />}>
+          <SharedView />
+        </Suspense>
+      ),
+    },
+    // Outside reviewer's capability link (public; launch claim required).
+    ...(ReviewLinkPage
+      ? [
+          {
+            path: "/review/:token",
+            element: (
+              <Suspense fallback={<SplashScreen />}>
+                <ReviewLinkPage />
+              </Suspense>
+            ),
+          },
+        ]
+      : []),
+
+    // CLI & TUI billing shortcuts
+    {
+      path: "/billing",
+      element: <Navigate to="/dashboard/settings/billing" replace />,
+    },
+    {
+      path: "/billing/credits",
+      element: <Navigate to="/dashboard/settings/billing#credits" replace />,
+    },
+    {
+      path: "/billing/subscribe",
+      element: <Navigate to="/dashboard/settings/pricing" replace />,
+    },
+
+    // Main routes
+    ...mainRoutes,
+
+    // No match 404
+    { path: "*", element: <Navigate to="/404" replace /> },
+  ]);
 
   // Wait for deployment-mode resolution before rendering the route tree.
   // Otherwise the first render uses the hook's default (self-hosted), which

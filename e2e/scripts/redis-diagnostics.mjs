@@ -105,19 +105,25 @@ async function command(file, args) {
 // standalone (E2E_STACK=standalone) runs both inside one `app` service, where
 // Redis needs the stack password. REDISCLI_AUTH is read from the container's
 // own environment, so the password never appears in argv or in these records.
+// Standalone's `app` also runs the gateway's own Redis on 6380 (deploy/standalone/
+// bin/start), read into `gatewayRedis` next to the 6379 cache's `redis`.
 export function stackServices(stack = process.env.E2E_STACK) {
+  const standaloneInfo = port => section => ['app', 'sh', '-c',
+    `REDISCLI_AUTH="$REDIS_PASSWORD" exec redis-cli -h 127.0.0.1 -p ${port} INFO "$0"`, section];
   return stack === 'standalone'
-    ? { containers: ['app'], redisInfo: section => ['app', 'sh', '-c',
-      'REDISCLI_AUTH="$REDIS_PASSWORD" exec redis-cli -h 127.0.0.1 INFO "$0"', section] }
+    ? { containers: ['app'], redisInfo: standaloneInfo(6379), gatewayRedisInfo: standaloneInfo(6380) }
     : { containers: ['backend', 'redis'], redisInfo: section => ['redis', 'redis-cli', 'INFO', section] };
 }
 
 export async function collectSnapshot(run = command, read = readFile, services = stackServices()) {
   const snapshot = { timestamp: new Date().toISOString(), redis: {}, containers: [], pressure: {}, cgroup: {} };
-  await Promise.all(['server', 'clients', 'stats', 'memory', 'persistence', 'errorstats'].map(async section => {
-    try { Object.assign(snapshot.redis, redisInfo(await run('bin/e2e', ['compose', 'exec', '-T', ...services.redisInfo(section)]))); }
-    catch { snapshot.redis[`${section}_unavailable`] = true; }
-  }));
+  if (services.gatewayRedisInfo) snapshot.gatewayRedis = {};
+  await Promise.all([['redis', services.redisInfo], ['gatewayRedis', services.gatewayRedisInfo]]
+    .filter(([, info]) => info).flatMap(([target, info]) =>
+      ['server', 'clients', 'stats', 'memory', 'persistence', 'errorstats'].map(async section => {
+        try { Object.assign(snapshot[target], redisInfo(await run('bin/e2e', ['compose', 'exec', '-T', ...info(section)]))); }
+        catch { snapshot[target][`${section}_unavailable`] = true; }
+      })));
   await Promise.all(services.containers.map(async service => {
     try {
       const id = (await run('bin/e2e', ['compose', 'ps', '-q', service])).trim();

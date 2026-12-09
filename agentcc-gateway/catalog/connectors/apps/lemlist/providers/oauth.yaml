@@ -1,0 +1,72 @@
+# lemlist's hosted MCP server with OAuth from lemlist's own authorization
+# server, which registers clients dynamically (DCR). The consent page asks
+# the person to pick a team. A client name containing "lemlist" is refused.
+# EE reads a pre-registered client from its environment and cannot register
+# one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: lemlist
+id: oauth
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://app.lemlist.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.lemlist.com/oauth/authorize
+    tokenUrl: https://app.lemlist.com/oauth/token
+    scopes: [full_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://app.lemlist.com/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.lemlist.com/mcp/setup
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://app.lemlist.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: transport.variant
+    url: https://app.lemlist.com/mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://developer.lemlist.com/mcp/setup
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://app.lemlist.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://app.lemlist.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://app.lemlist.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://app.lemlist.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.revocation.url
+    url: https://app.lemlist.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://app.lemlist.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.celerdata.com",
+    "sha256": "a5ece00cf3cc6b06523cc1015407af7b2882a121b13f4d9728758c11edad5993"
+  },
+  "tools": [
+    {
+      "name": "list_starrocks_clusters",
+      "title": "List CelerData Cloud starrocks clusters",
+      "description": "Retrieve a paginated list of starrocks clusters from CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum starrocks clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_starrocks_cluster",
+      "title": "Get CelerData Cloud starrocks cluster",
+      "description": "Fetch full details for one CelerData Cloud starrocks cluster by starrocks_cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{starrocks_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "starrocks_cluster_id": {
+            "type": "string",
+            "description": "CelerData Cloud starrocks cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "starrocks_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_starrocks_cluster",
+      "title": "Create CelerData Cloud starrocks cluster",
+      "description": "Create a new starrocks cluster record in CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud_region": {
+            "type": "string",
+            "description": "Cloud region"
+          },
+          "warehouse_size": {
+            "type": "string",
+            "description": "Compute node size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "cluster_name",
+          "cloud_region",
+          "warehouse_size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_starrocks_cluster",
+      "title": "Update CelerData Cloud starrocks cluster",
+      "description": "Update fields on an existing CelerData Cloud starrocks cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clusters/{starrocks_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "starrocks_cluster_id": {
+            "type": "string",
+            "description": "CelerData Cloud starrocks cluster identifier"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud_region": {
+            "type": "string",
+            "description": "Cloud region"
+          },
+          "warehouse_size": {
+            "type": "string",
+            "description": "Compute node size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "starrocks_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_starrocks_cluster",
+      "title": "Delete CelerData Cloud starrocks cluster",
+      "description": "Permanently delete a starrocks cluster from CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{starrocks_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "starrocks_cluster_id": {
+            "type": "string",
+            "description": "CelerData Cloud starrocks cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "starrocks_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_elastic_warehouses",
+      "title": "List CelerData Cloud elastic warehouses",
+      "description": "Retrieve a paginated list of elastic warehouses from CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum elastic warehouses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_elastic_warehouse",
+      "title": "Get CelerData Cloud elastic warehouse",
+      "description": "Fetch full details for one CelerData Cloud elastic warehouse by elastic_warehouse_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/warehouses/{elastic_warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "elastic_warehouse_id": {
+            "type": "string",
+            "description": "CelerData Cloud elastic warehouse identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "elastic_warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_elastic_warehouse",
+      "title": "Create CelerData Cloud elastic warehouse",
+      "description": "Create a new elastic warehouse record in CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Virtual warehouse name"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          },
+          "node_count": {
+            "type": "integer",
+            "description": "Compute node count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "name",
+          "cluster_id",
+          "node_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_elastic_warehouse",
+      "title": "Update CelerData Cloud elastic warehouse",
+      "description": "Update fields on an existing CelerData Cloud elastic warehouse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/warehouses/{elastic_warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "elastic_warehouse_id": {
+            "type": "string",
+            "description": "CelerData Cloud elastic warehouse identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual warehouse name"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          },
+          "node_count": {
+            "type": "integer",
+            "description": "Compute node count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "elastic_warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_external_catalogs",
+      "title": "List CelerData Cloud external catalogs",
+      "description": "Retrieve a paginated list of external catalogs from CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/external-catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum external catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_external_catalog",
+      "title": "Get CelerData Cloud external catalog",
+      "description": "Fetch full details for one CelerData Cloud external catalog by external_catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/external-catalogs/{external_catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_catalog_id": {
+            "type": "string",
+            "description": "CelerData Cloud external catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "external_catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_external_catalog",
+      "title": "Create CelerData Cloud external catalog",
+      "description": "Create a new external catalog record in CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/external-catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Catalog name"
+          },
+          "metastore_type": {
+            "type": "string",
+            "description": "iceberg, hive, or delta"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "name",
+          "metastore_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_external_catalog",
+      "title": "Update CelerData Cloud external catalog",
+      "description": "Update fields on an existing CelerData Cloud external catalog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/external-catalogs/{external_catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_catalog_id": {
+            "type": "string",
+            "description": "CelerData Cloud external catalog identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Catalog name"
+          },
+          "metastore_type": {
+            "type": "string",
+            "description": "iceberg, hive, or delta"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "external_catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cluster_backups",
+      "title": "List CelerData Cloud cluster backups",
+      "description": "Retrieve a paginated list of cluster backups from CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cluster backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cluster_backup",
+      "title": "Get CelerData Cloud cluster backup",
+      "description": "Fetch full details for one CelerData Cloud cluster backup by cluster_backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/backups/{cluster_backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_backup_id": {
+            "type": "string",
+            "description": "CelerData Cloud cluster backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "cluster_backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cluster_backup",
+      "title": "Create CelerData Cloud cluster backup",
+      "description": "Create a new cluster backup record in CelerData Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "retention_days": {
+            "type": "integer",
+            "description": "Backup retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scale_starrocks_warehouse",
+      "title": "Scale CelerData warehouse",
+      "description": "Adjust compute node count on an elastic StarRocks warehouse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/warehouses/{warehouse_id}/scale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse ID"
+          },
+          "node_count": {
+            "type": "integer",
+            "description": "Target node count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "warehouse_id",
+          "node_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suspend_celerdata_cluster",
+      "title": "Suspend CelerData cluster",
+      "description": "Pause compute billing on a CelerData StarRocks cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters/{cluster_id}/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.celerdata.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

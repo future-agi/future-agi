@@ -8,7 +8,6 @@ from ai_tools.formatting import (
     format_datetime,
     key_value_block,
     section,
-    truncate,
 )
 from ai_tools.registry import register_tool
 from ai_tools.tools.tracing._scope import project_scope_q
@@ -55,16 +54,45 @@ class ReadTraceSpanTool(BaseTool):
     category = "tracing"
     input_model = ReadTraceSpanInput
 
+    def run(self, raw_params, context):
+        if getattr(context, "background_analysis", None) is not None:
+            from ee.agenthub.traceerroragent.background_payload_tools import (
+                run_background_tool,
+            )
+
+            return run_background_tool(self, raw_params, context)
+        return super().run(raw_params, context)
+
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
         from tracer.models.trace import Trace
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access: the trace's project must be in the caller's
-        # organization and workspace; a trace outside them answers like an
-        # unknown id.
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            from ee.agenthub.traceerroragent.background_payload_tools import (
+                require_tool_parameters,
+            )
+
+            require_tool_parameters(params, guard, "read_trace_span")
+
+        def checkpoint():
+            if guard is not None:
+                guard.check()
+
+        checkpoint()
+        # Verify trace access
         try:
-            trace = Trace.objects.get(project_scope_q(context), id=params.trace_id)
+            trace = Trace.objects.get(
+                id=params.trace_id,
+                project__organization=context.organization,
+            )
         except Trace.DoesNotExist:
+            if guard is not None:
+                from ee.agenthub.traceerroragent.background_tools import (
+                    reject_chauffeur,
+                )
+
+                reject_chauffeur(guard)
             return ToolResult.not_found("Trace", str(params.trace_id))
 
         # Read all spans for the trace from CH 25.3 — was
@@ -72,12 +100,13 @@ class ReadTraceSpanTool(BaseTool):
         # .values_list("id", "name") + multiple subsequent .get() calls.
         # Loading once and indexing in Python avoids 1-4 extra CH round-trips
         # for the id/exact-name/case-insensitive-name fallback chain.
-        # Scoped to the verified trace's project: the same trace id can exist
-        # in another project or organization.
+        checkpoint()
         with get_reader() as reader:
+            checkpoint()
             ch_spans = reader.list_by_trace(
                 str(params.trace_id), project_id=str(trace.project_id)
             )
+        checkpoint()
         all_spans = [(s.id, s.name) for s in ch_spans]
         valid_ids = {str(sid) for sid, _ in all_spans}
         valid_names = {name: str(sid) for sid, name in all_spans if name}
@@ -102,6 +131,12 @@ class ReadTraceSpanTool(BaseTool):
 
         # 4. Not found — return error with valid IDs so LLM can self-correct
         if not span:
+            if guard is not None:
+                from ee.agenthub.traceerroragent.background_tools import (
+                    reject_chauffeur,
+                )
+
+                reject_chauffeur(guard)
             hint_lines = [f"  `{s[0]}` — {s[1] or '(unnamed)'}" for s in all_spans[:20]]
             return ToolResult.error(
                 f"Span `{params.span_id}` not found in trace `{params.trace_id}`.\n\n"
@@ -131,15 +166,41 @@ class ReadTraceSpanTool(BaseTool):
 
         # Content size limit depends on exact flag
         max_len = 50000 if params.exact else LARGE_SPAN_THRESHOLD
+        if guard is not None:
+            from ee.agenthub.traceerroragent.background_tool_validation import (
+                validate_span_content,
+            )
+
+            validate_span_content(span, max_len, guard)
+
+        # Offloaded media tokens become data URIs (this trace's project only);
+        # media that does not fit the printed length becomes a short placeholder.
+        from tracer.utils.media_offload import resolve_media
+
+        fields = {"input": span.input, "output": span.output}
+        media = resolve_media(fields, trace.project_id, max_bytes=max_len * 3 // 4)
+        if guard is not None:
+            # A background read never cuts a field. When inlined media makes a
+            # field longer than its limit, that field's media becomes the
+            # explicit "media omitted" placeholder instead.
+            from ee.agenthub.traceerroragent.background_tools import (
+                reject_chauffeur,
+            )
+
+            for name, raw in fields.items():
+                if raw and len(str(media[name])) > max_len:
+                    media[name] = resolve_media(raw, trace.project_id, max_bytes=0)
+                    if len(str(media[name])) > max_len:
+                        reject_chauffeur(guard)
 
         # Input
         if span.input:
-            formatted = _format_content(span.input, max_len)
+            formatted = _format_content(media["input"], max_len)
             content += f"\n\n### Input\n\n```\n{formatted}\n```"
 
         # Output
         if span.output:
-            formatted = _format_content(span.output, max_len)
+            formatted = _format_content(media["output"], max_len)
             content += f"\n\n### Output\n\n```\n{formatted}\n```"
 
         # Metadata

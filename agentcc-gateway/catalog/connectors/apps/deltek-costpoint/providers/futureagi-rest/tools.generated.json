@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.deltek.com/",
+    "sha256": "53c2a6bf5648f0dd87739e8d602ab7d358f5df7db293fa8283a5080f458f479a"
+  },
+  "tools": [
+    {
+      "name": "list_cp_projects",
+      "title": "List Deltek Costpoint cp projects",
+      "description": "Retrieve a paginated list of cp projects from Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_fl": {
+            "type": "string",
+            "description": "Y or N"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_project",
+      "title": "Get Deltek Costpoint cp project",
+      "description": "Fetch full details for one Deltek Costpoint cp project by cp_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/projects/{cp_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_fl": {
+            "type": "string",
+            "description": "Y or N"
+          },
+          "cp_project_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cp_project",
+      "title": "Create Deltek Costpoint cp project",
+      "description": "Create a new cp project record in Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/costpoint/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_fl": {
+            "type": "string",
+            "description": "Y or N"
+          },
+          "proj_id": {
+            "type": "string",
+            "description": "WBS project ID"
+          },
+          "proj_name": {
+            "type": "string",
+            "description": "Contract project title"
+          },
+          "org_id": {
+            "type": "string",
+            "description": "Owning org code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "proj_id",
+          "proj_name",
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cp_project",
+      "title": "Update Deltek Costpoint cp project",
+      "description": "Update fields on an existing Deltek Costpoint cp project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/costpoint/api/v1/projects/{cp_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_fl": {
+            "type": "string",
+            "description": "Y or N"
+          },
+          "cp_project_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp project identifier"
+          },
+          "proj_id": {
+            "type": "string",
+            "description": "WBS project ID"
+          },
+          "proj_name": {
+            "type": "string",
+            "description": "Contract project title"
+          },
+          "org_id": {
+            "type": "string",
+            "description": "Owning org code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cp_ap_vouchers",
+      "title": "List Deltek Costpoint cp ap vouchers",
+      "description": "Retrieve a paginated list of cp ap vouchers from Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/ap-vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fy_cd": {
+            "type": "string",
+            "description": "Fiscal year code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp ap vouchers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_ap_voucher",
+      "title": "Get Deltek Costpoint cp ap voucher",
+      "description": "Fetch full details for one Deltek Costpoint cp ap voucher by cp_ap_voucher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/ap-vouchers/{cp_ap_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fy_cd": {
+            "type": "string",
+            "description": "Fiscal year code"
+          },
+          "cp_ap_voucher_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp ap voucher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_ap_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cp_ap_voucher",
+      "title": "Create Deltek Costpoint cp ap voucher",
+      "description": "Create a new cp ap voucher record in Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/costpoint/api/v1/ap-vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fy_cd": {
+            "type": "string",
+            "description": "Fiscal year code"
+          },
+          "vend_id": {
+            "type": "string",
+            "description": "Vendor ID"
+          },
+          "invc_id": {
+            "type": "string",
+            "description": "Supplier invoice code"
+          },
+          "invc_amt": {
+            "type": "number",
+            "description": "Voucher total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "vend_id",
+          "invc_id",
+          "invc_amt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cp_ap_voucher",
+      "title": "Delete Deltek Costpoint cp ap voucher",
+      "description": "Permanently delete a cp ap voucher from Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/costpoint/api/v1/ap-vouchers/{cp_ap_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fy_cd": {
+            "type": "string",
+            "description": "Fiscal year code"
+          },
+          "cp_ap_voucher_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp ap voucher identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_ap_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cp_timesheets",
+      "title": "List Deltek Costpoint cp timesheets",
+      "description": "Retrieve a paginated list of cp timesheets from Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/timesheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/SIGNED/POSTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp timesheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_timesheet",
+      "title": "Get Deltek Costpoint cp timesheet",
+      "description": "Fetch full details for one Deltek Costpoint cp timesheet by cp_timesheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/timesheets/{cp_timesheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/SIGNED/POSTED"
+          },
+          "cp_timesheet_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp timesheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_timesheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cp_timesheet",
+      "title": "Create Deltek Costpoint cp timesheet",
+      "description": "Create a new cp timesheet record in Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/costpoint/api/v1/timesheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/SIGNED/POSTED"
+          },
+          "empl_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "proj_id": {
+            "type": "string",
+            "description": "Chargeable WBS code"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Labor hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "empl_id",
+          "proj_id",
+          "hours"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cp_timesheet",
+      "title": "Update Deltek Costpoint cp timesheet",
+      "description": "Update fields on an existing Deltek Costpoint cp timesheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/costpoint/api/v1/timesheets/{cp_timesheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/SIGNED/POSTED"
+          },
+          "cp_timesheet_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp timesheet identifier"
+          },
+          "empl_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "proj_id": {
+            "type": "string",
+            "description": "Chargeable WBS code"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Labor hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_timesheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cp_po_headers",
+      "title": "List Deltek Costpoint cp po headers",
+      "description": "Retrieve a paginated list of cp po headers from Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PENDING/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp po headers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_po_header",
+      "title": "Get Deltek Costpoint cp po header",
+      "description": "Fetch full details for one Deltek Costpoint cp po header by cp_po_header_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/purchase-orders/{cp_po_header_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PENDING/CLOSED"
+          },
+          "cp_po_header_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp po header identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_po_header_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cp_po_header",
+      "title": "Create Deltek Costpoint cp po header",
+      "description": "Create a new cp po header record in Deltek Costpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/costpoint/api/v1/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PENDING/CLOSED"
+          },
+          "vend_id": {
+            "type": "string",
+            "description": "Subcontractor vendor ID"
+          },
+          "buyer_id": {
+            "type": "string",
+            "description": "Buyer code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "vend_id",
+          "buyer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cp_po_header",
+      "title": "Update Deltek Costpoint cp po header",
+      "description": "Update fields on an existing Deltek Costpoint cp po header.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/costpoint/api/v1/purchase-orders/{cp_po_header_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PENDING/CLOSED"
+          },
+          "cp_po_header_id": {
+            "type": "string",
+            "description": "Deltek Costpoint cp po header identifier"
+          },
+          "vend_id": {
+            "type": "string",
+            "description": "Subcontractor vendor ID"
+          },
+          "buyer_id": {
+            "type": "string",
+            "description": "Buyer code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "cp_po_header_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_cp_ap_vouchers",
+      "title": "Post Costpoint AP Vouchers",
+      "description": "Post approved Deltek Costpoint AP vouchers to project ledgers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/costpoint/api/v1/ap-vouchers/post"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fy_cd": {
+            "type": "string",
+            "description": "Fiscal year"
+          },
+          "pd_no": {
+            "type": "integer",
+            "description": "Accounting period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "fy_cd",
+          "pd_no"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cp_psr_report",
+      "title": "Fetch Costpoint Project Status",
+      "description": "Retrieve DCAA project revenue, backlog, and cost burn summary.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/costpoint/api/v1/projects/{proj_id}/status-report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proj_id": {
+            "type": "string",
+            "description": "WBS project ID"
+          },
+          "fy_cd": {
+            "type": "string",
+            "description": "Fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deltek.com",
+        "required": [
+          "proj_id",
+          "fy_cd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

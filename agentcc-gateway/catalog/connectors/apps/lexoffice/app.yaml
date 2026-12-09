@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "lexoffice"
+version: "1.0.0"
+name: "Lexware Office"
+description: "German GoBD-compliant cloud accounting API supporting XRechnung, vouchers, and DATEV export."
+vendor:
+  name: "Haufe-Lexware"
+  domains:
+    - "lexoffice.de"
+    - "lexoffice.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "germany"
+  - "invoicing"
+tags:
+  - "lexoffice"
+  - "xrechnung"
+  - "gobd"
+  - "bookkeeping"
+docsUrl: "https://developers.lexoffice.io/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.lexoffice.io/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

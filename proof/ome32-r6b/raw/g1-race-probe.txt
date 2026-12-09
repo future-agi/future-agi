@@ -1,0 +1,10 @@
+=== RUN   TestRedactSecretEchoesTimeIsLinearInTheInput
+    redact_echo_cost_test.go:184: chain: 4MB 709.8 ms, 16MB 2891.9 ms, 16/4 4.07
+    redact_echo_cost_test.go:184: prefixes: 4MB 213.4 ms, 16MB 902.3 ms, 16/4 4.23
+    redact_echo_cost_test.go:184: leftward: 4MB 1249.4 ms, 16MB 5269.7 ms, 16/4 4.22
+    redact_echo_cost_test.go:184: periodic: 4MB 896.9 ms, 16MB 3669.2 ms, 16/4 4.09
+    redact_echo_cost_test.go:184: fan-left: 4MB 8016.4 ms, 16MB 32616.0 ms, 16/4 4.07
+    redact_echo_cost_test.go:184: fan-right: 4MB 8003.3 ms, 16MB 32259.8 ms, 16/4 4.03
+--- PASS: TestRedactSecretEchoesTimeIsLinearInTheInput (312.80s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/models	313.855s

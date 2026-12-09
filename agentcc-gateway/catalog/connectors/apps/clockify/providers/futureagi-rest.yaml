@@ -1,0 +1,71 @@
+# FutureAGI's own Clockify connector: the agentcc-connectors runtime serves
+# these tools over MCP and calls the Clockify API with the customer's API key
+# (X-Api-Key header, no prefix). Tools are generated from Clockify's own
+# OpenAPI document and the curated overlay beside this file.
+# Saved vendor pages (sha256 of the bytes saved on 2026-11-22):
+#   https://docs.clockify.me/              1311437cf05de6bdbf0b84b7e4cdc67f1b3ae93b804011522cd662171769a623
+#   https://docs.clockify.me/openapi.json  9fec977a3523b22b7828b3c7eb616c759044ffa90e4b50da371fa6a05f664e5f
+# The spec URL served identical bytes on three fetches, so it is pinned directly.
+# Limitation: only the global host https://api.clockify.me is used. Workspaces
+# in a regional data region (euc1, use2, euw2, apse2) or on a subdomain need
+# their regional host, which this connector does not call. The spec declares no
+# servers; the /api prefix of the host comes from the docs page. Reports host
+# (reports.api.clockify.me) endpoints are not included.
+# No live-account verification has been performed; this provider remains listed.
+schema: "connector-manifest/v1#provider"
+app: clockify
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/clockify/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: X-Api-Key
+      secret: true
+      label: API key
+      help: "Generate the key under Profile Settings, API in Clockify. A workspace on a subdomain or regional host needs its own key and is not reachable here."
+      helpUrl: https://docs.clockify.me/
+  verify: { tool: get_current_user }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: vendor_plan }
+upstream:
+  spec:
+    url: https://docs.clockify.me/openapi.json
+    format: openapi-3
+    sha256: 9fec977a3523b22b7828b3c7eb616c759044ffa90e4b50da371fa6a05f664e5f
+    licence: unspecified (published by the vendor at docs.clockify.me)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://docs.clockify.me/
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://docs.clockify.me/
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://docs.clockify.me/openapi.json
+    fetchedAt: 2026-11-22
+  - fact: tools
+    url: https://docs.clockify.me/openapi.json
+    fetchedAt: 2026-11-22
+  - fact: upstream.spec
+    url: https://docs.clockify.me/
+    fetchedAt: 2026-11-22
+  - fact: upstream.spec.licence
+    url: https://docs.clockify.me/openapi.json
+    fetchedAt: 2026-11-22
+x-omega: { ee: exclude, oss: exclude }

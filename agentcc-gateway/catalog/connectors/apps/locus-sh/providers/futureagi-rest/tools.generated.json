@@ -1,0 +1,788 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.locus.sh/",
+    "sha256": "14fddd1583090700830aef237dd7884b5eca99cac876cb228142b98bf059d666"
+  },
+  "tools": [
+    {
+      "name": "list_locus_orders",
+      "title": "List Locus locus orders",
+      "description": "Retrieve a paginated list of locus orders from Locus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum locus orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_locus_order",
+      "title": "Get Locus locus order",
+      "description": "Fetch full details for one Locus locus order by order_ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/order/{order_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "order_ref": {
+            "type": "string",
+            "description": "Locus locus order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "order_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_locus_order",
+      "title": "Create Locus locus order",
+      "description": "Create a new locus order record in Locus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/client/{client_id}/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Unique delivery order code"
+          },
+          "slot_start": {
+            "type": "string",
+            "description": "ISO delivery slot start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "order_id",
+          "slot_start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_locus_order",
+      "title": "Update Locus locus order",
+      "description": "Update fields on an existing Locus locus order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/client/{client_id}/order/{order_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "order_ref": {
+            "type": "string",
+            "description": "Locus locus order identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Unique delivery order code"
+          },
+          "slot_start": {
+            "type": "string",
+            "description": "ISO delivery slot start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "order_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_locus_order",
+      "title": "Delete Locus locus order",
+      "description": "Permanently delete a locus order from Locus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/client/{client_id}/order/{order_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "order_ref": {
+            "type": "string",
+            "description": "Locus locus order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "order_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tour_plans",
+      "title": "List Locus tour plans",
+      "description": "Retrieve a paginated list of tour plans from Locus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/plan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tour plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tour_plan",
+      "title": "Get Locus tour plan",
+      "description": "Fetch full details for one Locus tour plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/plan/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Locus tour plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tour_plan",
+      "title": "Create Locus tour plan",
+      "description": "Create a new tour plan record in Locus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/client/{client_id}/plan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "plan_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD dispatch plan date"
+          },
+          "homebase_id": {
+            "type": "string",
+            "description": "Depot hub code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "plan_date",
+          "homebase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tour_plan",
+      "title": "Delete Locus tour plan",
+      "description": "Permanently delete a tour plan from Locus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/client/{client_id}/plan/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Locus tour plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_locus_homebases",
+      "title": "List Locus locus homebases",
+      "description": "Retrieve a paginated list of locus homebases from Locus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/homebase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum locus homebases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_locus_homebase",
+      "title": "Get Locus locus homebase",
+      "description": "Fetch full details for one Locus locus homebase by homebase_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/homebase/{homebase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "homebase_id": {
+            "type": "string",
+            "description": "Locus locus homebase identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "homebase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_locus_homebase",
+      "title": "Create Locus locus homebase",
+      "description": "Create a new locus homebase record in Locus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/client/{client_id}/homebase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fulfillment hub name"
+          },
+          "lat": {
+            "type": "number",
+            "description": "Hub latitude"
+          },
+          "lng": {
+            "type": "number",
+            "description": "Hub longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "name",
+          "lat",
+          "lng"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_locus_homebase",
+      "title": "Update Locus locus homebase",
+      "description": "Update fields on an existing Locus locus homebase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/client/{client_id}/homebase/{homebase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "homebase_id": {
+            "type": "string",
+            "description": "Locus locus homebase identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fulfillment hub name"
+          },
+          "lat": {
+            "type": "number",
+            "description": "Hub latitude"
+          },
+          "lng": {
+            "type": "number",
+            "description": "Hub longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "homebase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fleet_riders",
+      "title": "List Locus fleet riders",
+      "description": "Retrieve a paginated list of fleet riders from Locus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleet riders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleet_rider",
+      "title": "Get Locus fleet rider",
+      "description": "Fetch full details for one Locus fleet rider by rider_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client/{client_id}/user/{rider_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "rider_id": {
+            "type": "string",
+            "description": "Locus fleet rider identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "rider_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fleet_rider",
+      "title": "Create Locus fleet rider",
+      "description": "Create a new fleet rider record in Locus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/client/{client_id}/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Delivery associate name"
+          },
+          "vehicle_model_id": {
+            "type": "string",
+            "description": "Van or bike model code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "name",
+          "vehicle_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fleet_rider",
+      "title": "Update Locus fleet rider",
+      "description": "Update fields on an existing Locus fleet rider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/client/{client_id}/user/{rider_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus enterprise client ID"
+          },
+          "rider_id": {
+            "type": "string",
+            "description": "Locus fleet rider identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Delivery associate name"
+          },
+          "vehicle_model_id": {
+            "type": "string",
+            "description": "Van or bike model code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "rider_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "optimize_locus_batch",
+      "title": "Run Locus VRP route solver",
+      "description": "Optimize multi-vehicle routes honoring cold-chain, weight, and time windows.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/client/{client_id}/batch/{batch_id}/optimize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus client ID"
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "Dispatch batch ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "geocode_locus_address",
+      "title": "Geocode address via Locus IQ",
+      "description": "Standardize unstructured delivery addresses into high-precision coordinates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/client/{client_id}/geocode"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Locus client ID"
+          },
+          "raw_address": {
+            "type": "string",
+            "description": "Unformatted street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oms.locus-api.com",
+        "required": [
+          "client_id",
+          "raw_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

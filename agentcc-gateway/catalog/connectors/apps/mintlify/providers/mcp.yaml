@@ -1,0 +1,58 @@
+# Mintlify's hosted admin MCP server (not the per-site docs search server that
+# every Mintlify docs site serves at /mcp on its own domain). Auth is MCP
+# OAuth. The server answers an unauthenticated request with 401 and a
+# WWW-Authenticate resource_metadata pointer to its protected-resource
+# metadata. The authorization server (same origin) advertises a
+# registration_endpoint, so there is no pre-registered client: clients register
+# dynamically (DCR) as public clients (token endpoint auth method none) with
+# PKCE S256, grants authorization_code and refresh_token. Scopes are
+# per-capability (docs, nav, config, session, deployment, members, billing,
+# integrations, analytics, plus offline_access); the vendor page says the
+# granted access follows the signing-in user's dashboard role.
+# Vendor docs (https://www.mintlify.com/docs/ai/mintlify-mcp, fetched
+# 2026-11-21; page sha256
+# 711563b275edf1ea550e42b63a6b91ee0544094ddc0d2ed7536df12d065b2293) name the
+# endpoint https://mcp.mintlify.com and say "You must have an interactive OAuth
+# login against your Mintlify account to connect to the admin MCP." The
+# MCP URL below is the /mcp path of that same origin, which gives the same 401
+# and resource_metadata answer.
+# Authorization-server metadata
+# (https://mcp.mintlify.com/.well-known/oauth-authorization-server, fetched
+# 2026-11-21; response body sha256
+# b3e9516b60d2d17e0cb2cf6f9850dc607671374e3462a53e64c6ea5e975a5d18).
+# Protected-resource metadata response body sha256
+# abdc4e788d80fb0ea3e46fe7a25fd6e59e3d410dfda3f56fead2700c5730e584.
+schema: "connector-manifest/v1#provider"
+app: mintlify
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.mintlify.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.mintlify.com/docs/ai/mintlify-mcp
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.mintlify.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://www.mintlify.com/docs/ai/mintlify-mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.mintlify.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

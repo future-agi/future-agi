@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://grafana.com/docs/grafana-cloud/testing/k6/author-run/k6-cloud-api/",
+    "sha256": "348d0f5682b5afe583f010bebea98ed05bcfcb8cac4ad93abc9bb1db2d0cf60d"
+  },
+  "tools": [
+    {
+      "name": "list_k6_projects",
+      "title": "List Grafana k6 Cloud k6 projects",
+      "description": "Retrieve a paginated list of k6 projects from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum k6 projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_k6_project",
+      "title": "Get Grafana k6 Cloud k6 project",
+      "description": "Fetch full details for one Grafana k6 Cloud k6 project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_k6_project",
+      "title": "Create Grafana k6 Cloud k6 project",
+      "description": "Create a new k6 project record in Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/loadtests/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Load testing project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_k6_project",
+      "title": "Update Grafana k6 Cloud k6 project",
+      "description": "Update fields on an existing Grafana k6 Cloud k6 project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/loadtests/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Load testing project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_k6_project",
+      "title": "Delete Grafana k6 Cloud k6 project",
+      "description": "Permanently delete a k6 project from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/loadtests/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_k6_tests",
+      "title": "List Grafana k6 Cloud k6 tests",
+      "description": "Retrieve a paginated list of k6 tests from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum k6 tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_k6_test",
+      "title": "Get Grafana k6 Cloud k6 test",
+      "description": "Fetch full details for one Grafana k6 Cloud k6 test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_k6_test",
+      "title": "Create Grafana k6 Cloud k6 test",
+      "description": "Create a new k6 test record in Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/loadtests/v2/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "k6 test name"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "script": {
+            "type": "string",
+            "description": "JavaScript k6 test script"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "name",
+          "project_id",
+          "script"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_k6_test",
+      "title": "Delete Grafana k6 Cloud k6 test",
+      "description": "Permanently delete a k6 test from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/loadtests/v2/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_k6_test_runs",
+      "title": "List Grafana k6 Cloud k6 test runs",
+      "description": "Retrieve a paginated list of k6 test runs from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/test_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum k6 test runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_k6_test_run",
+      "title": "Get Grafana k6 Cloud k6 test run",
+      "description": "Fetch full details for one Grafana k6 Cloud k6 test run by test_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/test_runs/{test_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 test run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_k6_test_run",
+      "title": "Delete Grafana k6 Cloud k6 test run",
+      "description": "Permanently delete a k6 test run from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/loadtests/v2/test_runs/{test_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 test run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_k6_baselines",
+      "title": "List Grafana k6 Cloud k6 baselines",
+      "description": "Retrieve a paginated list of k6 baselines from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/tests/{test_id}/baselines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "integer",
+            "description": "k6 test ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum k6 baselines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_k6_baseline",
+      "title": "Create Grafana k6 Cloud k6 baseline",
+      "description": "Create a new k6 baseline record in Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/loadtests/v2/tests/{test_id}/baselines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "integer",
+            "description": "k6 test ID"
+          },
+          "test_run_id": {
+            "type": "integer",
+            "description": "Reference run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_id",
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_k6_baseline",
+      "title": "Delete Grafana k6 Cloud k6 baseline",
+      "description": "Permanently delete a k6 baseline from Grafana k6 Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/loadtests/v2/tests/{test_id}/baselines/{baseline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "integer",
+            "description": "k6 test ID"
+          },
+          "baseline_id": {
+            "type": "string",
+            "description": "Grafana k6 Cloud k6 baseline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_id",
+          "baseline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_k6_test_run",
+      "title": "Start Grafana k6 Cloud load test",
+      "description": "Launch a distributed k6 virtual-user load test run across cloud zones.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/loadtests/v2/tests/{test_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "integer",
+            "description": "k6 test ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_k6_test_run",
+      "title": "Abort Grafana k6 Cloud test run",
+      "description": "Immediately stop a running k6 load test before full ramp completion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/loadtests/v2/test_runs/{test_run_id}/abort"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "integer",
+            "description": "Test run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_k6_thresholds",
+      "title": "Fetch k6 threshold pass/fail summary",
+      "description": "Inspect p95 latency and HTTP error threshold outcomes for a test run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loadtests/v2/test_runs/{test_run_id}/thresholds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_run_id": {
+            "type": "integer",
+            "description": "Test run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.k6.io",
+        "required": [
+          "test_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

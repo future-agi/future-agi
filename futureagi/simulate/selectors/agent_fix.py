@@ -93,38 +93,20 @@ from simulate.pydantic_schemas.agent_fix import (
     VerdictTier,
     VerdictTierPart,
 )
-from simulate.pydantic_schemas.agent_fix import (
-    model_key as model_key,
-)
-from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
-from simulate.selectors.evidence_import import evidence_origins
-from simulate.selectors.runs import user_executions, user_runs
-from simulate.services.agent_fix_agents import (
-    AgentKind,
-    agent_kind,
-    not_editable,
-    pickable_kind,
-)
-from simulate.services.harness_environment import (
-    environment_menu,
-    environment_name,
-    filter_for_list,
-)
-from simulate.services.harness_evals import (
-    runnable_eval_config_ids,
-    runnable_eval_configs,
-)
-from simulate.services.harness_github import safe_repository, short_ref
+from simulate.selectors.runs import user_executions
+from simulate.services.agent_fix_agents import AgentKind, agent_kind
+from simulate.services.github_app_tenancy import platform_github_app_refused
+from simulate.services.harness_environment import environment_name
+from simulate.services.harness_github import short_ref
 from simulate.services.harness_usage import check_harness_action
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     requested_scenario_keys,
     run_max_duration_seconds,
 )
-from simulate.services.hosted_harness_ingestion import (
-    SUB_GOAL_PASSED,
-    graded_call_receipt,
-    sub_goal_result,
+from simulate.services.hosted_harness_gateway import (
+    PRIVATE_GITHUB_ENVIRONMENT_MESSAGE,
+    PRIVATE_GITHUB_UNAVAILABLE_CODE,
 )
 from simulate.services.run_compare import REGRESSED, verdict
 from simulate.services.run_results_v3_scoring import (
@@ -824,114 +806,11 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     return list(results.values())
 
 
-# A check run whose TestExecution ended: its evals are not grading, and a winner's grading
-# moves it back to evaluating until they are.
-_SETTLED_RUN_STATUSES = (
-    TestExecution.ExecutionStatus.COMPLETED,
-    TestExecution.ExecutionStatus.FAILED,
-    TestExecution.ExecutionStatus.CANCELLED,
-)
-
-
-def _worst_case(evals: Any) -> Any:
-    """What one execution of a check run may cost: its simulation, and each billed eval a
-    winner's grading may run on it. ``evals`` is a count or an expression of one."""
-    return Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION) + evals * Decimal(
-        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL
-    )
-
-
-def is_graded_label(label: str) -> bool:
-    """Whether a winner's grading reads a check run with this label: the base version's
-    baseline repeats and a candidate's final check. No other check run is ever graded."""
-    return bool(_BASELINE_LABEL.match(label) or _FINALIST_LABEL.match(label))
-
-
-def worst_case_usd_per_execution() -> Decimal:
-    """What a check run reserves of the fix's budget for each execution: its simulation
-    worst case. Platform evals are reserved and capped only once a winner is graded."""
-    return _worst_case(0)
-
-
-# The repeats of the baseline and of the final check an outside attempt is sized for.
-OUTSIDE_REPEATS = 3
-
-
-def inventory_size(source_run: HostedHarnessJob) -> int:
-    """How many scenarios a fix from this run may check, as ``inventory`` reads them: the
-    run's pinned suite, or its environment's scenarios when the run was not pinned."""
-    if source_run.suite_version_id:
-        return HarnessSuiteMember.no_workspace_objects.filter(
-            suite_version_id=source_run.suite_version_id
-        ).count()
-    return HostedHarnessScenario.no_workspace_objects.filter(
-        job_id=source_run.environment_id
-    ).count()
-
-
-def outside_attempt_hold_usd(
-    source_run: HostedHarnessJob,
-    request: FixRequest,
-    attempt_of: AgentFixRun | None,
-) -> Decimal:
-    """The most an outside attempt's check runs and winner grading hold of its budget, so an
-    attempt auto-sized with this budget is never refused for its own runs or forced to drop
-    platform evals when grading its winner.
-
-    The screen runs each searched target twice at most and each held-back case once,
-    ungraded. The final check runs every scenario OUTSIDE_REPEATS times, plus its platform
-    evals if it wins, and its must-pass check may re-run every scenario OUTSIDE_REPEATS
-    times more, ungraded: a re-run the budget refused would read as broken and refuse a good
-    fix. The baseline runs every scenario OUTSIDE_REPEATS times, plus winner evals, except
-    for a repeat an earlier attempt on the run finished that the next one reads again
-    (_reused_baselines): its simulation is already paid, so this attempt only needs budget
-    for its evals unless an earlier winner claimed it and every finished call already holds
-    a verdict of every eval. Unlike check-run admission (which reserves simulation cost
-    only), outside attempts intentionally keep eval headroom in their auto-sized budget so
-    winner grading fits without dropping evals."""
-    environment = source_run.environment
-    if environment is None:
-        raise HostedHarnessError(
-            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
-        )
-    config_ids = runnable_eval_config_ids(environment.run_test_id)
-    ungraded: Decimal = _worst_case(0)
-    graded: Decimal = _worst_case(len(config_ids))
-    every = inventory_size(source_run)
-    held_back = set(request.held_back_scenario_keys)
-    searched = len(set(request.target_scenario_keys) - held_back)
-    reused = [] if attempt_of is None else _reused_baselines(attempt_of)
-    lacking = runs_lacking_verdicts(reused, config_ids)
-    to_grade = sum(1 for run in reused if run.graded_at is None or run.id in lacking)
-    screen = (2 * searched + len(held_back)) * ungraded
-    final = every * OUTSIDE_REPEATS * graded
-    confirm = every * OUTSIDE_REPEATS * ungraded
-    baseline = every * (
-        (OUTSIDE_REPEATS - len(reused)) * graded + to_grade * (graded - ungraded)
-    )
-    return screen + final + confirm + baseline
-
-
-def with_spend(
-    runs: QuerySet[AgentFixRun],
-    *,
-    eval_count: int | None = None,
-    model_held_usd: Decimal | None = None,
-) -> QuerySet[AgentFixRun]:
-    """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls,
-    every check run's sealed usage and what its evals billed. ``committed_usd`` is what the
-    fix's limit is held against: an unsettled simulation holds at least its simulation worst
-    case per execution, and once a winner exists, its graded runs actively in ``EVALUATING``
-    hold the worst case of the queued evals until grading settles. Ungraded runs and
-    pre-winner post-call scoring hold no eval reserve; winner grading caps queued evals to
-    what remains of the budget.
-
-    A retry reads again the runs the failed fix finished, and grades them: their evals count
-    for the retry (``graded_for``), never for the failed fix that paid their simulation.
-
-    ``eval_count`` replaces the queued/live count of billed evals in the holds: a winner's
-    grading passes 0 to read what is held without them, and prices the evals it queues
-    itself."""
+def with_spend(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls
+    plus every check run whose usage is sealed. ``committed_usd`` also holds a worst case for
+    each check run still unsealed and in-flight model calls; it is what the fix's
+    limit is held against."""
     live = Q(check_runs__deleted=False)
     money = DecimalField(max_digits=12, decimal_places=4)
     actual = ExpressionWrapper(
@@ -1088,27 +967,16 @@ def with_spend(
             F("spent_usd") + spent + adopted_billed, output_field=money
         ),
         committed_usd=ExpressionWrapper(
-            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
+            F("spent_usd") + F("model_reserved_usd") + sealed + unsealed * worst_case,
             output_field=money,
         ),
     )
 
 
-def committed_usd(
-    fix_run: AgentFixRun,
-    *,
-    eval_count: int | None = None,
-    model_held_usd: Decimal | None = None,
-) -> Decimal:
-    """What the fix's limit is held against: its spend, simulation worst cases for unsettled
-    check runs, and active winner-grading eval reserves. ``eval_count`` is ``with_spend``'s."""
-    # committed_usd is with_spend's annotation, which the Django plugin cannot see.
-    committed: Decimal = (
-        with_spend(  # type: ignore[misc]
-            AgentFixRun.no_workspace_objects.filter(id=fix_run.id),
-            eval_count=eval_count,
-            model_held_usd=model_held_usd,
-        )
+def committed_usd(fix_run: AgentFixRun) -> Decimal:
+    """Spend plus model-call holds and worst cases for unsealed check runs."""
+    return (
+        with_spend(AgentFixRun.no_workspace_objects.filter(id=fix_run.id))
         .values_list("committed_usd", flat=True)
         .get()
     )
@@ -1227,7 +1095,7 @@ def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
             continuation_taken=Exists(retries_taking_the_retry(OuterRef("pk"))),
         )
         .select_related(
-            "source_run",
+            "source_run__environment_version",
             "environment__environment_version",
             "environment__agent_version__agent_definition",
             "environment__agent_version__harness_runtime",
@@ -1786,17 +1654,15 @@ def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
     earlier = fix_lineage(fix_run)[1:]
     if not earlier:
         return runs
-    labels = {run.fix_label for run in runs}
-    for run in with_result_links(
-        HostedHarnessJob.no_workspace_objects.filter(
-            fix_run_id__in=earlier,
-            agent_version_id=base,
-            state=HostedHarnessJob.State.COMPLETED,
-            deleted=False,
-        )
+    seen = {run.fix_label for run in runs}
+    for run in HostedHarnessJob.no_workspace_objects.filter(
+        fix_run_id__in=earlier,
+        agent_version_id=base,
+        state=HostedHarnessJob.State.COMPLETED,
+        deleted=False,
     ).order_by("-created_at"):
-        if run.fix_label not in labels:
-            labels.add(run.fix_label)
+        if run.fix_label not in seen:
+            seen.add(run.fix_label)
             runs.append(run)
     return runs
 
@@ -2094,6 +1960,18 @@ def default_max_minutes(cases: int) -> int:
     return min(MAX_MINUTES_MAX, max(DEFAULT_MAX_MINUTES, 60 + 4 * cases))
 
 
+def _private_github_refused(source_run: HostedHarnessJob) -> bool:
+    """Whether a fix from this run would first read a private GitHub repository this
+    deployment no longer reaches: the source the run ran, which the fix reads, under
+    the check the installation token mint makes."""
+    source = (source_run.payload or {}).get("source") or {}
+    return (
+        source.get("kind") == "github"
+        and source.get("visibility") == "private"
+        and platform_github_app_refused()
+    )
+
+
 def launch_blocker(
     source_run: HostedHarnessJob, *, usage: bool = True
 ) -> HostedHarnessError | None:
@@ -2101,8 +1979,24 @@ def launch_blocker(
     when nothing would. Launch checks usage itself, to answer with the usage refusal."""
     if source_run.state not in FINISHED_RUN_STATES:
         return HostedHarnessError(
-            "fix_source_running",
-            "This run is still going. Run an epoch once it finishes.",
+            "fix_source_running", "wait for the run to finish", status_code=409
+        )
+    try:
+        agent_kind(source_run.environment).require_available()
+    except HostedHarnessError as exc:
+        return exc
+    if _private_github_refused(source_run):
+        return HostedHarnessError(
+            PRIVATE_GITHUB_UNAVAILABLE_CODE,
+            PRIVATE_GITHUB_ENVIRONMENT_MESSAGE,
+            status_code=422,
+        )
+    if AgentFixRun.no_workspace_objects.filter(
+        environment=source_run.environment, state__in=AgentFixRun.ACTIVE_STATES
+    ).exists():
+        return HostedHarnessError(
+            "fix_run_active",
+            "this environment already has a fix in progress",
             status_code=409,
         )
     environment = source_run.environment

@@ -1,0 +1,4993 @@
+From a3ab009ee44fe3e5d643c563c4117219ba810983 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:03:26 +0000
+Subject: [PATCH 01/14] Add a record-only pre-walk kit and a Compare Matrix
+ walk at desktop, phone and dark widths
+
+---
+ e2e/flows/ome146-pre/matrix.spec.ts | 609 ++++++++++++++++++++++++++++
+ e2e/flows/ome146-pre/walk-kit.ts    | 202 +++++++++
+ 2 files changed, 811 insertions(+)
+ create mode 100644 e2e/flows/ome146-pre/matrix.spec.ts
+ create mode 100644 e2e/flows/ome146-pre/walk-kit.ts
+
+diff --git a/e2e/flows/ome146-pre/matrix.spec.ts b/e2e/flows/ome146-pre/matrix.spec.ts
+new file mode 100644
+index 000000000..da31e1f60
+--- /dev/null
++++ b/e2e/flows/ome146-pre/matrix.spec.ts
+@@ -0,0 +1,609 @@
++import { createHash, randomUUID } from "node:crypto";
++import { setTimeout as pause } from "node:timers/promises";
++import type { APIRequestContext, Locator, Page } from "@playwright/test";
++import { ApiError } from "../../lib/api-client";
++import { E2E } from "../../lib/env";
++import { expect, test } from "../../lib/fixtures";
++import { flowAnnotation } from "../../lib/flow-meta";
++import { sendTrace } from "../../lib/otlp";
++import type { TestActor } from "../../lib/provisioning";
++import { POLL } from "../../lib/state-probe";
++import { areaRecorder, WALK_VIEWPORTS, walkStep } from "./walk-kit";
++
++type Recorder = ReturnType<typeof areaRecorder>;
++type Walk = Parameters<Parameters<typeof walkStep>[4]>[0];
++type Envelope<T> = { result: T };
++type Pair = { dataset?: string; runs?: [string, string] };
++
++// Public SDK upload from ome146-finish-b-managed.spec.ts (seedSdk); binary
++// metric values and run headers from dsx-walks/exp.results.summary.spec.ts.
++const RUNS = "/model-hub/experiment-runs/";
++const datasetApi = (dataset: string, resource: string) =>
++  `/model-hub/datasets/${dataset}/${resource}/`;
++const READY = 30_000;
++
++async function seedIssue(rec: Recorder, label: string, error: unknown) {
++  const problem =
++    error instanceof ApiError
++      ? `HTTP ${error.status} ${error.path}`
++      : error instanceof Error
++        ? error.message.split("\n")[0].slice(0, 240)
++        : "Unknown error";
++  rec.issues.push(`${label}: ${problem}`);
++  rec.save();
++  if (error instanceof ApiError && error.status === 429) await pause(60_000);
++}
++
++async function seedSdkMatrix(
++  actor: TestActor,
++  collector: APIRequestContext,
++  rec: Recorder,
++  pair: Pair,
++  stem: string,
++) {
++  const dataset = (
++    await actor.api.post<Envelope<{ dataset_id: string }>>(
++      "/model-hub/develops/create-dataset-manually/",
++      {
++        dataset_name: `${stem} Invoice review`,
++        model_type: "GenerativeLLM",
++        number_of_rows: 2,
++        number_of_columns: 1,
++      },
++    )
++  ).result.dataset_id;
++  pair.dataset = dataset;
++  rec.seeds.dataset = dataset;
++  rec.save();
++  const table = (
++    await actor.api.get<
++      Envelope<{
++        table: { row_id: string }[];
++        column_config: { id: string }[];
++      }>
++    >(`/model-hub/develops/${dataset}/get-dataset-table/`, {
++      page_size: 25,
++      current_page_index: 0,
++    })
++  ).result;
++  expect(table.table).toHaveLength(2);
++  const examples = table.table.map(({ row_id }, i) => ({
++    example_id: randomUUID(),
++    legacy_row_id: row_id,
++    input: {
++      question:
++        i === 0
++          ? "Check an invoice with a missing order number"
++          : "Confirm a matching invoice",
++    },
++    expected: {
++      answer: i === 0 ? "Request the order number" : "Confirm the invoice",
++    },
++  }));
++  for (const example of examples) {
++    await actor.api.post(`/model-hub/develops/${dataset}/update_cell_value/`, {
++      row_id: example.legacy_row_id,
++      column_id: table.column_config[0].id,
++      new_value: example.input.question,
++    });
++  }
++  const { id: version } = (
++    await actor.api.post<Envelope<{ id: string }>>(
++      datasetApi(dataset, "versions"),
++      { description: "Invoice review comparison", items: examples },
++    )
++  ).result;
++  const metric = (
++    await actor.api.post<
++      Envelope<{ metric_id: string; evaluator_version_id: string }>
++    >(datasetApi(dataset, "external-metrics"), {
++      name: "Correct invoice action",
++      output_type: "pass_fail",
++      higher_is_better: true,
++      source_hash: createHash("sha256").update(`${stem}-scorer`).digest("hex"),
++    })
++  ).result;
++  const ids: [string, string] = [randomUUID(), randomUUID()];
++  const headers: { id: string; label: string; name: string }[] = [];
++  const traces: {
++    run: string;
++    example: string;
++    traceId: string;
++    rootSpanId: string;
++  }[] = [];
++  Object.assign(rec.seeds, {
++    version,
++    examples,
++    metric,
++    runs: headers,
++    traces,
++  });
++
++  // Optional trace transport: keep the two scored runs usable if the collector refuses.
++  const { apiKey, secretKey } = actor;
++  const localCollector = ["localhost", "127.0.0.1", "[::1]"].includes(
++    new URL(E2E.collectorUrl).hostname,
++  );
++  let traceAvailable = localCollector && Boolean(apiKey && secretKey);
++  if (!traceAvailable)
++    rec.issues.push(
++      "SDK traces: missing scoped credentials or non-loopback collector",
++    );
++  for (const [lane, run] of ids.entries()) {
++    const name =
++      lane === 0 ? "Invoice review baseline" : "Fast invoice review candidate";
++    const plan = examples.map(({ example_id }) => ({
++      example_id,
++      trial_number: 1,
++    }));
++    const header = (
++      await actor.api.post<Envelope<{ id: string; label: string }>>(RUNS, {
++        run_id: run,
++        dataset_version_id: version,
++        expected_items: plan,
++        evaluator_metric_ids: [metric.metric_id],
++        metadata: { name },
++      })
++    ).result;
++    expect(header.id).toBe(run);
++    headers.push({ id: run, label: header.label, name });
++    const items = [];
++    for (const [i, planned] of plan.entries()) {
++      const regressed = lane === 1 && i === 0;
++      const output = regressed
++        ? "Approved without checking the order number."
++        : examples[i].expected.answer;
++      let traceRef: { trace_id: string; root_span_id: string } | undefined;
++      if (traceAvailable && apiKey && secretKey) {
++        try {
++          const trace = await sendTrace(collector, {
++            collectorUrl: E2E.collectorUrl,
++            apiKey,
++            secretKey,
++            headers: {
++              Authorization: `Basic ${Buffer.from(`${apiKey}:${secretKey}`).toString("base64")}`,
++            },
++            projectName: `${stem}-paths`,
++            resourceAttributes: { project_type: "observe" },
++            rootName: "Review invoice",
++            childName: regressed ? "Approve invoice" : "Verify order number",
++            rootAttributes: {
++              "fi.experiment.run_id": run,
++              "fi.experiment.example_id": planned.example_id,
++              "input.value": examples[i].input.question,
++              "output.value": output,
++            },
++            childAttributes: {
++              "input.value": "Invoice reference",
++              "output.value": output,
++            },
++          });
++          traceRef = {
++            trace_id: trace.traceId,
++            root_span_id: trace.spanIds[0],
++          };
++          traces.push({
++            run,
++            example: planned.example_id,
++            traceId: traceRef.trace_id,
++            rootSpanId: traceRef.root_span_id,
++          });
++        } catch (error) {
++          traceAvailable = false;
++          await seedIssue(
++            rec,
++            "SDK trace export (continuing without further traces)",
++            error,
++          );
++        }
++      }
++      items.push({
++        ...planned,
++        receipt_key: `${stem}:${lane}:${i}`,
++        status: "completed",
++        output: { text: output },
++        latency_ms: lane === 0 ? 85 : 40,
++        cost: lane === 0 ? 0.002 : 0.001,
++        ...traceRef,
++        // ExternalRunScore has additionalProperties=false; only send its
++        // metric/evaluator identifiers and assessment fields, not the metric
++        // response's display name.
++        score_refs: [
++          {
++            metric_id: metric.metric_id,
++            evaluator_version_id: metric.evaluator_version_id,
++            status: "assessed",
++            value: regressed ? 0 : 1,
++          },
++        ],
++      });
++    }
++    await actor.api.post(`${RUNS}${run}/results/`, { items });
++    rec.save();
++  }
++  pair.runs = ids;
++}
++
++// leaderboardModel.js compareUrl and ExperimentBar.jsx: the Compare strip
++// routes Data, Matrix, Paths and Summary, carrying the selection in the URL.
++const TABS = ["Data", "Matrix", "Paths", "Summary"] as const;
++const tab = (page: Page, name: (typeof TABS)[number]) =>
++  page.getByRole("tab", { name, exact: true });
++const grid = (page: Page) => page.getByRole("grid", { name: "Rows by runs" });
++
++async function openCompare(w: Walk, pair: Pair, view: "data" | "matrix") {
++  const { dataset, runs } = pair;
++  const params = runs
++    ? new URLSearchParams({
++        runs: runs.join(","),
++        baseline: runs[0],
++        cand: runs[1],
++      })
++    : "";
++  await w.page.goto(
++    dataset
++      ? `/dashboard/develop/${dataset}/compare/${view}?${params}`
++      : "/dashboard/develop",
++    {
++      waitUntil: "domcontentloaded",
++      timeout: READY,
++    },
++  );
++  if (!dataset) {
++    w.note(
++      "Seeded dataset unavailable; captured the Develop entry instead of Compare runs.",
++    );
++    return false;
++  }
++  if (!runs)
++    w.note(
++      "The SDK pair did not finish seeding; Compare was opened without it.",
++    );
++  return w.wait(
++    w.page.getByText("Compare runs", { exact: true }),
++    "Compare runs heading",
++    READY,
++  );
++}
++
++async function matrixReady(w: Walk) {
++  return w.wait(
++    grid(w.page).or(
++      w.page.getByText(
++        /Pick at least 2 runs|Pick runs to compare|can.t be lined up|Couldn.t load the matrix/i,
++      ),
++    ),
++    "Matrix grid or inline refusal",
++    READY,
++  );
++}
++
++async function waitHidden(w: Walk, target: Locator, label: string) {
++  try {
++    await target.first().waitFor({ state: "hidden", timeout: 5_000 });
++    w.reach(label);
++  } catch {
++    w.note(`${label}: still visible after Escape`);
++  }
++}
++
++async function noteStrip(w: Walk) {
++  const strip = w.page
++    .getByRole("tablist")
++    .filter({ has: tab(w.page, "Matrix") });
++  const facts = await strip.getByRole("tab").evaluateAll((tabs) =>
++    tabs.map((el) => {
++      const { left, right, top, bottom, width, height } =
++        el.getBoundingClientRect();
++      const x = (left + right) / 2;
++      const y = (top + bottom) / 2;
++      return {
++        label: el.textContent?.trim(),
++        selected: el.getAttribute("aria-selected"),
++        box: [left, top, width, height].map(Math.round),
++        centerHittable: el.contains(document.elementFromPoint(x, y)),
++      };
++    }),
++  );
++  w.note(`Compare tabs (viewport x/y/w/h, hit test): ${JSON.stringify(facts)}`);
++  for (const name of TABS)
++    if (!facts.some((entry) => entry.label === name))
++      w.note(`${name} tab missing from strip`);
++}
++
++test(
++  "PREWALK-E2E-001: record Compare Matrix, Paths and keyboard recovery",
++  {
++    tag: ["@flow", "@experiments-serial"],
++    annotation: flowAnnotation({
++      id: "PREWALK-E2E-001",
++      area: "ome146-pre",
++      userGoal:
++        "Inspect two scored runs in Compare and return to the Matrix after drilling into a row.",
++      steps: [
++        "open Compare Data and inspect its four-tab strip",
++        "select Matrix",
++        "open Paths and switch its view",
++        "open a Matrix cell and press Escape",
++        "open a row drawer and press Escape",
++        "filter to Flaky and recover with Show all",
++        "open Why → Explain if offered and dismiss it",
++      ],
++      browserChecks: [
++        "Record-only screenshots and facts; missing controls and refusals are observations, not failures.",
++      ],
++    }),
++  },
++  async ({ actor, context, request: collector }, info) => {
++    test.setTimeout(1_200_000);
++    const rec = areaRecorder("matrix", process.env.E2E_ARM ?? "base");
++    const pair: Pair = {};
++    try {
++      await seedSdkMatrix(
++        actor,
++        collector,
++        rec,
++        pair,
++        `e2e-pre-matrix-${info.workerIndex}-${Date.now().toString(36)}`,
++      );
++    } catch (error) {
++      await seedIssue(rec, "SDK Matrix pair", error);
++    }
++    // Collector acceptance is not a trace join. Let Paths and Side by side see
++    // indexed spans before walking, without making missing traces a test failure.
++    try {
++      if (
++        pair.runs &&
++        Array.isArray(rec.seeds.traces) &&
++        rec.seeds.traces.length === 4
++      ) {
++        const runs = pair.runs;
++        await expect
++          .poll(async () => {
++            const pages = await Promise.all(
++              runs.map((run) =>
++                actor.api.get<Envelope<{ traces: unknown[] }>>(
++                  `${RUNS}${run}/traces/`,
++                ),
++              ),
++            );
++            return pages.map(({ result }) => result.traces.length);
++          }, POLL.SPAN_VISIBLE)
++          .toEqual([2, 2]);
++      }
++    } catch (error) {
++      await seedIssue(rec, "SDK trace join not confirmed", error);
++    }
++    rec.save();
++    await info.attach("matrix-seed", {
++      body: JSON.stringify({ seeds: rec.seeds, issues: rec.issues }),
++      contentType: "application/json",
++    });
++
++    for (const viewport of WALK_VIEWPORTS) {
++      await walkStep(context, rec, "01-compare-tabs", viewport, async (w) => {
++        if (await openCompare(w, pair, "data")) {
++          await w.wait(tab(w.page, "Data"), "Compare tabs visible", READY);
++          if (pair.runs)
++            await w.wait(
++              w.page.getByTestId("results-toolbar"),
++              "Compare Data toolbar",
++              READY,
++            );
++          await noteStrip(w);
++        }
++        await w.shot("compare-landing");
++      });
++
++      await walkStep(context, rec, "02-matrix-tab", viewport, async (w) => {
++        if (
++          (await openCompare(w, pair, "data")) &&
++          (await w.click(tab(w.page, "Matrix"), "Matrix tab"))
++        ) {
++          await matrixReady(w);
++          await noteStrip(w);
++          const labels = await grid(w.page)
++            .getByRole("gridcell")
++            .evaluateAll((cells) =>
++              cells.map((el) => el.getAttribute("aria-label")).filter(Boolean),
++            );
++          w.note(`Matrix cell labels: ${JSON.stringify(labels)}`);
++        }
++        await w.shot("matrix");
++      });
++
++      await walkStep(context, rec, "03-paths-switch", viewport, async (w) => {
++        if (
++          !(await openCompare(w, pair, "matrix")) ||
++          !(await w.click(tab(w.page, "Paths"), "Paths tab"))
++        ) {
++          await w.shot("paths-not-reached");
++          return;
++        }
++        const { page } = w;
++        await w.wait(
++          page
++            .getByTestId("paths-table")
++            .or(page.getByTestId("paths-graph"))
++            .or(page.getByTestId("paths-overlay"))
++            .or(page.getByTestId("paths-not-in-release"))
++            .or(
++              page.getByText(
++                /has no paths|no runs to show paths|couldn.t load.*paths/i,
++              ),
++            ),
++          "Paths content or empty/error state",
++          READY,
++        );
++        const switcher = page.getByRole("group", { name: "Paths view" });
++        const table = switcher.getByRole("button", {
++          name: "Table",
++          exact: true,
++        });
++        const graph = switcher.getByRole("button", {
++          name: "Graph",
++          exact: true,
++        });
++        await w.shot("paths-landing");
++        const toGraph =
++          (await table
++            .getAttribute("aria-pressed", { timeout: 3_000 })
++            .catch(() => null)) === "true";
++        const next = toGraph ? graph : table;
++        const label = toGraph ? "Graph" : "Table";
++        if (await w.click(next, `Paths ${label} view`)) {
++          await w.wait(
++            next.and(page.locator('[aria-pressed="true"]')),
++            `Paths ${label} selected`,
++            5_000,
++          );
++          await w.shot("paths-switched");
++        }
++        if (await w.click(tab(page, "Matrix"), "Return to Matrix tab")) {
++          await matrixReady(w);
++          await w.shot("matrix-return");
++        }
++      });
++
++      await walkStep(
++        context,
++        rec,
++        "04-cell-side-by-side",
++        viewport,
++        async (w) => {
++          await openCompare(w, pair, "matrix");
++          await matrixReady(w);
++          // MatrixCell onOpen routes to /compare/tasks, not the row drawer.
++          const cells = grid(w.page);
++          const regression = cells.getByRole("gridcell", {
++            name: /\b0 of 1 trials passed$/,
++          });
++          const cell = (await regression.count())
++            ? regression
++            : cells.getByRole("gridcell", {
++                name: /\b\d of \d trials passed$/,
++              });
++          if (!(await w.click(cell, "Scored Matrix cell"))) {
++            await w.shot("cell-not-reached");
++            return;
++          }
++          const workspace = w.page.getByTestId("task-compare");
++          if (!(await w.wait(workspace, "Side by side workspace", READY))) {
++            await w.shot("workspace-not-reached");
++            return;
++          }
++          await w.wait(
++            workspace
++              .getByTestId("tc-toolbar")
++              .or(workspace.getByRole("button", { name: "Retry" })),
++            "Steps toolbar or retry",
++            READY,
++          );
++          await w.shot("side-by-side");
++          await w.page.keyboard.press("Escape");
++          await w.shot("first-escape");
++          // Task compare can spend the first Escape collapsing an open step.
++          if (await workspace.isVisible())
++            await w.page.keyboard.press("Escape");
++          await waitHidden(w, workspace, "Side by side closed by Escape");
++          await matrixReady(w);
++          await w.shot("after-escape");
++        },
++      );
++
++      await walkStep(context, rec, "05-row-drawer", viewport, async (w) => {
++        await openCompare(w, pair, "matrix");
++        await matrixReady(w);
++        if (
++          !(await w.click(
++            grid(w.page).getByRole("rowheader"),
++            "Matrix row header",
++          ))
++        ) {
++          await w.shot("row-not-reached");
++          return;
++        }
++        const drawer = w.page.getByTestId("result-drawer-overlay");
++        if (await w.wait(drawer, "Result drawer", READY)) {
++          await drawer
++            .getByText("Loading row…", { exact: true })
++            .waitFor({ state: "hidden", timeout: READY })
++            .catch(() => w.note("Row was still loading at capture"));
++          await w.shot("drawer-open");
++          await w.page.keyboard.press("Escape");
++          await waitHidden(w, drawer, "Result drawer closed by Escape");
++          await w.shot("after-escape");
++        } else {
++          await w.shot("drawer-not-reached");
++        }
++      });
++
++      await walkStep(
++        context,
++        rec,
++        "06-empty-filter-recovery",
++        viewport,
++        async (w) => {
++          await openCompare(w, pair, "matrix");
++          await matrixReady(w);
++          const flaky = w.page
++            .getByRole("group", { name: "Show rows" })
++            .getByRole("button", { name: /^Flaky\b/i });
++          if (await w.click(flaky, "Flaky filter")) {
++            await w.wait(
++              w.page.getByText(/^No rows match/),
++              "No matching rows (one trial per row)",
++            );
++            await w.shot("filtered-empty");
++            if (
++              await w.click(
++                w.page.getByRole("button", { name: /^Show all \d+$/ }),
++                "Show all rows",
++              )
++            ) {
++              await w.wait(grid(w.page), "Rows restored");
++              await w.shot("all-rows-restored");
++            }
++          } else {
++            await w.shot("filter-not-reached");
++          }
++        },
++      );
++
++      await walkStep(context, rec, "07-why-explain", viewport, async (w) => {
++        await openCompare(w, pair, "matrix");
++        await matrixReady(w);
++        if (
++          !(await w.click(
++            w.page.getByRole("button", { name: /^Why: open the worst/i }),
++            "Matrix Why menu",
++          ))
++        ) {
++          await w.shot("why-not-offered");
++          return;
++        }
++        await w.shot("why-menu");
++        if (
++          await w.click(
++            w.page.getByRole("menuitem", { name: /^Explain\b/ }),
++            "Explain option",
++          )
++        ) {
++          const panel = w.page.getByTestId("matrix-why-panel");
++          if (await w.wait(panel, "Root-causes explanation")) {
++            const text = await panel
++              .innerText({ timeout: 3_000 })
++              .catch(() => "");
++            w.note(
++              `Explanation shown: ${text.replace(/\s+/g, " ").slice(0, 300)}`,
++            );
++            await w.shot("explanation");
++            await w.page.keyboard.press("Escape");
++            await waitHidden(w, panel, "Explanation dismissed");
++            await w.shot("explanation-dismissed");
++          } else await w.shot("explanation-not-reached");
++        }
++      });
++    }
++  },
++);
+diff --git a/e2e/flows/ome146-pre/walk-kit.ts b/e2e/flows/ome146-pre/walk-kit.ts
+new file mode 100644
+index 000000000..d3508bfc8
+--- /dev/null
++++ b/e2e/flows/ome146-pre/walk-kit.ts
+@@ -0,0 +1,202 @@
++// Shared record-only helpers for the OME-146 pre-walk flows. A flow walks a
++// demo step at each viewport, saves one screenshot per step and viewport, and
++// records what a reviewer needs to score it. Nothing here fails on product
++// behaviour: a missing target is an observation, not a test failure.
++import { mkdirSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { fileURLToPath } from "node:url";
++import type { BrowserContext, Locator, Page } from "@playwright/test";
++
++export const OUT_ROOT = fileURLToPath(
++  new URL("../../../docs/ux/ome146-pre/", import.meta.url),
++);
++
++export const WALK_VIEWPORTS = [
++  { width: 1440, height: 900, theme: "light" },
++  { width: 390, height: 844, theme: "light" },
++  { width: 1440, height: 900, theme: "dark" },
++] as const;
++export type WalkViewport = (typeof WALK_VIEWPORTS)[number];
++
++export type StepFacts = {
++  step: string;
++  viewport: string;
++  url: string;
++  reached: string[];
++  observations: string[];
++  toasts: string[];
++  pageErrors: string[];
++  failedRequests: string[];
++  horizontalOverflowPx: number;
++  shots: string[];
++};
++
++export const vpLabel = (v: WalkViewport) => `${v.width}x${v.height}-${v.theme}`;
++
++/** One area's facts file at docs/ux/ome146-pre/<area>/facts.json. */
++export function areaRecorder(area: string, arm: string) {
++  const out = join(OUT_ROOT, area);
++  mkdirSync(out, { recursive: true });
++  const steps: StepFacts[] = [];
++  const seeds: Record<string, unknown> = {};
++  const issues: string[] = [];
++  const save = () =>
++    writeFileSync(
++      join(out, "facts.json"),
++      `${JSON.stringify({ area, arm, seeds, issues, steps }, null, 2)}\n`,
++    );
++  save();
++  return { out, steps, seeds, issues, save };
++}
++
++/** A fresh page at the viewport with the theme preference and a toast log. */
++export async function openWalkPage(
++  context: BrowserContext,
++  viewport: WalkViewport,
++) {
++  const page = await context.newPage();
++  await page.setViewportSize({
++    width: viewport.width,
++    height: viewport.height,
++  });
++  await page.addInitScript((mode) => {
++    localStorage.setItem("settings", JSON.stringify({ themeMode: mode }));
++    const messages: string[] = [];
++    Object.assign(window, { ome146PreToasts: messages });
++    const selector =
++      ".notistack-SnackbarContainer #notistack-snackbar, [role='alert']";
++    new MutationObserver(() => {
++      for (const el of document.querySelectorAll(selector)) {
++        const text = el.textContent?.replace(/\s+/g, " ").trim();
++        if (text && !messages.includes(text)) messages.push(text);
++      }
++    }).observe(document, {
++      childList: true,
++      subtree: true,
++      characterData: true,
++    });
++  }, viewport.theme);
++  return page;
++}
++
++/**
++ * Walk one step at one viewport. `fn` drives the page and calls `shot(name)`
++ * at each state worth scoring. Errors inside `fn` are recorded, never thrown.
++ */
++export async function walkStep(
++  context: BrowserContext,
++  rec: ReturnType<typeof areaRecorder>,
++  step: string,
++  viewport: WalkViewport,
++  fn: (w: {
++    page: Page;
++    shot: (name: string) => Promise<void>;
++    reach: (label: string) => void;
++    note: (text: string) => void;
++    wait: (
++      locator: Locator,
++      label: string,
++      timeout?: number,
++    ) => Promise<boolean>;
++    click: (locator: Locator, label: string) => Promise<boolean>;
++  }) => Promise<void>,
++) {
++  const page = await openWalkPage(context, viewport);
++  const facts: StepFacts = {
++    step,
++    viewport: vpLabel(viewport),
++    url: "",
++    reached: [],
++    observations: [],
++    toasts: [],
++    pageErrors: [],
++    failedRequests: [],
++    horizontalOverflowPx: 0,
++    shots: [],
++  };
++  page.on("pageerror", (e) =>
++    facts.pageErrors.push(String(e.message).slice(0, 300)),
++  );
++  page.on("response", (r) => {
++    if (
++      r.status() >= 400 &&
++      /\/(api|model-hub|tracer|accounts|v1)\//.test(r.url())
++    )
++      facts.failedRequests.push(
++        `${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`,
++      );
++  });
++  const shot = async (name: string) => {
++    await page.waitForTimeout(400);
++    const file = `${step}-${vpLabel(viewport)}-${name}.png`;
++    try {
++      await page.screenshot({
++        path: join(rec.out, file),
++        animations: "disabled",
++        timeout: 8_000,
++      });
++      facts.shots.push(file);
++    } catch {
++      facts.observations.push(`${name}: screenshot did not complete`);
++    }
++    facts.horizontalOverflowPx = Math.max(
++      facts.horizontalOverflowPx,
++      await page
++        .evaluate(
++          () =>
++            document.documentElement.scrollWidth -
++            document.documentElement.clientWidth,
++        )
++        .catch(() => 0),
++    );
++  };
++  const wait = async (locator: Locator, label: string, timeout = 10_000) => {
++    try {
++      await locator.first().waitFor({ state: "visible", timeout });
++      facts.reached.push(label);
++      return true;
++    } catch {
++      facts.observations.push(`${label}: not visible within ${timeout} ms`);
++      return false;
++    }
++  };
++  const click = async (locator: Locator, label: string) => {
++    try {
++      await locator.first().click({ timeout: 5_000 });
++      facts.reached.push(label);
++      return true;
++    } catch {
++      facts.observations.push(
++        `${label}: target missing, disabled or not hittable`,
++      );
++      return false;
++    }
++  };
++  try {
++    await fn({
++      page,
++      shot,
++      reach: (label) => facts.reached.push(label),
++      note: (text) => facts.observations.push(text),
++      wait,
++      click,
++    });
++  } catch (error) {
++    facts.observations.push(
++      `step error: ${String((error as Error)?.message ?? error).slice(0, 400)}`,
++    );
++    await shot("error-state").catch(() => undefined);
++  }
++  facts.url = page.url();
++  facts.toasts = await page
++    .evaluate(
++      () =>
++        (window as unknown as { ome146PreToasts?: string[] }).ome146PreToasts ??
++        [],
++    )
++    .catch(() => []);
++  rec.steps.push(facts);
++  rec.save();
++  await page.close();
++  return facts;
++}
+-- 
+2.43.0
+
+
+From 640d3569f9167e070336d533960e9afbfaad2785 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:09:59 +0000
+Subject: [PATCH 02/14] Show the whole Ended line under a desktop Call lane
+ name instead of cutting it off
+
+---
+ .../src/sections/common/Lenses/LaneLabel.jsx  |  3 +-
+ .../ome146-call-desktop-status.test.jsx       | 71 +++++++++++++++++++
+ 2 files changed, 72 insertions(+), 2 deletions(-)
+ create mode 100644 frontend/src/sections/common/Lenses/__tests__/ome146-call-desktop-status.test.jsx
+
+diff --git a/frontend/src/sections/common/Lenses/LaneLabel.jsx b/frontend/src/sections/common/Lenses/LaneLabel.jsx
+index b2f20d255..f464557ef 100644
+--- a/frontend/src/sections/common/Lenses/LaneLabel.jsx
++++ b/frontend/src/sections/common/Lenses/LaneLabel.jsx
+@@ -57,8 +57,7 @@ export default function LaneLabel({ lane, sub, dense = false }) {
+         <Typography
+           typography="s3"
+           color="text.secondary"
+-          noWrap
+-          sx={{ pl: 1.75 }}
++          sx={{ pl: 1.75, minWidth: 0, overflowWrap: "anywhere" }}
+         >
+           {sub}
+         </Typography>
+diff --git a/frontend/src/sections/common/Lenses/__tests__/ome146-call-desktop-status.test.jsx b/frontend/src/sections/common/Lenses/__tests__/ome146-call-desktop-status.test.jsx
+new file mode 100644
+index 000000000..243c2ffb5
+--- /dev/null
++++ b/frontend/src/sections/common/Lenses/__tests__/ome146-call-desktop-status.test.jsx
+@@ -0,0 +1,71 @@
++import React from "react";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import { cleanup, render, within } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import AudioLanes from "src/sections/common/Lenses/AudioLanes";
++import { createSyncClock } from "src/sections/common/Lenses/SyncClock";
++import { VOICE_CALLS } from "src/test-fixtures/voice-calls";
++import { palette } from "src/theme/palette";
++
++// jsdom cannot decode audio: replace only the WaveSurfer library boundary.
++vi.mock("wavesurfer-multitrack", () => ({
++  default: class MultiTrack {
++    constructor(tracks) {
++      this.media = tracks.map(() => ({ currentTime: 0, paused: true }));
++      this.wavesurfers = this.media.map((medium) => ({
++        getDuration: () => 80,
++        getMediaElement: () => medium,
++        on: () => {},
++      }));
++    }
++    on() {}
++    play() {}
++    pause() {}
++    setTime() {}
++    zoom() {}
++    destroy() {}
++  },
++}));
++
++const LONG = "Provider ended before delivering the recording to the call log";
++const LANES = [
++  { runId: "run-0", label: "#3 Baseline run", color: "#7857FC" },
++  { runId: "run-1", label: "#6 Provider run", color: "#22AA66" },
++];
++const CALLS = {
++  "run-0": { ...VOICE_CALLS.A, duration_ms: 2000, recording: null },
++  "run-1": {
++    ...VOICE_CALLS.B,
++    duration_ms: 2000,
++    ended_reason: LONG,
++    latency_source: "provider",
++    recording: null,
++  },
++};
++
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++});
++
++[
++  ["light", 1440],
++  ["dark", 1440],
++].forEach(([mode, width]) => {
++  it(`shows the whole provider Ended line beside a desktop Call lane at ${width} in ${mode} mode`, () => {
++    const theme = createTheme({ palette: palette(mode) });
++    const { container } = render(
++      <ThemeProvider theme={theme}>
++        <AudioLanes lanes={LANES} calls={CALLS} clock={createSyncClock()} />
++      </ThemeProvider>,
++    );
++    const lane = container.querySelector('[data-lane="run-1"]');
++    const ended = within(lane).getByText(`Ended: ${LONG} · 2.0 s`);
++    const style = getComputedStyle(ended);
++    expect(style.whiteSpace).not.toBe("nowrap");
++    expect(style.textOverflow).not.toBe("ellipsis");
++    expect(style.overflowWrap).toBe("anywhere");
++    // The status stays in the desktop label column, under the lane name.
++    expect(ended.closest("[data-lane-label]")).not.toBeNull();
++  });
++});
+-- 
+2.43.0
+
+
+From 0334675159927b77a274af29bc58b4f2b5772331 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:31:21 +0000
+Subject: [PATCH 03/14] Reach scored Matrix cells, the row drawer and the Why
+ menu in the Matrix walk and report rejected result uploads with their reason
+
+---
+ e2e/flows/ome146-pre/matrix.spec.ts | 111 ++++++++++++++++++----------
+ 1 file changed, 72 insertions(+), 39 deletions(-)
+
+diff --git a/e2e/flows/ome146-pre/matrix.spec.ts b/e2e/flows/ome146-pre/matrix.spec.ts
+index da31e1f60..94e27abb4 100644
+--- a/e2e/flows/ome146-pre/matrix.spec.ts
++++ b/e2e/flows/ome146-pre/matrix.spec.ts
+@@ -25,7 +25,11 @@ const READY = 30_000;
+ async function seedIssue(rec: Recorder, label: string, error: unknown) {
+   const problem =
+     error instanceof ApiError
+-      ? `HTTP ${error.status} ${error.path}`
++      ? `HTTP ${error.status} ${error.path}${
++          error.status === 400 && error.path.endsWith("/results/")
++            ? `: ${JSON.stringify(error.body).slice(0, 500)}`
++            : ""
++        }`
+       : error instanceof Error
+         ? error.message.split("\n")[0].slice(0, 240)
+         : "Unknown error";
+@@ -267,24 +271,48 @@ async function openCompare(w: Walk, pair: Pair, view: "data" | "matrix") {
+ }
+ 
+ async function matrixReady(w: Walk) {
+-  return w.wait(
+-    grid(w.page).or(
+-      w.page.getByText(
+-        /Pick at least 2 runs|Pick runs to compare|can.t be lined up|Couldn.t load the matrix/i,
+-      ),
+-    ),
+-    "Matrix grid or inline refusal",
+-    READY,
++  const matrix = grid(w.page);
++  if (await w.wait(matrix, "Matrix grid", READY)) return true;
++  const refusal = w.page.getByText(
++    /Pick at least 2 runs|Pick runs to compare|can.t be lined up|Couldn.t load the matrix/i,
+   );
++  if (await refusal.first().isVisible())
++    w.note(`Matrix refusal: ${await refusal.first().innerText()}`);
++  return false;
+ }
+ 
+-async function waitHidden(w: Walk, target: Locator, label: string) {
++async function noteHidden(w: Walk, target: Locator, label: string) {
+   try {
+-    await target.first().waitFor({ state: "hidden", timeout: 5_000 });
++    await target.first().waitFor({ state: "hidden", timeout: 2_000 });
+     w.reach(label);
++    return true;
+   } catch {
+-    w.note(`${label}: still visible after Escape`);
++    w.note(`${label}: surface remained visible`);
++    return false;
++  }
++}
++
++async function keyboardClose(
++  w: Walk,
++  surface: Locator,
++  control: Locator,
++  label: string,
++) {
++  // Focus the panel's own button rather than leaving focus on the grid or
++  // in a search field, where Escape can be consumed by a different surface.
++  await control.first().focus({ timeout: 5_000 });
++  await w.page.keyboard.press("Escape");
++  await w.shot("first-escape");
++  if (await surface.isVisible()) await w.page.keyboard.press("Escape");
++  if (!(await noteHidden(w, surface, `${label} closed by Escape`))) {
++    await control.first().press("Enter", { timeout: 5_000 });
++    await noteHidden(
++      w,
++      surface,
++      `${label} closed with Enter on its return control`,
++    );
+   }
++  await w.shot("after-keyboard-close");
+ }
+ 
+ async function noteStrip(w: Walk) {
+@@ -444,6 +472,11 @@ test(
+           name: "Graph",
+           exact: true,
+         });
++        const held = page.getByTestId("paths-not-in-release");
++        if (await held.isVisible())
++          w.note(
++            "Paths data is not available in this release; recording the view switch only.",
++          );
+         await w.shot("paths-landing");
+         const toGraph =
+           (await table
+@@ -473,17 +506,12 @@ test(
+         async (w) => {
+           await openCompare(w, pair, "matrix");
+           await matrixReady(w);
+-          // MatrixCell onOpen routes to /compare/tasks, not the row drawer.
+-          const cells = grid(w.page);
+-          const regression = cells.getByRole("gridcell", {
+-            name: /\b0 of 1 trials passed$/,
+-          });
+-          const cell = (await regression.count())
+-            ? regression
+-            : cells.getByRole("gridcell", {
+-                name: /\b\d of \d trials passed$/,
+-              });
+-          if (!(await w.click(cell, "Scored Matrix cell"))) {
++          // Click the score inside MatrixCell. Its TraceChip container stops
++          // propagation and can occupy the center of the desktop gridcell.
++          const score = grid(w.page)
++            .getByRole("gridcell", { name: /\b0 of 1 trials passed$/ })
++            .getByText("0/1", { exact: true });
++          if (!(await w.click(score, "Scored Matrix cell"))) {
+             await w.shot("cell-not-reached");
+             return;
+           }
+@@ -493,21 +521,18 @@ test(
+             return;
+           }
+           await w.wait(
+-            workspace
+-              .getByTestId("tc-toolbar")
+-              .or(workspace.getByRole("button", { name: "Retry" })),
+-            "Steps toolbar or retry",
++            workspace.getByTestId("tc-toolbar"),
++            "Steps toolbar",
+             READY,
+           );
+           await w.shot("side-by-side");
+-          await w.page.keyboard.press("Escape");
+-          await w.shot("first-escape");
+-          // Task compare can spend the first Escape collapsing an open step.
+-          if (await workspace.isVisible())
+-            await w.page.keyboard.press("Escape");
+-          await waitHidden(w, workspace, "Side by side closed by Escape");
+-          await matrixReady(w);
+-          await w.shot("after-escape");
++          await keyboardClose(
++            w,
++            workspace,
++            workspace.getByRole("button", { name: "Matrix", exact: true }),
++            "Side by side",
++          );
++          if (!(await workspace.isVisible())) await matrixReady(w);
+         },
+       );
+ 
+@@ -530,9 +555,17 @@ test(
+             .waitFor({ state: "hidden", timeout: READY })
+             .catch(() => w.note("Row was still loading at capture"));
+           await w.shot("drawer-open");
+-          await w.page.keyboard.press("Escape");
+-          await waitHidden(w, drawer, "Result drawer closed by Escape");
+-          await w.shot("after-escape");
++          const back = drawer.getByRole("button", { name: "Back to rows" });
++          const close = drawer.getByRole("button", {
++            name: "Close",
++            exact: true,
++          });
++          await keyboardClose(
++            w,
++            drawer,
++            (await back.isVisible()) ? back : close,
++            "Result drawer",
++          );
+         } else {
+           await w.shot("drawer-not-reached");
+         }
+@@ -599,7 +632,7 @@ test(
+             );
+             await w.shot("explanation");
+             await w.page.keyboard.press("Escape");
+-            await waitHidden(w, panel, "Explanation dismissed");
++            await noteHidden(w, panel, "Explanation dismissed by Escape");
+             await w.shot("explanation-dismissed");
+           } else await w.shot("explanation-not-reached");
+         }
+-- 
+2.43.0
+
+
+From f3dd94d828c47d50ee6a46576606d9f6c5761a0f Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:34:56 +0000
+Subject: [PATCH 04/14] Give phone workspace menu rows a 44px height,
+ left-align the theme choices and keep the full workspace name and email on
+ hover
+
+---
+ .../WorkspaceSwitcher/SwitcherList.jsx        |  16 +-
+ .../WorkspaceSwitcher/ThemeSelector.jsx       |  26 ++-
+ .../WorkspaceSwitcher/WorkspaceSwitcher.jsx   |  21 ++-
+ .../__tests__/menu-accessibility.test.jsx     | 154 ++++++++++++++++++
+ 4 files changed, 200 insertions(+), 17 deletions(-)
+ create mode 100644 frontend/src/layouts/dashboard/WorkspaceSwitcher/__tests__/menu-accessibility.test.jsx
+
+diff --git a/frontend/src/layouts/dashboard/WorkspaceSwitcher/SwitcherList.jsx b/frontend/src/layouts/dashboard/WorkspaceSwitcher/SwitcherList.jsx
+index 4ee0023b5..f0f421a85 100644
+--- a/frontend/src/layouts/dashboard/WorkspaceSwitcher/SwitcherList.jsx
++++ b/frontend/src/layouts/dashboard/WorkspaceSwitcher/SwitcherList.jsx
+@@ -4,12 +4,17 @@ import { ButtonBase, InputBase, Typography } from "@mui/material";
+ import Iconify from "src/components/iconify";
+ 
+ // Shared pieces of the workspace and organization lists in the switcher menu
+-// (SHELL-CONTRACT-1122 sections 3 and 4): 32px one-line rows with 13px text,
++// (SHELL-CONTRACT-1122 sections 3 and 4): one-line rows with 13px text,
+ // the current item filled with a check at the right, the person's role in
+-// 12px muted text, and a 32px search box once a list holds more than 8 items.
++// 12px muted text, and a search box once a list holds more than 8 items.
+ 
+ export const SEARCH_THRESHOLD = 8;
+ export const ROW_HEIGHT = 32;
++export const NARROW_SWITCHER_QUERY = "(max-width:639.95px)";
++export const rowHeightSx = {
++  height: ROW_HEIGHT,
++  [`@media ${NARROW_SWITCHER_QUERY}`]: { height: 44 },
++};
+ 
+ // Roles arrive as "Owner", "Admin", "Member", "Viewer", as the workspace DB
+ // values ("workspace_admin") or as the list's display strings ("Workspace
+@@ -82,7 +87,7 @@ export const listPanelSx = {
+   display: "flex",
+   flexDirection: "column",
+   gap: 0.5,
+-  "@media (max-width:639.95px)": { width: "100%" },
++  [`@media ${NARROW_SWITCHER_QUERY}`]: { width: "100%" },
+ };
+ 
+ export const listScrollSx = {
+@@ -108,7 +113,7 @@ export function SwitcherRow({ name, role, current, disabled, onClick }) {
+         alignItems: "center",
+         justifyContent: "flex-start",
+         gap: 1,
+-        height: ROW_HEIGHT,
++        ...rowHeightSx,
+         flexShrink: 0,
+         px: 1,
+         width: "100%",
+@@ -127,6 +132,7 @@ export function SwitcherRow({ name, role, current, disabled, onClick }) {
+       <Typography
+         component="span"
+         noWrap
++        title={name}
+         sx={{ ...rowTextSx, flex: 1, minWidth: 0, fontWeight: 500 }}
+       >
+         {name}
+@@ -164,7 +170,7 @@ export function SwitcherSearch({ label, value, onChange }) {
+         />
+       }
+       sx={{
+-        height: ROW_HEIGHT,
++        ...rowHeightSx,
+         flexShrink: 0,
+         px: 1,
+         fontSize: 13,
+diff --git a/frontend/src/layouts/dashboard/WorkspaceSwitcher/ThemeSelector.jsx b/frontend/src/layouts/dashboard/WorkspaceSwitcher/ThemeSelector.jsx
+index dc83425ef..1dcd8ad1f 100644
+--- a/frontend/src/layouts/dashboard/WorkspaceSwitcher/ThemeSelector.jsx
++++ b/frontend/src/layouts/dashboard/WorkspaceSwitcher/ThemeSelector.jsx
+@@ -1,6 +1,6 @@
+ import { Box, ButtonBase, Typography } from "@mui/material";
+ import SwitcherSubmenu from "./SwitcherSubmenu";
+-import { ROW_HEIGHT, listPanelSx, rowTextSx } from "./SwitcherList";
++import { listPanelSx, rowHeightSx, rowTextSx } from "./SwitcherList";
+ import React from "react";
+ import PropTypes from "prop-types";
+ import Iconify from "src/components/iconify";
+@@ -58,17 +58,21 @@ const ThemeSelectorChild = React.forwardRef(({ setOpen }, popperTimeoutRef) => {
+             }}
+             sx={{
+               px: 1,
+-              height: ROW_HEIGHT,
++              ...rowHeightSx,
+               cursor: "pointer",
+               borderRadius: "6px",
+               backgroundColor: isActive ? "background.neutral" : "transparent",
+               "&:hover, &:focus-visible": {
+                 backgroundColor: "background.neutral",
+               },
+-              "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main" },
++              "&:focus-visible": {
++                outline: "2px solid",
++                outlineColor: "primary.main",
++              },
+               display: "flex",
+               alignItems: "center",
+               gap: "8px",
++              textAlign: "left",
+             }}
+           >
+             <Iconify
+@@ -76,9 +80,7 @@ const ThemeSelectorChild = React.forwardRef(({ setOpen }, popperTimeoutRef) => {
+               width={16}
+               sx={{ color: "text.primary" }}
+             />
+-            <Typography
+-              sx={{ ...rowTextSx, flex: 1 }}
+-            >
++            <Typography sx={{ ...rowTextSx, flex: 1 }}>
+               {option.label}
+             </Typography>
+             {isActive && (
+@@ -103,8 +105,16 @@ ThemeSelectorChild.propTypes = {
+ 
+ const ThemeSelector = React.forwardRef(
+   ({ open, anchorEl, setOpen, autoFocus }, popperTimeoutRef) => (
+-    <SwitcherSubmenu open={open} anchorEl={anchorEl} setOpen={setOpen} autoFocus={autoFocus} label="Appearance">
+-      {(changeOpen) => <ThemeSelectorChild setOpen={changeOpen} ref={popperTimeoutRef} />}
++    <SwitcherSubmenu
++      open={open}
++      anchorEl={anchorEl}
++      setOpen={setOpen}
++      autoFocus={autoFocus}
++      label="Appearance"
++    >
++      {(changeOpen) => (
++        <ThemeSelectorChild setOpen={changeOpen} ref={popperTimeoutRef} />
++      )}
+     </SwitcherSubmenu>
+   ),
+ );
+diff --git a/frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.jsx b/frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.jsx
+index 61d545f13..6e8bb9df7 100644
+--- a/frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.jsx
++++ b/frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.jsx
+@@ -14,7 +14,14 @@ import SVGColor from "src/components/svg-color";
+ import Iconify from "src/components/iconify";
+ import SelectWorkspace from "./SelectWorkspace";
+ import SelectOrganization from "./SelectOrganization";
+-import { ROW_HEIGHT, RoleText, formatRole, rowTextSx } from "./SwitcherList";
++import {
++  NARROW_SWITCHER_QUERY,
++  ROW_HEIGHT,
++  RoleText,
++  formatRole,
++  rowHeightSx,
++  rowTextSx,
++} from "./SwitcherList";
+ import { ORG_CREATE_SSO_REASON, canInviteMembers } from "./orgCreateReason";
+ import CreateOrganizationModal from "./CreateOrganizationModal";
+ import ThemeSelector from "./ThemeSelector";
+@@ -140,7 +147,7 @@ const MenuRow = ({
+       alignItems: "center",
+       gap: 1,
+       px: 1.5,
+-      height: ROW_HEIGHT,
++      ...rowHeightSx,
+       cursor: "pointer",
+       borderRadius: "6px",
+       mx: 0.5,
+@@ -193,6 +200,7 @@ const UnavailableMenuRow = ({ icon, title, reason }) => {
+         px: 1.5,
+         py: 0.5,
+         minHeight: ROW_HEIGHT,
++        [`@media ${NARROW_SWITCHER_QUERY}`]: { minHeight: 44 },
+         cursor: "default",
+         borderRadius: "6px",
+         mx: 0.5,
+@@ -264,7 +272,7 @@ const AvatarRow = React.forwardRef(
+           alignItems: "center",
+           gap: 1,
+           px: 1.5,
+-          height: ROW_HEIGHT,
++          ...rowHeightSx,
+           cursor: "pointer",
+           borderRadius: "6px",
+           mx: 0.5,
+@@ -299,6 +307,7 @@ const AvatarRow = React.forwardRef(
+             textOverflow: "ellipsis",
+             whiteSpace: "nowrap",
+           }}
++          title={label}
+         >
+           {label}
+         </Typography>
+@@ -372,7 +381,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
+   const wsRoleLabel = formatRole(currentWorkspaceRole);
+   const orgRoleLabel = formatRole(currentOrganizationRole);
+   // Below 640px the menu takes the full width minus the 16px gutters.
+-  const narrow = useMediaQuery("(max-width:639.95px)");
++  const narrow = useMediaQuery(NARROW_SWITCHER_QUERY);
+ 
+   const orgDisplayLabel =
+     currentOrganizationDisplayName || currentOrganizationName || "Organization";
+@@ -763,6 +772,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
+             gap: 1,
+             px: 1.5,
+             py: 0.5,
++            minHeight: ROW_HEIGHT,
++            [`@media ${NARROW_SWITCHER_QUERY}`]: { minHeight: 44 },
+             mx: 0.5,
+             width: "calc(100% - 8px)",
+             textAlign: "left",
+@@ -795,6 +806,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
+                 textOverflow: "ellipsis",
+                 whiteSpace: "nowrap",
+               }}
++              title={user?.name || "User"}
+             >
+               {user?.name || "User"}
+             </Typography>
+@@ -807,6 +819,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
+                 whiteSpace: "nowrap",
+                 display: "block",
+               }}
++              title={user?.email}
+             >
+               {user?.email}
+             </Typography>
+diff --git a/frontend/src/layouts/dashboard/WorkspaceSwitcher/__tests__/menu-accessibility.test.jsx b/frontend/src/layouts/dashboard/WorkspaceSwitcher/__tests__/menu-accessibility.test.jsx
+new file mode 100644
+index 000000000..d2962826f
+--- /dev/null
++++ b/frontend/src/layouts/dashboard/WorkspaceSwitcher/__tests__/menu-accessibility.test.jsx
+@@ -0,0 +1,154 @@
++import React from "react";
++import {
++  cleanup,
++  fireEvent,
++  render,
++  screen,
++  within,
++} from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import WorkspaceSwitcher from "../WorkspaceSwitcher";
++import ThemeSelector from "../ThemeSelector";
++import { SwitcherRow } from "../SwitcherList";
++
++const h = vi.hoisted(() => ({ narrow: false }));
++const user = {
++  ws_enabled: true,
++  name: "Workspace Owner",
++  email: "workspace-owner@example.com",
++};
++
++vi.mock("@mui/material", async (importOriginal) => {
++  const actual = await importOriginal();
++  return { ...actual, useMediaQuery: () => h.narrow };
++});
++vi.mock("src/auth/hooks", () => ({
++  useAuthContext: () => ({ user, logout: vi.fn() }),
++}));
++vi.mock("src/auth/sign-out", () => ({ signOutToSignIn: vi.fn() }));
++vi.mock("src/contexts/WorkspaceContext", () => ({
++  useWorkspace: () => ({
++    currentWorkspaceId: "workspace-id",
++    currentWorkspaceDisplayName: "Default Workspace",
++    currentWorkspaceRole: "Owner",
++  }),
++}));
++vi.mock("src/contexts/OrganizationContext", () => ({
++  useOrganization: () => ({
++    currentOrganizationDisplayName: "Default Organization",
++    currentOrganizationRole: "Owner",
++  }),
++}));
++vi.mock("src/utils/Mixpanel", () => ({
++  Events: {},
++  PropertyName: {},
++  trackEvent: vi.fn(),
++}));
++vi.mock("src/utils/prototype", async (importOriginal) => ({
++  ...(await importOriginal()),
++  isPrototypeMode: () => false,
++}));
++vi.mock("src/hooks/useDeploymentMode", () => ({
++  useDeploymentMode: () => ({ isCloud: false, isSuccess: true }),
++}));
++vi.mock("react-router", () => ({
++  useLocation: () => ({ pathname: "/dashboard/develop" }),
++  useNavigate: () => vi.fn(),
++}));
++vi.mock("../../states", () => ({
++  useSettingsOpen: { setState: vi.fn() },
++  useCreateWorkspaceModal: { getState: () => ({ setOpen: vi.fn() }) },
++  useCreateOrganizationModal: { getState: () => ({ setOpen: vi.fn() }) },
++}));
++vi.mock("../SelectWorkspace", () => ({
++  default: React.forwardRef(function SelectWorkspaceStub() {
++    return null;
++  }),
++}));
++vi.mock("../SelectOrganization", () => ({
++  default: React.forwardRef(function SelectOrganizationStub() {
++    return null;
++  }),
++}));
++vi.mock("src/components/svg-color", () => ({ default: () => null }));
++vi.mock("src/components/iconify", () => ({
++  default: ({ icon }) => <span data-icon={icon} />,
++}));
++vi.mock("src/components/custom-dialog", () => ({ ConfirmDialog: () => null }));
++vi.mock("src/pages/dashboard/settings/UserManagementV2/AllActionForm", () => ({
++  default: () => null,
++}));
++vi.mock("../CreateOrganizationModal", () => ({ default: () => null }));
++vi.mock("src/components/settings", () => ({
++  useSettingsContext: () => ({ themeMode: "light", onUpdate: vi.fn() }),
++}));
++vi.mock("../SwitcherSubmenu", () => ({
++  default: ({ children }) => <>{children(vi.fn())}</>,
++}));
++
++afterEach(cleanup);
++
++function openMenu() {
++  render(<WorkspaceSwitcher />);
++  fireEvent.click(screen.getByTestId("workspace-switcher"));
++  return screen.getByRole("dialog", { name: "Workspace and account" });
++}
++
++// JSDOM does not apply media queries when computing styles.
++function narrowStyles(element, property) {
++  return Array.from(document.styleSheets)
++    .flatMap((sheet) => Array.from(sheet.cssRules))
++    .filter((rule) => rule.media?.mediaText === "(max-width:639.95px)")
++    .flatMap((rule) => Array.from(rule.cssRules))
++    .filter((rule) => element.matches(rule.selectorText))
++    .map((rule) => rule.style.getPropertyValue(property));
++}
++
++describe("workspace switcher menu", () => {
++  it("keeps the full desktop workspace name and email available on hover", () => {
++    h.narrow = false;
++
++    const menu = openMenu();
++
++    expect(within(menu).getByText("Default Workspace")).toHaveAttribute(
++      "title",
++      "Default Workspace",
++    );
++    expect(
++      within(menu).getByText("workspace-owner@example.com"),
++    ).toHaveAttribute("title", "workspace-owner@example.com");
++  });
++
++  it("raises menu rows for narrow screens", () => {
++    h.narrow = true;
++
++    const menu = openMenu();
++
++    expect(menu).toHaveStyle({ width: "calc(100vw - 32px)" });
++    for (const name of ["Default Workspace", "Workspace settings"]) {
++      const row = within(menu).getByRole("button", { name });
++      expect(row).toHaveStyle({ height: "32px" });
++      expect(narrowStyles(row, "height")).toContain("44px");
++    }
++    const account = within(menu).getByRole("button", {
++      name: /workspace-owner@example.com/,
++    });
++    expect(narrowStyles(account, "min-height")).toContain("44px");
++
++    const list = render(<SwitcherRow name="Another workspace" role="Member" />);
++    const option = within(list.container).getByRole("button", {
++      name: "Another workspace",
++    });
++    expect(narrowStyles(option, "height")).toContain("44px");
++  });
++
++  it("aligns appearance choices with their icons", () => {
++    render(<ThemeSelector open setOpen={vi.fn()} />);
++
++    for (const name of ["Light", "Dark", "System"]) {
++      const row = screen.getByRole("button", { name });
++      expect(row).toHaveStyle({ textAlign: "left" });
++      expect(narrowStyles(row, "height")).toContain("44px");
++    }
++  });
++});
+-- 
+2.43.0
+
+
+From 8b25356707c944ddb35318955d61a09118f8e675 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:36:52 +0000
+Subject: [PATCH 05/14] Send a signed-in user from the not-found page back to
+ their post-login page instead of first-run setup
+
+---
+ .../not-found-view-auth-redirect.test.jsx     |  93 +++++++++++
+ .../src/sections/error/not-found-view.jsx     | 151 ++++++++++--------
+ 2 files changed, 179 insertions(+), 65 deletions(-)
+ create mode 100644 frontend/src/sections/error/__tests__/not-found-view-auth-redirect.test.jsx
+
+diff --git a/frontend/src/sections/error/__tests__/not-found-view-auth-redirect.test.jsx b/frontend/src/sections/error/__tests__/not-found-view-auth-redirect.test.jsx
+new file mode 100644
+index 000000000..3e3fe7101
+--- /dev/null
++++ b/frontend/src/sections/error/__tests__/not-found-view-auth-redirect.test.jsx
+@@ -0,0 +1,93 @@
++import React from "react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { describe, it, expect, vi, afterEach } from "vitest";
++import { act, cleanup, render, screen } from "src/utils/test-utils";
++import { ensureWebStorage } from "src/sections/omega/shell/__tests__/test-providers";
++import {
++  resetGatewayProbe,
++  settleGatewayProbe,
++} from "src/sections/omega/shell/gatewayProbe";
++
++const authState = vi.hoisted(() => ({ authenticated: false }));
++
++vi.mock("src/auth/hooks", () => ({
++  useAuthContext: () => authState,
++}));
++
++import NotFoundView from "../not-found-view";
++
++ensureWebStorage();
++
++function renderStandalone404() {
++  const client = new QueryClient();
++  client.setQueryData(["deployment-info"], {
++    data: { result: { mode: "oss" } },
++  });
++  render(
++    <QueryClientProvider client={client}>
++      <NotFoundView />
++    </QueryClientProvider>,
++  );
++}
++
++describe("Not found recovery", () => {
++  afterEach(() => {
++    cleanup();
++    authState.authenticated = false;
++    resetGatewayProbe();
++    vi.unstubAllEnvs();
++  });
++
++  it("sends an authenticated visitor to the post-login page", () => {
++    vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
++    authState.authenticated = true;
++
++    renderStandalone404();
++
++    expect(screen.getByRole("link", { name: /back to home/i })).toHaveAttribute(
++      "href",
++      "/dashboard/get-started",
++    );
++  });
++
++  it("waits for the gateway before linking to the landing page", async () => {
++    vi.stubEnv("VITE_OMEGA_CONSOLE", "");
++    authState.authenticated = true;
++    let respond;
++    const settled = settleGatewayProbe({
++      fetchImpl: () =>
++        new Promise((resolve) => {
++          respond = resolve;
++        }),
++    });
++
++    renderStandalone404();
++
++    expect(
++      screen.getByRole("button", { name: /back to home/i }),
++    ).toBeDisabled();
++
++    await act(async () => {
++      respond({
++        ok: true,
++        headers: new Headers({ "content-type": "application/json" }),
++        json: async () => ({ live: true }),
++      });
++      await settled;
++    });
++
++    expect(screen.getByRole("link", { name: /back to home/i })).toHaveAttribute(
++      "href",
++      "/dashboard/home",
++    );
++  });
++
++  it("keeps unauthenticated recovery pointed at the root", () => {
++    render(<NotFoundView />);
++
++    expect(screen.getByRole("link", { name: /back to home/i })).toHaveAttribute(
++      "href",
++      "/",
++    );
++  });
++});
+diff --git a/frontend/src/sections/error/not-found-view.jsx b/frontend/src/sections/error/not-found-view.jsx
+index 7aa9bdeca..bc518495d 100644
+--- a/frontend/src/sections/error/not-found-view.jsx
++++ b/frontend/src/sections/error/not-found-view.jsx
+@@ -1,90 +1,111 @@
+ import React from "react";
++import PropTypes from "prop-types";
+ import Box from "@mui/material/Box";
+ import Button from "@mui/material/Button";
+ import Typography from "@mui/material/Typography";
+ import { RouterLink } from "src/routes/components";
+ import Iconify from "src/components/iconify";
++import { useAuthContext } from "src/auth/hooks";
++import { usePostLoginPath } from "src/hooks/useDeploymentMode";
++import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
+ 
+-const NotFoundView = () => (
+-  <Box
+-    display="flex"
+-    justifyContent="center"
+-    alignItems="center"
+-    height="100vh"
+-    width="100vw"
+-    flexDirection="column"
+-    overflow="hidden"
+-    bgcolor="background.default"
+-    position="absolute"
+-    left={0}
+-    top={0}
++const HomeButton = ({ href }) => (
++  <Button
++    LinkComponent={RouterLink}
++    href={href}
++    disabled={!href}
++    size="small"
++    variant="contained"
++    color="primary"
++    sx={{
++      mt: 1,
++    }}
+   >
++    <Iconify icon="solar:alt-arrow-left-linear" width="15px" height="15px" />
++    <Typography
++      fontSize="12px"
++      fontFamily="IBM Plex Sans"
++      fontWeight={600}
++      ml="5px"
++    >
++      Back to home
++    </Typography>
++  </Button>
++);
++
++const AuthenticatedHomeButton = () => {
++  const postLoginPath = usePostLoginPath();
++  const { pending } = useOmegaConsole();
++
++  // The root route waits for the same probe before choosing a destination.
++  return <HomeButton href={pending ? undefined : postLoginPath} />;
++};
++
++const NotFoundView = () => {
++  const { authenticated } = useAuthContext();
++
++  return (
+     <Box
+       display="flex"
+       justifyContent="center"
+       alignItems="center"
++      height="100vh"
++      width="100vw"
+       flexDirection="column"
+-      maxWidth="480px"
+-      width="90%"
+-      gap={2}
+-      textAlign="center"
++      overflow="hidden"
++      bgcolor="background.default"
++      position="absolute"
++      left={0}
++      top={0}
+     >
+-      <Typography
+-        color="text.secondary"
+-        fontSize="14px"
+-        fontWeight={600}
+-        fontFamily="IBM Plex Sans"
+-        letterSpacing="0.08em"
++      <Box
++        display="flex"
++        justifyContent="center"
++        alignItems="center"
++        flexDirection="column"
++        maxWidth="480px"
++        width="90%"
++        gap={2}
++        textAlign="center"
+       >
+-        404
+-      </Typography>
+-
+-      <Typography
+-        component="h1"
+-        color="text.primary"
+-        fontSize={{ xs: "20px", sm: "24px" }}
+-        fontWeight={600}
+-        lineHeight={1.3}
+-        fontFamily="IBM Plex Sans"
+-      >
+-        Page not found
+-      </Typography>
++        <Typography
++          color="text.secondary"
++          fontSize="14px"
++          fontWeight={600}
++          fontFamily="IBM Plex Sans"
++          letterSpacing="0.08em"
++        >
++          404
++        </Typography>
+ 
+-      <Typography
+-        color="text.secondary"
+-        fontSize="12px"
+-        lineHeight={1.6}
+-        fontFamily="IBM Plex Sans"
+-      >
+-        This page does not exist, or your role does not have access to it.
+-      </Typography>
++        <Typography
++          component="h1"
++          color="text.primary"
++          fontSize={{ xs: "20px", sm: "24px" }}
++          fontWeight={600}
++          lineHeight={1.3}
++          fontFamily="IBM Plex Sans"
++        >
++          Page not found
++        </Typography>
+ 
+-      <Button
+-        component={RouterLink}
+-        href="/"
+-        size="small"
+-        variant="contained"
+-        color="primary"
+-        sx={{
+-          mt: 1,
+-        }}
+-      >
+-        <Iconify
+-          icon="solar:alt-arrow-left-linear"
+-          width="15px"
+-          height="15px"
+-        />
+         <Typography
++          color="text.secondary"
+           fontSize="12px"
++          lineHeight={1.6}
+           fontFamily="IBM Plex Sans"
+-          fontWeight={600}
+-          ml="5px"
+         >
+-          Back to home
++          This page does not exist, or your role does not have access to it.
+         </Typography>
+-      </Button>
++
++        {authenticated ? <AuthenticatedHomeButton /> : <HomeButton href="/" />}
++      </Box>
+     </Box>
+-  </Box>
+-);
++  );
++};
++
++HomeButton.propTypes = {
++  href: PropTypes.string,
++};
+ 
+ export default NotFoundView;
+-- 
+2.43.0
+
+
+From 9bdaf77605f0e5ebdd2510916b7389b9f6f7f755 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:49:20 +0000
+Subject: [PATCH 06/14] Keep the last four characters of a masked key visible
+ and give the phone key action a 44px target
+
+---
+ .../src/sections/keys/view/ActionMenu.jsx     |  8 ++-
+ frontend/src/sections/keys/view/KeyCards.jsx  |  2 +-
+ .../sections/keys/view/SecretKeyRenderer.jsx  |  7 +-
+ .../__tests__/keys-tail-and-action.test.jsx   | 69 +++++++++++++++++++
+ 4 files changed, 82 insertions(+), 4 deletions(-)
+ create mode 100644 frontend/src/sections/keys/view/__tests__/keys-tail-and-action.test.jsx
+
+diff --git a/frontend/src/sections/keys/view/ActionMenu.jsx b/frontend/src/sections/keys/view/ActionMenu.jsx
+index 06e3f2fcb..c94805942 100644
+--- a/frontend/src/sections/keys/view/ActionMenu.jsx
++++ b/frontend/src/sections/keys/view/ActionMenu.jsx
+@@ -74,7 +74,7 @@ const accessMenuItem = (scope) => {
+   };
+ };
+ 
+-const ActionMenu = ({ data, onRefresh }) => {
++const ActionMenu = ({ data, onRefresh, mobile }) => {
+   const _theme = useTheme();
+   const [anchorEl, setAnchorEl] = useState(null);
+   const [menuItems, setMenuItems] = useState([...allMenuItems]);
+@@ -187,7 +187,10 @@ const ActionMenu = ({ data, onRefresh }) => {
+                 color="text.disabled"
+               />
+             }
+-            sx={{ borderColor: "divider" }}
++            sx={{
++              borderColor: "divider",
++              ...(mobile ? { minHeight: 44 } : {}),
++            }}
+           />
+         </CustomTooltip>
+       </Box>
+@@ -430,6 +433,7 @@ const ActionMenu = ({ data, onRefresh }) => {
+ ActionMenu.propTypes = {
+   data: PropTypes.object.isRequired,
+   onRefresh: PropTypes.func,
++  mobile: PropTypes.bool,
+ };
+ 
+ export default ActionMenu;
+diff --git a/frontend/src/sections/keys/view/KeyCards.jsx b/frontend/src/sections/keys/view/KeyCards.jsx
+index 035a7be83..584df6a81 100644
+--- a/frontend/src/sections/keys/view/KeyCards.jsx
++++ b/frontend/src/sections/keys/view/KeyCards.jsx
+@@ -77,7 +77,7 @@ function KeyCard({ row, onRefresh }) {
+           </Typography>
+         )}
+       </Box>
+-      <ActionMenu data={row} onRefresh={onRefresh} />
++      <ActionMenu data={row} onRefresh={onRefresh} mobile />
+     </Box>
+   );
+ }
+diff --git a/frontend/src/sections/keys/view/SecretKeyRenderer.jsx b/frontend/src/sections/keys/view/SecretKeyRenderer.jsx
+index e9d222a99..d69cdbae7 100644
+--- a/frontend/src/sections/keys/view/SecretKeyRenderer.jsx
++++ b/frontend/src/sections/keys/view/SecretKeyRenderer.jsx
+@@ -18,12 +18,17 @@ const SecretKeyRenderer = ({ value }) => (
+       alignItems: "center",
+       height: "100%",
+       minWidth: 0,
++      width: "max-content",
++      maxWidth: "100%",
++      // Clip a long hint from the start, keeping the identifying suffix.
++      justifyContent: "flex-end",
++      overflow: "hidden",
+     }}
+   >
+     <Box
+       component="span"
+       sx={{
+-        minWidth: 0,
++        flexShrink: 0,
+         overflow: "hidden",
+         textOverflow: "ellipsis",
+         whiteSpace: "nowrap",
+diff --git a/frontend/src/sections/keys/view/__tests__/keys-tail-and-action.test.jsx b/frontend/src/sections/keys/view/__tests__/keys-tail-and-action.test.jsx
+new file mode 100644
+index 000000000..0af58a12e
+--- /dev/null
++++ b/frontend/src/sections/keys/view/__tests__/keys-tail-and-action.test.jsx
+@@ -0,0 +1,69 @@
++import { describe, expect, it, vi } from "vitest";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { render, screen } from "src/utils/test-utils";
++import ActionMenu from "../ActionMenu";
++import KeyCards from "../KeyCards";
++import SecretKeyRenderer from "../SecretKeyRenderer";
++
++vi.mock("src/utils/axios", () => ({
++  default: { post: vi.fn(), delete: vi.fn() },
++  endpoints: {
++    keys: {
++      enableKey: "/accounts/key/enable_key/",
++      disablekey: "/accounts/key/disable_key/",
++      deleteKey: "/accounts/key/delete_secret_key/",
++    },
++  },
++}));
++
++vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
++vi.mock("src/components/svg-color", () => ({
++  default: () => <span data-testid="svg-color" />,
++}));
++
++const key = {
++  id: "key-1",
++  key_name: "fixture-key",
++  type: "user",
++  enabled: true,
++};
++
++describe("API key list narrow layout", () => {
++  it("keeps hint tail visible when the cell narrows", () => {
++    render(<SecretKeyRenderer value="2627**********98b6" />);
++
++    // jsdom does not lay out the cell; check what anchors the text end.
++    const hint = screen.getByText("2627**********98b6");
++    expect(hint).toHaveStyle({ flexShrink: "0" });
++    expect(hint.parentElement).toHaveStyle({
++      display: "flex",
++      justifyContent: "flex-end",
++      overflow: "hidden",
++      maxWidth: "100%",
++    });
++  });
++
++  it("gives the phone action control a 44px target", () => {
++    render(
++      <QueryClientProvider client={new QueryClient()}>
++        <KeyCards rows={[key]} />
++      </QueryClientProvider>,
++    );
++
++    expect(
++      screen.getByRole("button", { name: /actions for fixture-key/i }),
++    ).toHaveStyle({ minHeight: "44px" });
++  });
++
++  it("keeps the table action control compact", () => {
++    render(
++      <QueryClientProvider client={new QueryClient()}>
++        <ActionMenu data={key} />
++      </QueryClientProvider>,
++    );
++
++    expect(
++      screen.getByRole("button", { name: /actions for fixture-key/i }),
++    ).not.toHaveStyle({ minHeight: "44px" });
++  });
++});
+-- 
+2.43.0
+
+
+From d36ae02efa48609ece0a52730c3e7a4e79fd99a9 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:49:31 +0000
+Subject: [PATCH 07/14] Name the failed check on a Matrix cell card by its
+ evaluation name and never show its raw id
+
+---
+ .../matrix/MatrixHoverCard.jsx                | 19 ++++---
+ .../matrix-hover-failed-name.test.jsx         | 50 +++++++++++++++++++
+ 2 files changed, 63 insertions(+), 6 deletions(-)
+ create mode 100644 frontend/src/sections/experiment-detail/matrix/__tests__/matrix-hover-failed-name.test.jsx
+
+diff --git a/frontend/src/sections/experiment-detail/matrix/MatrixHoverCard.jsx b/frontend/src/sections/experiment-detail/matrix/MatrixHoverCard.jsx
+index ffcb683c1..24a582db7 100644
+--- a/frontend/src/sections/experiment-detail/matrix/MatrixHoverCard.jsx
++++ b/frontend/src/sections/experiment-detail/matrix/MatrixHoverCard.jsx
+@@ -186,12 +186,19 @@ const MatrixHoverCard = ({
+     `${n.pass} of ${n.scored} ${n.scored === 1 ? "trial" : "trials"} passed`;
+   // `eval:voice_task_completion` → `Voice task completion` (no raw keys).
+   const rawFailed = firstFailedEval(cell);
+-  const failed = rawFailed
+-    ? String(rawFailed)
+-        .replace(/^eval:/, "")
+-        .replace(/_/g, " ")
+-        .replace(/^./, (c) => c.toUpperCase())
+-    : null;
++  const failedKey = rawFailed ? String(rawFailed).replace(/^eval:/, "") : null;
++  const failedName =
++    failedKey &&
++    (metricNames?.[rawFailed] ??
++      metricNames?.[failedKey] ??
++      metricNames?.[`eval:${failedKey}`]);
++  // A key without a known name is never shown as a raw id.
++  const failed = !failedKey
++    ? null
++    : failedName ||
++      (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(failedKey)
++        ? "A check failed"
++        : failedKey.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()));
+   const firstError = cell.first_error;
+   const traceId = cell.trace_ids?.[0] ?? null;
+   return (
+diff --git a/frontend/src/sections/experiment-detail/matrix/__tests__/matrix-hover-failed-name.test.jsx b/frontend/src/sections/experiment-detail/matrix/__tests__/matrix-hover-failed-name.test.jsx
+new file mode 100644
+index 000000000..0ec6da566
+--- /dev/null
++++ b/frontend/src/sections/experiment-detail/matrix/__tests__/matrix-hover-failed-name.test.jsx
+@@ -0,0 +1,50 @@
++import React from "react";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import MatrixHoverCard from "src/sections/experiment-detail/matrix/MatrixHoverCard";
++import { palette } from "src/theme/palette";
++
++const ID = "dc578955-a70e-4ab3-893a-8451522e565f";
++const theme = createTheme({ palette: palette("light") });
++const anchor = document.createElement("div");
++document.body.appendChild(anchor);
++
++const show = (metricNames, failed) =>
++  render(
++    <ThemeProvider theme={theme}>
++      <MatrixHoverCard
++        anchorEl={anchor}
++        open
++        row={{ row_id: "row-1", label: "1", title: "Check an invoice" }}
++        runLabel="#2"
++        cell={{ pass: 0, fail: 1, scored: 1, failed_evals: [[failed]] }}
++        metricNames={metricNames}
++        onOpenTrajectory={() => {}}
++      />
++    </ThemeProvider>,
++  );
++
++afterEach(cleanup);
++
++it("names the failed check by its evaluation name, not its id", () => {
++  show({ [ID]: "Correct invoice action" }, ID);
++  expect(screen.getByText("Correct invoice action ✕")).toBeInTheDocument();
++  expect(document.body.textContent).not.toMatch(/dc578955/i);
++});
++
++it("names a prefixed failed check key by its evaluation name", () => {
++  show({ [ID]: "Correct invoice action" }, `eval:${ID}`);
++  expect(screen.getByText("Correct invoice action ✕")).toBeInTheDocument();
++});
++
++it("never shows a raw id when the failed check has no known name", () => {
++  show({}, ID);
++  expect(document.body.textContent).not.toMatch(/dc578955/i);
++  expect(screen.getByText("A check failed ✕")).toBeInTheDocument();
++});
++
++it("keeps the readable label for a named eval key", () => {
++  show({}, "eval:voice_task_completion");
++  expect(screen.getByText("Voice task completion ✕")).toBeInTheDocument();
++});
+-- 
+2.43.0
+
+
+From 08bf3b875671b3bba2b2dbe430df18377a7e7ae2 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:49:59 +0000
+Subject: [PATCH 08/14] Record the previous value when a phone cell edit is
+ saved so the version review shows what changed
+
+---
+ .../DoubleClickEditCell/TextCellSheet.jsx     | 10 ++++-
+ .../text-cell-sheet-old-value.test.jsx        | 41 +++++++++++++++++++
+ 2 files changed, 49 insertions(+), 2 deletions(-)
+ create mode 100644 frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-old-value.test.jsx
+
+diff --git a/frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/TextCellSheet.jsx b/frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/TextCellSheet.jsx
+index d76b3837f..228b6f9bb 100644
+--- a/frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/TextCellSheet.jsx
++++ b/frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/TextCellSheet.jsx
+@@ -198,8 +198,14 @@ const TextCellSheet = ({ open, params, onClose, onCellValueChanged }) => {
+   };
+ 
+   const save = () => {
+-    if (text !== (params?.value == null ? "" : String(params.value)))
+-      onCellValueChanged({ ...params, newValue: text });
++    if (text !== (params?.value == null ? "" : String(params.value))) {
++      const nextParams = { ...params, newValue: text };
++      Object.defineProperty(nextParams, "oldValue", {
++        value: params?.value,
++        enumerable: false,
++      });
++      onCellValueChanged(nextParams);
++    }
+     revealColumn(api, column, gridRef.current);
+     close();
+   };
+diff --git a/frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-old-value.test.jsx b/frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-old-value.test.jsx
+new file mode 100644
+index 000000000..5d8e91f19
+--- /dev/null
++++ b/frontend/src/sections/develop-detail/DataTab/DoubleClickEditCell/__tests__/text-cell-sheet-old-value.test.jsx
+@@ -0,0 +1,41 @@
++import React from "react";
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import { palette } from "src/theme/palette";
++import TextCellSheet from "../TextCellSheet";
++
++const renderSheet = (onCellValueChanged) =>
++  render(
++    <ThemeProvider theme={createTheme({ palette: palette("light") })}>
++      <TextCellSheet
++        open
++        params={{
++          value: "Where is my order?",
++          colDef: { headerName: "Question" },
++        }}
++        onClose={vi.fn()}
++        onCellValueChanged={onCellValueChanged}
++      />
++    </ThemeProvider>,
++  );
++
++afterEach(cleanup);
++
++describe("phone text sheet save parameters", () => {
++  it("passes the cell value to the save callback as its previous value", () => {
++    const onCellValueChanged = vi.fn();
++    renderSheet(onCellValueChanged);
++
++    const field = screen.getByRole("textbox", { name: "Question" });
++    fireEvent.change(field, { target: { value: "Filled question on row 1" } });
++    fireEvent.click(screen.getByRole("button", { name: "Save" }));
++
++    expect(onCellValueChanged).toHaveBeenCalledWith(
++      expect.objectContaining({
++        oldValue: "Where is my order?",
++        newValue: "Filled question on row 1",
++      }),
++    );
++  });
++});
+-- 
+2.43.0
+
+
+From 55e4e8239c53e952f544d5f524f928eb38faf2e1 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:50:08 +0000
+Subject: [PATCH 09/14] Fit the Add rows drawer inside a phone screen
+
+---
+ .../develop/AddRowDrawer/AddRowDrawer.jsx     |  7 +-
+ .../__tests__/add-row-drawer-phone.test.jsx   | 87 +++++++++++++++++++
+ 2 files changed, 93 insertions(+), 1 deletion(-)
+ create mode 100644 frontend/src/sections/develop/AddRowDrawer/__tests__/add-row-drawer-phone.test.jsx
+
+diff --git a/frontend/src/sections/develop/AddRowDrawer/AddRowDrawer.jsx b/frontend/src/sections/develop/AddRowDrawer/AddRowDrawer.jsx
+index 6f8077e98..8164ee195 100644
+--- a/frontend/src/sections/develop/AddRowDrawer/AddRowDrawer.jsx
++++ b/frontend/src/sections/develop/AddRowDrawer/AddRowDrawer.jsx
+@@ -151,7 +151,12 @@ const AddRowDrawer = ({ open, onClose }) => {
+         }}
+       >
+         <Box sx={{ display: "flex", flexDirection: "row-reverse" }}>
+-          <Box sx={{ width: 500 }}>
++          <Box
++            sx={{
++              width: { xs: "100vw", sm: 500 },
++              maxWidth: "100vw",
++            }}
++          >
+             <IconButton
+               onClick={handleClose}
+               aria-label="Close"
+diff --git a/frontend/src/sections/develop/AddRowDrawer/__tests__/add-row-drawer-phone.test.jsx b/frontend/src/sections/develop/AddRowDrawer/__tests__/add-row-drawer-phone.test.jsx
+new file mode 100644
+index 000000000..093a33dcd
+--- /dev/null
++++ b/frontend/src/sections/develop/AddRowDrawer/__tests__/add-row-drawer-phone.test.jsx
+@@ -0,0 +1,87 @@
++import React from "react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { cleanup, render, screen } from "@testing-library/react";
++import { ThemeProvider, createTheme } from "@mui/material/styles";
++import { MemoryRouter } from "react-router-dom";
++import { palette } from "src/theme/palette";
++import AddRowDrawer from "../AddRowDrawer";
++
++vi.mock("src/components/iconify", () => ({ default: () => null }));
++vi.mock("src/hooks/useCapabilities", () => ({
++  CAPABILITY: { HUGGING_FACE_IMPORT: "hugging_face_import" },
++  useFeatureAllowed: () => ({ allowed: false, isFetching: false }),
++}));
++vi.mock("src/sections/common/ux/toast", () => ({ notify: vi.fn() }));
++vi.mock("src/sections/common/AddData/addDataStore", () => ({
++  openAddData: vi.fn(),
++}));
++vi.mock("src/sections/develop-detail/Context/DevelopDetailContext", () => ({
++  useDevelopDetailContext: () => ({ refreshGrid: vi.fn() }),
++}));
++vi.mock("src/sections/develop-detail/DataTab/Versions/changeSetStore", () => ({
++  useChangeSet: () => ({ addOp: vi.fn(), revert: vi.fn() }),
++}));
++vi.mock(
++  "src/sections/develop-detail/DataTab/DatapointDrawerV2/useRowViewUrl",
++  () => ({ default: () => ({ openRow: vi.fn() }) }),
++);
++vi.mock("src/sections/common/AddData/GenerateRowsDialog", () => ({
++  useGenerateRows: { getState: () => ({ open: vi.fn() }) },
++}));
++vi.mock("src/launch/launchSwitch", () => ({
++  addRowsTiles: (options) => options,
++  isLaunchBuild: () => false,
++  isSurfaceShown: () => true,
++}));
++vi.mock("src/sections/develop/realBackendCaps", () => ({
++  gridWritesClassic: () => true,
++}));
++vi.mock("src/hooks/use-drawer-stack", () => ({
++  coveredDrawerSx: () => ({}),
++  useDrawerCovered: () => false,
++}));
++vi.mock("../UploadFileModal", () => ({ default: () => null }));
++vi.mock("../SetEmptyRow", () => ({ default: () => null }));
++vi.mock("../AddSDKModal", () => ({ default: () => null }));
++vi.mock("../PasteRowsDialog", () => ({ default: () => null }));
++vi.mock("../CreateSyntheticData", () => ({ default: () => null }));
++vi.mock("../ExistingDatasetModal", () => ({ default: () => null }));
++
++afterEach(() => {
++  cleanup();
++  vi.clearAllMocks();
++});
++
++describe("AddRowDrawer phone layout", () => {
++  it("keeps the sheet content within a phone viewport", () => {
++    render(
++      <ThemeProvider theme={createTheme({ palette: palette("light") })}>
++        <MemoryRouter>
++          <AddRowDrawer open onClose={vi.fn()} />
++        </MemoryRouter>
++      </ThemeProvider>,
++    );
++
++    const title = screen.getByText("Add rows");
++    const content = title.parentElement.parentElement.parentElement;
++    const className = content.className
++      .split(" ")
++      .find((name) => name.startsWith("css-"));
++    const styles = [...document.querySelectorAll("style")].map(
++      (style) => style.textContent,
++    );
++    expect(
++      styles.some((text) => text.includes(`.${className}{max-width:100vw;}`)),
++    ).toBe(true);
++    expect(
++      styles.some((text) =>
++        text.includes(`@media (min-width:0px){.${className}{width:100vw;}}`),
++      ),
++    ).toBe(true);
++    expect(
++      styles.some((text) =>
++        text.includes(`@media (min-width:600px){.${className}{width:500px;}}`),
++      ),
++    ).toBe(true);
++  });
++});
+-- 
+2.43.0
+
+
+From c3c8d196fb33f5142b187d8dd61d3aa837aa37bf Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:50:20 +0000
+Subject: [PATCH 10/14] Stack the column name and role fields on phones so the
+ name is readable
+
+---
+ .../AddColumn/AddColumnDrawer.jsx             | 13 ++++-
+ .../AddColumnDrawer.phone-fields.test.jsx     | 55 +++++++++++++++++++
+ 2 files changed, 66 insertions(+), 2 deletions(-)
+ create mode 100644 frontend/src/sections/develop-detail/AddColumn/__tests__/AddColumnDrawer.phone-fields.test.jsx
+
+diff --git a/frontend/src/sections/develop-detail/AddColumn/AddColumnDrawer.jsx b/frontend/src/sections/develop-detail/AddColumn/AddColumnDrawer.jsx
+index 45c8b4c8e..a77036ac7 100644
+--- a/frontend/src/sections/develop-detail/AddColumn/AddColumnDrawer.jsx
++++ b/frontend/src/sections/develop-detail/AddColumn/AddColumnDrawer.jsx
+@@ -474,7 +474,13 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
+                 {errorMessage}
+               </Alert>
+             )}
+-            <Box sx={{ display: "flex", gap: 1.5 }}>
++            <Box
++              sx={{
++                display: "flex",
++                flexDirection: { xs: "column", sm: "row" },
++                gap: 1.5,
++              }}
++            >
+               <TextField
+                 fullWidth
+                 size="small"
+@@ -493,7 +499,10 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
+                 value={effectiveRole}
+                 disabled={isLoading}
+                 onChange={(e) => setColumnRole(e.target.value)}
+-                sx={{ width: 200, flexShrink: 0 }}
++                sx={{
++                  width: { xs: "100%", sm: 200 },
++                  flexShrink: 0,
++                }}
+                 helperText={columnRole ? " " : "From the column name"}
+               >
+                 {[...USER_ROLES, "none"].map((role) => (
+diff --git a/frontend/src/sections/develop-detail/AddColumn/__tests__/AddColumnDrawer.phone-fields.test.jsx b/frontend/src/sections/develop-detail/AddColumn/__tests__/AddColumnDrawer.phone-fields.test.jsx
+new file mode 100644
+index 000000000..55752a28d
+--- /dev/null
++++ b/frontend/src/sections/develop-detail/AddColumn/__tests__/AddColumnDrawer.phone-fields.test.jsx
+@@ -0,0 +1,55 @@
++import React from "react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { act, cleanup, screen } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { render } from "src/utils/test-utils";
++import { rulesOf } from "src/utils/__tests__/styleRules";
++import { useAddColumnDrawerStore } from "../../states";
++
++vi.mock("src/pages/dashboard/Develop/Context/DevelopDetailContext", () => ({
++  useDevelopDetailContext: () => ({ setActionSource: vi.fn() }),
++}));
++vi.mock("src/sections/develop-detail/Context/DevelopDetailContext", () => ({
++  useDevelopDetailContext: () => ({ refreshGrid: vi.fn() }),
++}));
++vi.mock("../Expression/ExpressionColumnDialog", () => ({
++  default: () => null,
++}));
++
++import AddColumnDrawer from "../AddColumnDrawer";
++
++afterEach(() => {
++  cleanup();
++  act(() => useAddColumnDrawerStore.setState({ openAddColumnDrawer: false }));
++});
++
++async function renderTextColumnDialog() {
++  act(() => useAddColumnDrawerStore.setState({ openAddColumnDrawer: true }));
++  render(
++    <QueryClientProvider client={new QueryClient()}>
++      <AddColumnDrawer />
++    </QueryClientProvider>,
++  );
++  await userEvent.setup().click(screen.getByRole("button", { name: "Text" }));
++}
++
++describe("Text column fields on a phone", () => {
++  it("stacks the name and role fields and gives the role field full phone width", async () => {
++    await renderTextColumnDialog();
++
++    const nameControl = screen
++      .getByRole("textbox", { name: "Column name" })
++      .closest(".MuiFormControl-root");
++    const fieldsRow = nameControl.parentElement;
++    const roleControl = screen
++      .getByRole("combobox", { name: "Role" })
++      .closest(".MuiFormControl-root");
++    expect(rulesOf(fieldsRow).base["flex-direction"]).toBe("column");
++    expect(
++      rulesOf(fieldsRow)["@media(min-width:600px)"]["flex-direction"],
++    ).toBe("row");
++    expect(rulesOf(roleControl).base.width).toBe("100%");
++    expect(rulesOf(roleControl)["@media(min-width:600px)"].width).toBe("200px");
++  });
++});
+-- 
+2.43.0
+
+
+From da64873f37ec422bff5d3a67c376f6522335cfd8 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:50:29 +0000
+Subject: [PATCH 11/14] Keep Call transcript tool chips inside their lane
+
+---
+ .../sections/common/Lenses/TranscriptDiff.jsx |  1 +
+ .../Lenses/__tests__/tool-chip-wrap.test.jsx  | 23 +++++++++++++++++++
+ 2 files changed, 24 insertions(+)
+ create mode 100644 frontend/src/sections/common/Lenses/__tests__/tool-chip-wrap.test.jsx
+
+diff --git a/frontend/src/sections/common/Lenses/TranscriptDiff.jsx b/frontend/src/sections/common/Lenses/TranscriptDiff.jsx
+index 835b7e33e..e96297692 100644
+--- a/frontend/src/sections/common/Lenses/TranscriptDiff.jsx
++++ b/frontend/src/sections/common/Lenses/TranscriptDiff.jsx
+@@ -109,6 +109,7 @@ export function ToolChip({ tool }) {
+           </Box>
+         </Box>
+       }
++      triggerSx={{ display: "inline-flex", maxWidth: "100%", minWidth: 0 }}
+       maxWidth={360}
+     >
+       <Box
+diff --git a/frontend/src/sections/common/Lenses/__tests__/tool-chip-wrap.test.jsx b/frontend/src/sections/common/Lenses/__tests__/tool-chip-wrap.test.jsx
+new file mode 100644
+index 000000000..846c270fb
+--- /dev/null
++++ b/frontend/src/sections/common/Lenses/__tests__/tool-chip-wrap.test.jsx
+@@ -0,0 +1,23 @@
++import React from "react";
++import { render, screen } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import { ToolChip } from "../TranscriptDiff";
++
++describe("ToolChip lane wrapping", () => {
++  it("keeps the hover trigger shrinkable inside its lane", () => {
++    render(
++      <ToolChip
++        tool={{
++          name: "confirm_invoice",
++          status: "ok",
++          args: { invoice_id: "DEMO-001" },
++          result: true,
++        }}
++      />,
++    );
++
++    expect(screen.getByRole("button")).toHaveStyle(
++      "display: inline-flex; max-width: 100%; min-width: 0;",
++    );
++  });
++});
+-- 
+2.43.0
+
+
+From d9bd22fbefe51f3c2df50b82bd830256c478a3cf Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:50:41 +0000
+Subject: [PATCH 12/14] Disable Run Prompt while a new draft is being saved so
+ a run always has a version
+
+---
+ .../promptActions/PromptActions.jsx           | 11 ++-
+ .../PromptActions.draft-save-gate.test.jsx    | 85 +++++++++++++++++++
+ 2 files changed, 93 insertions(+), 3 deletions(-)
+ create mode 100644 frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx
+
+diff --git a/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx b/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx
+index e470a792a..e1e5a4a98 100644
+--- a/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx
++++ b/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx
+@@ -217,13 +217,16 @@ const PromptActions = () => {
+   };
+ 
+   const noModelIndex = modelConfig?.findIndex((m) => !m?.model);
++  // An edit clears its version before the draft mutation reports itself pending.
++  const isSavingDraft =
++    isAddingDraft || selectedVersions.some((v) => v?.isDraft && !v.version);
+ 
+   const buttonTooltip = useMemo(() => {
+     if (!RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]) {
+       return "You don't have permission to run prompts.";
+     }
+-    if (isAddingDraft) {
+-      return "Creating new version...";
++    if (isSavingDraft) {
++      return "Saving draft…";
+     }
+     if (noModelIndex !== -1) {
+       return "Select a model to Run Prompt";
+@@ -240,7 +243,7 @@ const PromptActions = () => {
+     isEmptyPrompt,
+     isVariablesDefined,
+     noModelIndex,
+-    isAddingDraft,
++    isSavingDraft,
+     userRole,
+     // areAllPlaceholdersPresent,
+   ]);
+@@ -817,10 +820,12 @@ const PromptActions = () => {
+                     data-testid="run-prompt"
+                     disabled={
+                       loadingPrompt ||
++                      isSavingDraft ||
+                       currentTab === "Evaluation" ||
+                       currentTab === "Metrics" ||
+                       !RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]
+                     }
++                    aria-busy={isSavingDraft || undefined}
+                     onClick={(e) => {
+                       if (buttonTooltip) {
+                         if (noModelIndex !== -1) {
+diff --git a/frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx b/frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx
+new file mode 100644
+index 000000000..418932d12
+--- /dev/null
++++ b/frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx
+@@ -0,0 +1,85 @@
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { fireEvent, render, screen } from "@testing-library/react";
++import { MemoryRouter, Route, Routes } from "react-router-dom";
++import { expect, it, vi } from "vitest";
++
++import { PromptWorkbenchContext } from "../../WorkbenchContext";
++import PromptActions from "../PromptActions";
++
++vi.mock("src/auth/hooks", () => ({
++  useAuthContext: () => ({
++    user: { organization_role: "Owner" },
++    role: "Owner",
++  }),
++}));
++
++vi.mock("../../hooks/use-prompt-versions", () => ({
++  usePromptVersions: () => ({ versions: [], refetch: vi.fn() }),
++}));
++
++it("blocks Run Prompt until the edit has a draft version", () => {
++  const client = new QueryClient();
++  const saveAndRun = vi.fn();
++  const view = (version, isDraft, isAddingDraft) => (
++    <QueryClientProvider client={client}>
++      <PromptWorkbenchContext.Provider
++        value={{
++          currentTab: "Playground",
++          selectedVersions: [{ id: "prompt", version, isDraft }],
++          modelConfig: [{ model: "gpt-4o" }],
++          prompts: [
++            {
++              prompts: [
++                {
++                  role: "user",
++                  content: [{ type: "text", text: "Hello {{city}}" }],
++                },
++              ],
++            },
++          ],
++          variableData: { city: [isDraft ? "Tokyo" : "Paris"] },
++          templateFormat: "mustache",
++          results: [],
++          isEmptyPrompt: [],
++          promptName: "Greeting",
++          promptGeneratingStatus: [false],
++          loadingPrompt: false,
++          setVersionHistoryOpen: vi.fn(),
++          addToCompare: vi.fn(),
++          isAddingDraft,
++          saveAndRun,
++        }}
++      >
++        <MemoryRouter initialEntries={["/dashboard/workbench/create/prompt-1"]}>
++          <Routes>
++            <Route
++              path="/dashboard/workbench/create/:id"
++              element={<PromptActions />}
++            />
++          </Routes>
++        </MemoryRouter>
++      </PromptWorkbenchContext.Provider>
++    </QueryClientProvider>
++  );
++
++  const { rerender } = render(view("V1", false, false));
++  const runButton = screen.getByRole("button", { name: "Run Prompt" });
++  expect(runButton).toBeEnabled();
++
++  // The edit clears the version before the draft request reports itself pending.
++  rerender(view(null, true, false));
++  expect(runButton).toBeDisabled();
++  expect(runButton).toHaveAttribute("aria-busy", "true");
++  fireEvent.click(runButton);
++  expect(saveAndRun).not.toHaveBeenCalled();
++
++  rerender(view(null, true, true));
++  expect(runButton).toBeDisabled();
++  expect(runButton).toHaveAttribute("aria-busy", "true");
++
++  rerender(view("V2", true, false));
++  expect(runButton).toBeEnabled();
++  expect(runButton).not.toHaveAttribute("aria-busy", "true");
++  fireEvent.click(runButton);
++  expect(saveAndRun).toHaveBeenCalledTimes(1);
++});
+-- 
+2.43.0
+
+
+From 230f680f35119d47d9ed193c4fea51b21226fbc5 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:52:51 +0000
+Subject: [PATCH 13/14] Add record-only pre-walks for Observe, dataset editing,
+ run prompt, API keys and the app shell
+
+---
+ e2e/flows/ome146-pre/dataset-edit.spec.ts | 627 ++++++++++++++++++++++
+ e2e/flows/ome146-pre/keys-shell.spec.ts   | 564 +++++++++++++++++++
+ e2e/flows/ome146-pre/observe.spec.ts      | 446 +++++++++++++++
+ e2e/flows/ome146-pre/run-prompt.spec.ts   | 546 +++++++++++++++++++
+ 4 files changed, 2183 insertions(+)
+ create mode 100644 e2e/flows/ome146-pre/dataset-edit.spec.ts
+ create mode 100644 e2e/flows/ome146-pre/keys-shell.spec.ts
+ create mode 100644 e2e/flows/ome146-pre/observe.spec.ts
+ create mode 100644 e2e/flows/ome146-pre/run-prompt.spec.ts
+
+diff --git a/e2e/flows/ome146-pre/dataset-edit.spec.ts b/e2e/flows/ome146-pre/dataset-edit.spec.ts
+new file mode 100644
+index 000000000..f69f61873
+--- /dev/null
++++ b/e2e/flows/ome146-pre/dataset-edit.spec.ts
+@@ -0,0 +1,627 @@
++import type { Locator, Page } from "@playwright/test";
++import { ApiError } from "../../lib/api-client";
++import type { ApiClient } from "../../lib/api-client";
++import { test, expect } from "../../lib/fixtures";
++import { flowAnnotation } from "../../lib/flow-meta";
++import { areaRecorder, WALK_VIEWPORTS, walkStep, vpLabel } from "./walk-kit";
++
++type Walk = Parameters<Parameters<typeof walkStep>[4]>[0];
++type Recorder = ReturnType<typeof areaRecorder>;
++type Column = { id: string; name: string };
++type Row = { row_id: string; order: number } & Record<string, unknown>;
++type Table = { column_config: Column[]; table: Row[] };
++type Seed = {
++  name: string;
++  id?: string;
++  columns?: Column[];
++  rowIds?: string[];
++};
++
++// blank-grid.spec.ts and dataset-schema.spec.ts pin the manual-create and cell-write payloads.
++const CREATE = "/model-hub/develops/create-dataset-manually/";
++const developApi = (id: string, action: string) =>
++  `/model-hub/develops/${id}/${action}/`;
++const readTable = async (api: ApiClient, id: string) =>
++  (
++    await api.get<{ result: Table }>(developApi(id, "get-dataset-table"), {
++      current_page_index: 0,
++      page_size: 25,
++    })
++  ).result;
++// routes/paths.js and DevelopView.jsx: the list and the dataset's Data tab.
++const LIST = "/dashboard/develop";
++const gridUrl = (id: string) => `${LIST}/${encodeURIComponent(id)}?tab=data`;
++const COLUMNS = [
++  { name: "question", type: "text", role: "input" },
++  { name: "expected", type: "text", role: "expected" },
++];
++const ROWS = [
++  ["Where is my order?", "Share the tracking link"],
++  ["Can I change my address?", "Check shipment status"],
++  ["How do I return an item?", "Explain the return window"],
++];
++const EDITED = "Where can I track my order?";
++const CANCELLED = "Temporary wording to discard";
++const NEW_COLUMN = "review_notes";
++const READY = 20_000;
++const ACTION = 5_000;
++
++// Only copy the status/path, not a Playwright request dump or arbitrary API body.
++const errorFact = (error: unknown) =>
++  error instanceof ApiError
++    ? `HTTP ${error.status} ${error.path}`
++    : error instanceof Error
++      ? error.name
++      : "unknown error";
++
++async function seedDataset(
++  api: ApiClient,
++  rec: Recorder,
++  label: string,
++  name: string,
++) {
++  const seed: Seed = { name };
++  rec.seeds[label] = seed;
++  try {
++    const { result } = await api.post<{ result: { dataset_id: string } }>(
++      CREATE,
++      {
++        dataset_name: name,
++        model_type: "GenerativeLLM",
++        number_of_rows: ROWS.length,
++        number_of_columns: COLUMNS.length,
++        columns: COLUMNS,
++      },
++    );
++    expect(result?.dataset_id).toBeTruthy();
++    seed.id = result.dataset_id;
++    const table = await readTable(api, seed.id);
++    seed.columns = table.column_config;
++    seed.rowIds = table.table
++      .slice()
++      .sort((a, b) => a.order - b.order)
++      .map((row) => row.row_id);
++    expect(seed.rowIds).toHaveLength(ROWS.length);
++    expect(seed.columns.map((column) => column.name)).toEqual(
++      COLUMNS.map((column) => column.name),
++    );
++  } catch (error) {
++    rec.issues.push(
++      `${label}: dataset creation/table seed failed (${errorFact(error)})`,
++    );
++  }
++  if (!seed.id || !seed.columns || !seed.rowIds) return seed;
++  for (const [i, rowId] of seed.rowIds.slice(0, ROWS.length).entries()) {
++    for (const [j, column] of COLUMNS.entries()) {
++      const columnId = seed.columns.find((c) => c.name === column.name)?.id;
++      if (!columnId) continue;
++      try {
++        await api.post(developApi(seed.id, "update_cell_value"), {
++          row_id: rowId,
++          column_id: columnId,
++          new_value: ROWS[i][j],
++        });
++      } catch (error) {
++        rec.issues.push(
++          `${label}: row ${i + 1} ${column.name} seed failed (${errorFact(error)})`,
++        );
++      }
++    }
++  }
++  return seed;
++}
++
++const datasetEntry = (page: Page, name: string) =>
++  page
++    .getByRole("link", { name, exact: true })
++    .or(page.getByRole("button", { name: `Open ${name}`, exact: true }));
++const pendingChanges = (page: Page) =>
++  page.getByRole("status", { name: "Unsaved changes", exact: true });
++// DevelopDataV2 pins AG Grid row-id to row_id; col-id is the returned column UUID.
++const rowInGrid = (page: Page, rowId: string) =>
++  page.locator(`.ag-row[row-id=${JSON.stringify(rowId)}]`);
++const dataCell = (page: Page, rowId: string, columnId: string) =>
++  rowInGrid(page, rowId).locator(`[col-id=${JSON.stringify(columnId)}]`);
++const go = (page: Page, path: string) =>
++  page.goto(path, { waitUntil: "domcontentloaded", timeout: READY });
++
++async function openGrid(w: Walk, seed: Seed) {
++  await go(w.page, seed.id ? gridUrl(seed.id) : LIST);
++  return waitForGrid(w, seed);
++}
++
++async function waitForGrid(w: Walk, seed: Seed) {
++  if (!seed.id) {
++    w.note(
++      "Dataset ID unavailable after seeding; showing the datasets page instead.",
++    );
++    await w.shot("no-dataset");
++    return false;
++  }
++  const cell =
++    seed.rowIds?.[0] && seed.columns?.[0]?.id
++      ? dataCell(w.page, seed.rowIds[0], seed.columns[0].id)
++      : w.page.locator(
++          ".dataset-table .ag-center-cols-container .ag-row[row-id]",
++        );
++  if (await w.wait(cell, "Dataset grid with seeded rows", READY)) return true;
++  await w.shot("grid-unavailable");
++  return false;
++}
++
++async function inspectTable(w: Walk, api: ApiClient, id: string) {
++  try {
++    return await readTable(api, id);
++  } catch (error) {
++    w.note(`Table readback unavailable (${errorFact(error)})`);
++  }
++}
++
++function cellValue(table: Table, rowId: string, columnId: string) {
++  const cell = table.table.find((row) => row.row_id === rowId)?.[columnId] as
++    { cell_value?: unknown } | undefined;
++  return cell?.cell_value ?? null;
++}
++
++async function hidden(w: Walk, locator: Locator, label: string) {
++  try {
++    await locator.first().waitFor({ state: "hidden", timeout: READY });
++    w.reach(label);
++  } catch {
++    w.note(`${label}: still visible`);
++  }
++}
++
++async function questionEditor(w: Walk, seed: Seed, index: number) {
++  const rowId = seed.rowIds?.[index];
++  const columnId = seed.columns?.find(
++    (column) => column.name === "question",
++  )?.id;
++  if (!rowId || !columnId) {
++    w.note("Question row or column ID unavailable from the seed");
++    await w.shot("edit-unavailable");
++    return;
++  }
++  const cell = dataCell(w.page, rowId, columnId);
++  try {
++    await cell.dblclick({ timeout: ACTION });
++  } catch {
++    w.note("Question cell was not hittable for a double-click");
++    await w.shot("edit-unavailable");
++    return;
++  }
++  // TextCellEditor.js is the desktop popup; TextCellSheet.jsx labels its phone input by column.
++  const sheet = w.page.getByRole("textbox", { name: "question", exact: true });
++  const editor = sheet.or(
++    w.page.getByRole("textbox", { name: "Edit question", exact: true }),
++  );
++  if (!(await w.wait(editor, "Question cell editor"))) {
++    await w.shot("edit-unavailable");
++    return;
++  }
++  return {
++    cell,
++    editor: editor.first(),
++    sheet: await sheet.isVisible(),
++    rowId,
++    columnId,
++  };
++}
++
++async function saveVersion(w: Walk) {
++  const review = pendingChanges(w.page).getByRole("button", {
++    name: "Review & save version",
++    exact: true,
++  });
++  if (!(await w.click(review, "Review & save version"))) return false;
++  const submit = w.page.getByTestId("save-version-submit");
++  await w.wait(submit, "Save version dialog");
++  await w.shot("review-version");
++  if (!(await w.click(submit, "Save version"))) return false;
++  await hidden(w, submit, "Save version dialog closed");
++  return true;
++}
++
++// These are the supported real write paths in versioned and classic builds.
++function recordWrites(w: Walk, id: string) {
++  const watched = new Set([
++    `/model-hub/datasets/${id}/versions/`,
++    developApi(id, "update_cell_value"),
++    developApi(id, "add_empty_rows"),
++    developApi(id, "add_static_column"),
++  ]);
++  w.page.on("response", (response) => {
++    const path = new URL(response.url()).pathname;
++    if (response.request().method() === "POST" && watched.has(path)) {
++      w.note(`POST ${path}: HTTP ${response.status()}`);
++    }
++  });
++}
++
++async function closeRow(w: Walk) {
++  // RowPanelShell uses Back to rows on phones, Close on desktop.
++  const panel = w.page.getByTestId("row-panel");
++  const back = panel.getByRole("button", { name: "Back to rows", exact: true });
++  if (
++    await w.click(
++      (await back.isVisible())
++        ? back
++        : panel.getByRole("button", { name: "Close", exact: true }),
++      "Close Row view",
++    )
++  ) {
++    await hidden(w, panel, "Row view closed");
++  }
++}
++
++test(
++  "OME-E2E-001: record the dataset editing walk",
++  {
++    tag: ["@flow", "@experiments-serial"],
++    annotation: flowAnnotation({
++      id: "OME-E2E-001",
++      area: "ome146-pre",
++      userGoal:
++        "Find a dataset, update its contents and inspect a row without losing a saved value when cancelling an edit",
++      steps: [
++        "browse and search the datasets list",
++        "open the dataset grid",
++        "edit and save a text cell",
++        "add one blank row",
++        "add a text column",
++        "open and close Row view",
++        "cancel an unsaved cell edit",
++      ],
++      browserChecks: [
++        "Record-only: save screenshots and observations for human review on desktop light, phone light and desktop dark; no product assertions",
++      ],
++    }),
++  },
++  async ({ actor, context }, testInfo) => {
++    test.setTimeout(1_200_000);
++    const rec = areaRecorder("dataset-edit", process.env.E2E_ARM ?? "base");
++    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
++    // Mutations in one viewport must not alter the starting data for other viewports.
++    const seeds: Seed[] = [];
++    for (const [index, viewport] of WALK_VIEWPORTS.entries()) {
++      seeds.push(
++        await seedDataset(
++          actor.api,
++          rec,
++          vpLabel(viewport),
++          `Support QA ${suffix}-${index + 1}`,
++        ),
++      );
++      rec.save();
++    }
++
++    for (const [index, viewport] of WALK_VIEWPORTS.entries()) {
++      const seed = seeds[index];
++      await walkStep(context, rec, "01-datasets-list", viewport, async (w) => {
++        await go(w.page, LIST);
++        const entry = datasetEntry(w.page, seed.name);
++        await w.wait(
++          seed.id
++            ? entry
++            : w.page.getByRole("button", { name: "New dataset", exact: true }),
++          "Datasets landing",
++          READY,
++        );
++        await w.shot("landing");
++        if (!seed.id) return;
++        const search = w.page.getByRole("textbox", {
++          name: "Search datasets",
++          exact: true,
++        });
++        if (!(await w.wait(search, "Dataset search"))) return;
++        const noMatch = `no-dataset-${suffix}`;
++        await search.fill(noMatch, { timeout: ACTION });
++        await w.wait(
++          w.page.getByText(`No datasets match "${noMatch}"`, { exact: true }),
++          "No matching datasets",
++        );
++        await w.shot("no-match");
++        if (
++          await w.click(
++            w.page.getByRole("button", { name: "Clear search", exact: true }),
++            "Clear search",
++          )
++        ) {
++          await w.wait(entry, "Seeded dataset visible again");
++          await w.shot("search-cleared");
++        }
++      });
++
++      await walkStep(context, rec, "02-open-grid", viewport, async (w) => {
++        await go(w.page, LIST);
++        const entry = datasetEntry(w.page, seed.name);
++        if (
++          !seed.id ||
++          !(await w.wait(entry, "Dataset link or phone card", READY)) ||
++          !(await w.click(entry, "Open dataset"))
++        ) {
++          await w.shot("list-open-unavailable");
++          if (!seed.id) return;
++          w.note(
++            "Using the seeded dataset URL after the list entry could not be opened",
++          );
++          await go(w.page, gridUrl(seed.id));
++        }
++        if (await waitForGrid(w, seed)) await w.shot("grid-landing");
++      });
++
++      await walkStep(context, rec, "03-edit-cell", viewport, async (w) => {
++        if (!(await openGrid(w, seed)) || !seed.id) return;
++        recordWrites(w, seed.id);
++        const edit = await questionEditor(w, seed, 0);
++        if (!edit) return;
++        w.note(
++          `Editor opened with ${JSON.stringify(await edit.editor.inputValue({ timeout: ACTION }))}`,
++        );
++        await edit.editor.fill(EDITED, { timeout: ACTION });
++        await w.shot("editing");
++        if (edit.sheet) {
++          if (
++            !(await w.click(
++              w.page.getByRole("button", { name: "Save", exact: true }),
++              "Save the cell editor",
++            ))
++          )
++            return;
++        } else {
++          await edit.editor.press("Enter", { timeout: ACTION });
++        }
++        await hidden(w, edit.editor, "Cell editor closed");
++        if (await pendingChanges(w.page).isVisible()) {
++          await w.shot("pending-edit");
++          await saveVersion(w);
++        }
++        await w.wait(
++          edit.cell.getByText(EDITED, { exact: true }),
++          "Updated text in grid",
++        );
++        await w.shot("after-save");
++        const table = await inspectTable(w, actor.api, seed.id);
++        if (table)
++          w.note(
++            `Saved question from table API: ${JSON.stringify(cellValue(table, edit.rowId, edit.columnId))}`,
++          );
++      });
++
++      await walkStep(context, rec, "04-add-blank-row", viewport, async (w) => {
++        if (!(await openGrid(w, seed)) || !seed.id) return;
++        recordWrites(w, seed.id);
++        if (
++          !(await w.click(
++            w.page.getByRole("button", { name: "Add rows", exact: true }),
++            "Open Add rows",
++          ))
++        ) {
++          await w.shot("add-rows-unavailable");
++          return;
++        }
++        await w.shot("row-options");
++        if (
++          !(await w.click(
++            w.page.getByText("Add a blank row", { exact: true }),
++            "Add a blank row",
++          ))
++        )
++          return;
++        // AddRowDrawer can stage a new row immediately or open SetEmptyRow's count dialog.
++        const countDialog = w.page
++          .getByRole("dialog")
++          .filter({ hasText: "Add empty rows" });
++        const draft = w.page.getByTestId("row-panel");
++        if (
++          !(await w.wait(
++            countDialog.or(draft),
++            "Blank row count dialog or draft Row view",
++          ))
++        ) {
++          await w.shot("blank-row-unavailable");
++          return;
++        }
++        if (await countDialog.isVisible()) {
++          if (
++            !(await w.click(
++              countDialog.getByLabel("No. of rows to create", { exact: true }),
++              "Choose a row count",
++            ))
++          )
++            return;
++          if (
++            !(await w.click(
++              w.page.getByRole("menuitem", { name: "1", exact: true }),
++              "Choose exactly one row",
++            ))
++          )
++            return;
++          await w.shot("one-row-confirmation");
++          if (
++            !(await w.click(
++              countDialog.getByRole("button", {
++                name: "Add rows",
++                exact: true,
++              }),
++              "Confirm add rows",
++            ))
++          )
++            return;
++          await hidden(w, countDialog, "Add empty rows dialog closed");
++        } else {
++          await w.shot("draft-row");
++          await closeRow(w);
++          await saveVersion(w);
++        }
++        const table = await inspectTable(w, actor.api, seed.id);
++        if (table && seed.rowIds) {
++          const added = table.table.filter(
++            (row) => !seed.rowIds?.includes(row.row_id),
++          );
++          w.note(
++            `Table API: ${table.table.length} rows; ${added.length} new row(s), values ${JSON.stringify(
++              added.map((row) =>
++                table.column_config.map((column) =>
++                  cellValue(table, row.row_id, column.id),
++                ),
++              ),
++            )}`,
++          );
++          if (added[0])
++            await w.wait(rowInGrid(w.page, added[0].row_id), "New row in grid");
++        }
++        await w.shot("after-add-row");
++      });
++
++      await walkStep(context, rec, "05-add-column", viewport, async (w) => {
++        if (!(await openGrid(w, seed)) || !seed.id) return;
++        recordWrites(w, seed.id);
++        // DevelopDataRightSection puts the static Add column action in More at every width.
++        if (
++          !(await w.click(
++            w.page.getByRole("button", { name: "More actions", exact: true }),
++            "Grid More actions",
++          ))
++        ) {
++          await w.shot("add-column-unavailable");
++          return;
++        }
++        await w.shot("more-actions");
++        if (
++          !(await w.click(
++            w.page.getByRole("menuitem", { name: /^Add column\b/i }),
++            "Add column",
++          ))
++        )
++          return;
++        const types = w.page.getByRole("dialog", {
++          name: "Add Columns",
++          exact: true,
++        });
++        await w.wait(types, "Add Columns type picker");
++        await w.shot("column-types");
++        if (
++          !(await w.click(
++            types.getByRole("button", { name: "Text", exact: true }),
++            "Text column type",
++          ))
++        )
++          return;
++        const form = w.page.getByRole("dialog", {
++          name: "Text Column",
++          exact: true,
++        });
++        const name = form.getByRole("textbox", {
++          name: "Column name",
++          exact: true,
++        });
++        if (!(await w.wait(name, "Column name field"))) return;
++        await name.fill(NEW_COLUMN, { timeout: ACTION });
++        await w.shot("column-form");
++        if (
++          !(await w.click(
++            form.getByRole("button", { name: "Add Column", exact: true }),
++            "Confirm Add Column",
++          ))
++        )
++          return;
++        await hidden(w, form, "Add Column dialog closed");
++        await w.shot("after-add-column");
++        const table = await inspectTable(w, actor.api, seed.id);
++        if (table)
++          w.note(
++            `Table API columns: ${table.column_config.map((column) => column.name).join(", ")}`,
++          );
++        const header = w.page
++          .getByRole("columnheader")
++          .filter({ hasText: NEW_COLUMN });
++        // A phone grid virtualizes off-screen headers. Scroll the real grid, not the page.
++        const horizontal = w.page.locator(
++          ".dataset-table .ag-body-horizontal-scroll-viewport",
++        );
++        if (!(await header.isVisible()) && (await horizontal.count())) {
++          for (const fraction of [0.25, 0.5, 0.75, 1]) {
++            await horizontal.evaluate(
++              (el, f) => {
++                el.scrollLeft = f * (el.scrollWidth - el.clientWidth);
++              },
++              fraction,
++              { timeout: ACTION },
++            );
++            if (await header.isVisible()) break;
++          }
++        }
++        if (await w.wait(header, "Added column header in grid")) {
++          await header.scrollIntoViewIfNeeded({ timeout: ACTION });
++          await w.shot("new-column-in-grid");
++        }
++      });
++
++      await walkStep(context, rec, "06-row-detail", viewport, async (w) => {
++        if (!(await openGrid(w, seed))) return;
++        const rowId = seed.rowIds?.[0];
++        if (!rowId) {
++          w.note("Row ID unavailable; no known row to open");
++          await w.shot("row-unavailable");
++          return;
++        }
++        const rowNumber = dataCell(w.page, rowId, "system:order");
++        const questionId = seed.columns?.find(
++          (column) => column.name === "question",
++        )?.id;
++        const target =
++          (await rowNumber.isVisible()) || !questionId
++            ? rowNumber
++            : dataCell(w.page, rowId, questionId);
++        const panel = w.page.getByTestId("row-panel");
++        await w.click(target, "Open first row from the grid");
++        await w.wait(
++          panel.getByRole("button", { name: `Copy ID ${rowId}`, exact: true }),
++          "Row view with seeded row ID",
++          READY,
++        );
++        await w.shot("row-detail");
++        if (await panel.isVisible()) {
++          await closeRow(w);
++          await w.shot("back-to-grid");
++        }
++      });
++
++      await walkStep(context, rec, "07-cancel-edit", viewport, async (w) => {
++        if (!(await openGrid(w, seed)) || !seed.id) return;
++        recordWrites(w, seed.id);
++        const edit = await questionEditor(w, seed, 1);
++        if (!edit) return;
++        const original = await edit.editor.inputValue({ timeout: ACTION });
++        w.note(
++          `Value before cancellation attempt: ${JSON.stringify(original)}`,
++        );
++        await edit.editor.fill(CANCELLED, { timeout: ACTION });
++        await w.shot("uncommitted-edit");
++        if (edit.sheet) {
++          if (
++            !(await w.click(
++              w.page.getByRole("button", { name: "Cancel", exact: true }),
++              "Cancel the cell editor",
++            ))
++          )
++            return;
++        } else {
++          await edit.editor.press("Escape", { timeout: ACTION });
++          w.reach("Pressed Escape in cell editor");
++        }
++        await hidden(w, edit.editor, "Cell editor closed after cancel");
++        await w.shot("after-cancel");
++        w.note(
++          `Pending changes visible after cancel: ${await pendingChanges(w.page).isVisible()}`,
++        );
++        const table = await inspectTable(w, actor.api, seed.id);
++        if (table)
++          w.note(
++            `Question after cancel from table API: ${JSON.stringify(cellValue(table, edit.rowId, edit.columnId))}`,
++          );
++      });
++    }
++  },
++);
+diff --git a/e2e/flows/ome146-pre/keys-shell.spec.ts b/e2e/flows/ome146-pre/keys-shell.spec.ts
+new file mode 100644
+index 000000000..e59e44f29
+--- /dev/null
++++ b/e2e/flows/ome146-pre/keys-shell.spec.ts
+@@ -0,0 +1,564 @@
++import {
++  request,
++  type BrowserContext,
++  type Locator,
++  type Page,
++} from "@playwright/test";
++import { authInitScript } from "../../lib/auth";
++import { E2E } from "../../lib/env";
++import { test } from "../../lib/fixtures";
++import { flowAnnotation } from "../../lib/flow-meta";
++import { createPersonalKey } from "../../lib/personal-key";
++import { provisionActor } from "../../lib/provisioning";
++import {
++  WALK_VIEWPORTS,
++  areaRecorder,
++  vpLabel,
++  walkStep,
++  type WalkViewport,
++} from "./walk-kit";
++
++// routes/sections/dashboard.jsx: the dashboard index redirects to Datasets;
++// the Settings route renders DevKeysPage, not the legacy `api_keys` grid.
++const DASHBOARD = "/dashboard";
++const SETTINGS = "/dashboard/settings";
++const KEYS = `${SETTINGS}/keys`;
++const UNKNOWN = `${DASHBOARD}/ome146-pre-not-found`;
++// sections/keys/view/KeysEmptyState.jsx
++const EMPTY =
++  "No API keys yet. Create a personal key to use the SDK, CLI or OTLP.";
++// sections/oss-first-run/ossFlowState.js and flows/auth/logout-clears-previous-account.spec.ts
++const OSS_VALIDATION_DONE = "oss_validation_done";
++const UI_READY = 20_000;
++
++type Walk = Parameters<Parameters<typeof walkStep>[4]>[0];
++const phone = (viewport: WalkViewport) => viewport.width === 390;
++const go = (page: Page, path: string) =>
++  page.goto(path, { waitUntil: "domcontentloaded" });
++const button = (scope: Page | Locator, name: string) =>
++  scope.getByRole("button", { name, exact: true });
++const heading = (page: Page, name: string) =>
++  page.getByRole("heading", { name, exact: true });
++const dialog = (page: Page, name: string) => page.getByRole("dialog", { name });
++const keyActions = (page: Page, name: string) =>
++  button(page, `Actions for ${name}`);
++const hidden = async (locator: Locator) =>
++  locator.waitFor({ state: "hidden", timeout: UI_READY }).then(
++    () => true,
++    () => false,
++  );
++
++async function openNavigation(w: Walk, viewport: WalkViewport) {
++  return (
++    !phone(viewport) ||
++    (await w.click(button(w.page, "Open navigation"), "open phone navigation"))
++  );
++}
++
++async function openSwitcher(w: Walk, viewport: WalkViewport) {
++  const menu = dialog(w.page, "Workspace and account");
++  return (
++    (await openNavigation(w, viewport)) &&
++    (await w.click(
++      button(w.page, "Switch workspace"),
++      "open workspace and account menu",
++    )) &&
++    (await w.wait(menu, "workspace and account menu"))
++  );
++}
++
++// CreateApiKey.jsx uses read-only multiline fields for the API key, secret,
++// and shell snippet. Hide their pixels (not their layout) before submitting
++// so even walkStep's error screenshots cannot capture those values.
++// Opacity also keeps the clipboard fallback's temporary textarea focusable.
++async function protectRevealShots(page: Page) {
++  const style = await page.addStyleTag({
++    content: '[role="dialog"] textarea[readonly] { opacity: 0 !important; }',
++  });
++  return style.evaluate(() => {
++    const probe = document.createElement("div");
++    probe.setAttribute("role", "dialog");
++    const field = document.createElement("textarea");
++    field.readOnly = true;
++    probe.append(field);
++    document.body.append(probe);
++    const hidden = getComputedStyle(field).opacity === "0";
++    probe.remove();
++    return hidden;
++  });
++}
++
++// Match the existing Settings personal-key flow: show-once values must not
++// enter Playwright traces, videos, or automatic failure screenshots.
++test.use({ trace: "off", screenshot: "off", video: "off" });
++
++test(
++  "OME146-PRE-KEYS-SHELL: walk API keys and the authenticated app shell",
++  {
++    tag: ["@flow", "@experiments-serial"],
++    annotation: flowAnnotation({
++      id: "OME146-PRE-KEYS-SHELL",
++      area: "ome146-pre",
++      userGoal:
++        "Find API keys through Settings, create and save a personal key, and understand the shell, delete, empty, and not-found states.",
++      steps: [
++        "land on the dashboard and inspect the navigation shell",
++        "collapse and expand the desktop rail, or open and close the phone drawer",
++        "inspect the combined workspace and account menu and its appearance choices",
++        "open Settings and follow the Organization API keys link",
++        "inspect the masked personal key list",
++        "inspect form validation and create, copy, and dismiss a personal key per viewport",
++        "inspect the delete dialog, cancel it, then reopen and delete only that viewport's key",
++        "inspect the empty list with a fresh identity and cancel the form opened from its call to action",
++        "open an unknown dashboard URL and use the not-found recovery link",
++      ],
++      browserChecks: [
++        "Record-only screenshot and fact collection at all three walk viewports; no product assertions.",
++      ],
++    }),
++  },
++  async ({ browser, context, actor }) => {
++    test.setTimeout(1_200_000);
++    const rec = areaRecorder("keys-shell", process.env.E2E_ARM ?? "base");
++    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
++    const seededName = `e2e-pre-seed-${suffix}`;
++    const createdName = (viewport: WalkViewport) =>
++      `e2e-pre-${vpLabel(viewport)}-${suffix}`;
++
++    try {
++      const seeded = await createPersonalKey(actor.api, seededName);
++      if (!seeded?.key_id) throw new Error("issuer did not return a key ID");
++      rec.seeds.seededKey = { id: seeded.key_id, name: seededName };
++    } catch (error) {
++      rec.issues.push(
++        `personal-key seed failed (${error instanceof Error ? error.name : "unknown error"})`,
++      );
++    }
++    rec.save();
++
++    const eachViewport = async (
++      step: string,
++      fn: (w: Walk, viewport: WalkViewport) => Promise<void>,
++      walkContext: BrowserContext = context,
++    ) => {
++      for (const viewport of WALK_VIEWPORTS) {
++        await walkStep(walkContext, rec, step, viewport, (w) =>
++          fn(w, viewport),
++        );
++      }
++    };
++
++    await eachViewport("01-dashboard-landing", async ({ page, shot, wait }) => {
++      await go(page, DASHBOARD);
++      await wait(
++        heading(page, "Datasets"),
++        "dashboard index resolves to Datasets",
++        UI_READY,
++      );
++      await shot("landing");
++    });
++
++    await eachViewport(
++      "02-navigation-shell",
++      async ({ page, shot, wait, click, note }, viewport) => {
++        await go(page, DASHBOARD);
++        const collapse = button(page, "Collapse sidebar");
++        const expand = button(page, "Expand sidebar");
++        if (phone(viewport)) {
++          await wait(
++            button(page, "Open navigation"),
++            "mobile navigation bar",
++            UI_READY,
++          );
++          note("desktop sidebar controls do not apply on phone");
++          await shot("mobile-bar");
++          return;
++        }
++        await wait(collapse, "expanded desktop navigation", UI_READY);
++        await shot("nav-expanded");
++        if (await click(collapse, "collapse sidebar")) {
++          await wait(expand, "collapsed desktop navigation");
++          await shot("nav-collapsed");
++          if (await click(expand, "expand sidebar")) {
++            await wait(collapse, "expanded desktop navigation restored");
++            await shot("nav-expanded-again");
++          }
++        }
++      },
++    );
++
++    await eachViewport("03-phone-nav-drawer", async (w, viewport) => {
++      const { page, shot, click, wait, note } = w;
++      await go(page, DASHBOARD);
++      if (!phone(viewport)) {
++        await wait(
++          button(page, "Collapse sidebar"),
++          "desktop navigation",
++          UI_READY,
++        );
++        note("phone drawer does not apply on desktop");
++        await shot("desktop-no-drawer");
++        return;
++      }
++      const nav = page.getByRole("navigation", {
++        name: "Main navigation",
++        exact: true,
++      });
++      await wait(
++        button(page, "Open navigation"),
++        "mobile navigation bar",
++        UI_READY,
++      );
++      await shot("before-open");
++      if (await openNavigation(w, viewport)) {
++        await wait(nav, "open phone navigation drawer");
++        await shot("drawer-open");
++        if (
++          await click(button(nav, "Close navigation"), "close phone navigation")
++        ) {
++          if (!(await hidden(nav)))
++            note("phone navigation drawer did not close");
++          await shot("after-close");
++        }
++      }
++    });
++
++    await eachViewport("04-account-workspace-menu", async (w, viewport) => {
++      const { page, shot, wait, click } = w;
++      await go(page, DASHBOARD);
++      await wait(
++        phone(viewport)
++          ? button(page, "Open navigation")
++          : button(page, "Switch workspace"),
++        "shell menu entry point",
++        UI_READY,
++      );
++      await shot("shell-menu-entry");
++      if (!(await openSwitcher(w, viewport))) return;
++      const menu = dialog(page, "Workspace and account");
++      await wait(
++        menu.getByText("Account", { exact: true }),
++        "Account section of the shared menu",
++      );
++      await shot("workspace-account-menu");
++      if (
++        await click(button(menu, "Theme"), "open account appearance submenu")
++      ) {
++        await wait(
++          menu.getByRole("group", { name: "Appearance", exact: true }),
++          "appearance choices",
++        );
++        await shot("appearance-choices");
++      }
++    });
++
++    await eachViewport("05-settings-sidebar", async (w, viewport) => {
++      const { page, shot, click, wait, note } = w;
++      await go(page, DASHBOARD);
++      await wait(
++        phone(viewport)
++          ? button(page, "Open navigation")
++          : button(page, "Switch workspace"),
++        "shell menu entry point",
++        UI_READY,
++      );
++      const orgSettings = button(
++        dialog(page, "Workspace and account"),
++        "Organization settings",
++      );
++      if (
++        !(await openSwitcher(w, viewport)) ||
++        !(await click(orgSettings, "open Organization settings"))
++      ) {
++        note(
++          "using the Settings index because the Organization settings control was unavailable",
++        );
++        await go(page, SETTINGS);
++      }
++      await page
++        .waitForURL(/\/dashboard\/settings\//, { timeout: UI_READY })
++        .catch(() => note("Settings route was not reached"));
++      if (phone(viewport)) {
++        // The app closes the drawer on navigation; wait for the bar to be exposed again.
++        await wait(
++          button(page, "Open navigation"),
++          "Settings mobile navigation bar",
++          UI_READY,
++        );
++        await openNavigation(w, viewport);
++      }
++      const apiKeys = page.getByRole("link", { name: "API keys", exact: true });
++      await wait(apiKeys, "Organization API keys link", UI_READY);
++      await shot("settings-sidebar");
++      if (!(await click(apiKeys, "follow Organization API keys link"))) return;
++      await wait(heading(page, "Keys"), "Settings Keys page", UI_READY);
++      await shot("keys-from-settings");
++      if (await openNavigation(w, viewport)) {
++        await wait(
++          apiKeys.and(page.locator('[aria-current="page"]')),
++          "API keys current in Settings",
++        );
++        await shot("settings-api-keys-selected");
++      }
++    });
++
++    await eachViewport("06-keys-list", async ({ page, shot, wait }) => {
++      await go(page, KEYS);
++      await wait(heading(page, "Keys"), "keys heading", UI_READY);
++      const seededRow = keyActions(page, seededName);
++      await wait(seededRow, "seeded row in masked list", UI_READY);
++      await shot("list-masked");
++    });
++
++    await eachViewport(
++      "07-create-reveal-copy",
++      async ({ page, shot, click, wait, note, reach }, viewport) => {
++        const name = createdName(viewport);
++        await go(page, KEYS);
++        await wait(heading(page, "Keys"), "keys heading", UI_READY);
++        await shot("before-create");
++        if (!(await click(button(page, "Add API Key"), "open create key form")))
++          return;
++        const form = dialog(page, "Create a personal key");
++        if (!(await wait(form, "create key form"))) return;
++        await shot("create-form");
++        const field = form.getByRole("textbox", {
++          name: "Key name",
++          exact: true,
++        });
++        const submit = button(form, "Create a key");
++        await field.fill("");
++        if (await submit.isDisabled())
++          reach("blank key name disables submission");
++        else
++          note(
++            "blank key name did not disable submission; no blank form was submitted",
++          );
++        await shot("blank-name");
++        await field.fill(name);
++        if (!(await protectRevealShots(page))) {
++          note("redaction stylesheet failed; key not submitted");
++          return;
++        }
++        if (!(await click(submit, "create personal key"))) return;
++        const reveal = dialog(page, "Save your personal key");
++        if (!(await wait(reveal, "one-time key reveal", UI_READY))) {
++          await shot("create-result-unavailable");
++          return;
++        }
++        rec.seeds[`browserKey-${vpLabel(viewport)}`] = { name };
++        note(
++          "Raw key, secret and shell snippet are hidden in screenshots only.",
++        );
++        await shot("reveal-redacted");
++        const copy = button(reveal, "Copy API key");
++        if (await click(copy, "copy API key")) {
++          // The accessible label stays 'Copy API key'; the visible text flashes briefly.
++          await wait(
++            copy.filter({ hasText: /^Copied$/ }),
++            "copy feedback",
++            2_000,
++          );
++          await shot("after-copy-redacted");
++          await page
++            .evaluate(() => navigator.clipboard.writeText(""))
++            .catch(() => undefined);
++        }
++        if (
++          await click(button(reveal, "I saved it"), "dismiss one-time reveal")
++        ) {
++          if (!(await hidden(reveal))) note("reveal dialog did not close");
++          await wait(
++            keyActions(page, name),
++            "created key in masked list",
++            UI_READY,
++          );
++          await shot("after-save");
++        }
++      },
++    );
++
++    await eachViewport(
++      "08-delete-confirmation",
++      async ({ page, shot, click, wait, note, reach }, viewport) => {
++        await go(page, KEYS);
++        const action = keyActions(page, createdName(viewport));
++        const deleteItem = page.getByRole("menuitem", {
++          name: "Delete key",
++          exact: true,
++        });
++        const confirm = dialog(page, "Delete key?");
++        if (!(await wait(action, "this viewport's created key", UI_READY))) {
++          await shot("delete-target-missing");
++          return;
++        }
++        await shot("before-delete");
++        if (!(await click(action, "open created key actions"))) return;
++        await shot("actions-menu");
++        if (
++          !(await click(deleteItem, "open delete confirmation")) ||
++          !(await wait(confirm, "delete confirmation"))
++        )
++          return;
++        await shot("delete-confirmation");
++        if (!(await click(button(confirm, "Cancel"), "cancel delete"))) return;
++        if (!(await hidden(confirm)))
++          note("delete confirmation did not close after cancel");
++        await wait(action, "key still listed after cancel");
++        await shot("after-cancel");
++        if (
++          (await click(action, "reopen created key actions")) &&
++          (await click(deleteItem, "reopen delete confirmation")) &&
++          (await click(button(confirm, "Delete key"), "confirm delete"))
++        ) {
++          if (!(await hidden(confirm)))
++            note("delete confirmation stayed open after submit");
++          if (await hidden(action)) reach("deleted key no longer listed");
++          else note("deleted key action remained visible");
++          await shot("after-delete");
++        }
++      },
++    );
++
++    // The worker actor's fixture key (and any rows from sibling specs) must not
++    // be revoked. Use the proven before-key provisioning hook, as in the
++    // Settings personal-key flow, to see a genuinely empty organization.
++    const emptyWalk = async ({ page, shot, click, wait, note }: Walk) => {
++      await go(page, KEYS);
++      if (
++        !(await wait(
++          page.getByText(EMPTY, { exact: true }),
++          "empty API keys state",
++          UI_READY,
++        ))
++      ) {
++        await shot("empty-state-unavailable");
++        return;
++      }
++      await shot("empty");
++      if (
++        !(await click(
++          button(page, "Create a key"),
++          "open form from empty state",
++        ))
++      )
++        return;
++      const form = dialog(page, "Create a personal key");
++      if (!(await wait(form, "create form from empty state"))) return;
++      await shot("create-from-empty");
++      if (
++        await click(button(form, "Cancel"), "cancel without creating a key")
++      ) {
++        if (!(await hidden(form)))
++          note("create form did not close after cancel");
++        await shot("empty-after-cancel");
++      }
++    };
++    let recordedEmptyWalk = false;
++    try {
++      const apiRequest = await request.newContext({
++        baseURL: E2E.apiUrl,
++        timeout: UI_READY,
++      });
++      try {
++        await provisionActor(
++          apiRequest,
++          `keys-empty-${suffix}`,
++          async (fresh) => {
++            const emptyContext = await browser.newContext({
++              baseURL: E2E.appUrl,
++            });
++            try {
++              await emptyContext.addInitScript(authInitScript, {
++                ...fresh.tokens,
++                organizationId: fresh.organizationId,
++                workspaceId: fresh.workspaceId,
++              });
++              await eachViewport("09-empty-state", emptyWalk, emptyContext);
++              recordedEmptyWalk = true;
++            } finally {
++              await emptyContext.close();
++            }
++          },
++        );
++      } finally {
++        await apiRequest.dispose();
++      }
++    } catch (error) {
++      rec.issues.push(
++        `empty-state provisioning failed (${error instanceof Error ? error.name : "unknown error"})`,
++      );
++    }
++    if (!recordedEmptyWalk) {
++      await eachViewport(
++        "09-empty-state",
++        async ({ page, shot, wait, note }) => {
++          note(
++            "empty actor was unavailable; retaining all existing keys and recording the current list instead",
++          );
++          await go(page, KEYS);
++          await wait(heading(page, "Keys"), "keys heading", UI_READY);
++          await shot("empty-actor-unavailable");
++        },
++      );
++    }
++
++    await eachViewport(
++      "10-not-found",
++      async ({ page, shot, click, wait, note }) => {
++        await go(page, UNKNOWN);
++        const title = heading(page, "Page not found");
++        await wait(title, "app-wide not-found heading", UI_READY);
++        await shot("not-found");
++        if (
++          await click(
++            page.getByRole("link", { name: "Back to home", exact: true }),
++            "recover via Back to home",
++          )
++        ) {
++          if (!(await hidden(title)))
++            note("not-found view persisted after recovery link");
++          await wait(
++            page.getByRole("main"),
++            "home shell after recovery",
++            UI_READY,
++          );
++          await shot("after-recovery");
++        }
++      },
++    );
++
++    await eachViewport(
++      "11-oss-validation-done",
++      async ({ page, shot, click, wait }) => {
++        await go(page, UNKNOWN);
++        await page.evaluate(
++          (key) => localStorage.setItem(key, "true"),
++          OSS_VALIDATION_DONE,
++        );
++        // Recompute the root redirect with validation done before retrying recovery.
++        await page.reload({ waitUntil: "domcontentloaded" });
++        if (
++          (await wait(
++            heading(page, "Page not found"),
++            "not-found heading with validation done",
++            UI_READY,
++          )) &&
++          (await click(
++            page.getByRole("link", { name: "Back to home", exact: true }),
++            "recover via Back to home with validation done",
++          ))
++        ) {
++          await wait(
++            page.getByRole("main"),
++            "home shell after recovery with validation done",
++            UI_READY,
++          );
++        }
++        await shot("oss-validation-done");
++      },
++    );
++
++    rec.save();
++  },
++);
+diff --git a/e2e/flows/ome146-pre/observe.spec.ts b/e2e/flows/ome146-pre/observe.spec.ts
+new file mode 100644
+index 000000000..2d669501d
+--- /dev/null
++++ b/e2e/flows/ome146-pre/observe.spec.ts
+@@ -0,0 +1,446 @@
++import type { Locator, Page } from "@playwright/test";
++import { ApiError } from "../../lib/api-client";
++import { E2E } from "../../lib/env";
++import { test, expect } from "../../lib/fixtures";
++import { flowAnnotation } from "../../lib/flow-meta";
++import { sendTrace, type SeededTrace } from "../../lib/otlp";
++import { POLL } from "../../lib/state-probe";
++import { areaRecorder, WALK_VIEWPORTS, walkStep } from "./walk-kit";
++
++type Walk = Parameters<Parameters<typeof walkStep>[4]>[0];
++
++// ObserveListView.jsx opens this project route; TraceGrid.jsx renders the visible grid.
++const OBSERVE = "/dashboard/observe";
++// TraceGrid is an AG Grid server-side model: wait for a non-loading center row
++// after navigation, then scope the name cell to that rendered row.
++const TRACE_ROWS =
++  ".clean-data-table:visible .ag-center-cols-container .ag-row[row-id]:not(.ag-row-loading)";
++const TRACE_NAME_COL = '[col-id="trace_name"]';
++const TRACE_NAMES = `${TRACE_ROWS} ${TRACE_NAME_COL}`;
++const UI_READY = 60_000;
++// ProjectSerializer + ProjectViewSet.create, also used in error-feed-empty-projects.spec.ts.
++const PROJECT_CREATE = "/tracer/project/";
++const ROOTS = ["Answer a shipping question", "Explain the return window"];
++const CHILD = "Compose support reply";
++const RAW_START = "REFERENCE NOTE: ";
++const RAW_TAIL = "END OF REFERENCE NOTE";
++const STEPS = [
++  "01-traces-list",
++  "02-trace-tree",
++  "03-span-input-output",
++  "04-span-raw",
++  "05-trace-return",
++  "06-sessions",
++  "07-empty-project",
++];
++
++const goto = (page: Page, url: string) =>
++  page.goto(url, { waitUntil: "domcontentloaded", timeout: UI_READY });
++const traceCell = (page: Page, name: string, traceId?: string) =>
++  page
++    .locator(
++      `${TRACE_ROWS}${traceId ? `[row-id="${traceId}"]` : ""} ${TRACE_NAME_COL}`,
++    )
++    .getByText(name, { exact: true });
++const traceDrawer = (page: Page) =>
++  page.locator(".MuiDrawer-paper:visible").filter({
++    has: page.getByRole("button", { name: "Copy Trace ID", exact: true }),
++  });
++const tree = (drawer: Locator) =>
++  drawer.getByRole("region", { name: "Trace Tree", exact: true });
++// Span rows are role=treeitem; use their own text rather than a locator rooted
++// at the drawer. The latter does not stay relative while Playwright evaluates
++// `has`, which made visible rows look absent in the pre-walk.
++const treeRow = (drawer: Locator, name: string) =>
++  tree(drawer).getByRole("treeitem").filter({
++    hasText: name,
++  });
++
++function seedIssue(stage: string, error: unknown): string {
++  // ApiError and Playwright transport logs may contain response bodies or headers.
++  const why =
++    error instanceof ApiError
++      ? `HTTP ${error.status}`
++      : error instanceof Error
++        ? error.message.split("\n")[0].slice(0, 180)
++        : "unknown error";
++  return `Seed ${stage}: ${why}`;
++}
++
++test(
++  "OBS-E2E-146: record the Observe trace inspection walk",
++  {
++    tag: ["@flow", "@experiments-serial"],
++    annotation: flowAnnotation({
++      id: "OBS-E2E-146",
++      area: "ome146-pre",
++      userGoal:
++        "Explore a project, inspect what a trace and its spans did, and return to the list.",
++      steps: STEPS,
++      browserChecks: [
++        "Record-only screenshots and observations at desktop light, phone light, and desktop dark.",
++      ],
++    }),
++  },
++  async ({ context, actor, request, probe }, testInfo) => {
++    test.setTimeout(1_200_000);
++    const rec = areaRecorder("observe", process.env.E2E_ARM ?? "base");
++    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
++    const populated = { name: `Support assistant ${suffix}`, id: "" };
++    const empty = { name: `Uninstrumented project ${suffix}`, id: "" };
++    const externalSessionId = `support-conversation-${suffix}`;
++    const traces: (SeededTrace & { rootName: string })[] = [];
++    let sessionId: string | undefined;
++
++    for (const project of [populated, empty]) {
++      try {
++        const body = await actor.api.post<{ result: { project_id: string } }>(
++          PROJECT_CREATE,
++          {
++            name: project.name,
++            trace_type: "observe",
++            model_type: "GenerativeLLM",
++          },
++        );
++        if (!body.result?.project_id)
++          throw new Error("project create returned no project ID");
++        project.id = body.result.project_id;
++      } catch (error) {
++        rec.issues.push(seedIssue(project.name, error));
++      }
++    }
++
++    // Fixture provisioning mints a personal pair via POST /accounts/key/generate_secret_key/.
++    // Same /v1/traces path and input.value / output.value / session.id attributes as OBS-E2E-065.
++    const reference =
++      RAW_START +
++      "Check the item status against the current support policy. ".repeat(13) +
++      RAW_TAIL;
++    for (const [i, rootName] of ROOTS.entries()) {
++      const start = BigInt(Date.now() - 30_000 - i * 10_000) * 1_000_000n;
++      const identity = {
++        "session.id": externalSessionId,
++        "user.id": "demo-customer",
++      };
++      try {
++        const receipt = await sendTrace(request, {
++          collectorUrl: E2E.collectorUrl,
++          apiKey: actor.apiKey,
++          secretKey: actor.secretKey,
++          projectName: populated.name,
++          rootName,
++          childName: CHILD,
++          resourceAttributes: { project_type: "observe" },
++          startTimeUnixNano: start,
++          endTimeUnixNano: start + 320_000_000n,
++          rootAttributes: { ...identity, "input.value": rootName },
++          childAttributes: {
++            ...identity,
++            "input.value": JSON.stringify({ question: rootName, reference }),
++            "output.value": JSON.stringify({
++              reply:
++                i === 0
++                  ? "Your package is on the way and should arrive tomorrow."
++                  : "You can return an unused item within 30 days.",
++            }),
++            "gen_ai.usage.input_tokens": 180,
++            "gen_ai.usage.output_tokens": 16,
++          },
++        });
++        traces.push({ ...receipt, rootName });
++      } catch (error) {
++        rec.issues.push(seedIssue(rootName, error));
++      }
++    }
++
++    // Read-only seed sanity: don't mistake an OTLP acknowledgement for a visible trace.
++    const selected = traces[0];
++    if (selected) {
++      try {
++        await expect
++          .poll(
++            async () =>
++              (
++                await probe.ch<{ project_id: string }>(
++                  "SELECT project_id FROM traces FINAL WHERE id = {t:UUID} AND is_deleted = 0",
++                  { t: selected.traceId },
++                )
++              ).some((row) => !populated.id || row.project_id === populated.id),
++            POLL.SPAN_VISIBLE,
++          )
++          .toBe(true);
++      } catch {
++        rec.issues.push(
++          "Seed readiness: the curated trace was not confirmed in the Observe project.",
++        );
++      }
++      try {
++        await expect
++          .poll(async () => {
++            const [row] = await probe.ch<{ trace_session_id: string }>(
++              "SELECT trace_session_id FROM trace_sessions FINAL WHERE external_session_id = {s:String} AND is_deleted = 0",
++              { s: externalSessionId },
++            );
++            sessionId = row?.trace_session_id;
++            return Boolean(sessionId);
++          }, POLL.SPAN_VISIBLE)
++          .toBe(true);
++      } catch {
++        rec.issues.push(
++          "Seed readiness: the grouped session ID was not confirmed.",
++        );
++      }
++    }
++    Object.assign(rec.seeds, {
++      populated,
++      empty,
++      traces,
++      externalSessionId,
++      sessionId,
++    });
++    rec.save();
++
++    const primaryTraceName = selected?.rootName ?? ROOTS[0];
++    const primaryTraceCell = (page: Page) =>
++      traceCell(page, primaryTraceName, selected?.traceId);
++    const enterProject = async (
++      w: Walk,
++      project: typeof populated,
++      fromList = false,
++    ) => {
++      if (fromList || !project.id) {
++        await goto(w.page, OBSERVE);
++        const row = w.page
++          .getByText(project.name, { exact: true })
++          .filter({ visible: true });
++        const found = await w.wait(
++          row,
++          `project row: ${project.name}`,
++          UI_READY,
++        );
++        if (fromList) await w.shot("observe-landing");
++        if (found && (await w.click(row, `open ${project.name}`))) return;
++        if (!project.id) {
++          w.note("No seeded project ID available for direct navigation.");
++          return;
++        }
++        w.note(
++          "Using the project URL because the project row could not be opened.",
++        );
++      }
++      await goto(
++        w.page,
++        `${OBSERVE}/${project.id}/llm-tracing?selectedTab=trace`,
++      );
++    };
++
++    const openTrace = async (w: Walk) => {
++      await enterProject(w, populated);
++      // The seeded server-side row is the readiness signal; an earlier generic
++      // grid wait can time out just before the same row becomes available.
++      const cell = primaryTraceCell(w.page);
++      if (
++        !(await w.wait(cell, `trace row: ${primaryTraceName}`, UI_READY)) ||
++        !(await w.click(cell, "open trace"))
++      )
++        return false;
++      const drawer = traceDrawer(w.page);
++      // A failed real read is still evidence; don't wait only on the success tree.
++      await w.wait(
++        tree(drawer).or(
++          drawer.getByText("Unable to load trace", { exact: true }),
++        ),
++        "trace drawer content",
++        UI_READY,
++      );
++      return w.wait(tree(drawer), "Trace Tree", 3_000);
++    };
++    const selectChild = async (w: Walk) => {
++      if (!(await openTrace(w))) return false;
++      const item = treeRow(traceDrawer(w.page), CHILD);
++      return (
++        (await w.wait(item, `child span: ${CHILD}`)) &&
++        (await w.click(item, "select child span"))
++      );
++    };
++
++    for (const viewport of WALK_VIEWPORTS) {
++      await walkStep(context, rec, STEPS[0], viewport, async (w) => {
++        await enterProject(w, populated, true);
++        await w.wait(
++          primaryTraceCell(w.page),
++          `trace row: ${primaryTraceName}`,
++          UI_READY,
++        );
++        w.note(
++          `Visible trace names: ${JSON.stringify(await w.page.locator(TRACE_NAMES).allTextContents())}`,
++        );
++        await w.shot("trace-list");
++      });
++
++      await walkStep(context, rec, STEPS[1], viewport, async (w) => {
++        const opened = await openTrace(w);
++        if (opened) {
++          const drawer = traceDrawer(w.page);
++          // TraceDetailDrawerV2 selects the root on load. Clicking it again
++          // on desktop would deselect it, so confirm the selection instead.
++          const root = treeRow(drawer, primaryTraceName).and(
++            drawer.getByRole("treeitem", { selected: true }),
++          );
++          await w.wait(root, "root span selected");
++          await w.wait(treeRow(drawer, CHILD), "nested child span");
++        }
++        await w.shot(opened ? "trace-tree" : "trace-unavailable");
++      });
++
++      await walkStep(context, rec, STEPS[2], viewport, async (w) => {
++        const selectedChild = await selectChild(w);
++        const drawer = traceDrawer(w.page);
++        if (selectedChild)
++          await w.wait(
++            drawer.getByText("Input", { exact: true }),
++            "Input card",
++            UI_READY,
++          );
++        await w.shot(
++          selectedChild ? "input-and-span-details" : "span-unavailable",
++        );
++        if (selectedChild) {
++          const output = drawer.getByText("Output", { exact: true });
++          if (await w.wait(output, "Output card")) {
++            await output.first().scrollIntoViewIfNeeded({ timeout: 5_000 });
++            await w.shot("output");
++          }
++        }
++      });
++
++      await walkStep(context, rec, STEPS[3], viewport, async (w) => {
++        const drawer = traceDrawer(w.page);
++        // SpanDetailPane.jsx: the Input title and its per-card Raw button share a header.
++        const input = drawer.getByText("Input", { exact: true });
++        if (
++          !(await selectChild(w)) ||
++          !(await w.wait(input, "Input card")) ||
++          !(await w.click(
++            input
++              .locator("..")
++              .getByRole("button", { name: "Raw", exact: true }),
++            "Input Raw mode",
++          ))
++        ) {
++          return w.shot("raw-unavailable");
++        }
++        const code = drawer
++          .locator("pre code")
++          .filter({ hasText: RAW_START })
++          .first();
++        if (!(await w.wait(code, "long Raw input")))
++          return w.shot("raw-input-missing");
++        const rawRegion = drawer.getByRole("region", {
++          name: "Raw Input",
++          exact: true,
++        });
++        const cue = drawer.getByText(
++          /Scroll horizontally to read the full line/,
++        );
++        // SpanDetailPane wraps Raw on phones; the cue is only for overflowing desktop cards.
++        if (viewport.width > 390)
++          await w.wait(cue, "horizontal scroll cue", 5_000);
++        const canScroll = await rawRegion.isVisible();
++        const format = await code.evaluate(
++          (el, tail) => ({
++            whiteSpace: getComputedStyle(el).whiteSpace,
++            overflowWrap: getComputedStyle(el).overflowWrap,
++            tailPresent: el.textContent?.includes(tail) ?? false,
++          }),
++          RAW_TAIL,
++        );
++        w.note(
++          `Raw input: ${JSON.stringify({ ...format, cueVisible: await cue.isVisible(), scrollRegion: canScroll })}`,
++        );
++        await w.shot("raw-input");
++        if (canScroll) {
++          const initial = await rawRegion.evaluate((el) => ({
++            width: el.clientWidth,
++            content: el.scrollWidth,
++            left: el.scrollLeft,
++          }));
++          await rawRegion.hover({ timeout: 5_000 });
++          await w.page.mouse.wheel(initial.content, 0);
++          await w.shot("after-sideways-scroll");
++          w.note(
++            `Raw scroll region: ${JSON.stringify({ ...initial, leftAfter: await rawRegion.evaluate((el) => el.scrollLeft) })}`,
++          );
++        }
++      });
++
++      await walkStep(context, rec, STEPS[4], viewport, async (w) => {
++        const selectedChild = await selectChild(w);
++        const drawer = traceDrawer(w.page);
++        if (
++          selectedChild &&
++          viewport.width === 390 &&
++          (await w.click(
++            drawer.getByRole("button", { name: "Back to spans", exact: true }),
++            "Back to spans",
++          ))
++        ) {
++          await w.wait(tree(drawer), "trace tree restored");
++          await w.shot("back-to-spans");
++        }
++        if (
++          await w.click(
++            drawer.getByRole("button", { name: /^Close(?: \(Esc\))?$/ }),
++            "close trace drawer",
++          )
++        ) {
++          await drawer
++            .waitFor({ state: "hidden", timeout: 5_000 })
++            .catch(() => w.note("Trace drawer did not close."));
++          await w.wait(
++            primaryTraceCell(w.page),
++            "trace row after closing",
++            UI_READY,
++          );
++        }
++        await w.shot("after-close-attempt");
++      });
++
++      await walkStep(context, rec, STEPS[5], viewport, async (w) => {
++        await enterProject(w, populated);
++        // ObserveTabBar uses buttons for the fixed tabs; Session-grid keys rows by the internal ID.
++        const sessions = w.page.getByRole("button", {
++          name: "Sessions",
++          exact: true,
++        });
++        if (
++          (await w.wait(sessions, "Sessions tab", UI_READY)) &&
++          (await w.click(sessions, "open Sessions"))
++        ) {
++          const row = sessionId ? `.ag-row[row-id="${sessionId}"]` : ".ag-row";
++          const cell = w.page.locator(`${row} [col-id="session_id"]:visible`);
++          await w.wait(
++            cell.or(
++              w.page.getByText("No sessions in this time range", {
++                exact: true,
++              }),
++            ),
++            "Sessions list result",
++            UI_READY,
++          );
++          w.note(
++            `Visible session row labels: ${JSON.stringify(await cell.allTextContents())}`,
++          );
++        }
++        await w.shot("sessions");
++      });
++
++      await walkStep(context, rec, STEPS[6], viewport, async (w) => {
++        await enterProject(w, empty);
++        const overlay = w.page.getByText("No traces found", { exact: true });
++        const reached = await w.wait(overlay, "empty trace grid", UI_READY);
++        await w.shot(reached ? "empty-trace-grid" : "empty-state-unconfirmed");
++      });
++    }
++  },
++);
+diff --git a/e2e/flows/ome146-pre/run-prompt.spec.ts b/e2e/flows/ome146-pre/run-prompt.spec.ts
+new file mode 100644
+index 000000000..6fe9bc18c
+--- /dev/null
++++ b/e2e/flows/ome146-pre/run-prompt.spec.ts
+@@ -0,0 +1,546 @@
++import { randomBytes } from "node:crypto";
++import { setTimeout as pause } from "node:timers/promises";
++import { ApiError } from "../../lib/api-client";
++import { test } from "../../lib/fixtures";
++import { flowAnnotation } from "../../lib/flow-meta";
++import { MockUpstream, syntheticProviderKey } from "../../lib/upstream";
++import { areaRecorder, vpLabel, WALK_VIEWPORTS, walkStep } from "./walk-kit";
++
++// Public seed contracts used by the managed comparison and CI-comment flows.
++const CREATE_MODEL = "/model-hub/custom_models/create/";
++const CREATE_PROMPT = "/model-hub/prompt-templates/create-draft/";
++const CREATE_DATASET = "/model-hub/develops/create-dataset-manually/";
++const datasetApi = (id: string, action: string) =>
++  `/model-hub/develops/${id}/${action}/`;
++const promptPage = (id: string) =>
++  `/dashboard/workbench/create/${id}?tab=Playground`;
++const datasetPage = (id: string) => `/dashboard/develop/${id}?tab=data`;
++const UI_TIMEOUT = 30_000;
++const VARIABLE = "name";
++const FILLED = "Ada";
++const OPEN_DRAWER_COPY =
++  "Execute your prompt using this dataset to see how it performs";
++
++type Envelope<T> = { result: T };
++type Walk = Parameters<Parameters<typeof walkStep>[4]>[0];
++
++async function openDatasetDrawer(w: Walk, captureMenu = false) {
++  // DevelopDataRightSection and ActionBar: the compact toolbar can fold Run prompt into More.
++  const toolbar = w.page.locator('[data-action-bar="grid"]');
++  if (!(await w.wait(toolbar, "dataset actions", UI_TIMEOUT))) return;
++  const inline = toolbar.getByRole("button", { name: /^run prompt$/i });
++  const openedInline =
++    (await inline.isVisible()) &&
++    (await w.click(inline, "open Run Prompt from the dataset toolbar"));
++  if (!openedInline) {
++    if (
++      !(await w.click(
++        toolbar.getByRole("button", { name: "More actions", exact: true }),
++        "open dataset action menu",
++      ))
++    )
++      return;
++    if (captureMenu) await w.shot("dataset-action-menu");
++    // The disabled row includes its reason, and the same menu has a Run Prompt guide.
++    const action = w.page
++      .getByRole("menuitem")
++      .and(w.page.locator('[data-menu-item="run-prompt"]'));
++    if (!(await w.click(action, "open Run Prompt from More actions"))) return;
++  }
++  const subtitle = w.page.getByText(OPEN_DRAWER_COPY, { exact: true });
++  if (await w.wait(subtitle, "dataset Run Prompt drawer", UI_TIMEOUT)) {
++    return w.page.locator(".MuiDrawer-paper").filter({ has: subtitle });
++  }
++}
++
++async function fillVariable(w: Walk) {
++  const input = w.page.getByRole("textbox", {
++    name: `Value of ${VARIABLE}`,
++    exact: true,
++  });
++  if (!(await w.wait(input, "variable value input", UI_TIMEOUT))) return false;
++  await input.fill(FILLED, { timeout: 5_000 });
++  // VariableValuesInline commits on Enter, blur, or after a 700 ms debounce.
++  await input.press("Enter", { timeout: 5_000 });
++  return true;
++}
++
++test(
++  "PREWALK-E2E-002: record Run Prompt and dataset mapping",
++  {
++    tag: ["@flow", "@experiments-serial"],
++    annotation: flowAnnotation({
++      id: "PREWALK-E2E-002",
++      area: "ome146-pre",
++      userGoal:
++        "Run a prompt after supplying a missing value, and find dataset columns and nested paths to use in a prompt.",
++      steps: [
++        "open Playground",
++        "recover a missing variable",
++        "run with the value filled",
++        "open and close the dataset Run Prompt drawer",
++        "find text-column and JSON-path suggestions",
++      ],
++      browserChecks: [
++        "Record-only screenshots and observations at desktop light, phone light, and desktop dark.",
++      ],
++    }),
++  },
++  async ({ context, actor }, testInfo) => {
++    test.setTimeout(1_200_000);
++    const rec = areaRecorder("run-prompt", process.env.E2E_ARM ?? "base");
++    const suffix = `${testInfo.workerIndex}-${randomBytes(6).toString("hex")}`;
++    const model = `ome146-run-prompt-${suffix}`;
++    const mock = new MockUpstream();
++    let modelReady = false;
++    let modelBackoffUntil = 0;
++    let datasetId: string | undefined;
++
++    const seed = async (label: string, operation: () => Promise<void>) => {
++      try {
++        await operation();
++      } catch (error) {
++        // Keep API bodies and Playwright request headers out of the UX artifact.
++        const detail =
++          error instanceof ApiError
++            ? `HTTP ${error.status} ${error.path}`
++            : error instanceof Error
++              ? error.message.split("\n")[0].slice(0, 240)
++              : "unknown error";
++        rec.issues.push(`Seed ${label}: ${detail}`);
++        rec.save();
++        if (error instanceof ApiError && error.status === 429)
++          await pause(60_000);
++      }
++      rec.save();
++    };
++
++    await seed("scoped mock model", async () => {
++      // Register an isolated model with its own mock endpoint (not an org-wide OpenAI credential).
++      const { result } = await actor.api.post<
++        Envelope<{ data: { id: string } }>
++      >(CREATE_MODEL, {
++        model_provider: "openai",
++        model_name: model,
++        input_token_cost: 0,
++        output_token_cost: 0,
++        config_json: {
++          key: syntheticProviderKey([model]),
++          api_base: `${mock.baseUrl(model)}/v1`,
++        },
++      });
++      if (!result?.data?.id)
++        throw new Error("custom model create returned no id");
++      modelReady = true;
++      rec.seeds.model = {
++        endpoint: CREATE_MODEL,
++        id: result.data.id,
++        name: model,
++        scenario: model,
++      };
++    });
++
++    const seedPrompt = async (label: string, draft: boolean) => {
++      let id: string | undefined;
++      await seed(`prompt ${label}`, async () => {
++        const { result } = await actor.api.post<
++          Envelope<{ root_template: string }>
++        >(CREATE_PROMPT, {
++          name: `Greeting playground ${label} ${suffix}`,
++          is_draft: draft,
++          variable_names: { [VARIABLE]: [""] },
++          prompt_config: [
++            {
++              messages: [
++                {
++                  role: "user",
++                  content: [
++                    {
++                      type: "text",
++                      text: `Hello {{${VARIABLE}}}. Return a short greeting.`,
++                    },
++                  ],
++                },
++              ],
++              configuration: {
++                model,
++                model_detail: {
++                  value: model,
++                  model_name: model,
++                  providers: "openai",
++                  type: "chat",
++                  is_available: modelReady,
++                },
++                template_format: "mustache",
++                temperature: 0,
++                max_tokens: 128,
++                tools: [],
++              },
++            },
++          ],
++        });
++        if (!result?.root_template)
++          throw new Error("prompt create returned no root template id");
++        id = result.root_template;
++        rec.seeds[`prompt-${label}`] = {
++          endpoint: CREATE_PROMPT,
++          id,
++          draft,
++          model,
++          variable: VARIABLE,
++        };
++      });
++      return id;
++    };
++
++    await seed("named dataset", async () => {
++      const { result } = await actor.api.post<Envelope<{ dataset_id: string }>>(
++        CREATE_DATASET,
++        {
++          dataset_name: `Support questions ${suffix}`,
++          number_of_rows: 2,
++          columns: [
++            { name: "question", type: "text", role: "input" },
++            { name: "context", type: "json", role: "metadata" },
++          ],
++        },
++      );
++      if (!result?.dataset_id) throw new Error("dataset create returned no id");
++      datasetId = result.dataset_id;
++      rec.seeds.dataset = { endpoint: CREATE_DATASET, id: datasetId };
++    });
++    const dataset = datasetId;
++    if (dataset)
++      await seed("dataset rows and context.source", async () => {
++        const tablePath = datasetApi(dataset, "get-dataset-table");
++        const cellPath = datasetApi(dataset, "update_cell_value");
++        const { result } = await actor.api.get<
++          Envelope<{
++            table: { row_id: string }[];
++            column_config: { id: string; name: string }[];
++          }>
++        >(tablePath, { page_size: 25, current_page_index: 0 });
++        const question = result.column_config.find(
++          (column) => column.name === "question",
++        );
++        const context = result.column_config.find(
++          (column) => column.name === "context",
++        );
++        if (
++          !question?.id ||
++          !context?.id ||
++          result.table.length !== 2 ||
++          result.table.some((row) => !row.row_id)
++        ) {
++          throw new Error(
++            "dataset table did not return the expected two rows and named columns",
++          );
++        }
++        for (const [index, row] of result.table.entries()) {
++          await actor.api.post(cellPath, {
++            row_id: row.row_id,
++            column_id: question.id,
++            new_value:
++              index === 0
++                ? "How do I update my delivery address?"
++                : "Where can I see my invoice?",
++          });
++          await actor.api.post(cellPath, {
++            row_id: row.row_id,
++            column_id: context.id,
++            new_value: JSON.stringify({
++              source: index === 0 ? "shipping guide" : "billing guide",
++            }),
++          });
++        }
++        rec.seeds.datasetCells = {
++          tablePath,
++          cellPath,
++          columns: [question.id, context.id],
++          rows: result.table.map((row) => row.row_id),
++        };
++        // This is the read the drawer uses for path suggestions; warm and verify it
++        // against the seeded cells so missing fixture data is visible in the facts.
++        const schemaPath = `/model-hub/dataset/${dataset}/json-schema/`;
++        const schema =
++          await actor.api.get<Envelope<Record<string, { keys: string[] }>>>(
++            schemaPath,
++          );
++        if (!schema.result[context.id]?.keys?.includes("source"))
++          throw new Error("JSON schema did not return context.source");
++        rec.seeds.mappingSchema = {
++          endpoint: schemaPath,
++          path: "context.source",
++        };
++      });
++
++    for (const viewport of WALK_VIEWPORTS) {
++      // Variable edits autosave. Give each viewport a clean prompt and the output
++      // step its own existing draft so it doesn't race creation of a new draft.
++      const recoveryId = await seedPrompt(
++        `${vpLabel(viewport)}-recovery`,
++        false,
++      );
++      const outputId = await seedPrompt(`${vpLabel(viewport)}-output`, true);
++      const openPrompt = async (w: Walk, id: string | undefined) => {
++        await w.page.goto(id ? promptPage(id) : "/dashboard/workbench/all", {
++          waitUntil: "domcontentloaded",
++        });
++        if (!id)
++          w.note(
++            "Prompt seed unavailable; recording the prompts list instead.",
++          );
++        return Boolean(id);
++      };
++      const openDataset = async (w: Walk) => {
++        await w.page.goto(
++          dataset ? datasetPage(dataset) : "/dashboard/develop",
++          { waitUntil: "domcontentloaded" },
++        );
++        if (!dataset)
++          w.note(
++            "Dataset seed unavailable; recording the datasets list instead.",
++          );
++        else
++          await w.wait(
++            w.page.getByRole("columnheader", { name: /^question\b/i }),
++            "question column in the dataset grid",
++            UI_TIMEOUT,
++          );
++        return Boolean(dataset);
++      };
++
++      await walkStep(
++        context,
++        rec,
++        "01-workbench-landing",
++        viewport,
++        async (w) => {
++          if (await openPrompt(w, recoveryId)) {
++            await w.wait(
++              w.page.getByTestId("prompt-variables-line"),
++              "Playground variables section",
++              UI_TIMEOUT,
++            );
++            await w.wait(
++              w.page.getByTestId("run-prompt"),
++              "Run Prompt control",
++              UI_TIMEOUT,
++            );
++          }
++          await w.shot("landing");
++        },
++      );
++
++      await walkStep(
++        context,
++        rec,
++        "02-missing-variable",
++        viewport,
++        async (w) => {
++          const run = w.page.getByTestId("run-prompt");
++          const missing = w.page.getByRole("alertdialog", {
++            name: "Not run yet",
++          });
++          if (
++            !(await openPrompt(w, recoveryId)) ||
++            !(await w.wait(
++              w.page.getByTestId("prompt-variables-line"),
++              "variable UI is loaded",
++              UI_TIMEOUT,
++            )) ||
++            !(await w.click(run, "open missing-variable prompt")) ||
++            !(await w.wait(missing, "missing-variable prompt"))
++          ) {
++            await w.shot("missing-variable-unavailable");
++            return;
++          }
++          await w.shot("missing-variable");
++          await w.page.keyboard.press("Escape");
++          await w.wait(
++            w.page.getByText(/^Not run:.*has no value/),
++            "dismissal explains that nothing ran",
++            5_000,
++          );
++          await w.shot("dismissed");
++          if (
++            (await w.click(run, "reopen missing-variable prompt")) &&
++            (await w.click(
++              missing.getByRole("button", { name: "Fill it", exact: true }),
++              "fill missing variable",
++            )) &&
++            (await fillVariable(w))
++          ) {
++            await w.shot("recovery-filled");
++          } else {
++            await w.shot("recovery-unavailable");
++          }
++        },
++      );
++
++      await walkStep(context, rec, "03-run-output", viewport, async (w) => {
++        if (!(await openPrompt(w, outputId)) || !(await fillVariable(w))) {
++          await w.shot("output-unavailable");
++          return;
++        }
++        await w.shot("filled-variable");
++        if (!modelReady) {
++          w.note("Mock model seed unavailable; no inference was attempted.");
++          return;
++        }
++        const remaining = modelBackoffUntil - Date.now();
++        if (remaining > 0) await pause(remaining);
++        w.page.on("response", (response) => {
++          if (
++            response.status() === 429 &&
++            /\/model-hub\/prompt-templates\/[^/]+\/(?:run_template|get-run-status)\//.test(
++              new URL(response.url()).pathname,
++            )
++          ) {
++            modelBackoffUntil = Date.now() + 60_000;
++            w.note(
++              "Model run endpoint returned HTTP 429; backing off for 60 seconds before another run.",
++            );
++          }
++        });
++        if (
++          !(await w.click(
++            w.page.getByTestId("run-prompt"),
++            "run filled prompt",
++          ))
++        ) {
++          await w.shot("output-unavailable");
++          return;
++        }
++        // A text-only result never renders prompt-run-steps (that panel requires a tool call).
++        const output = w.page
++          .locator(".second-panel pre")
++          .filter({ hasText: /\S/ });
++        const error = w.page.getByTestId("prompt-run-error");
++        const terminal = error.or(output).first();
++        if (await w.wait(terminal, "run output or inline error", 60_000)) {
++          await w.wait(
++            w.page.getByTestId("run-prompt"),
++            "Run Prompt returns after generation",
++            UI_TIMEOUT,
++          );
++          await terminal
++            .scrollIntoViewIfNeeded({ timeout: 5_000 })
++            .catch(() => w.note("Run output could not be scrolled into view."));
++        }
++        if (await error.isVisible()) {
++          const reason = await error.innerText({ timeout: 5_000 });
++          if (/\b429\b|rate limit|too many requests/i.test(reason)) {
++            modelBackoffUntil = Math.max(
++              modelBackoffUntil,
++              Date.now() + 60_000,
++            );
++            w.note(
++              "Inline model rate limit; backing off for 60 seconds before another run.",
++            );
++          }
++          await w.shot("run-error");
++        } else {
++          const text = await output
++            .first()
++            .textContent({ timeout: 1_000 })
++            .catch(() => "");
++          w.note(
++            /echo:[\s\S]*Hello Ada\./.test(text ?? "")
++              ? "Mock output includes the substituted value."
++              : "Mock output with the substituted value was not visible.",
++          );
++          await w.shot("output");
++        }
++      });
++
++      await walkStep(
++        context,
++        rec,
++        "04-dataset-run-prompt",
++        viewport,
++        async (w) => {
++          const ready = await openDataset(w);
++          await w.shot("dataset-landing");
++          if (!ready) return;
++          const drawer = await openDatasetDrawer(w, true);
++          await w.shot(drawer ? "run-prompt-drawer" : "drawer-unavailable");
++          if (
++            drawer &&
++            (await w.click(
++              drawer.getByRole("button", {
++                name: "Close run prompt",
++                exact: true,
++              }),
++              "close the unchanged drawer",
++            ))
++          ) {
++            await drawer
++              .waitFor({ state: "hidden", timeout: 5_000 })
++              .catch(() => w.note("Drawer did not close."));
++            await w.shot("drawer-closed");
++          }
++        },
++      );
++
++      await walkStep(
++        context,
++        rec,
++        "05-mapping-suggestions",
++        viewport,
++        async (w) => {
++          const drawer = (await openDataset(w))
++            ? await openDatasetDrawer(w)
++            : undefined;
++          if (!drawer) {
++            await w.shot("mapping-unavailable");
++            return;
++          }
++          // The heading includes a required asterisk; the user editor's Quill
++          // placeholder distinguishes it from the system and offscreen editors.
++          const guidance = drawer.getByText(
++            "Template for the prompt to be sent to the language model",
++            { exact: true },
++          );
++          if (await w.wait(guidance, "prompt template section", UI_TIMEOUT)) {
++            await guidance.scrollIntoViewIfNeeded({ timeout: 5_000 });
++          }
++          const editor = drawer.locator(
++            '.ql-editor[contenteditable="true"][data-placeholder*="access variables"]',
++          );
++          if (await w.wait(editor, "user prompt editor", UI_TIMEOUT)) {
++            await editor.scrollIntoViewIfNeeded({ timeout: 5_000 });
++          } else {
++            await w.shot("mapping-path-preview");
++            return;
++          }
++          await w.shot("mapping-path-preview");
++
++          // Quill portals its fixed-position list outside the drawer.
++          const suggestions = w.page.locator("#quill-mention-list");
++          await editor.click({ timeout: 5_000 });
++          await editor.pressSequentially("{{que", { timeout: 5_000 });
++          const question = suggestions.getByText("question", { exact: true });
++          const questionOffered = await w.wait(
++            question,
++            "suggested question column",
++          );
++          await w.shot("question-suggestions");
++          if (!(
++            questionOffered &&
++            (await w.click(question, "insert suggested question column"))
++          )) {
++            await editor.press("ControlOrMeta+a", { timeout: 5_000 });
++            await editor.press("Backspace", { timeout: 5_000 });
++          }
++          await editor.pressSequentially(" {{context.", { timeout: 5_000 });
++          await w.wait(
++            suggestions.getByText("context.source", { exact: true }),
++            "suggested context.source JSON path",
++          );
++          await w.shot("context-path-suggestions");
++        },
++      );
++    }
++  },
++);
+-- 
+2.43.0
+
+
+From 39056a6ea0f7d73735ed9011dddc858e819d456c Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sun, 29 Nov 2026 05:53:18 +0000
+Subject: [PATCH 14/14] Let Run Prompt start while a draft is saving, as
+ before, because the disabled button let a slow-draft rerun skip the version
+ guard
+
+---
+ .../promptActions/PromptActions.jsx           | 11 +--
+ .../PromptActions.draft-save-gate.test.jsx    | 85 -------------------
+ 2 files changed, 3 insertions(+), 93 deletions(-)
+ delete mode 100644 frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx
+
+diff --git a/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx b/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx
+index e1e5a4a98..e470a792a 100644
+--- a/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx
++++ b/frontend/src/sections/workbench/createPrompt/promptActions/PromptActions.jsx
+@@ -217,16 +217,13 @@ const PromptActions = () => {
+   };
+ 
+   const noModelIndex = modelConfig?.findIndex((m) => !m?.model);
+-  // An edit clears its version before the draft mutation reports itself pending.
+-  const isSavingDraft =
+-    isAddingDraft || selectedVersions.some((v) => v?.isDraft && !v.version);
+ 
+   const buttonTooltip = useMemo(() => {
+     if (!RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]) {
+       return "You don't have permission to run prompts.";
+     }
+-    if (isSavingDraft) {
+-      return "Saving draft…";
++    if (isAddingDraft) {
++      return "Creating new version...";
+     }
+     if (noModelIndex !== -1) {
+       return "Select a model to Run Prompt";
+@@ -243,7 +240,7 @@ const PromptActions = () => {
+     isEmptyPrompt,
+     isVariablesDefined,
+     noModelIndex,
+-    isSavingDraft,
++    isAddingDraft,
+     userRole,
+     // areAllPlaceholdersPresent,
+   ]);
+@@ -820,12 +817,10 @@ const PromptActions = () => {
+                     data-testid="run-prompt"
+                     disabled={
+                       loadingPrompt ||
+-                      isSavingDraft ||
+                       currentTab === "Evaluation" ||
+                       currentTab === "Metrics" ||
+                       !RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]
+                     }
+-                    aria-busy={isSavingDraft || undefined}
+                     onClick={(e) => {
+                       if (buttonTooltip) {
+                         if (noModelIndex !== -1) {
+diff --git a/frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx b/frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx
+deleted file mode 100644
+index 418932d12..000000000
+--- a/frontend/src/sections/workbench/createPrompt/promptActions/__tests__/PromptActions.draft-save-gate.test.jsx
++++ /dev/null
+@@ -1,85 +0,0 @@
+-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+-import { fireEvent, render, screen } from "@testing-library/react";
+-import { MemoryRouter, Route, Routes } from "react-router-dom";
+-import { expect, it, vi } from "vitest";
+-
+-import { PromptWorkbenchContext } from "../../WorkbenchContext";
+-import PromptActions from "../PromptActions";
+-
+-vi.mock("src/auth/hooks", () => ({
+-  useAuthContext: () => ({
+-    user: { organization_role: "Owner" },
+-    role: "Owner",
+-  }),
+-}));
+-
+-vi.mock("../../hooks/use-prompt-versions", () => ({
+-  usePromptVersions: () => ({ versions: [], refetch: vi.fn() }),
+-}));
+-
+-it("blocks Run Prompt until the edit has a draft version", () => {
+-  const client = new QueryClient();
+-  const saveAndRun = vi.fn();
+-  const view = (version, isDraft, isAddingDraft) => (
+-    <QueryClientProvider client={client}>
+-      <PromptWorkbenchContext.Provider
+-        value={{
+-          currentTab: "Playground",
+-          selectedVersions: [{ id: "prompt", version, isDraft }],
+-          modelConfig: [{ model: "gpt-4o" }],
+-          prompts: [
+-            {
+-              prompts: [
+-                {
+-                  role: "user",
+-                  content: [{ type: "text", text: "Hello {{city}}" }],
+-                },
+-              ],
+-            },
+-          ],
+-          variableData: { city: [isDraft ? "Tokyo" : "Paris"] },
+-          templateFormat: "mustache",
+-          results: [],
+-          isEmptyPrompt: [],
+-          promptName: "Greeting",
+-          promptGeneratingStatus: [false],
+-          loadingPrompt: false,
+-          setVersionHistoryOpen: vi.fn(),
+-          addToCompare: vi.fn(),
+-          isAddingDraft,
+-          saveAndRun,
+-        }}
+-      >
+-        <MemoryRouter initialEntries={["/dashboard/workbench/create/prompt-1"]}>
+-          <Routes>
+-            <Route
+-              path="/dashboard/workbench/create/:id"
+-              element={<PromptActions />}
+-            />
+-          </Routes>
+-        </MemoryRouter>
+-      </PromptWorkbenchContext.Provider>
+-    </QueryClientProvider>
+-  );
+-
+-  const { rerender } = render(view("V1", false, false));
+-  const runButton = screen.getByRole("button", { name: "Run Prompt" });
+-  expect(runButton).toBeEnabled();
+-
+-  // The edit clears the version before the draft request reports itself pending.
+-  rerender(view(null, true, false));
+-  expect(runButton).toBeDisabled();
+-  expect(runButton).toHaveAttribute("aria-busy", "true");
+-  fireEvent.click(runButton);
+-  expect(saveAndRun).not.toHaveBeenCalled();
+-
+-  rerender(view(null, true, true));
+-  expect(runButton).toBeDisabled();
+-  expect(runButton).toHaveAttribute("aria-busy", "true");
+-
+-  rerender(view("V2", true, false));
+-  expect(runButton).toBeEnabled();
+-  expect(runButton).not.toHaveAttribute("aria-busy", "true");
+-  fireEvent.click(runButton);
+-  expect(saveAndRun).toHaveBeenCalledTimes(1);
+-});
+-- 
+2.43.0
+

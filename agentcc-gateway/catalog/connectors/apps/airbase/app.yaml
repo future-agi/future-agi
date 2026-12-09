@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "airbase"
+version: "1.0.0"
+name: "Airbase"
+description: "Guided procurement, AP automation, corporate cards, and employee expense management platform."
+vendor:
+  name: "Paylocity"
+  domains:
+    - "airbase.com"
+    - "airbase.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spend-mgmt"
+  - "ap-automation"
+  - "corporate-cards"
+tags:
+  - "airbase"
+  - "procurement"
+  - "expenses"
+  - "cards"
+docsUrl: "https://docs.airbase.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.airbase.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

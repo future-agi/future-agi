@@ -39,12 +39,23 @@ def test_encoded_defaults_match_omission(
 
 
 def test_aggregate_graph_omission_is_not_an_explicit_empty_config():
-    # Characterize the remaining incompatible default; neither dropping required
-    # keys nor replacing its runtime value is a documentation-only correction.
+    # Omission is resolved by the serializer, not an invalid field-level {}.
+    # Explicit input must still supply the required metric id and type.
     field = ProjectUsersAggregateGraphDataRequestSerializer().fields["req_data_config"]
-    assert field.run_validation(serializers.empty) == {}
+    assert field.required is False
+    with pytest.raises(serializers.SkipField):
+        field.run_validation(serializers.empty)
     with pytest.raises(serializers.ValidationError, match="id is required"):
         field.run_validation({})
     schema = field_schema(field, query=False)
-    assert schema["default"] == {}
+    assert "default" not in schema
     assert schema["required"] == ["id", "type"]
+
+    serializer = ProjectUsersAggregateGraphDataRequestSerializer(
+        data={"project_id": "00000000-0000-0000-0000-000000000001"}
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["req_data_config"] == {
+        "id": "active_users",
+        "type": "SYSTEM_METRIC",
+    }

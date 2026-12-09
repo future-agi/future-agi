@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bitbucket-remote-mcp"
+version: "1.0.0"
+name: "Bitbucket Cloud MCP"
+description: "Remote MCP server for Bitbucket Cloud repositories, pull request diffs, and pipeline runs."
+vendor:
+  name: "Atlassian"
+  domains:
+    - "bitbucket.org"
+    - "atlassian.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "git-hosting"
+  - "scm"
+  - "mcp"
+tags:
+  - "bitbucket"
+  - "pull-requests"
+  - "pipelines"
+  - "mcp"
+docsUrl: "https://developer.atlassian.com/cloud/bitbucket/rest/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.atlassian.com/cloud/bitbucket/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

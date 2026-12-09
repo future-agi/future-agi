@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cognism"
+version: "1.0.0"
+name: "Cognism"
+description: "GDPR-compliant B2B sales intelligence with phone-verified mobiles and intent signals."
+vendor:
+  name: "Cognism"
+  domains:
+    - "cognism.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-intelligence"
+  - "b2b-data"
+  - "enrichment"
+tags:
+  - "b2b-data"
+  - "phone-verified"
+  - "gdpr"
+  - "enrichment"
+docsUrl: "https://developers.cognism.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cognism.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

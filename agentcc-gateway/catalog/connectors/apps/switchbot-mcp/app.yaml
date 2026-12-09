@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "switchbot-mcp"
+version: "1.0.0"
+name: "SwitchBot IoT MCP"
+description: "Control SwitchBot robotic button pushers, curtain motors, and IR hubs via SwitchBot MCP."
+vendor:
+  name: "WonderLabs SwitchBot"
+  domains:
+    - "switch-bot.com"
+    - "github.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "smart-home"
+  - "iot"
+  - "automation"
+tags:
+  - "switchbot"
+  - "bots"
+  - "curtains"
+  - "mcp"
+docsUrl: "https://github.com/OpenWonderLabs/SwitchBotAPI"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/OpenWonderLabs/SwitchBotAPI"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

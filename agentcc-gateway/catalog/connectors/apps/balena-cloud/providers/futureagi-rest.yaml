@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "balena-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/balena-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "balenaCloud API key"
+      help: "API credential from your balenaCloud developer settings."
+      helpUrl: "https://docs.balena.io/reference/api/overview/"
+  verify:
+    tool: "list_balena_fleets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.balena.io/reference/api/overview/"
+    format: "openapi-3"
+    sha256: "f0ae7af02a1d1447ab8f804e7194ddbe0c4d9ce91d44562bbb28f267b4fb58eb"
+    licence: "Vendor API specification at balena.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.balena.io/reference/api/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

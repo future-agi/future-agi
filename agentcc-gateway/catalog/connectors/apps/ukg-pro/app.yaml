@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ukg-pro"
+version: "1.0.0"
+name: "UKG Pro"
+description: "Global HCM for personnel records, payroll earnings, shift rosters, and PTO."
+vendor:
+  name: "UKG"
+  domains:
+    - "ukg.com"
+    - "ultipro.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hcm"
+  - "payroll"
+  - "workforce-management"
+tags:
+  - "ukg"
+  - "ultipro"
+  - "payroll"
+  - "pto"
+docsUrl: "https://developer.ukg.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ukg.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

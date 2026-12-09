@@ -12,12 +12,11 @@ from urllib.parse import urlparse
 
 import filetype
 import requests
+import structlog
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
-
-import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -532,7 +531,7 @@ def is_uuid(v) -> bool:
         return False
 
 
-def detect_input_type(input_item: Any) -> dict:
+def detect_input_type(input_item: Any, *, video_type: str = "text") -> dict:
     """
     Detect the type of input (text, image, audio, file) based on content.
 
@@ -542,6 +541,9 @@ def detect_input_type(input_item: Any) -> dict:
     Args:
         input_item: The input to analyze. Can be a single value, dict, or list.
                    For lists, detects if all items are of the same media type (e.g., all images).
+        video_type: The type reported for a URL whose content is a video. It is
+                   "text" unless a caller asks for another type; the LLM payload
+                   builder asks for "video" to keep the link as text.
 
     Returns:
         dict: A dictionary with the same structure as input (if input is dict)
@@ -580,8 +582,9 @@ def detect_input_type(input_item: Any) -> dict:
                             elif kind.mime.startswith("application/pdf"):
                                 return "pdf"
                             elif kind.mime.startswith("video/"):
-                                # Video is not an eval modality; retain the URL as text.
-                                return "text"
+                                # Video is not an eval modality; retain the URL as
+                                # text unless the caller asks for another video_type.
+                                return video_type
                             else:
                                 return "file"
                         elif header_type:
@@ -592,7 +595,7 @@ def detect_input_type(input_item: Any) -> dict:
                             elif header_type.startswith("application/pdf"):
                                 return "pdf"
                             elif header_type.startswith("video/"):
-                                return "text"
+                                return video_type
                             else:
                                 return "file"
                         logger.info(" ----- KIND IS NONE ----- ")
@@ -835,10 +838,12 @@ def detect_input_type(input_item: Any) -> dict:
             for key, value in input_item.items():
                 # If the value is a nested dictionary, recursively process it
                 if isinstance(value, dict):
-                    result[key] = detect_input_type(value)
+                    result[key] = detect_input_type(value, video_type=video_type)
                 elif isinstance(value, list):
                     # Handle list values (e.g., multiple images in a column)
-                    result[key] = detect_input_type(value).get("type", "text")
+                    result[key] = detect_input_type(value, video_type=video_type).get(
+                        "type", "text"
+                    )
                 else:
                     result[key] = detect_single_item(value)
             return result
@@ -871,7 +876,7 @@ def detect_input_type(input_item: Any) -> dict:
                 parsed = json.loads(input_item)
                 if isinstance(parsed, list) and len(parsed) > 0:
                     # Recursively detect type of the parsed list
-                    return detect_input_type(parsed)
+                    return detect_input_type(parsed, video_type=video_type)
             except (json.JSONDecodeError, TypeError):
                 pass
             # Not a JSON array, detect as single item

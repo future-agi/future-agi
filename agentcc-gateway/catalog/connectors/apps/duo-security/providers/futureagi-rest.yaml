@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "duo-security"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/duo-security/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Cisco Duo Security API key"
+      help: "API credential from your Cisco Duo Security developer settings."
+      helpUrl: "https://duo.com/docs/adminapi"
+  verify:
+    tool: "list_duo_principals"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://duo.com/docs/adminapi"
+    format: "openapi-3"
+    sha256: "d524e5914cbef596e3b244b44fa81d49709389c50c3a217bee2e816a1e62f98c"
+    licence: "Vendor API specification at duo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://duo.com/docs/adminapi"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

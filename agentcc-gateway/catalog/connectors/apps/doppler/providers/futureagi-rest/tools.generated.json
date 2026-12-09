@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.doppler.com/reference/api",
+    "sha256": "978735b369fe9795786551ff1576d95223dcdfba6ed537ae489e6c00da9421dc"
+  },
+  "tools": [
+    {
+      "name": "list_doppler_projects",
+      "title": "List Doppler doppler projects",
+      "description": "Retrieve a paginated list of doppler projects from Doppler.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Result page"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doppler projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doppler_project",
+      "title": "Get Doppler doppler project",
+      "description": "Fetch full details for one Doppler doppler project by doppler_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/projects/{doppler_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Result page"
+          },
+          "doppler_project_id": {
+            "type": "string",
+            "description": "Doppler doppler project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doppler_project",
+      "title": "Create Doppler doppler project",
+      "description": "Create a new doppler project record in Doppler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Result page"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project slug name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Project summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_doppler_project",
+      "title": "Delete Doppler doppler project",
+      "description": "Permanently delete a doppler project from Doppler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/projects/{doppler_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Result page"
+          },
+          "doppler_project_id": {
+            "type": "string",
+            "description": "Doppler doppler project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doppler_configs",
+      "title": "List Doppler doppler configs",
+      "description": "Retrieve a paginated list of doppler configs from Doppler.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doppler configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doppler_config",
+      "title": "Get Doppler doppler config",
+      "description": "Fetch full details for one Doppler doppler config by doppler_config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/configs/{doppler_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doppler_config_id": {
+            "type": "string",
+            "description": "Doppler doppler config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doppler_config",
+      "title": "Create Doppler doppler config",
+      "description": "Create a new doppler config record in Doppler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Config branch name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Parent project slug"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Environment slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "name",
+          "project",
+          "environment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_doppler_config",
+      "title": "Delete Doppler doppler config",
+      "description": "Permanently delete a doppler config from Doppler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/configs/{doppler_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doppler_config_id": {
+            "type": "string",
+            "description": "Doppler doppler config identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doppler_secrets",
+      "title": "List Doppler doppler secrets",
+      "description": "Retrieve a paginated list of doppler secrets from Doppler.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/configs/config/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doppler secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doppler_secret",
+      "title": "Get Doppler doppler secret",
+      "description": "Fetch full details for one Doppler doppler secret by doppler_secret_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/configs/config/secrets/{doppler_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doppler_secret_id": {
+            "type": "string",
+            "description": "Doppler doppler secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doppler_secret",
+      "title": "Create Doppler doppler secret",
+      "description": "Create a new doppler secret record in Doppler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/configs/config/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "config": {
+            "type": "string",
+            "description": "Config slug"
+          },
+          "secrets": {
+            "type": "object",
+            "description": "Secret name-value map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "project",
+          "config",
+          "secrets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_doppler_secret",
+      "title": "Update Doppler doppler secret",
+      "description": "Update fields on an existing Doppler doppler secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/configs/config/secrets/{doppler_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doppler_secret_id": {
+            "type": "string",
+            "description": "Doppler doppler secret identifier"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "config": {
+            "type": "string",
+            "description": "Config slug"
+          },
+          "secrets": {
+            "type": "object",
+            "description": "Secret name-value map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doppler_service_tokens",
+      "title": "List Doppler doppler service tokens",
+      "description": "Retrieve a paginated list of doppler service tokens from Doppler.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/configs/config/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doppler service tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doppler_service_token",
+      "title": "Get Doppler doppler service token",
+      "description": "Fetch full details for one Doppler doppler service token by doppler_service_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/configs/config/tokens/{doppler_service_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doppler_service_token_id": {
+            "type": "string",
+            "description": "Doppler doppler service token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_service_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doppler_service_token",
+      "title": "Create Doppler doppler service token",
+      "description": "Create a new doppler service token record in Doppler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/configs/config/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service token name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "config": {
+            "type": "string",
+            "description": "Config slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "name",
+          "project",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_doppler_service_token",
+      "title": "Delete Doppler doppler service token",
+      "description": "Permanently delete a doppler service token from Doppler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/configs/config/tokens/{doppler_service_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doppler_service_token_id": {
+            "type": "string",
+            "description": "Doppler doppler service token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "doppler_service_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_doppler_secrets",
+      "title": "Download Doppler Secrets Bundle",
+      "description": "Export formatted secrets JSON or dotenv payload for a config.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/configs/config/secrets/download"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "config": {
+            "type": "string",
+            "description": "Config slug"
+          },
+          "format": {
+            "type": "string",
+            "description": "Output format json or env"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "project",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_doppler_config",
+      "title": "Lock Doppler Config",
+      "description": "Prevent destructive edits or deletion of a production Doppler config.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/configs/config/lock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "config": {
+            "type": "string",
+            "description": "Config slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doppler.com",
+        "required": [
+          "project",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

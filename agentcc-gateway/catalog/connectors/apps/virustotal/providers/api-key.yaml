@@ -1,0 +1,47 @@
+# VirusTotal's hosted VTAI MCP server (ai.virustotal.com), published from the
+# VirusTotal GitHub org. The credential is a static VTAI Agent Token, not a
+# VirusTotal API key. It is sent as "Authorization: Bearer"; the docs say to
+# send only one of Authorization or x-apikey, never both.
+schema: "connector-manifest/v1#provider"
+app: virustotal
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://ai.virustotal.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: VTAI Agent Token
+      help: "A VTAI Agent Token, not a VirusTotal API key. Report lookups and submissions count against its query quota."
+      helpUrl: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/access.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  source: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/hosted-clients.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/hosted-clients.md
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/access.md
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/access.md
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/hosted-clients.md
+    fetchedAt: 2026-11-19

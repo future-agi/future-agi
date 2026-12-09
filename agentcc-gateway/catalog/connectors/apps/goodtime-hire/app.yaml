@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "goodtime-hire"
+version: "1.0.0"
+name: "GoodTime"
+description: "Automated interview scheduling, interviewer load balancing, and training pools."
+vendor:
+  name: "GoodTime"
+  domains:
+    - "goodtime.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "interview-scheduling"
+  - "recruiting-ops"
+  - "hiring"
+tags:
+  - "goodtime"
+  - "interviews"
+  - "scheduling"
+  - "interviewers"
+docsUrl: "https://docs.goodtime.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.goodtime.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

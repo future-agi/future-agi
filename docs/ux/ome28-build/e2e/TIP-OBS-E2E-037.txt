@@ -1,0 +1,26 @@
+command: E2E_STACK=standalone DOCKER_CONTEXT=default E2E_WALK_MOCKS=1 E2E_WALK_MOCK_SERVICES="mcp-mock k2-mock otlp-sink siem-sink" bin/e2e test flows/observe/eval-count-tiles.spec.ts --project=parallel 
+checkout head: a439f7fd602c8114986bcb840f05e793fc35d527
+spec sha256: 805365d5c447594e9380f653d47ee540b7f9af0e05e8047b3428b2b9368374a4
+product image: sha256:d1741dffd7de32884a0ef0b748d6ac63c1b6d11eb221f1d6b52e8e215192326b
+started: Sat Nov 28 17:48:58 UTC 2026
+exit: 0  finished: Sat Nov 28 17:49:54 UTC 2026
+--- first 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/observe/eval-count-tiles.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/observe/eval-count-tiles.spec.ts:109:1 › OBS-E2E-037: Observe count tiles use one latest completed eval per span @flow (53.1s)
+
+  1 passed (54.4s)
+Done in 55.27s.
+--- last 30 lines ---
+yarn run v1.22.22
+$ /srv/fleet/work/w1-base/e2e/node_modules/.bin/playwright test flows/observe/eval-count-tiles.spec.ts --project=parallel
+
+Running 1 test using 1 worker
+
+  ✓  1 [parallel] › flows/observe/eval-count-tiles.spec.ts:109:1 › OBS-E2E-037: Observe count tiles use one latest completed eval per span @flow (53.1s)
+
+  1 passed (54.4s)
+Done in 55.27s.

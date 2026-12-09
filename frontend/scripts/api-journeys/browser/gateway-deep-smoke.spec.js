@@ -139,7 +139,7 @@ test.describe("Gateway browser deep smoke", () => {
       });
       await page.getByRole("button", { name: "Filters" }).click();
       const clearDrawer = page.locator(".MuiDrawer-paper", { hasText: "Filters" }).last();
-      await clearDrawer.getByRole("button", { name: "Clear All" }).click();
+      await clearDrawer.getByRole("button", { name: "Clear all" }).click();
       await clearDrawer.getByRole("button", { name: "Apply" }).click();
 
       const sampleRequestLogs = asArray(

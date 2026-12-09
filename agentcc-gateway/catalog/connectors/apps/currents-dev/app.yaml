@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "currents-dev"
+version: "1.0.0"
+name: "Currents"
+description: "Analyze Playwright and Cypress test runs, spec shards, failure trends, and flakes in Currents."
+vendor:
+  name: "Currents.dev"
+  domains:
+    - "currents.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "e2e-testing"
+  - "playwright"
+  - "qa-testing"
+tags:
+  - "currents"
+  - "playwright"
+  - "cypress"
+  - "flake-detection"
+docsUrl: "https://docs.currents.dev/resources/api/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.currents.dev/resources/api/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

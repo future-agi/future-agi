@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tradier"
+version: "1.0.0"
+name: "Tradier Brokerage"
+description: "Retail and fintech equity/options brokerage API with streaming market quotes and order execution."
+vendor:
+  name: "Tradier"
+  domains:
+    - "tradier.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "brokerage"
+  - "options"
+  - "trading"
+tags:
+  - "tradier"
+  - "equities"
+  - "options-chains"
+  - "execution"
+docsUrl: "https://documentation.tradier.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.tradier.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

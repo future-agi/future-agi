@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "everstage"
+version: "1.0.0"
+name: "Everstage"
+description: "Modern sales commission management platform automating quota attainment, spiffs, and statements."
+vendor:
+  name: "Everstage"
+  domains:
+    - "everstage.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-commissions"
+  - "revops"
+  - "sales"
+tags:
+  - "icm"
+  - "commissions"
+  - "spiffs"
+  - "revops"
+docsUrl: "https://docs.everstage.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.everstage.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

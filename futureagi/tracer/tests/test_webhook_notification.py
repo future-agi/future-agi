@@ -105,7 +105,8 @@ class TestWebhookMonitorAPI:
 
     @pytest.mark.requires_ee
     def test_get_monitor_returns_webhook_url(self, auth_client, user_alert_monitor):
-        """GET details should include webhook_url in response."""
+        """GET details reports a configured webhook without returning its URL
+        (#3482: write-only credential; the stored value is checked in the DB)."""
         user_alert_monitor.webhook_url = "https://example.com/webhook"
         user_alert_monitor.save(update_fields=["webhook_url"])
 
@@ -114,7 +115,11 @@ class TestWebhookMonitorAPI:
         )
         assert response.status_code == status.HTTP_200_OK
         result = get_result(response)
-        assert result["webhook_url"] == "https://example.com/webhook"
+        assert "webhook_url" not in result
+        assert "https://example.com/webhook" not in response.content.decode()
+        assert result["webhook_configured"] is True
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.webhook_url == "https://example.com/webhook"
 
 
 # ── Unit Tests: _send_webhook_notification ─────────────────────────────

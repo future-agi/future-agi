@@ -1,10 +1,9 @@
 """Resolve the browser's selected organization without widening its credential.
 
-Without an explicit selection, a socket follows the user's current
-OrganizationMembership rows, as HTTP authentication does. The legacy
-``user.organization`` FK only identifies accounts that predate membership rows:
-a removed member keeps that FK next to a deactivated membership and must not
-regain the former organization's broadcast or targeted groups through it.
+SAML credentials are bound to one organization. Other WebSocket sessions use
+the account's first active membership; the legacy organization field counts
+only for an account with no membership rows at all, as HTTP authentication
+rules. An account whose memberships are all inactive has no organization.
 """
 
 from urllib.parse import parse_qs
@@ -57,58 +56,8 @@ def membership_organization(user):
         .first()
     )
     if membership is not None:
-        return membership.organization
-    if getattr(user, "organization_id", None) is not None and not memberships.exists():
-        return user.organization
-    return None
+        return membership.organization_id
+    from tfc.utils.tenant_scope import user_organization
 
-
-def organization_membership_is_active(user_id, organization_id):
-    """Return whether the user still belongs to the socket's organization.
-
-    The rule connect applies: an active membership row for the organization,
-    or the legacy FK for an account with no membership rows at all. An
-    inactive user belongs to no organization. Synchronous; call it from a
-    database thread.
-    """
-
-    if user_id is None or organization_id is None:
-        return False
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.user import User
-
-    user = (
-        User.objects.filter(pk=user_id, is_active=True)
-        .values("organization_id")
-        .first()
-    )
-    if user is None:
-        return False
-    memberships = OrganizationMembership._base_manager.filter(user_id=user_id)
-    if memberships.filter(
-        organization_id=organization_id, is_active=True, deleted=False
-    ).exists():
-        return True
-    return (
-        user["organization_id"] is not None
-        and str(user["organization_id"]) == str(organization_id)
-        and not memberships.exists()
-    )
-
-
-@database_sync_to_async
-def _resolve_requested_socket_organization(user, organization_id):
-    from accounts.models import Organization
-
-    if user is None:
-        return None
-    organization = Organization.objects.filter(id=organization_id).first()
-    if organization is not None and user.can_access_organization(organization):
-        return organization.id
-    return None
-
-
-@database_sync_to_async
-def _resolve_legacy_socket_organization(user):
-    organization = membership_organization(user)
+    organization = user_organization(user)
     return organization.id if organization is not None else None

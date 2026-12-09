@@ -1,0 +1,10 @@
+ target_org_count 
+------------------
+                1
+(1 row)
+
+ target_app_clients | other_app_same_issuer_clients | other_per_app_clients | shared_clients 
+--------------------+-------------------------------+-----------------------+----------------
+                  1 |                             1 |                     1 |              2
+(1 row)
+

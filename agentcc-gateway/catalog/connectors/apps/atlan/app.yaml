@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "atlan"
+version: "1.0.0"
+name: "Atlan"
+description: "Active metadata workspace for enterprise data catalogs, glossary, and lineage."
+vendor:
+  name: "Atlan"
+  domains:
+    - "atlan.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-catalog"
+  - "data-governance"
+  - "metadata"
+tags:
+  - "atlan"
+  - "catalog"
+  - "lineage"
+  - "metadata"
+docsUrl: "https://developer.atlan.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.atlan.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

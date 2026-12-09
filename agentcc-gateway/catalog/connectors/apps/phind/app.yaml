@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "phind"
+version: "1.0.0"
+name: "Phind"
+description: "AI technical search engine delivering grounded answers for engineering queries."
+vendor:
+  name: "Phind"
+  domains:
+    - "phind.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "developer-search"
+  - "ai-search"
+  - "code-answers"
+tags:
+  - "phind"
+  - "code-search"
+  - "answers"
+  - "technical"
+docsUrl: "https://www.phind.com/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.phind.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

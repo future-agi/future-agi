@@ -136,6 +136,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
             <Button
               size="small"
               variant="contained"
+              color="primary"
               onClick={handleSave}
               disabled={updateMutation.isPending}
             >
@@ -358,6 +359,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         <Box sx={{ mt: 3, display: "flex", justifyContent: "flex-end" }}>
           <Button
             variant="contained"
+            color="primary"
             startIcon={<Iconify icon="solar:diskette-linear" width={20} />}
             onClick={handleSave}
             disabled={updateMutation.isPending}

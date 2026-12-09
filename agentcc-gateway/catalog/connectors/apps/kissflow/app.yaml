@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kissflow"
+version: "1.0.0"
+name: "Kissflow"
+description: "Low-code enterprise workflow platform for processes, approval steps, and boards."
+vendor:
+  name: "Kissflow"
+  domains:
+    - "kissflow.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "low-code"
+  - "bpm"
+  - "workflow-automation"
+tags:
+  - "kissflow"
+  - "processes"
+  - "boards"
+  - "approvals"
+docsUrl: "https://docs.kissflow.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.kissflow.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

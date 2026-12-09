@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "modern-treasury"
+version: "1.0.0"
+name: "Modern Treasury"
+description: "Payment ops platform automating ACH, wire, RTP, FedNow, double-entry ledgers, and recon."
+vendor:
+  name: "Modern Treasury"
+  domains:
+    - "moderntreasury.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "banking"
+  - "ledgers"
+tags:
+  - "modern-treasury"
+  - "ach"
+  - "wire"
+  - "rtp"
+  - "reconciliation"
+docsUrl: "https://docs.moderntreasury.com/reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.moderntreasury.com/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

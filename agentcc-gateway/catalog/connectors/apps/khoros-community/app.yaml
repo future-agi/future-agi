@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "khoros-community"
+version: "1.0.0"
+name: "Khoros Communities"
+description: "Enterprise brand community platform powering forums, blogs, knowledge hubs, and LiQL queries."
+vendor:
+  name: "Khoros"
+  domains:
+    - "khoros.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "brand-community"
+  - "forums"
+  - "publishing"
+tags:
+  - "lithium"
+  - "liql"
+  - "communities"
+  - "boards"
+docsUrl: "https://developer.khoros.com/khoroscommunitydevdocs/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.khoros.com/khoroscommunitydevdocs/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "maxio"
+version: "1.0.0"
+name: "Maxio"
+description: "B2B SaaS financial operations combining Chargify subscription billing with revenue recognition."
+vendor:
+  name: "Maxio"
+  domains:
+    - "maxio.com"
+    - "chargify.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "billing"
+  - "subscriptions"
+  - "saas"
+tags:
+  - "maxio"
+  - "chargify"
+  - "saasoptics"
+  - "b2b-billing"
+docsUrl: "https://developers.maxio.com/docs/api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.maxio.com/docs/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

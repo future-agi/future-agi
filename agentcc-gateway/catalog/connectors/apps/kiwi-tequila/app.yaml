@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kiwi-tequila"
+version: "1.0.0"
+name: "Kiwi.com Tequila"
+description: "Search virtual-interlining flights, Nomad multi-city routes, and book tickets via Kiwi Tequila."
+vendor:
+  name: "Kiwi.com"
+  domains:
+    - "kiwi.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "travel"
+  - "flights"
+  - "virtual-interlining"
+tags:
+  - "kiwi"
+  - "tequila"
+  - "nomad"
+  - "multicity"
+docsUrl: "https://tequila.kiwi.com/portal/docs/tequila_api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tequila.kiwi.com/portal/docs/tequila_api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

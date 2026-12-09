@@ -24,12 +24,14 @@ from model_hub.serializers.prompt_label import PromptLabelSerializer
 from model_hub.serializers.prompt_template import (
     PromptTemplateSerializer,
 )
+from model_hub.services.prompt_actor import acting_as, request_actor
 from model_hub.services.prompt_label import (
+    DeletedTarget,
     assign_labels_to_version,
-    label_assignments,
-    label_event_actor_kind,
-    record_label_changes,
+    move_label,
+    remove_label,
 )
+from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 
@@ -137,49 +139,28 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self.gm.bad_request("'label_id' and 'version_id' are required")
 
         try:
-            org = getattr(request, "organization", None) or request.user.organization
-            label = PromptLabel.no_workspace_objects.get(
-                Q(organization=org, workspace=request.workspace)
-                | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value),
+            # The workspace-scoped manager does not see the global system labels (Production, Staging,
+            # Development: no organization), so they are looked up as the other label actions do.
+            label = PromptLabel.objects.filter(
+                id=label_id
+            ).first() or PromptLabel.no_workspace_objects.get(
                 id=label_id,
+                organization__isnull=True,
+                type=LabelTypeChoices.SYSTEM.value,
+                deleted=False,
             )
-            version = PromptVersion.objects.get(id=version_id)
+            version = PromptVersion.no_workspace_objects.get(
+                request_workspace_filter(request, "original_template__workspace"),
+                id=version_id,
+                original_template__organization=getattr(request, "organization", None)
+                or request.user.organization,
+                deleted=False,
+            )
         except (PromptLabel.DoesNotExist, PromptVersion.DoesNotExist):
-            return self.gm.bad_request("Invalid label or version")
+            return self.gm.not_found("Invalid label or version")
 
-        if version.original_template_id is None:
-            return self.gm.bad_request(
-                "You don't have permission to modify this template"
-            )
-        org = getattr(request, "organization", None) or request.user.organization
-        # The template is resolved the way assign-label-by-id resolves it: through the
-        # workspace-scoped manager, in the caller's organization. Both paths then accept
-        # and refuse the same templates (a same-org template with no workspace is visible
-        # from the default workspace only). Its row is locked first, as in
-        # assign_labels_to_version, so label changes on one template run one at
-        # a time and each records only its own events.
-        template = (
-            PromptTemplate.objects.select_for_update(of=("self",))
-            .filter(id=version.original_template_id, organization=org, deleted=False)
-            .first()
-        )
-        if template is None:
-            return self.gm.bad_request(
-                "You don't have permission to modify this template"
-            )
-
-        # Direct through-table delete so system labels (workspace=NULL) are not
-        # filtered out by the M2M manager
-        removed, _ = version.labels.through.objects.filter(
-            promptversion_id=version.id, promptlabel_id=label.id
-        ).delete()
-        if removed:
-            record_label_changes(
-                {(version.id, label.id)},
-                set(),
-                request.user,
-                label_event_actor_kind(request),
-            )
+        with acting_as(request_actor(request)):
+            remove_label(version, label)
         return self.gm.success_response({"detail": "Label removed successfully"})
 
     @action(detail=False, methods=["post"], url_path="create-system-labels")
@@ -339,28 +320,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         ):
             return self.gm.bad_request("You don't have permission to use this label")
 
-        before = label_assignments(template.id, label_ids=[label_obj.id])
-        # Remove from other versions under same template (direct through-table delete
-        # so system labels with workspace=NULL are not filtered out by the M2M manager)
-        other_versions = PromptVersion.objects.filter(
-            original_template=template,
-            original_template__organization=getattr(request, "organization", None)
-            or request.user.organization,
-            labels__id=label_obj.id,
-            deleted=False,
-        ).exclude(id=target_version.id)
-        moved_from = list(other_versions.values_list("template_version", flat=True))
-        if moved_from:
-            target_version.labels.through.objects.filter(
-                promptversion_id__in=other_versions.values("id"),
-                promptlabel_id=label_obj.id,
-            ).delete()
-
-        target_version.labels.add(label_obj)
-        after = label_assignments(template.id, label_ids=[label_obj.id])
-        record_label_changes(
-            before, after, request.user, label_event_actor_kind(request)
-        )
+        # One writer: the label leaves the version that held it and lands on the target, under the label's lock.
+        try:
+            with acting_as(request_actor(request)):
+                changes = move_label(target_version, label_obj)
+        except DeletedTarget:  # the version or its prompt was deleted meanwhile
+            return self.gm.bad_request(
+                f"No version '{version}' found for template '{template_id}'"
+            )
+        moved_from = [
+            ch.from_version.template_version for ch in changes if ch.from_version
+        ]
 
         return self.gm.success_response(
             {
@@ -500,7 +470,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 label_ids,
                 request.user,
                 request.workspace,
-                actor_kind=label_event_actor_kind(request),
+                actor=request_actor(request),
             )
 
             return self.gm.success_response("Labels assigned successfully")

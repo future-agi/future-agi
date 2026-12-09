@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "arxiv-papers-mcp"
+version: "1.0.0"
+name: "arXiv Preprints MCP"
+description: "Search and fetch full-text scientific preprints across CS, physics, and math via arXiv MCP."
+vendor:
+  name: "Cornell University arXiv"
+  domains:
+    - "arxiv.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "academic"
+  - "preprints"
+  - "open-data"
+tags:
+  - "arxiv"
+  - "cs-ai"
+  - "physics"
+  - "mcp"
+docsUrl: "https://info.arxiv.org/help/api/index.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://info.arxiv.org/help/api/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

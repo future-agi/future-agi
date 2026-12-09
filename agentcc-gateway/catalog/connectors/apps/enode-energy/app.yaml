@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "enode-energy"
+version: "1.0.0"
+name: "Enode"
+description: "Connect EVs, solar inverters, home batteries, and smart chargers for grid optimization via Enode."
+vendor:
+  name: "Enode"
+  domains:
+    - "enode.com"
+    - "enode.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "energy-iot"
+  - "ev-charging"
+  - "der"
+tags:
+  - "enode"
+  - "smart-charging"
+  - "solar"
+  - "batteries"
+docsUrl: "https://developers.enode.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.enode.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

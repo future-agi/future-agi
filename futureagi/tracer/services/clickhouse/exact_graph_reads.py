@@ -97,6 +97,7 @@ from tracer.services.clickhouse.v2.query_builders.user_time_series import (
     UserTimeSeriesQueryBuilderV2,
     latest_physical_span_rows_sql,
 )
+from tracer.services.eval_quality import ch_eval_rows_source, ch_eval_scored_expr
 from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.utils.helper import get_annotation_labels_for_project
 
@@ -334,6 +335,12 @@ EXACT_GRAPH_TRACE_CONTRIBUTION_READ_SETTINGS = {
 
 class ExactGraphReadError(RuntimeError):
     """A complete exact graph refresh could not be produced."""
+
+
+class EvalLifecycleUnavailable(ExactGraphReadError):
+    """The selected eval logger cannot establish a valid scored population."""
+
+    error_code = "eval_lifecycle_unavailable"
 
 
 def output_bucket_partitions(
@@ -2293,21 +2300,40 @@ def _filter_relation_requirements(
     )
 
 
-def _eval_partition_trace_ids_sql() -> str:
+def _eval_partition_trace_ids_sql() -> tuple[str, dict[str, Any]]:
     """Return exact trace candidates for the current eval output partition.
 
-    The enclosing executor replaces ``start_date``/``end_date`` for every
-    output window. ``EvalMetricsQueryBuilderV2`` renders a sub-second bound of
-    either as exact epoch microseconds (``<name>_exact_us``).
+    Only scored evals nominate a trace: a not-assessed (late-span) eval is
+    excluded. The enclosing executor replaces ``start_date``/``end_date`` for
+    every output window. Returns ``(sql, params)``; the params must be merged
+    into the consuming query (the late-span lookup also reads ``project_id``).
     """
 
     eval_table, eval_live = eval_logger_source(
         "candidate_eval",
         include_cdc_tombstone_guard=True,
     )
-    return f"""
+    # The v2 table has no lifecycle columns: the shared source synthesizes
+    # them, so the late-span branch still applies there.
+    eval_from = ch_eval_rows_source(eval_table, "candidate_eval", final=True)
+    # Same eval rows (config + window) the candidate scan nominates from, so the
+    # late-span lookup is bounded by them and never scans the whole project.
+    window_sql = f"""
+        SELECT toString(candidate_eval.trace_id),
+            ifNull(candidate_eval.observation_span_id, '')
+        FROM {eval_from}
+        WHERE {eval_live}
+          AND candidate_eval.custom_eval_config_id =
+              toUUID(%(eval_config_id)s)
+          AND candidate_eval.created_at >= %(start_date)s
+          AND candidate_eval.created_at < %(end_date)s
+    """
+    scored_sql, scored_params = ch_eval_scored_expr(
+        "candidate_eval", window_sql, project_param="project_id"
+    )
+    sql = f"""
         SELECT DISTINCT toString(candidate_eval.trace_id)
-        FROM {eval_table} AS candidate_eval FINAL
+        FROM {eval_from}
         WHERE {eval_live}
           AND candidate_eval.custom_eval_config_id =
               toUUID(%(eval_config_id)s)
@@ -2316,7 +2342,9 @@ def _eval_partition_trace_ids_sql() -> str:
           AND isNotNull(candidate_eval.trace_id)
           AND candidate_eval.trace_id !=
               toUUID('00000000-0000-0000-0000-000000000000')
+          AND {scored_sql}
     """
+    return sql, scored_params
 
 
 def read_exact_eval_graph(
@@ -2355,7 +2383,12 @@ def read_exact_eval_graph(
     )
     if not output_type:
         output_type = config.eval_template.config.get("output", "SCORE")
-    choices = list(req_data_config.get("choices") or config.eval_template.choices or [])
+    # Request/display choices must never narrow scalar-result validity. Prefer
+    # the configured vocabulary even when the request supplies only one series.
+    valid_choices = list(
+        config.eval_template.choices or req_data_config.get("choices") or []
+    )
+    choices = list(req_data_config.get("choices") or valid_choices)
     if not all_series and str(output_type).upper() in {"CHOICE", "CHOICES"}:
         selected = req_data_config.get("value")
         choices = [str(selected)] if selected not in (None, "") else choices[:1]
@@ -2364,12 +2397,11 @@ def read_exact_eval_graph(
     user_membership_sql = None
     user_membership_params = None
     candidate_eval_trace_ids_sql = None
-    if not empty:
-        # The eval rows are the finite owning-trace population for a trace
-        # graph. Fractional scalar replay can therefore constrain every
-        # physical winner lookup to these IDs instead of rescanning the whole
-        # padded project window.
-        candidate_eval_trace_ids_sql = _eval_partition_trace_ids_sql()
+    candidate_eval_params: dict[str, Any] = {}
+    if aggregation_context in {"session", "user"} and not empty:
+        candidate_eval_trace_ids_sql, candidate_eval_params = (
+            _eval_partition_trace_ids_sql()
+        )
     if aggregation_context == "session" and not empty:
         session_membership_sql, session_membership_params = (
             _session_trace_membership_sql(
@@ -2380,6 +2412,10 @@ def read_exact_eval_graph(
                 candidate_trace_ids_sql=candidate_eval_trace_ids_sql,
             )
         )
+        session_membership_params = {
+            **(session_membership_params or {}),
+            **candidate_eval_params,
+        }
     elif aggregation_context == "user" and not empty:
         user_membership_sql, user_membership_params, _needs_eval = (
             _user_trace_membership_sql(
@@ -2392,6 +2428,10 @@ def read_exact_eval_graph(
                 remaining_read_ms=getattr(analytics, "remaining_read_ms", None),
             )
         )
+        user_membership_params = {
+            **(user_membership_params or {}),
+            **candidate_eval_params,
+        }
     builder = EvalMetricsQueryBuilderV2(
         project_id=str(project_id),
         custom_eval_config_id=config_id,
@@ -2401,6 +2441,7 @@ def read_exact_eval_graph(
         eval_output_type=output_type,
         eval_name=config.name,
         choices=choices,
+        valid_choices=valid_choices,
         # Session filters are compiled exactly once by the shared per-session
         # selector. Passing them to the generic trace builder as well would
         # reinterpret aggregate/message fields as raw span attributes.
@@ -2421,6 +2462,10 @@ def read_exact_eval_graph(
             else ""
         ),
     )
+    # Validate source capability even for an empty window: unsupported lifecycle
+    # must be unavailable, not a successful empty quality series. Building the
+    # statement does not execute a ClickHouse read.
+    query, params = builder.build()
     if empty:
         formatted = builder.format_result([], [])
         series = formatted if isinstance(formatted, list) else [formatted]
@@ -2430,7 +2475,6 @@ def read_exact_eval_graph(
             rows_returned=0,
         )
     else:
-        query, params = builder.build()
         result = _execute_direct_exact_graph_query(
             analytics=analytics,
             query=query,
@@ -3974,6 +4018,22 @@ def _is_user_date_filter(item: dict[str, Any]) -> bool:
     )
 
 
+def _user_filters_need_trace_latency(filters: list[dict[str, Any]]) -> bool:
+    """Whether a post-aggregate filter reads the user's average trace latency.
+
+    Mirrors the output-filter routing of ``_user_filter_clauses``, including
+    every list alias of ``avg_trace_latency``.
+    """
+
+    for item in filters:
+        if _is_user_date_filter(item) or _is_raw_attribute_filter(item):
+            continue
+        column_id = item.get("column_id") or item.get("columnId")
+        if _USER_OUTPUT_FILTER_MAP.get(column_id) == "avg_trace_latency":
+            return True
+    return False
+
+
 def _user_filter_clauses(
     filters: list[dict[str, Any]],
     *,
@@ -4352,9 +4412,14 @@ def _user_aggregate_source_sql(
 
     eval_cte = ""
     eval_join = ""
+    # A user with no evals keeps the 0 default. A user whose evals were all
+    # not assessed reads NULL (never a silent zero) and carries the count.
     eval_columns = (
-        "coalesce(ue.bool_eval_pass_rate, 0) AS bool_eval_pass_rate,\n"
-        "            coalesce(ue.avg_output_float, 0) AS avg_output_float"
+        "if(isNull(ue.bool_eval_pass_rate) AND ifNull(ue.not_assessed_count, 0) > 0, "
+        "NULL, coalesce(ue.bool_eval_pass_rate, 0)) AS bool_eval_pass_rate,\n"
+        "            if(isNull(ue.avg_output_float) AND ifNull(ue.not_assessed_count, 0) > 0, "
+        "NULL, coalesce(ue.avg_output_float, 0)) AS avg_output_float,\n"
+        "            ifNull(ue.not_assessed_count, 0) AS not_assessed_count"
     )
     if needs_eval:
         # The logger has no project_id. Match UsersListManager._read_evals /
@@ -4371,17 +4436,58 @@ def _user_aggregate_source_sql(
         eval_table, eval_live = eval_logger_source(
             "eval_scan", include_cdc_tombstone_guard=True
         )
+        # The v2 table has no lifecycle columns: the shared source synthesizes
+        # them, so the late-span branch still applies there.
+        eval_from = ch_eval_rows_source(eval_table, "eval_scan", final=True)
+        # The late-span lookup is bounded by exactly the eval rows this CTE
+        # scores (owned configs, the selected users' traces), never the project.
+        eval_window_sql = f"""
+                SELECT toString(eval_scan.trace_id),
+                    ifNull(eval_scan.observation_span_id, '')
+                FROM {eval_from}
+                WHERE {eval_live}
+                  AND {eval_scope}
+                  AND toString(eval_scan.trace_id) IN (
+                      SELECT arrayJoin(user_trace_ids) FROM user_span_metrics
+                  )
+        """
+        eval_scored_sql, eval_scored_params = ch_eval_scored_expr(
+            "eval_scan", eval_window_sql, project_param="project_id"
+        )
+        params.update(eval_scored_params)
+        # ifNotFinite(, NULL): avgIf over a user whose evals are all not
+        # assessed is NaN, never a score. not_assessed_count is the distinct
+        # omitted (target, config) pairs, as in the Python projection.
         eval_cte = f""",
         user_eval_metrics AS (
             SELECT
                 ut.end_user_id AS end_user_id,
                 round(
-                    100.0 * countIf(eval_scan.output_bool = 1)
-                    / nullIf(countIf(isNotNull(eval_scan.output_bool)), 0),
+                    ifNotFinite(
+                        100.0 * countIf(eval_scan.output_bool = 1 AND {eval_scored_sql})
+                        / nullIf(
+                            countIf(
+                                isNotNull(eval_scan.output_bool) AND {eval_scored_sql}
+                            ),
+                            0
+                        ),
+                        NULL
+                    ),
                     2
                 ) AS bool_eval_pass_rate,
-                round(avg(eval_scan.output_float), 2) AS avg_output_float
-            FROM {eval_table} AS eval_scan FINAL
+                round(
+                    ifNotFinite(avgIf(eval_scan.output_float, {eval_scored_sql}), NULL),
+                    2
+                ) AS avg_output_float,
+                uniqExactIf(
+                    (
+                        toString(eval_scan.trace_id),
+                        ifNull(eval_scan.observation_span_id, ''),
+                        toString(eval_scan.custom_eval_config_id)
+                    ),
+                    NOT {eval_scored_sql}
+                ) AS not_assessed_count
+            FROM {eval_from}
             INNER JOIN (
                 SELECT
                     end_user_id,
@@ -4399,7 +4505,47 @@ def _user_aggregate_source_sql(
     else:
         eval_columns = (
             "toFloat64(0) AS bool_eval_pass_rate,\n"
-            "            toFloat64(0) AS avg_output_float"
+            "            toFloat64(0) AS avg_output_float,\n"
+            "            toUInt64(0) AS not_assessed_count"
+        )
+
+    # Users list parity (user_list._user_trace_latency_ctes): reduce each
+    # canonical user/trace to one measured time envelope before averaging, so
+    # contained child spans never dilute a trace's latency. Like the eval
+    # columns, only a latency filter pays for the extra reduction.
+    latency_cte = ""
+    latency_join = ""
+    latency_column = "toFloat64(0) AS avg_trace_latency"
+    if _user_filters_need_trace_latency(filters):
+        latency_cte = """,
+        user_trace_durations AS (
+            SELECT
+                end_user_id,
+                trace_id,
+                if(
+                    countIf(isNotNull(latency_ms)) = 0,
+                    NULL,
+                    (
+                        max(toUnixTimestamp64Micro(start_time) + latency_ms * 1000)
+                        - minIf(
+                            toUnixTimestamp64Micro(start_time),
+                            isNotNull(latency_ms)
+                        )
+                    ) / 1000.0
+                ) AS duration_ms
+            FROM resolved_spans
+            GROUP BY end_user_id, trace_id
+        ),
+        user_trace_latency AS (
+            SELECT end_user_id, avg(duration_ms) AS avg_trace_latency
+            FROM user_trace_durations
+            GROUP BY end_user_id
+        )"""
+        latency_join = (
+            "LEFT JOIN user_trace_latency AS utl ON utl.end_user_id = usm.end_user_id"
+        )
+        latency_column = (
+            "coalesce(round(utl.avg_trace_latency, 2), 0) AS avg_trace_latency"
         )
 
     # user_trace_ids is required internally when an eval field determines
@@ -4621,8 +4767,6 @@ def _user_aggregate_source_sql(
                 AND trace_session_id !=
                     toUUID('00000000-0000-0000-0000-000000000000')
             ) AS num_sessions,
-            coalesce(round(avgIf(latency_ms, isNotNull(latency_ms)), 2), 0)
-                AS avg_trace_latency,
             countIf(observation_type = 'llm') AS num_llm_calls,
             uniqExactIf(trace_id, observation_type = 'guardrail')
                 AS num_guardrails_triggered,
@@ -4637,7 +4781,7 @@ def _user_aggregate_source_sql(
         GROUP BY end_user_id
         HAVING {user_membership}
     )
-    {eval_cte},
+    {eval_cte}{latency_cte},
     user_rows AS (
         SELECT
             ud.user_id AS user_id,
@@ -4647,7 +4791,7 @@ def _user_aggregate_source_sql(
             usm.output_tokens AS output_tokens,
             usm.num_traces AS num_traces,
             usm.num_sessions AS num_sessions,
-            usm.avg_trace_latency AS avg_trace_latency,
+            {latency_column},
             usm.num_llm_calls AS num_llm_calls,
             usm.num_guardrails_triggered AS num_guardrails_triggered,
             usm.num_active_days AS num_active_days,
@@ -4664,6 +4808,7 @@ def _user_aggregate_source_sql(
         INNER JOIN user_dimensions AS ud
           ON ud.end_user_id = usm.end_user_id
         {eval_join}
+        {latency_join}
         {valid_user_predicate}
     )
     SELECT *

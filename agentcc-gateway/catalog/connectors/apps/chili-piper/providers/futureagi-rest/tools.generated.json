@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.chilipiper.com/",
+    "sha256": "174a62eb74ad4fdf3f1b0b56967b087d72de3493cb5e2f27a0e5d69533e823f4"
+  },
+  "tools": [
+    {
+      "name": "list_routing_queues",
+      "title": "List Chili Piper routing queues",
+      "description": "Retrieve a paginated list of routing queues from Chili Piper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum routing queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_routing_queue",
+      "title": "Get Chili Piper routing queue",
+      "description": "Fetch full details for one Chili Piper routing queue by queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Chili Piper routing queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_routing_queue",
+      "title": "Create Chili Piper routing queue",
+      "description": "Create a new routing queue record in Chili Piper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Round-robin queue name"
+          },
+          "algorithm": {
+            "type": "string",
+            "description": "Weighted or strict round-robin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_routing_queue",
+      "title": "Update Chili Piper routing queue",
+      "description": "Update fields on an existing Chili Piper routing queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Chili Piper routing queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Round-robin queue name"
+          },
+          "algorithm": {
+            "type": "string",
+            "description": "Weighted or strict round-robin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_routing_queue",
+      "title": "Delete Chili Piper routing queue",
+      "description": "Permanently delete a routing queue from Chili Piper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Chili Piper routing queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_concierge_routers",
+      "title": "List Chili Piper concierge routers",
+      "description": "Retrieve a paginated list of concierge routers from Chili Piper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/routers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concierge routers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concierge_router",
+      "title": "Get Chili Piper concierge router",
+      "description": "Fetch full details for one Chili Piper concierge router by router_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/routers/{router_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "router_id": {
+            "type": "string",
+            "description": "Chili Piper concierge router identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "router_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concierge_router",
+      "title": "Create Chili Piper concierge router",
+      "description": "Create a new concierge router record in Chili Piper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/routers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Inbound router name"
+          },
+          "form_mapping": {
+            "type": "object",
+            "description": "Form field mapping"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_concierge_router",
+      "title": "Update Chili Piper concierge router",
+      "description": "Update fields on an existing Chili Piper concierge router.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/routers/{router_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "router_id": {
+            "type": "string",
+            "description": "Chili Piper concierge router identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Inbound router name"
+          },
+          "form_mapping": {
+            "type": "object",
+            "description": "Form field mapping"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "router_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_booked_handoffs",
+      "title": "List Chili Piper booked handoffs",
+      "description": "Retrieve a paginated list of booked handoffs from Chili Piper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum booked handoffs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_booked_handoff",
+      "title": "Get Chili Piper booked handoff",
+      "description": "Fetch full details for one Chili Piper booked handoff by meeting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Chili Piper booked handoff identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_booked_handoff",
+      "title": "Create Chili Piper booked handoff",
+      "description": "Create a new booked handoff record in Chili Piper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "AE user ID"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Meeting start ISO8601"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "prospect_email",
+          "assignee_id",
+          "start_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_booked_handoff",
+      "title": "Delete Chili Piper booked handoff",
+      "description": "Permanently delete a booked handoff from Chili Piper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Chili Piper booked handoff identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_distribution_rules",
+      "title": "List Chili Piper distribution rules",
+      "description": "Retrieve a paginated list of distribution rules from Chili Piper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum distribution rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_distribution_rule",
+      "title": "Get Chili Piper distribution rule",
+      "description": "Fetch full details for one Chili Piper distribution rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Chili Piper distribution rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_distribution_rule",
+      "title": "Create Chili Piper distribution rule",
+      "description": "Create a new distribution rule record in Chili Piper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Qualification rule name"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "CRM field conditions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "name",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_distribution_rule",
+      "title": "Update Chili Piper distribution rule",
+      "description": "Update fields on an existing Chili Piper distribution rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Chili Piper distribution rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Qualification rule name"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "CRM field conditions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "route_chili_lead",
+      "title": "Route inbound lead via Chili Piper",
+      "description": "Evaluate qualification rules and assign an inbound lead to the next available rep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/routers/{router_id}/route"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "router_id": {
+            "type": "string",
+            "description": "Router ID"
+          },
+          "lead_email": {
+            "type": "string",
+            "description": "Lead email"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Form submission fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "router_id",
+          "lead_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reassign_chili_meeting",
+      "title": "Reassign Chili Piper meeting",
+      "description": "Transfer a booked inbound demo to another rep in the same queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/meetings/{meeting_id}/reassign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Meeting ID"
+          },
+          "new_assignee_id": {
+            "type": "string",
+            "description": "Replacement rep ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chilipiper.com",
+        "required": [
+          "meeting_id",
+          "new_assignee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

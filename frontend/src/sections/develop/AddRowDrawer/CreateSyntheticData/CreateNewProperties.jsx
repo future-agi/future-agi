@@ -32,11 +32,13 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
   };
 
   const handleAdd = () => {
+    const name = label.trim();
+    if (!name) return;
     trackEvent(Events.syntheticDatasetNewPropertyCreated, {
       has_description: Boolean(description?.trim()),
     });
-    setOptions({ label, description, value: label });
-    update(Number(data), { type: label, value: "", category: "" });
+    setOptions({ label: name, description, value: name });
+    update(Number(data), { type: name, value: "", category: "" });
     handleClose();
   };
 
@@ -131,6 +133,7 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
         </LoadingButton>
         <LoadingButton
           onClick={handleAdd}
+          disabled={!label.trim()}
           autoFocus
           variant="contained"
           color="primary"

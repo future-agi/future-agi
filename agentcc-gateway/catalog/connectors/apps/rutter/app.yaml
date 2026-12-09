@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rutter"
+version: "1.0.0"
+name: "Rutter"
+description: "Universal B2B accounting and commerce API syncing invoices, bills, and financial statements."
+vendor:
+  name: "Rutter"
+  domains:
+    - "rutter.com"
+    - "rutterapi.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "accounting-api"
+  - "commerce-data"
+  - "fintech"
+tags:
+  - "rutter"
+  - "unified-api"
+  - "erp-sync"
+  - "lending"
+docsUrl: "https://docs.rutterapi.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rutterapi.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,51 @@
+# ScrapingAnt's hosted MCP server (streamable HTTP). The docs offer OAuth sign-in and, for clients with fixed headers, an x-api-key header; this provider uses the key. Pages cited (saved under /tmp/b19pages/scrapingant/):
+#   https://docs.scrapingant.com/mcp-server
+#     sha256 11cc63bad01da10dba1b87a20c63cd5c2cd7f1abc754bce80c3540cf0b921d4d  (2026-11-21)
+#   https://scrapingant.com/mcp-server-web-scraping
+#     sha256 a997942672785118c4de2007f58f10ce3dbb920746604c16e17c26e8d551d0ea  (2026-11-21)
+#   https://api.scrapingant.com/.well-known/oauth-protected-resource/mcp
+#     sha256 481386f4e60eb507b676e31311787bb4da9586813b4658b0ef2d7e8ef4d07a9f  (2026-11-21)
+#   https://api.scrapingant.com/.well-known/oauth-authorization-server
+#     sha256 5fe2019cbdf21ebe636b0030ab19f60ea83752bcf2c303e19a01f856cc353a6b  (2026-11-21)
+# The key is sent as a header at a fixed vendor address.
+schema: "connector-manifest/v1#provider"
+app: scrapingant
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.scrapingant.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: x-api-key
+      secret: true
+      label: ScrapingAnt API key
+      help: "Copy your API key from the ScrapingAnt dashboard and supply it as the x-api-key header value. Requests consume API credits on your plan."
+      helpUrl: https://docs.scrapingant.com/mcp-server
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.scrapingant.com/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://docs.scrapingant.com/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.scrapingant.com/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.scrapingant.com/mcp-server
+    fetchedAt: 2026-11-21

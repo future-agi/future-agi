@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-opensearch"
+version: "1.0.0"
+name: "Amazon OpenSearch Service"
+description: "Provision Amazon OpenSearch domains, Serverless collections, packages, and cross-cluster links."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "search-engine"
+  - "aws"
+  - "databases"
+tags:
+  - "aws"
+  - "opensearch"
+  - "serverless"
+  - "indexing"
+docsUrl: "https://docs.aws.amazon.com/opensearch-service/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/opensearch-service/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

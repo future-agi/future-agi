@@ -1,0 +1,44 @@
+$ python3 scripts/check_update_safety.py --static --base 3d4c2846e03f6fe01975a6e65b40e399e5446569
+update-safety: deploy/update/clickhouse-change-reviews.json: mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory; safe patterns: add a nullable column, backfill in batches, add the index in its own migration; update deploy/update/clickhouse-change-reviews.json UPDATE_SAFETY (see deploy/update/UPDATE_SAFETY.md)
+EXIT=1
+
+$ list A2 statements via the gate functions
+covered A2 sources: 9
+docs/release/sql/0108_app_organization_fk_cascade.sql statements: 2
+    {"line": 108, "keyword": "ALTER TABLE"}
+    {"line": 110, "keyword": "ALTER TABLE"}
+proof/ome18-0108/adversarial/common.sh statements: 2
+    {"line": 22, "keyword": "CREATE DATABASE"}
+    {"line": 23, "keyword": "DROP DATABASE"}
+proof/ome18-0108/adversarial/drift.sh statements: 9
+    {"line": 20, "keyword": "DELETE FROM"}
+    {"line": 49, "keyword": "CREATE TABLE"}
+    {"line": 49, "keyword": "CREATE TABLE"}
+    {"line": 58, "keyword": "ALTER TABLE"}
+    {"line": 70, "keyword": "ALTER TABLE"}
+    {"line": 80, "keyword": "ALTER TABLE"}
+    {"line": 89, "keyword": "ALTER TABLE"}
+    {"line": 89, "keyword": "ALTER TABLE"}
+    {"line": 102, "keyword": "ALTER TABLE"}
+proof/ome18-0108/adversarial/order.sh statements: 1
+    {"line": 32, "keyword": "DELETE FROM"}
+proof/ome18-0108/adversarial/reverse.sh statements: 1
+    {"line": 23, "keyword": "DELETE FROM"}
+proof/ome18-0108/adversarial/workload.sh statements: 1
+    {"line": 25, "keyword": "DELETE FROM"}
+proof/ome18-0108/final/remedy-final.sh statements: 7
+    {"line": 11, "keyword": "CREATE DATABASE"}
+    {"line": 11, "keyword": "CREATE DATABASE"}
+    {"line": 52, "keyword": "ALTER TABLE"}
+    {"line": 52, "keyword": "ALTER TABLE"}
+    {"line": 56, "keyword": "ALTER TABLE"}
+    {"line": 56, "keyword": "ALTER TABLE"}
+    {"line": 62, "keyword": "DROP DATABASE"}
+proof/ome18-0108/schema/run.sh statements: 4
+    {"line": 37, "keyword": "CREATE DATABASE"}
+    {"line": 43, "keyword": "DROP DATABASE"}
+    {"line": 162, "keyword": "DELETE FROM"}
+    {"line": 299, "keyword": "DELETE FROM"}
+proof/ome18-0108/tests/run.sh statements: 2
+    {"line": 32, "keyword": "DROP DATABASE"}
+    {"line": 65, "keyword": "CREATE DATABASE"}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-workfront"
+version: "1.0.0"
+name: "Adobe Workfront"
+description: "Enterprise work management for marketing portfolios, tasks, proofs, and approvals."
+vendor:
+  name: "Adobe"
+  domains:
+    - "adobe.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enterprise-pm"
+  - "work-management"
+  - "approvals"
+tags:
+  - "workfront"
+  - "adobe"
+  - "projects"
+  - "proofing"
+docsUrl: "https://experienceleague.adobe.com/en/docs/workfront"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://experienceleague.adobe.com/en/docs/workfront"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

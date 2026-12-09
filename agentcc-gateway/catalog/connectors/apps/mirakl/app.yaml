@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "mirakl"
+version: "1.0.0"
+name: "Mirakl"
+description: "Enterprise marketplace SaaS platform connecting retail operators, third-party offers, and orders."
+vendor:
+  name: "Mirakl"
+  domains:
+    - "mirakl.com"
+    - "mirakl.net"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketplace-platform"
+  - "enterprise-retail"
+  - "ecommerce"
+tags:
+  - "mirakl"
+  - "sellers"
+  - "offers"
+  - "orders"
+docsUrl: "https://developer.mirakl.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.mirakl.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

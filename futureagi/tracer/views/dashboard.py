@@ -14,7 +14,8 @@ from uuid import UUID
 
 import structlog
 from django.conf import settings
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, OperationalError, connection, transaction
+from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -22,6 +23,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from model_hub.models.develop_annotations import AnnotationsLabels
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -37,9 +39,11 @@ from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
 from tracer.serializers.dashboard import (
     DashboardCreateUpdateSerializer,
+    DashboardDetailApiResponseSerializer,
     DashboardDetailSerializer,
     DashboardFilterValuesQuerySerializer,
     DashboardFilterValuesResponseSerializer,
+    DashboardListApiResponseSerializer,
     DashboardMetricsCatalogQuerySerializer,
     DashboardMetricsCatalogResponseSerializer,
     DashboardPreviewQuerySerializer,
@@ -48,6 +52,7 @@ from tracer.serializers.dashboard import (
     DashboardRefreshQuerySerializer,
     DashboardSampleOptInSerializer,
     DashboardSerializer,
+    DashboardWidgetApiResponseSerializer,
     DashboardWidgetSerializer,
 )
 from tracer.services.annotation_label_source import (
@@ -98,6 +103,7 @@ from tracer.services.clickhouse.list_cursor import (
 from tracer.services.clickhouse.query_builders.dashboard import (
     GRANULARITY_TO_CH,
     METRIC_UNITS,
+    TTFT_UNIT_VERSION,
     InvalidMetricCombinationError,
     _generate_time_buckets,
 )
@@ -316,6 +322,7 @@ def _materialize_dashboard_query_scope(
     trace_metrics,
     dataset_metrics,
     expand_empty_scopes=True,
+    user=None,
 ):
     """Freeze every implicit all-resource scope into the exact cache identity.
 
@@ -326,6 +333,10 @@ def _materialize_dashboard_query_scope(
     cache read or refresh is scheduled. Worker replay sets
     ``expand_empty_scopes=False`` because an empty list in the frozen identity
     is a concrete empty scope, not the public all-resources sentinel.
+
+    ``user`` is the signed-in user of an interactive read. Their dataset grants
+    narrow the dataset scope. Without one (worker replay), datasets whose
+    access differs from the workspace default are left out.
     """
 
     scoped = {**query_config}
@@ -356,10 +367,15 @@ def _materialize_dashboard_query_scope(
         from model_hub.utils.workspace_scope import scoped_dataset_queryset
 
         organization = workspace.organization
+        signed_in = getattr(user, "is_authenticated", False) is True
         scope_request = SimpleNamespace(
             organization=organization,
             workspace=workspace,
-            user=SimpleNamespace(organization=organization, workspace=workspace),
+            user=(
+                user
+                if signed_in
+                else SimpleNamespace(organization=organization, workspace=workspace)
+            ),
         )
         try:
             requested_dataset_ids = [
@@ -371,7 +387,17 @@ def _materialize_dashboard_query_scope(
             ) from exc
         dataset_ids = []
         if requested_dataset_ids or expand_empty_scopes:
-            dataset_queryset = scoped_dataset_queryset(scope_request)
+            if signed_in:
+                # A "none" grant must also hide the dataset's aggregates.
+                dataset_queryset = scoped_dataset_queryset(scope_request)
+            else:
+                # Worker replay has no user to check grants for, so it keeps
+                # only datasets that still have default workspace access.
+                dataset_queryset = scoped_dataset_queryset(
+                    scope_request,
+                    enforce_access=False,
+                    default_access_only=True,
+                )
             if requested_dataset_ids:
                 dataset_queryset = dataset_queryset.filter(id__in=requested_dataset_ids)
             dataset_ids = sorted(
@@ -1652,9 +1678,35 @@ def _decorate_dashboard_exact_payload(payload):
     return deepcopy(payload)
 
 
-def _dashboard_snapshot_is_renderable(payload):
+def _dashboard_snapshot_acceptor(cache_identity):
+    """Reject unstamped trace snapshots inside the cache, as misses.
+
+    The renderability check alone is bypassed by refresh-running probes and
+    explicit refreshes, which return the cached payload as-is.
+    """
+    if not (
+        isinstance(cache_identity, dict)
+        and cache_identity.get("trace_snapshot_semantics")
+    ):
+        return None
+    return lambda payload: isinstance(payload, dict) and isinstance(
+        payload.get("estimated"), bool
+    )
+
+
+def _dashboard_snapshot_is_renderable(payload, cache_identity=None):
+    # A trace snapshot must come from the sampling-aware formatter, which
+    # always stamps a boolean ``estimated``. During a rolling deploy an older
+    # worker can publish unweighted, unlabeled values under the new identity.
+    requires_sampling_stamp = isinstance(cache_identity, dict) and bool(
+        cache_identity.get("trace_snapshot_semantics")
+    )
     return bool(
         isinstance(payload, dict)
+        and (
+            not requires_sampling_stamp
+            or isinstance(payload.get("estimated"), bool)
+        )
         and payload.get("query_complete") is True
         and payload.get("query_status") == "complete"
         and payload.get("query_sampled") is False
@@ -1977,6 +2029,7 @@ def _read_public_dashboard_query(
                 cache_identity,
                 refresh=bool(refresh),
                 pending_payload=_pending_dashboard_payload(query_config),
+                accept_snapshot=_dashboard_snapshot_acceptor(cache_identity),
             )
         except Exception:
             logger.exception("dashboard_exact_snapshot_schedule_failed")
@@ -1988,7 +2041,7 @@ def _read_public_dashboard_query(
                     "query_refresh_failed": True,
                 },
             )
-        if _dashboard_snapshot_is_renderable(snapshot):
+        if _dashboard_snapshot_is_renderable(snapshot, cache_identity):
             return _decorate_dashboard_exact_payload(snapshot)
         if isinstance(snapshot, dict) and snapshot.get("query_status") == "pending":
             return _dashboard_refresh_or_degraded(
@@ -2013,11 +2066,12 @@ def _read_public_dashboard_query(
             cache_identity,
             refresh=bool(refresh),
             pending_payload=_pending_dashboard_payload(query_config),
+            accept_snapshot=_dashboard_snapshot_acceptor(cache_identity),
         )
     except Exception:
         logger.exception("dashboard_exact_snapshot_schedule_failed")
         snapshot = {"query_refreshing": False, "query_refresh_failed": True}
-    if _dashboard_snapshot_is_renderable(snapshot):
+    if _dashboard_snapshot_is_renderable(snapshot, cache_identity):
         return _decorate_dashboard_exact_payload(snapshot)
     return _read_dashboard_rollup_fast_path(
         query_config,
@@ -2351,6 +2405,25 @@ def _dashboard_requires_annotation_completeness(query_config) -> bool:
     )
 
 
+_TTFT_NAMES = frozenset({"time_to_first_token", "gen_ai.server.time_to_first_token"})
+
+
+def _dashboard_query_names_ttft(value) -> bool:
+    """Whether a query names TTFT anywhere: metric, breakdown or filter.
+
+    Any position counts. A stray match costs one recompute; a missed one
+    would serve a snapshot with TTFT values 1000x too large.
+    """
+
+    if isinstance(value, str):
+        return value.strip().lower() in _TTFT_NAMES
+    if isinstance(value, dict):
+        return any(_dashboard_query_names_ttft(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_dashboard_query_names_ttft(item) for item in value)
+    return False
+
+
 def _bind_dashboard_annotation_completeness(
     query_config,
     workspace,
@@ -2602,6 +2675,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         return normalized
 
     @uses_db(DATABASE_FOR_DASHBOARD_LIST, feature_key="feature:dashboard_list")
+    @validated_request(responses={200: DashboardListApiResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             # Route the main list read to replica when "feature:dashboard_list"
@@ -2619,6 +2693,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.error(f"Failed to list dashboards: {e}", exc_info=True)
             return self._gm.bad_request("Failed to list dashboards.")
 
+    @validated_request(responses={200: DashboardDetailApiResponseSerializer})
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
@@ -2626,12 +2701,17 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 instance, context={"request": request}
             )
             return self._gm.success_response(serializer.data)
-        except Dashboard.DoesNotExist:
+        # get_object() raises Http404 for an id outside the caller's scoped
+        # queryset (missing, deleted, or another workspace's dashboard).
+        except (Dashboard.DoesNotExist, Http404):
             return self._gm.not_found("Dashboard not found.")
         except Exception as e:
             logger.error(f"Failed to retrieve dashboard: {e}", exc_info=True)
             return self._gm.bad_request("Failed to retrieve dashboard.")
 
+    # Writes validate DashboardCreateUpdateSerializer but answer the dashboard
+    # detail with HTTP 200, not drf-yasg's inferred 201 body.
+    @validated_request(responses={200: DashboardDetailApiResponseSerializer})
     def create(self, request, *args, **kwargs):
         try:
             serializer = DashboardCreateUpdateSerializer(data=request.data)
@@ -2651,6 +2731,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.error(f"Failed to create dashboard: {e}", exc_info=True)
             return self._gm.bad_request("Failed to create dashboard.")
 
+    @validated_request(responses={200: DashboardDetailApiResponseSerializer})
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
@@ -2669,6 +2750,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.error(f"Failed to update dashboard: {e}", exc_info=True)
             return self._gm.bad_request("Failed to update dashboard.")
 
+    @validated_request(responses={200: DashboardDetailApiResponseSerializer})
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
         return self.update(request, *args, **kwargs)
@@ -2734,6 +2816,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 request.workspace,
                 refresh=request.validated_query_data["refresh"],
                 _read_deadline=read_deadline,
+                user=request.user,
             )
         except DashboardActionUnavailable:
             raise
@@ -3044,21 +3127,29 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         annotation_metrics = []
         try:
-            from tracer.models.trace_annotation import AnnotationLabel
-
-            annotation_labels = AnnotationLabel.no_workspace_objects.filter(
-                project__in=project_ids
-            ).values("id", "name", "label_type")
+            annotation_labels = AnnotationsLabels.no_workspace_objects.filter(
+                Q(workspace__isnull=True) | Q(workspace=request.workspace),
+                organization_id=request.workspace.organization_id,
+                project_id__in=project_ids,
+            ).values("id", "name", "type")
             for al in annotation_labels:
                 annotation_metrics.append(
                     {
                         "name": str(al["id"]),
                         "display_name": al["name"],
-                        "output_type": al.get("label_type", "float"),
+                        "output_type": al["type"],
                     }
                 )
-        except (ImportError, Exception):
-            pass
+        except OperationalError as exc:
+            logger.warning(
+                "dashboard_annotation_metrics_unavailable",
+                error_type=type(exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Dashboard properties are temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
 
         # CH-only span attribute key inventory. PG fallback removed
         # post-migration — the attrs_* typed-Map indexes on CH are the
@@ -6218,6 +6309,8 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
     def _normalize_metric_sources(self, metrics):
         return DashboardViewSet._normalize_metric_sources(self, metrics)
 
+    # Widget writes answer success_response() with HTTP 200.
+    @validated_request(responses={200: DashboardWidgetApiResponseSerializer})
     def create(self, request, *args, **kwargs):
         try:
             dashboard_id = self.kwargs.get("dashboard_pk") or self.kwargs.get(
@@ -6247,6 +6340,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.error(f"Failed to create widget: {e}", exc_info=True)
             return self._gm.bad_request("Failed to create widget.")
 
+    @validated_request(responses={200: DashboardWidgetApiResponseSerializer})
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
@@ -6268,6 +6362,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.error(f"Failed to update widget: {e}", exc_info=True)
             return self._gm.bad_request("Failed to update widget.")
 
+    @validated_request(responses={200: DashboardWidgetApiResponseSerializer})
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
         return self.update(request, *args, **kwargs)
@@ -6364,10 +6459,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         _exact_worker=False,
         cache_identity_override=None,
         _read_deadline=None,
+        user=None,
     ):
         """Execute a query_config against ClickHouse and return formatted results.
 
         Routes each metric to the appropriate builder based on source.
+        ``user`` is the requesting user; worker replay passes none.
         """
         statement_timeout_ms = (
             settings.GRAPH_BACKGROUND_WALL_MS
@@ -6442,9 +6539,27 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 expand_empty_scopes=not (
                     _exact_worker and cache_identity_override is not None
                 ),
+                user=user,
             )
         except DashboardQueryScopeError as exc:
             return self._gm.bad_request(str(exc))
+
+        if query_config.get("group_by"):
+            from tracer.services.dashboard_group_by import bind_dashboard_group_by
+
+            try:
+                query_config = bind_dashboard_group_by(
+                    query_config, organization_id=str(workspace.organization_id),
+                    workspace_id=str(workspace.id), deadline=read_deadline,
+                )
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
+            except PropertyCatalogUnavailable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Group-by attribute catalog is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
 
         try:
             query_config = _bind_dashboard_annotation_completeness(
@@ -6469,11 +6584,14 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             }
         )
         if trace_metrics:
-            # Do not reuse the previous uncollapsed physical-window results.
-            # The worker receives this same identity; no cache TTL is relaxed.
-            cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v2"
-            )
+            # Older snapshots have unweighted counts/sums and no sampling
+            # disclosure. Requests and workers must use the new identity.
+            cache_identity["trace_snapshot_semantics"] = "sampled-complete-series-v3"
+            cache_identity["trace_period_aggregate_semantics"] = "grouping-sets-v1"
+            if _dashboard_query_names_ttft(query_config):
+                # A snapshot cached under an older TTFT read can be 1000x off
+                # (x1000 on ms, then ms on seconds). Each read change misses.
+                cache_identity["trace_ttft_unit_version"] = TTFT_UNIT_VERSION
 
         def _schedule_heavy_dashboard_read():
             payload = _read_public_dashboard_query(
@@ -6496,11 +6614,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     refresh=False,
                     pending_payload=_pending_dashboard_payload(query_config),
                     schedule_on_miss=False,
+                    accept_snapshot=_dashboard_snapshot_acceptor(cache_identity),
                 )
             except Exception:
                 logger.warning("dashboard_snapshot_probe_failed", exc_info=True)
                 cached = None
-            if _dashboard_snapshot_is_renderable(cached):
+            if _dashboard_snapshot_is_renderable(cached, cache_identity):
                 if not refresh or cached.get("query_refreshing") is True:
                     return self._gm.success_response(
                         _decorate_dashboard_exact_payload(cached)
@@ -6593,6 +6712,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             trace_builder = DashboardQueryBuilderV2(trace_config)
             trace_builder._latest_state_spans_required = True
+            trace_builder.include_period_aggregate = True
             if project_ids:
                 trace_prepared = DashboardViewSet._prepare_metric_queries(trace_builder)
                 trace_query_groups = trace_builder.group_prepared_metric_queries(
@@ -6841,7 +6961,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         formatter_config = {**query_config, "workspace_id": str(workspace.id)}
         formatter = DatasetQueryBuilder(formatter_config)
 
-        if trace_metrics and not dataset_metrics and not simulation_metrics:
+        if trace_metrics:
             project_ids = query_config.get("project_ids", [])
             project_name_map = dict(
                 Project.objects.filter(
@@ -6849,9 +6969,26 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 ).values_list("id", "name")
             )
             project_name_map = {str(k): v for k, v in project_name_map.items()}
-            formatted = DashboardQueryBuilderV2(query_config).format_results(
-                metric_results, project_name_map=project_name_map
+            # Trace grouping-set rows require their own formatter, including
+            # in a mixed-source widget. Never feed period rows into a bucket-
+            # only dataset/simulation formatter.
+            formatted = trace_builder.format_results(
+                [
+                    result
+                    for result in metric_results
+                    if result[0].get("source") == "traces"
+                ],
+                project_name_map=project_name_map,
             )
+            if dataset_metrics or simulation_metrics:
+                other_results = [
+                    result
+                    for result in metric_results
+                    if result[0].get("source") != "traces"
+                ]
+                formatted["metrics"].extend(
+                    formatter.format_results(other_results)["metrics"]
+                )
         else:
             formatted = formatter.format_results(metric_results)
 
@@ -6913,6 +7050,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 query_config,
                 request.workspace,
                 refresh=refresh,
+                user=request.user,
             )
         except Exception as exc:
             if _dashboard_api_read_unavailable(exc):
@@ -6970,6 +7108,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 request.workspace,
                 refresh=refresh,
                 _read_deadline=read_deadline,
+                user=request.user,
             )
         except DashboardActionUnavailable:
             raise

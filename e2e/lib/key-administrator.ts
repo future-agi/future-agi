@@ -14,7 +14,8 @@ export const test = base.extend({
     } finally {
       await req.dispose();
     }
-  }, { scope: 'worker' }],
+  // As lib/fixtures.ts: room for the demo seed provisionActor runs on local Standalone.
+  }, { scope: 'worker', timeout: 300_000 }],
 });
 
 export { expect };

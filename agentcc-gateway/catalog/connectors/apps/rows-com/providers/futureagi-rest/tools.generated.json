@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.rows.com",
+    "sha256": "afffd94bc5ed6702e0ee3211f768c76b2fdc1c3d4ce9f3054c5dc157faa34967"
+  },
+  "tools": [
+    {
+      "name": "list_rows_spreadsheets",
+      "title": "List Rows rows spreadsheets",
+      "description": "Retrieve a paginated list of rows spreadsheets from Rows.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rows spreadsheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rows_spreadsheet",
+      "title": "Get Rows rows spreadsheet",
+      "description": "Fetch full details for one Rows rows spreadsheet by rows_spreadsheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets/{rows_spreadsheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rows_spreadsheet_id": {
+            "type": "string",
+            "description": "Rows rows spreadsheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "rows_spreadsheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rows_spreadsheet",
+      "title": "Create Rows rows spreadsheet",
+      "description": "Create a new rows spreadsheet record in Rows.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spreadsheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Spreadsheet title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "name",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rows_spreadsheet",
+      "title": "Update Rows rows spreadsheet",
+      "description": "Update fields on an existing Rows rows spreadsheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spreadsheets/{rows_spreadsheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rows_spreadsheet_id": {
+            "type": "string",
+            "description": "Rows rows spreadsheet identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Spreadsheet title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "rows_spreadsheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rows_folders",
+      "title": "List Rows rows folders",
+      "description": "Retrieve a paginated list of rows folders from Rows.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rows folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rows_folder",
+      "title": "Get Rows rows folder",
+      "description": "Fetch full details for one Rows rows folder by rows_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders/{rows_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rows_folder_id": {
+            "type": "string",
+            "description": "Rows rows folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "rows_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rows_folder",
+      "title": "Create Rows rows folder",
+      "description": "Create a new rows folder record in Rows.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rows_folder",
+      "title": "Update Rows rows folder",
+      "description": "Update fields on an existing Rows rows folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/folders/{rows_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rows_folder_id": {
+            "type": "string",
+            "description": "Rows rows folder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "rows_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rows_folder",
+      "title": "Delete Rows rows folder",
+      "description": "Permanently delete a rows folder from Rows.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/folders/{rows_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rows_folder_id": {
+            "type": "string",
+            "description": "Rows rows folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "rows_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rows_pages",
+      "title": "List Rows rows pages",
+      "description": "Retrieve a paginated list of rows pages from Rows.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rows pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rows_page",
+      "title": "Get Rows rows page",
+      "description": "Fetch full details for one Rows rows page by rows_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/pages/{rows_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "rows_page_id": {
+            "type": "string",
+            "description": "Rows rows page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id",
+          "rows_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rows_page",
+      "title": "Create Rows rows page",
+      "description": "Create a new rows page record in Rows.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Page tab name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rows_tables",
+      "title": "List Rows rows tables",
+      "description": "Retrieve a paginated list of rows tables from Rows.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rows tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rows_table",
+      "title": "Get Rows rows table",
+      "description": "Fetch full details for one Rows rows table by rows_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/tables/{rows_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "rows_table_id": {
+            "type": "string",
+            "description": "Rows rows table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id",
+          "rows_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rows_tables",
+      "title": "Search Rows rows tables",
+      "description": "Search and filter Rows rows tables by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/tables/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rows tables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "append_rows_cells",
+      "title": "Append rows to Rows table",
+      "description": "Append new data rows to the bottom of a Rows spreadsheet table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/tables/{table_id}/values/{range}:append"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "range": {
+            "type": "string",
+            "description": "A1 cell range"
+          },
+          "values": {
+            "type": "array",
+            "description": "2D cell values array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id",
+          "table_id",
+          "range",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "read_rows_cell_range",
+      "title": "Read Rows cell range",
+      "description": "Fetch evaluated cell values or formulas from an A1 range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/tables/{table_id}/values/{range}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "range": {
+            "type": "string",
+            "description": "A1 range notation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id",
+          "table_id",
+          "range"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "overwrite_rows_range",
+      "title": "Overwrite Rows cell range",
+      "description": "Write updated values or formulas into a specific cell range.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spreadsheets/{spreadsheet_id}/tables/{table_id}/values/{range}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spreadsheet_id": {
+            "type": "string",
+            "description": "Spreadsheet ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "range": {
+            "type": "string",
+            "description": "A1 cell range"
+          },
+          "cells": {
+            "type": "array",
+            "description": "2D cell object array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rows.com",
+        "required": [
+          "spreadsheet_id",
+          "table_id",
+          "range",
+          "cells"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

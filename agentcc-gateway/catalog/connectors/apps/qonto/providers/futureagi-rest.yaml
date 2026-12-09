@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "qonto"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/qonto/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Qonto API key"
+      help: "API credential from your Qonto developer settings."
+      helpUrl: "https://api-doc.qonto.com/docs/business-api/"
+  verify:
+    tool: "list_qonto_bank_accts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api-doc.qonto.com/docs/business-api/"
+    format: "openapi-3"
+    sha256: "cb574fde764a93962733498b0a6b030cd727a3b3c37404855037f8677555e4ab"
+    licence: "Vendor API specification at qonto.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api-doc.qonto.com/docs/business-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

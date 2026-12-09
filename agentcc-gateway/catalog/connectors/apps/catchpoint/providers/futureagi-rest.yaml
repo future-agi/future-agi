@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "catchpoint"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/catchpoint/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Catchpoint API key"
+      help: "API credential from your Catchpoint developer settings."
+      helpUrl: "https://docs.catchpoint.com/docs/rest-api-v2-overview"
+  verify:
+    tool: "list_cp_tests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.catchpoint.com/docs/rest-api-v2-overview"
+    format: "openapi-3"
+    sha256: "3b5fdf9e7a8f783656c609791e407cc721a5146b4f1ca2fb2f1fc8f512ff3c09"
+    licence: "Vendor API specification at catchpoint.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.catchpoint.com/docs/rest-api-v2-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

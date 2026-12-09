@@ -15,7 +15,7 @@ spec.loader.exec_module(verify)
 
 VERSION = "v1.40.0"
 OLD = "v1.39.0"
-MIRROR = "us-east5-docker.pkg.dev/futureagiprimary/dockerhub-mirror/"
+MIRROR = "us-east5-docker.pkg.dev/example-project/dockerhub-mirror/"
 PLATFORM_KEYS = (
     "backend",
     "embedding",

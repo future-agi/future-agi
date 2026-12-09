@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-aks"
+version: "1.0.0"
+name: "Azure Kubernetes Service"
+description: "Provision Azure Kubernetes Service clusters, agent pools, maintenance windows, and snapshots."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "azure"
+  - "containers"
+tags:
+  - "azure"
+  - "aks"
+  - "kubernetes"
+  - "agent-pools"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/aks/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/aks/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

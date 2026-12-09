@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "addepar"
+version: "1.0.0"
+name: "Addepar"
+description: "Institutional wealth management and portfolio analytics platform aggregating multi-asset holdings."
+vendor:
+  name: "Addepar"
+  domains:
+    - "addepar.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "wealth-mgmt"
+  - "portfolio-analytics"
+  - "finance"
+tags:
+  - "addepar"
+  - "family-office"
+  - "ria"
+  - "holdings"
+docsUrl: "https://developers.addepar.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.addepar.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

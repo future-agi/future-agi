@@ -282,7 +282,7 @@ class TraceExplorerTool(BaseTool):
             content=f"Top-level value: {type(data).__name__} = {str(data)[:500]}"
         )
 
-    def _get_path(self, data, path: str | None, hosted: bool = False):
+    def _get_path(self, data, path: str | None):
         """Walk a dot / bracket path into the payload and return that value.
 
         Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`; on a hosted call also `a["x.y"]` and slices `a[10:20]`.
@@ -726,6 +726,7 @@ class TraceExplorerTool(BaseTool):
         if not trace_id:
             return ToolResult.error("Provide a trace_id in `query` to list its spans.")
         try:
+            from model_hub.utils.workspace_scope import request_workspace_filter
             from tfc.middleware.workspace_context import get_current_organization
             from tracer.models.project import Project
             from tracer.services.clickhouse.v2 import get_reader
@@ -742,37 +743,23 @@ class TraceExplorerTool(BaseTool):
                     "Cannot list spans without an authenticated organization context."
                 )
 
-            # Read from CH 25.3 (was ObservationSpan.objects.filter(
-            # trace_id=, deleted=False, project__organization=)
-            # .order_by("start_time").values(...)[: limit*10]).
-            # CHSpanReader.list_by_trace already filters is_deleted=0 and
-            # orders by start_time, id; we hydrate to dicts in the same
-            # shape Django's .values() produced so the tree-building
-            # downstream is unchanged. Org-tenant scope: the read is pinned to
-            # the org's projects (the same trace id can exist in another
-            # organization), and each span's project is checked again below.
-            org_project_id_list = [
-                str(p)
-                for p in Project.objects.filter(organization=org).values_list(
-                    "id", flat=True
-                )
+            # Resolve one live copy inside the caller's project scope before
+            # loading payloads. Use CH discovery: traces may no longer be in PG.
+            project_ids = [
+                str(pid)
+                for pid in Project.objects.filter(
+                    request_workspace_filter(), organization=org
+                ).values_list("id", flat=True)
             ]
+            if not project_ids:
+                return ToolResult.not_found("Trace", str(trace_id))
             with get_reader() as reader:
+                project_id = reader.newest_trace_project(str(trace_id), project_ids)
+                if not project_id:
+                    return ToolResult.not_found("Trace", str(trace_id))
                 ch_spans_raw = reader.list_by_trace(
-                    str(trace_id), project_ids=org_project_id_list
+                    str(trace_id), project_id=project_id
                 )
-            if ch_spans_raw:
-                project_ids = {s.project_id for s in ch_spans_raw if s.project_id}
-                if project_ids:
-                    org_project_ids = {
-                        str(p)
-                        for p in Project.objects.filter(
-                            id__in=list(project_ids), organization=org
-                        ).values_list("id", flat=True)
-                    }
-                    ch_spans_raw = [
-                        s for s in ch_spans_raw if s.project_id in org_project_ids
-                    ]
             spans = [
                 {
                     "id": s.id,

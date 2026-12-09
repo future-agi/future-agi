@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "raygun"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/raygun/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Raygun API key"
+      help: "API credential from your Raygun developer settings."
+      helpUrl: "https://api.raygun.com/v3/docs"
+  verify:
+    tool: "list_raygun_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.raygun.com/v3/docs"
+    format: "openapi-3"
+    sha256: "ca8d52c64ecdb1762d5fe4090698139b5563e4e3259a3c42dd2754e3d482b347"
+    licence: "Vendor API specification at raygun.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.raygun.com/v3/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

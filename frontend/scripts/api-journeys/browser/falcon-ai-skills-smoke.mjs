@@ -111,7 +111,7 @@ async function main() {
     await typeByPlaceholder(page, "What does this skill do?", skillDescription);
     await typeByPlaceholder(
       page,
-      "Write detailed instructions for how Falcon should behave when this skill is active...",
+      "Write detailed instructions for how Chat should behave when this skill is active...",
       skillInstructions,
     );
     await typeByPlaceholder(page, "e.g. /build-dataset", triggerPhrase);
@@ -184,7 +184,7 @@ async function main() {
     );
     await replaceByPlaceholder(
       page,
-      "Write detailed instructions for how Falcon should behave when this skill is active...",
+      "Write detailed instructions for how Chat should behave when this skill is active...",
       updatedInstructions,
     );
 
@@ -248,7 +248,12 @@ async function main() {
         response.url().includes(`/falcon-ai/skills/${skillId}/`) &&
         response.request().method() === "DELETE" &&
         response.status() < 400,
-      () => clickVisibleButtonText(page, "Delete"),
+      async () => {
+        // Customize asks first; the DELETE goes out on the confirm.
+        await clickVisibleButtonText(page, "Delete");
+        await waitForVisibleText(page, "Delete skill?", { exact: true });
+        await clickVisibleButtonText(page, "Delete skill");
+      },
     );
     await waitForNoVisibleText(page, skillName, { timeout: 15000 });
 

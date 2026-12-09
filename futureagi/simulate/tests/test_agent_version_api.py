@@ -206,7 +206,7 @@ class TestCreateAgentVersion:
         settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
         raw_api_key = "sk-version-preserve-secret-123456"
         agent_definition.provider = "vapi"
-        agent_definition.api_key = raw_api_key
+        agent_definition.set_api_key(raw_api_key)
         agent_definition.assistant_id = "asst_version_masked"
         agent_definition.authentication_method = "api_key"
         agent_definition.save()
@@ -227,10 +227,14 @@ class TestCreateAgentVersion:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert agent_definition.version_count == 1
-        assert agent_definition.credentials_legacy.agent_version_id is None
-        assert raw_api_key not in str(response.json())
+        assert response.status_code == status.HTTP_201_CREATED
+        agent_definition.refresh_from_db()
+        assert agent_definition.get_api_key() == raw_api_key
+        version = agent_definition.latest_version
+        assert version.credentials.get_api_key() == raw_api_key
+        serialized = response.json()
+        assert raw_api_key not in str(serialized)
+        assert serialized["version"]["api_key"] == mask_key(raw_api_key)
 
     def test_create_with_masked_api_key_preserves_direct_version_creds(
         self, auth_client, agent_definition, agent_version
@@ -997,7 +1001,7 @@ class TestCreateAgentVersionObservability:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.json() == _refusal("credential", "provider_agent_id")
         stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
-        assert (stored.agent_name, stored.api_key, stored.assistant_id) == (
+        assert (stored.agent_name, stored.get_api_key(), stored.assistant_id) == (
             "Before Rename",
             "test-key",
             "assistant-1",

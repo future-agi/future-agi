@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "crossref-doi"
+version: "1.0.0"
+name: "Crossref DOI"
+description: "Resolve scholarly DOIs, publisher metadata, journal ISSN records, and funding grants via Crossref."
+vendor:
+  name: "Crossref"
+  domains:
+    - "crossref.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "academic"
+  - "publishing"
+  - "citations"
+tags:
+  - "crossref"
+  - "doi"
+  - "journals"
+  - "bibtex"
+docsUrl: "https://api.crossref.org/swagger-ui/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.crossref.org/swagger-ui/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

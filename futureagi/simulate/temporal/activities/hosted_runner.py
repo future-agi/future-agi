@@ -39,6 +39,7 @@ from simulate.temporal.types.hosted_runner import (
     RunHostedJobInput,
     RunHostedJobOutput,
 )
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -53,6 +54,17 @@ _SINK_ENV_BY_PURPOSE = {
     "internal_api_secret": "FI_INTERNAL_SUBMIT_SECRET",
 }
 
+# Frozen source -> destination contract: the builder's internal submit secret
+# and the two explicit sink aliases retained by the r1 compatibility tests.
+# A purpose alone is never authority to read an arbitrary worker credential.
+_SINK_SOURCE_DESTINATIONS = frozenset(
+    {
+        ("INTERNAL_API_SECRET", "FI_INTERNAL_SUBMIT_SECRET"),
+        ("SINK_API_TOKEN", "FI_API_KEY"),
+        ("SINK_SECRET", "FI_SECRET_KEY"),
+    }
+)
+
 
 @functools.lru_cache(maxsize=1)
 def _customer_provider_env_keys() -> frozenset[str]:
@@ -63,7 +75,7 @@ def _customer_provider_env_keys() -> frozenset[str]:
 
     return frozenset(
         p["api_key_env"] for p in _PROVIDER_PROFILES.values() if p.get("api_key_env")
-    )
+    ) | {"VAPI_PUBLIC_API_KEY"}
 
 
 _CHILD_SLOT_HEARTBEAT_SECONDS = float(
@@ -125,9 +137,25 @@ async def build_runner_job(input: BuildRunnerJobInput) -> BuildRunnerJobOutput:
     )
 
 
+def _check_child_launch_hold() -> None:
+    """Refuse new children; this startup setting does not stop existing ones.
+
+    No runtime-reloadable worker config is available here. Operators must set
+    HOSTED_RUNNER_LAUNCH_HOLD=true before starting/replacing every runner worker;
+    changing a deployment environment does not update an existing process.
+    """
+    if getattr(settings, "HOSTED_RUNNER_LAUNCH_HOLD", False):
+        raise ApplicationError(
+            "Hosted simulation child launches are on hold. Try again after the hold is lifted.",
+            type="hosted_runner_launch_held",
+            non_retryable=True,
+        )
+
+
 @activity.defn(name="run_hosted_sdk_job")
 async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     """Spawn the SDK child, stream its status lines as heartbeats, await exit."""
+    _check_child_launch_hold()
     from simulate.temporal.constants import HOSTED_RUNNER_CHAT_MODE
 
     # Chat has no budget to derive, matching build_runner_job's own
@@ -159,6 +187,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     work_dir: str | None = None
     proc: asyncio.subprocess.Process | None = None
     try:
+        _check_child_launch_hold()
         # Scratch + run-root setup can fail (disk full, bad ALK_RUNNER_RUN_ROOT).
         # Keep it INSIDE the try so the finally still releases the child slot
         # rather than leaking it — otherwise repeated setup failures exhaust the
@@ -228,13 +257,27 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
             handle.write(json.dumps(job))
 
         python = os.getenv("ALK_RUNNER_PYTHON", "python")
-        child_env = _child_environment(job)
-        child_env.update(await _resolve_voice_secret_env(job))
-        child_env.update(await _resolve_target_secret_env(job))
+        # Worker-local sidecar, never taken from the job payload or sent to the
+        # child. Every ref records its actual manager/source before resolution.
+        origins: dict[str, tuple[str, str, str]] = {}
+        child_env = _child_environment(job, origins=origins)
+        try:
+            child_env.update(await _resolve_voice_secret_env(job, origins=origins))
+        except ApplicationError as exc:
+            if exc.type != "vapi_public_control_key_required":
+                raise
+            # The workflow surfaces outcome.detail, whereas an activity raise
+            # is wrapped as a generic ActivityError. Return the actionable
+            # refusal, with no child created; the outer finally frees resources.
+            return RunHostedJobOutput(phase="failed", return_code=1, detail=str(exc))
         child_env["FI_RUN_ROOT"] = run_root
         last: dict[str, Any] = {"phase": "pending"}
         return_code = 1
 
+        # Enforce the credential classes on the exact spawn environment, after
+        # every sink, target and metadata overlay (including future overlays).
+        child_env = _final_child_environment(job, child_env, origins=origins)
+        _check_child_launch_hold()
         proc = await asyncio.create_subprocess_exec(
             python,
             "-m",
@@ -407,257 +450,238 @@ def _runs_base() -> str:
     )
 
 
-# Worker env names the child inherits. Everything else in the worker env is
-# dropped. Each entry cites where agent-learning-kit (fc38bf93f, paths relative
-# to its src/ tree) reads the name, or "runtime" for interpreter, locale, CA
-# and proxy basics. Names the runner sets itself (FI_*, LIVEKIT_API_KEY,
-# LIVEKIT_API_SECRET, LIVEKIT_INBOUND_DID, VAPI_API_KEY, RETELL_API_KEY,
-# ALK_RUNNER_TARGET_API_KEY) are overlaid after filtering and are not listed.
-# Google Cloud identity and project names (GOOGLE_APPLICATION_CREDENTIALS,
-# GOOGLE_CLOUD_PROJECT, VERTEX_PROJECT, GOOGLE_CLOUD_LOCATION, VERTEX_LOCATION)
-# are left out on purpose: the worker's own cloud identity does not reach the
-# child. Gemini voices use GEMINI_API_KEY / GOOGLE_API_KEY, or a separate
-# simulator-speech credential the runner sets from the HOSTED_SIMULATOR_*
-# names (_SIMULATOR_GOOGLE_ENV_OVERLAY).
-_CHILD_ENV_ALLOW_EXACT = frozenset(
+# Closed, case-sensitive inheritance contract for the built-in hosted branches.
+# Reviewed against ALK c95d01efe3 (local origin/dev; deployed pin governs).
+# No prefix matching: new SDK dependencies require an explicit review here.
+# FI_* job/sink fields are injected below, never taken from ambient aliases.
+# VAPI/RETELL customer keys remain resolved per job, not inherited.
+_CHILD_ENV_ALLOWLIST = frozenset(
     {
-        # runtime: interpreter lookup and import path
         "PATH",
-        "PYTHONPATH",
-        # runtime: interpreter output, encoding and hygiene knobs
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_COLLATE",
+        "LC_MESSAGES",
+        "LC_MONETARY",
+        "LC_NUMERIC",
+        "LC_TIME",
+        "TZ",
+        "TMPDIR",
         "PYTHONUNBUFFERED",
         "PYTHONIOENCODING",
         "PYTHONUTF8",
-        "PYTHONHASHSEED",
         "PYTHONDONTWRITEBYTECODE",
-        # runtime: locale (other LC_* names via _CHILD_ENV_ALLOW_PREFIXES)
-        "LANG",
-        "LC_ALL",
-        # runtime: home, temp dir and time zone
-        "HOME",
-        "TMPDIR",
-        "TZ",
-        # runtime: CA bundles
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
         "REQUESTS_CA_BUNDLE",
-        # runtime: proxies, both spellings
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
-        "ALL_PROXY",
         "http_proxy",
         "https_proxy",
         "no_proxy",
-        "all_proxy",
-        # fi/simulate/endpoints/actor_sources.py:37,57;
-        # fi/simulate/hosted/targets.py:41
-        "ALK_UNSAFE_INPROCESS_CODE_ACTORS",
-        # fi/simulate/simulation/livekit_models.py:69
-        "OPENAI_API_KEY",
-        # fi/simulate/simulation/livekit_models.py:70
-        "OPENAI_BASE_URL",
-        # fi/simulate/simulation/livekit_models.py:63
-        "SIMULATOR_LLM_API_KEY",
-        # fi/simulate/simulation/livekit_models.py:64-67
-        "SIMULATOR_LLM_BASE_URL",
-        # fi/simulate/simulation/livekit_models.py:75-77
-        "SIMULATOR_LLM_API_KEY_HEADER",
-        # fi/simulate/simulation/livekit_models.py:341
-        "SIMULATOR_LLM_THINKING",
-        # fi/simulate/simulation/livekit_models.py:462-466
-        "SIMULATOR_LLM_FALLBACK_MODELS",
-        # fi/agentcc.py:57
+        # INTERIM v1.56.1 gateway-only voice parity.
+        # Replace this exact pair with the per-job proxy token when it lands.
+        # No tenant code runs here; never admit other AGENTCC_* names.
         "AGENTCC_API_KEY",
-        # fi/agentcc.py:60
         "AGENTCC_BASE_URL",
-        # fi/simulate/simulation/livekit_models.py:120
-        "DEEPGRAM_API_KEY",
-        # fi/simulate/simulation/livekit_models.py:137
-        "CARTESIA_API_KEY",
-        # fi/simulate/simulation/livekit_models.py:98
-        "ELEVEN_API_KEY",
-        "ELEVENLABS_API_KEY",
-        # fi/simulate/simulation/livekit_models.py:247
+        "SIMULATOR_LLM_API_KEY",
+        "SIMULATOR_LLM_BASE_URL",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "SIMULATOR_LLM_API_KEY_HEADER",
+        "GOOGLE_CLOUD_PROJECT",
+        "VERTEX_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
+        "VERTEX_LOCATION",
+        "GOOGLE_APPLICATION_CREDENTIALS",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
-        # fi/simulate/simulation/engines/livekit.py:586
+        "SIMULATOR_LLM_THINKING",
+        "SIMULATOR_LLM_FALLBACK_MODELS",
+        "ELEVEN_API_KEY",
+        "ELEVENLABS_API_KEY",
+        "DEEPGRAM_API_KEY",
+        "CARTESIA_API_KEY",
+        "FI_HOSTED_DISPATCH_ACK",
         "ALK_VOICE_MAX_CASE_CONCURRENCY",
-        # fi/simulate/simulation/engines/livekit.py, caller barge-in selection
-        # (a fraction of calls; "0" turns optional interruptions off)
+        "HARNESS_BACKGROUND_NOISE",
+        "HARNESS_BACKGROUND_NOISE_VOLUME",
+        "HARNESS_VOICEMAIL_CLIP",
+        "HARNESS_VOICEMAIL_CLIP_TRANSCRIPT",
+        "HARNESS_VOICEMAIL_CLIP_HAS_TONE",
         "HARNESS_CALLER_BARGE_IN_RATE",
-        # fi/simulate/simulation/engines/livekit.py:5999
+        "HARNESS_CALL_DIRECTION",
+        "SIMULATOR_VOICE_PROVIDER",
+        "SIMULATOR_STT_MODEL",
+        "SIMULATOR_TTS_MODEL",
+        "SIMULATOR_TTS_VOICE_ID",
+        "HARNESS_VOICEMAIL_STYLE",
+        "HARNESS_ANSWERED_BY",
+        "SIMULATOR_LLM_PROVIDER",
+        "SIMULATOR_LLM_MODEL",
         "LIVEKIT_INBOUND_TRUNK_ID",
-        # fi/simulate/endpoints/vapi.py:86
-        "VAPI_ASSISTANT_ID",
-        # fi/simulate/endpoints/vapi.py:87
-        "VAPI_PHONE_NUMBER_ID",
-        # fi/simulate/endpoints/vapi.py:101
-        "VAPI_PUBLIC_API_KEY",
-        # fi/simulate/endpoints/vapi.py:76
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
         "VAPI_API_BASE_URL",
-        # fi/simulate/endpoints/retell.py:171
+        "VAPI_ASSISTANT_ID",
+        "VAPI_PHONE_NUMBER_ID",
         "RETELL_API_BASE_URL",
+        "RETELL_AGENT_ID",
+        "RETELL_FROM_NUMBER",
+        "RETELL_API_URL",
+        "RETELL_LIVEKIT_URL",
     }
 )
-_CHILD_ENV_ALLOW_PREFIXES = (
-    # runtime: locale categories (LC_CTYPE, LC_MESSAGES, ...)
-    "LC_",
+
+
+# A source contract is not a denylist: unknown names never authorize a lookup.
+# Retain the reviewed SDK runtime inputs above (including platform LiveKit and
+# simulator credentials and the interim exact gateway pair). Customer account
+# credentials below are env-only and self-host-only; never widen to a prefix.
+_CHILD_ENV_OPERATOR_SOURCES = frozenset(
+    {"VAPI_API_KEY", "VAPI_PUBLIC_API_KEY", "RETELL_API_KEY"}
 )
+# Only these settings have a reviewed secret-env use/fallback. An env contract
+# name is not automatically permission to read a same-named Django setting.
+_CHILD_ENV_SETTING_SOURCES = frozenset({"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"})
 
 
-def _is_child_env_allowed(key: str) -> bool:
-    return key in _CHILD_ENV_ALLOW_EXACT or key.startswith(_CHILD_ENV_ALLOW_PREFIXES)
+def _is_backend_only_secret(name: str) -> bool:
+    """Forbidden destination classes, even when a job explicitly names them.
 
-
-# (worker name, child name) pairs the runner overlays after filtering. They
-# carry a credential limited to simulator speech (Gemini TTS in Vertex mode),
-# never the platform key: the worker's own GOOGLE_* values are not a fallback,
-# and the HOSTED_SIMULATOR_* names themselves stay off the allowlist.
-# docker-compose.distributed.yml sets them on worker-simulation-runner (its
-# defaults are the runner's own Google settings, an operator choice made in
-# that file, not here) and deploy/env-reference.toml documents them; a runner
-# whose simulator uses Vertex or Google speech without them fails its calls.
-# While those defaults leave the child with the runner's own credential,
-# _warn_if_simulator_google_shared logs that once per process.
-_SIMULATOR_GOOGLE_ENV_OVERLAY = (
-    (
-        "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-    ),
-    ("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT"),
-    ("HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_LOCATION"),
-    ("HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_VERTEXAI"),
-)
-
-# Records that the shared-credential warning has been logged, so a process
-# logs it at most once however many children it starts.
-_SIMULATOR_GOOGLE_SHARED_WARNING = {"logged": False}
-
-
-def _credential_file_digest(path: str) -> str | None:
-    """sha256 of a credential file's bytes, or None when it cannot be read or
-    is empty. An empty file (the Compose /dev/null mount when no Google
-    credential is configured) is no credential, so it never counts as shared.
-    The OSError is dropped unlogged: its text carries the path."""
-    try:
-        with open(path, "rb") as handle:
-            content = handle.read()
-    except OSError:
-        return None
-    if not content:
-        return None
-    return hashlib.sha256(content).hexdigest()
-
-
-def _warn_if_simulator_google_shared(worker_env: dict[str, str]) -> None:
-    """Log once per process when the child would get the runner's own Google
-    credential: both credential names are set and their files hold the same
-    bytes. GOOGLE_CLOUD_PROJECT joins the shared list when the two project
-    values are also equal and non-empty. The log carries setting NAMES only,
-    never a path, file content, digest or project id. The runner's own
-    GOOGLE_* values are read here for this comparison only, never copied."""
-    if _SIMULATOR_GOOGLE_SHARED_WARNING["logged"]:
-        return
-    simulator_path = worker_env.get("HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS")
-    runner_path = worker_env.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if not simulator_path or not runner_path:
-        return
-    simulator_digest = _credential_file_digest(simulator_path)
-    if simulator_digest is None:
-        return
-    if simulator_digest != _credential_file_digest(runner_path):
-        return
-    shared = ["GOOGLE_APPLICATION_CREDENTIALS"]
-    simulator_project = worker_env.get("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT")
-    runner_project = worker_env.get("GOOGLE_CLOUD_PROJECT")
-    if simulator_project and simulator_project == runner_project:
-        shared.append("GOOGLE_CLOUD_PROJECT")
-    _SIMULATOR_GOOGLE_SHARED_WARNING["logged"] = True
-    logger.warning(
-        "hosted_simulator_google_credentials_shared",
-        shared_settings=shared,
-        detail=(
-            "The simulated caller uses the runner's own Google credential. "
-            "Separation needs HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS "
-            "(and HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT) set to a credential "
-            "distinct from the runner's."
-        ),
+    Matching is case-insensitive; only the two exact SDK gateway spellings are
+    exceptions. Sink aliases (FI_SECRET_KEY/FI_INTERNAL_SUBMIT_SECRET) and
+    customer provider credentials are deliberately not generic secret matches.
+    """
+    upper = name.upper()
+    if upper.startswith("AGENTCC_"):
+        return name not in {"AGENTCC_API_KEY", "AGENTCC_BASE_URL"}
+    return (
+        upper.startswith(
+            (
+                "PG",
+                "POSTGRES",
+                "REDIS",
+                "CLICKHOUSE",
+                "TEMPORAL",
+                "CELERY",
+                "CH_",
+                "CH25_",
+            )
+        )
+        or bool(
+            set(upper.split("_"))
+            & {
+                "PG",
+                "POSTGRES",
+                "REDIS",
+                "CLICKHOUSE",
+                "TEMPORAL",
+                "CELERY",
+                "CH",
+                "DATABASE",
+                "PGBOUNCER",
+            }
+        )
+        or "ENCRYPTION_KEY" in upper
+        or upper
+        in {
+            "SECRET_KEY",
+            "DJANGO_SECRET_KEY",
+            "INTERNAL_API_SECRET",
+            "ALK_CAB_GUEST_POC_PIN",
+            "ALK_UNSAFE_INPROCESS_CODE_ACTORS",
+        }
     )
 
 
-# Backend-only names. The child never inherits these (none is on the allowlist
-# above); this list is what _refuse_denied_secret_env_sources checks, so a
-# secret_env ref cannot hand one of them to the child by name either.
-_CHILD_ENV_DENY_EXACT = frozenset(
-    {
-        "INTERNAL_API_SECRET",
-        "SECRET_KEY",
-        "DJANGO_SECRET_KEY",
-        "DATABASE_URL",
-        "PGPASSWORD",
-        # Worker-side runner values. The child only ever receives a target key
-        # resolved from the customer's ProviderCredentials and a submit secret
-        # set from the sink ref, both overlaid after filtering.
-        "ALK_RUNNER_TARGET_API_KEY",
-        "ALK_RUNNER_INTERNAL_SECRET",
-        "FI_INTERNAL_SUBMIT_SECRET",
-        # Database and ClickHouse logins. The child talks to the platform only
-        # through the ingestion API, never to a store directly.
-        "PG_PASSWORD",
-        "PG_USER",
-        "CH_PASSWORD",
-        "CH_USERNAME",
-        "CH25_PASSWORD",
-        "CH25_USER",
-        "PROPERTY_CATALOG_CH_PASSWORD",
-        # Backend encryption key and object-store keys the child never uses.
-        "INTEGRATION_ENCRYPTION_KEY",
-        "S3_SECRET_KEY",
-        "GCS_HMAC_SECRET_KEY",
-        "MINIO_ROOT_PASSWORD",
-        # Gateway admin/internal/webhook/harness secrets. Exact names on
-        # purpose: the child's own gateway values (AGENTCC_API_KEY,
-        # AGENTCC_BASE_URL) are on the allowlist, so no AGENTCC_ prefix.
-        "AGENTCC_INTERNAL_API_KEY",
-        "AGENTCC_ADMIN_TOKEN",
-        "AGENTCC_WEBHOOK_SECRET",
-        "AGENTCC_HARNESS_API_KEY",
-        # Channel-layer broker URL (carries its credentials).
-        "CHANNEL_REDIS_URL",
-        # An org-bound platform API key pair (and the SDK's alias names for
-        # it). If the child had it, its sink would send it instead of the
-        # job's internal submit secret. Refused as a secret_env source only:
-        # a sink ref with purpose api_key/secret_key is still overlaid after
-        # filtering (_SINK_ENV_BY_PURPOSE).
-        "FI_API_KEY",
-        "FI_SECRET_KEY",
-        "FUTURE_AGI_API_KEY",
-        "FUTURE_AGI_SECRET_KEY",
-        "AGENT_LEARNING_API_KEY",
-        "AGENT_LEARNING_SECRET_KEY",
-    }
-)
-_CHILD_ENV_DENY_PREFIXES = (
-    # Database, workflow, task-broker, cache, ClickHouse and channel-layer
-    # settings: backend-only connection details and logins.
-    "POSTGRES_",
-    "PGBOUNCER_",
-    "PG_",
-    "TEMPORAL_",
-    "CELERY_",
-    "RABBITMQ_",
-    "REDIS_",
-    "CLICKHOUSE_",
-    "CH_",
-    "CHANNEL_",
-    # SQL workbench store logins.
-    "SQL_WORKBENCH_",
-)
+def _secret_ref_origin(ref: dict[str, Any], scope: str) -> tuple[str, str, str]:
+    """Describe the exact lookup, not the (possibly aliased) destination name."""
+    manager = str(ref.get("manager") or "")
+    if manager == "provider_credentials":
+        source = ref.get("credential_id")
+    elif manager == "setting":
+        source = ref.get("setting")
+    else:
+        source = ref.get("source") or ref.get("key")
+    return manager, str(source or ""), scope
 
 
-def _is_backend_only_secret(key: str) -> bool:
-    return key in _CHILD_ENV_DENY_EXACT or key.startswith(_CHILD_ENV_DENY_PREFIXES)
+def _secret_source_allowed(origin: tuple[str, str, str], destination: str) -> bool:
+    """Two-sided policy shared by lookup and the exact final spawn boundary."""
+    manager, source, scope = origin
+    if scope == "sink":
+        return manager == "env" and (source, destination) in _SINK_SOURCE_DESTINATIONS
+    if manager == "provider_credentials":
+        # This source is a customer record ID, not a worker env/setting name.
+        return bool(source)
+    cloud = is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
+    if manager == "setting":
+        allowed = source in _CHILD_ENV_SETTING_SOURCES
+    elif manager == "env":
+        allowed = source in _CHILD_ENV_ALLOWLIST or (
+            not cloud and source in _CHILD_ENV_OPERATOR_SOURCES
+        )
+    else:
+        return False
+    # The existing backend-class gate is deliberately redundant with the
+    # closed contract. New names must pass BOTH, not just miss a denylist.
+    if not allowed or _is_backend_only_secret(source):
+        return False
+    if cloud and source.upper() in {
+        key.upper() for key in _customer_provider_env_keys()
+    }:
+        return False
+    return True
+
+
+def _final_child_environment(
+    job: dict[str, Any],
+    env: dict[str, str],
+    *,
+    origins: dict[str, tuple[str, str, str]],
+) -> dict[str, str]:
+    """Check destination classes AND worker-local source provenance at spawn.
+
+    Dropping rather than refusing preserves authorized sink/customer mappings
+    in older jobs. The sidecar is mandatory here; it is never job-supplied.
+    Never log values or entire references. Self-host operators own their worker
+    account; Cloud must only use resolved customer keys.
+    """
+    if not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        # A declared but unresolved customer ref must not fall back. Successful
+        # per-job resolution wins over the operator's compatibility value.
+        key = "VAPI_PUBLIC_API_KEY"
+        if key not in env and key not in _secret_env_ref_keys(job):
+            value = os.environ.get(key)
+            if value:
+                env[key] = value
+    refs = list((job.get("metadata") or {}).get("secret_env") or [])
+    target = (job.get("spec") or {}).get("target") or {}
+    refs.extend((target.get("secret_refs") or {}).values())
+    # Include denied ref names already stripped by an earlier helper so those
+    # drops are recorded too. Sink SOURCE names are not child destinations.
+    names = set(env) | {str(ref["key"]) for ref in refs if ref.get("key")}
+    denied = sorted(
+        {name for name in names if _is_backend_only_secret(name)}
+        | {
+            destination
+            for destination, origin in origins.items()
+            if not _secret_source_allowed(origin, destination)
+            or (
+                origin[0] in {"env", "setting"}
+                and not isinstance(env.get(destination), str)
+            )
+        }
+    )
+    for name in denied:
+        env.pop(name, None)
+    if denied:
+        activity.logger.warning("Dropped forbidden hosted child env names: %s", denied)
+    return env
 
 
 def _secret_env_ref_keys(job: dict[str, Any]) -> set[str]:
@@ -674,6 +698,9 @@ def _secret_env_ref_keys(job: dict[str, Any]) -> set[str]:
     for ref in ((job.get("sink") or {}).get("secret_refs") or {}).values():
         if ref.get("key"):
             keys.add(str(ref["key"]))
+        destination = _SINK_ENV_BY_PURPOSE.get(ref.get("purpose"))
+        if destination:
+            keys.add(destination)
     target = (job.get("spec") or {}).get("target") or {}
     for ref in (target.get("secret_refs") or {}).values():
         if ref.get("key"):
@@ -681,53 +708,16 @@ def _secret_env_ref_keys(job: dict[str, Any]) -> set[str]:
     return keys
 
 
-def _child_environment(job: dict[str, Any]) -> dict[str, str]:
-    """Build the SDK child's environment from an allowlist of worker names.
-
-    The child starts from only the worker env names on _CHILD_ENV_ALLOW_EXACT
-    or matching _CHILD_ENV_ALLOW_PREFIXES: runtime basics (PATH, locale, CA
-    bundles, proxies) plus the provider and operator names agent-learning-kit
-    reads on the hosted path. Every other worker name is dropped, and one info
-    line records only how many names were dropped and kept, never a name or a
-    value. Values the runner resolves itself (the sink secret, FI_BASE_URL,
-    FI_RUN_TEST_ID, FI_TEST_EXECUTION_ID, the leased DID, and in
-    run_hosted_sdk_job the voice and target secret refs and FI_RUN_ROOT) are
-    overlaid after filtering, so they do not need to be on the allowlist.
-
-    The simulator-speech Google names (GOOGLE_APPLICATION_CREDENTIALS,
-    GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, GOOGLE_GENAI_USE_VERTEXAI) are
-    overlaid the same way, each only from its non-empty HOSTED_SIMULATOR_*
-    worker name in _SIMULATOR_GOOGLE_ENV_OVERLAY, with a relative credentials
-    path made absolute. The worker's own GOOGLE_* values are never used in
-    their place, and the HOSTED_SIMULATOR_* names are not passed on. The
-    worker's GOOGLE_APPLICATION_CREDENTIALS and GOOGLE_CLOUD_PROJECT are read
-    only by _warn_if_simulator_google_shared, which logs once per process,
-    by setting name only, when the child's credential is the worker's own.
-
-    The allowlist covers what agent-learning-kit itself reads. A callable chat
-    target is the operator's own module, imported inside the child; its
-    environment needs are not covered here, and operators must not rely on it
-    inheriting anything from the worker env.
-    """
-    # A secret_env ref that would read a denied name from the worker is
-    # refused before anything is copied or resolved.
-    _refuse_denied_secret_env_sources(job)
-    worker_env = dict(os.environ)
-    env = {k: v for k, v in worker_env.items() if _is_child_env_allowed(k)}
-    # Counts only: never log a name or a value from the worker env.
-    logger.info(
-        "hosted_runner_child_env_filtered",
-        dropped=len(worker_env) - len(env),
-        kept=len(env),
-    )
-    # Customer-provider API keys by exact name, derived from the profile table
-    # used by the customer-key raise in _resolve_voice_secret_env. None of them
-    # is on the allowlist, so this pop is a second guard: a job's own
-    # provider key reaches the child only through the provider_credentials
-    # overlay applied after _child_environment returns (run_hosted_sdk_job:
-    # child_env.update(...)), which reads its own source, not this dict.
-    # LiveKit's api_key_env is None, so it never joins this set; its system
-    # runtime values reach the child only through the job's secret_env refs.
+def _child_environment(
+    job: dict[str, Any], *, origins: dict[str, tuple[str, str, str]] | None = None
+) -> dict[str, str]:
+    # Start empty except for reviewed runtime names. Unknown worker names,
+    # backend credentials and unsafe code-execution toggles are not inherited.
+    env = {k: v for k, v in os.environ.items() if k in _CHILD_ENV_ALLOWLIST}
+    # Keep the existing customer-provider invariant even if a future allowlist
+    # edit accidentally adds a provider-profile key: only per-job credential
+    # resolution may supply it. LiveKit keys are platform runtime credentials,
+    # not customer-profile keys, so they remain eligible for inheritance.
     for name in _customer_provider_env_keys():
         env.pop(name, None)
     # A job-declared secret ref (provider key, sink/target secret) must never
@@ -758,15 +748,19 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
         env[child_name] = value
 
     for ref in (sink.get("secret_refs") or {}).values():
-        value = _resolve_secret(ref)
         dest = _SINK_ENV_BY_PURPOSE.get(ref.get("purpose"))
-        if dest and value:
-            env[dest] = value
+        if dest:
+            value = _resolve_secret(
+                ref, destination=dest, scope="sink", origins=origins
+            )
+            if value:
+                env[dest] = value
 
-    # Target refs are checked here, before any child is spawned, but resolved
-    # only by _resolve_target_secret_env (it reads the database, so it runs off
-    # the event loop); an accepted ref's name was already removed above.
-    _target_secret_refs(job)
+    target = (job.get("spec") or {}).get("target") or {}
+    for ref in (target.get("secret_refs") or {}).values():
+        value = _resolve_secret(ref, origins=origins)
+        if value and ref.get("key"):
+            env[str(ref["key"])] = value
 
     # The DID is allocated after the job is built, so it cannot ride the
     # normal metadata.secret_env path. The SDK's inbound originator reads this
@@ -776,169 +770,37 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     env.pop("LIVEKIT_INBOUND_DID", None)
     if inbound_did:
         env["LIVEKIT_INBOUND_DID"] = str(inbound_did)
+    # SecretRef names are job overlays, not permission to enable local code.
+    env.pop("ALK_UNSAFE_INPROCESS_CODE_ACTORS", None)
     return env
 
 
-def _target_secret_refs(job: dict[str, Any]) -> list[dict[str, Any]]:
-    """The job target's secret refs, refusing any not backed by
-    provider_credentials.
-
-    A target key is always the customer's own credential for their endpoint.
-    A ref with any other manager (``env`` included) would resolve to a value
-    from the worker process instead, so it is refused outright rather than
-    skipped, and the worker environment is never read for it.
-    """
-    target = (job.get("spec") or {}).get("target") or {}
-    refs = list((target.get("secret_refs") or {}).values())
-    for ref in refs:
-        manager = ref.get("manager")
-        if manager != "provider_credentials":
-            raise ApplicationError(
-                f"target secret ref {ref.get('key')!r} uses manager "
-                f"{manager!r}; target secrets resolve only via "
-                "provider_credentials",
-                type="target_secret_ref_refused",
-                non_retryable=True,
-            )
-    return refs
-
-
-def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
-    """Refuse any ``metadata.secret_env`` ref that would read a denied name.
-
-    A provider_credentials ref reads only its own credential row. Every other
-    manager (env passthrough, setting, or one added later) reads the worker's
-    own environment or settings, so a ref whose key, source or setting is a
-    denied name or prefix would hand the child a backend-only value that
-    _child_environment never inherits. A setting ref must also name a setting on
-    _SECRET_ENV_SETTING_NAMES, because other settings (DATABASES, CACHES,
-    CLICKHOUSE, ...) hold backend logins under names no denylist covers. Any
-    other ref (manager "env", missing or unknown) is an env passthrough and
-    must name a worker env var on _SECRET_ENV_PASSTHROUGH_NAMES, because the
-    worker env holds cloud and store logins under names no denylist covers
-    either. The whole list is checked before any ref resolves, and the named
-    value is never read.
-    """
-    for ref in (job.get("metadata") or {}).get("secret_env") or []:
-        if ref.get("manager") == "provider_credentials":
-            continue
-        for attr in ("key", "source", "setting"):
-            name = ref.get(attr)
-            if name and _is_backend_only_secret(str(name)):
-                raise ApplicationError(
-                    f"secret_env ref {attr} {str(name)!r} names a backend-only "
-                    "value the child may not receive",
-                    type="secret_env_source_refused",
-                    non_retryable=True,
-                )
-        if ref.get("manager") == "setting":
-            _refuse_unlisted_secret_env_setting(ref)
-        else:
-            _refuse_unlisted_secret_env_passthrough(ref)
-
-
-# The backend emits no manager:"setting" secret_env refs. The only settings
-# such a ref may read are the system LiveKit runtime credentials, which the job
-# builder already passes to the child as env refs
-# (simulate.services.hosted_runner._voice_livekit_runtime). Exact names only.
-_SECRET_ENV_SETTING_NAMES = frozenset({"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"})
-
-# The only worker env vars an env-passthrough secret_env ref may read: the
-# system LiveKit runtime credentials the job builder emits as env refs
-# (simulate.services.hosted_runner._voice_livekit_runtime). The same exact
-# names as the setting allowlist. Customer provider keys are not listed; a ref
-# for one is left to the customer-key rule in _resolve_voice_secret_env.
-_SECRET_ENV_PASSTHROUGH_NAMES = _SECRET_ENV_SETTING_NAMES
-
-
-def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
-    """Refuse a manager:"setting" ref whose setting is not on the allowlist.
-
-    A ref for a customer provider key is left to the customer-key rule in
-    _resolve_voice_secret_env, which refuses it before any setting is read.
-    """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
-        return
-    name = ref.get("setting")
-    if isinstance(name, str) and name in _SECRET_ENV_SETTING_NAMES:
-        return
-    label = repr(name) if isinstance(name, str) else type(name).__name__
-    raise ApplicationError(
-        f"secret_env ref setting {label} is not a setting the child may receive",
-        type="secret_env_source_refused",
-        non_retryable=True,
-    )
-
-
-def _refuse_unlisted_secret_env_passthrough(ref: dict[str, Any]) -> None:
-    """Refuse an env-passthrough ref whose source is not on the allowlist.
-
-    The name checked is the one the env-passthrough branch of
-    _resolve_voice_secret_env reads: ``source``, or ``key`` when no source is
-    given. A ref for a customer provider key is left to the customer-key rule
-    there, which refuses it before any worker env var is read.
-    """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
-        return
-    name = ref.get("source") or ref.get("key")
-    if isinstance(name, str) and name in _SECRET_ENV_PASSTHROUGH_NAMES:
-        return
-    label = repr(name) if isinstance(name, str) else type(name).__name__
-    raise ApplicationError(
-        f"secret_env ref source {label} is not a worker env var the child may receive",
-        type="secret_env_source_refused",
-        non_retryable=True,
-    )
-
-
-async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
-    """Resolve the job target's provider_credentials refs into child env vars.
-
-    Goes through ``_resolve_provider_credential``, so a missing credential row
-    or an empty stored key fails the job instead of falling back to any value
-    in the worker environment. Each row must also belong to the job's
-    organization (``metadata.organization_id``); a job without one cannot be
-    checked and is refused.
-    """
-    refs = _target_secret_refs(job)
-    if not refs:
-        return {}
-    organization_id = str((job.get("metadata") or {}).get("organization_id") or "")
-    if not organization_id:
-        raise ApplicationError(
-            "job has target secret refs but no metadata.organization_id, so "
-            "the target credential's owner cannot be checked",
-            type="target_credential_scope_refused",
-            non_retryable=True,
-        )
-
-    def _resolve() -> dict[str, str]:
-        close_old_connections()
-        resolved: dict[str, str] = {}
-        cache: dict[str, Any] = {}
-        for ref in refs:
-            key = ref.get("key")
-            if not key:
-                continue
-            value = _resolve_provider_credential(
-                ref, cache, organization_id=organization_id
-            )
-            if value:
-                resolved[str(key)] = str(value)
-        return resolved
-
-    return await sync_to_async(_resolve, thread_sensitive=True)()
-
-
-def _resolve_secret(ref: dict[str, Any]) -> str | None:
-    # Slice 1 supports the env manager; platform/secret-manager resolution
-    # (short-lived per-job tokens, §10.1) lands with the hosted deployment.
-    if ref.get("manager") == "env" and ref.get("key"):
-        return os.environ.get(str(ref["key"]))
+def _resolve_secret(
+    ref: dict[str, Any],
+    *,
+    destination: str | None = None,
+    scope: str = "target",
+    origins: dict[str, tuple[str, str, str]] | None = None,
+) -> str | None:
+    destination = destination or str(ref.get("key") or "")
+    origin = _secret_ref_origin(ref, scope)
+    if origins is not None and destination:
+        origins[destination] = origin
+    # Cloud public control credentials remain customer-owned. Self-host may
+    # explicitly resolve only the exact reviewed operator env source names.
+    if (
+        destination == "VAPI_PUBLIC_API_KEY"
+        and is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
+    ) or not _secret_source_allowed(origin, destination):
+        return None
+    if origin[0] == "env" and destination:
+        return os.environ.get(origin[1])
     return None
 
 
-async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
+async def _resolve_voice_secret_env(
+    job: dict[str, Any], *, origins: dict[str, tuple[str, str, str]] | None = None
+) -> dict[str, str]:
     """Resolve a voice job's ``metadata.secret_env`` refs into child env vars.
 
     Provider secrets (Vapi/Retell/LiveKit keys) come from ``ProviderCredentials``
@@ -946,11 +808,6 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
     env-var → value map to overlay on the child environment.
     """
     secret_env = ((job.get("metadata") or {}).get("secret_env")) or []
-    if not secret_env:
-        return {}
-    # Before any ref resolves, so no credential is decrypted for a job that
-    # is then refused.
-    _refuse_denied_secret_env_sources(job)
 
     def _resolve() -> dict[str, str]:
         close_old_connections()
@@ -961,21 +818,16 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
             if not key:
                 continue
             manager = ref.get("manager")
-            # A customer-account provider key must never be sourced from
-            # anything but provider_credentials — not a plain env
-            # passthrough, not a "setting" ref, not any manager added later
-            # (§10.1) — because any value found through another manager is
-            # the WORKER's (platform's) own key, not this job's customer
-            # credential. Checked here, up front, before the manager
-            # dispatch below, so the rule is keyed on "this IS a customer
-            # key" rather than living inside the env-passthrough `else`
-            # branch, where a manager:"setting" ref (or any future manager)
-            # would silently bypass it. Unlike the LiveKit system runtime
-            # vars, which are the platform's key by design, so raise
-            # unconditionally rather than only when unset.
+            # On Cloud, customer-account destinations must use per-job
+            # records, never the platform's worker keys. Self-host operators
+            # are the customer; the closed source contract below still limits
+            # their env refs to exact reviewed names, never arbitrary prefixes.
+            # LiveKit system runtime credentials remain distinct from these
+            # customer-provider credentials.
             if (
                 str(key) in _customer_provider_env_keys()
                 and manager != "provider_credentials"
+                and is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
             ):
                 source = str(ref.get("source") or ref.get("setting") or key)
                 raise ApplicationError(
@@ -985,31 +837,85 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
                     type="provider_credentials_missing",
                     non_retryable=True,
                 )
+            origin = _secret_ref_origin(ref, "metadata")
+            if origins is not None:
+                origins[str(key)] = origin
+            if not _secret_source_allowed(origin, str(key)):
+                continue
             if manager == "provider_credentials":
                 value = _resolve_provider_credential(ref, cache)
             elif manager == "setting":
-                # _refuse_denied_secret_env_sources already limited the name
-                # to _SECRET_ENV_SETTING_NAMES.
-                setting_name = str(ref.get("setting", ""))
-                setting_value = getattr(settings, setting_name, None)
-                if setting_value is not None and not isinstance(setting_value, str):
-                    raise ApplicationError(
-                        f"setting {setting_name!r} for secret_env key {key!r} "
-                        "is not a string",
-                        type="secret_env_source_refused",
-                        non_retryable=True,
-                    )
-                value = setting_value or os.environ.get(setting_name)
-            else:  # env passthrough
-                # _refuse_denied_secret_env_sources already limited the source
-                # to _SECRET_ENV_PASSTHROUGH_NAMES.
-                source = str(ref.get("source") or key)
-                value = os.environ.get(source)
+                value = getattr(settings, origin[1], None)
+                # Missing/empty settings retain the reviewed same-name env
+                # fallback. Aggregates and other non-strings are never coerced
+                # or rescued by Python truthiness (e.g. an empty list).
+                if value is None or (isinstance(value, str) and not value):
+                    value = os.environ.get(origin[1])
+            else:  # only the explicitly admitted env manager can reach here
+                value = os.environ.get(origin[1])
+            if manager in {"env", "setting"} and not isinstance(value, str):
+                continue
             if value:
                 resolved[str(key)] = str(value)
+        _check_vapi_control_key(job, resolved, cache)
         return resolved
 
     return await sync_to_async(_resolve, thread_sensitive=True)()
+
+
+def _check_vapi_control_key(
+    job: dict[str, Any], resolved: dict[str, str], cache: dict[str, Any]
+) -> None:
+    """Refuse only explicitly saved enabled control auth without a per-job key.
+
+    UNKNOWN policy runs as at v1.56.1: the SDK discovers provider policy and its
+    generic vapi_call_start_failed path remains unchanged (main 435). Never
+    borrow a Cloud worker key or infer a new error code from exception text.
+    """
+    transport = ((job.get("voice") or {}).get("agent_definition") or {}).get(
+        "transport"
+    ) or {}
+    if (
+        not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
+        or transport.get("inbound_call_originator") != "vapi"
+    ):
+        return
+    refs = (job.get("metadata") or {}).get("secret_env") or []
+    credential_ids = {
+        ref.get("credential_id")
+        for ref in refs
+        if ref.get("key") == "VAPI_API_KEY"
+        and ref.get("manager") == "provider_credentials"
+    }
+    requires_key = False
+    for credential_id in credential_ids:
+        credential = cache.get(credential_id)
+        if credential is not None and credential.provider_type == "vapi":
+            config = credential.config_json or {}
+            plan = config.get("monitorPlan") if isinstance(config, dict) else None
+            requires_key = requires_key or (
+                isinstance(plan, dict)
+                and plan.get("controlAuthenticationEnabled") is True
+            )
+            if (
+                len(credential_ids) == 1
+                and resolved.get("VAPI_PUBLIC_API_KEY")
+                and any(
+                    ref.get("key") == "VAPI_PUBLIC_API_KEY"
+                    and ref.get("manager") == "provider_credentials"
+                    and ref.get("credential_id") == credential_id
+                    for ref in refs
+                )
+            ):
+                return
+    if not requires_key:
+        return
+    raise ApplicationError(
+        "This Vapi assistant has authentication on. Save its Vapi public key on "
+        "the agent's Vapi connection to test it here. No call was started.",
+        type="vapi_public_control_key_required",
+        non_retryable=True,
+    )
 
 
 def _resolve_provider_credential(
@@ -1046,11 +952,54 @@ def _resolve_provider_credential(
     if organization_id is not None:
         _require_credential_organization(credentials, credential_id, organization_id)
     field = ref.get("field")
-    value = (
-        credentials.get_api_secret()
-        if field == "api_secret"
-        else credentials.get_api_key()
-    )
+    if env_key == "VAPI_PUBLIC_API_KEY" or field == "public_api_key":
+        # The public control key is saved in this customer's target config,
+        # not the worker environment, private API key or LiveKit api_secret.
+        if (
+            env_key != "VAPI_PUBLIC_API_KEY"
+            or field != "public_api_key"
+            or credentials.provider_type != "vapi"
+        ):
+            raise ApplicationError(
+                "Invalid Vapi public control credential reference",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        config = credentials.config_json or {}
+        plan = config.get("monitorPlan", {}) if isinstance(config, dict) else None
+        authenticated = (
+            plan.get("controlAuthenticationEnabled", False)
+            if isinstance(plan, dict)
+            else None
+        )
+        if type(authenticated) is not bool:
+            raise ApplicationError(
+                "Invalid Vapi control authentication configuration",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        if not authenticated:
+            return None
+        # The key saved on the agent's Vapi connection is the row's encrypted
+        # api_secret; a plaintext config_json key is a read fallback only.
+        saved_key = credentials.get_api_secret()
+        value = saved_key.strip() if isinstance(saved_key, str) else None
+        if not value:
+            public_key = config.get("public_api_key")
+            value = public_key.strip() if isinstance(public_key, str) else None
+        if not value:
+            raise ApplicationError(
+                "This Vapi assistant has authentication on. Save its Vapi public key "
+                "on the agent's Vapi connection to test it here. No call was started.",
+                type="vapi_public_control_key_required",
+                non_retryable=True,
+            )
+    else:
+        value = (
+            credentials.get_api_secret()
+            if field == "api_secret"
+            else credentials.get_api_key()
+        )
     if not value:
         raise ApplicationError(
             f"provider credential {credential_id} has no {field or 'api_key'} "

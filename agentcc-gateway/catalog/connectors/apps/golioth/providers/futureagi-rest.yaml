@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "golioth"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/golioth/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Golioth API key"
+      help: "API credential from your Golioth developer settings."
+      helpUrl: "https://docs.golioth.io/reference/cloud-api/"
+  verify:
+    tool: "list_golioth_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.golioth.io/reference/cloud-api/"
+    format: "openapi-3"
+    sha256: "34925bf10faa4f58253fc0b024f541d7e6ba6d74bbe6a6e01486612de1cec3ab"
+    licence: "Vendor API specification at golioth.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.golioth.io/reference/cloud-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

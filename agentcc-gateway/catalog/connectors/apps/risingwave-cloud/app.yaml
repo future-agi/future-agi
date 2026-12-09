@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "risingwave-cloud"
+version: "1.0.0"
+name: "RisingWave Cloud"
+description: "Manage RisingWave Cloud Postgres-compatible streaming clusters, PrivateLink links, and SQL users."
+vendor:
+  name: "RisingWave Labs"
+  domains:
+    - "risingwave.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "streaming-db"
+  - "postgresql"
+  - "databases"
+tags:
+  - "risingwave"
+  - "streaming-sql"
+  - "kafka"
+  - "iceberg"
+docsUrl: "https://docs.risingwave.com/cloud/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.risingwave.com/cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

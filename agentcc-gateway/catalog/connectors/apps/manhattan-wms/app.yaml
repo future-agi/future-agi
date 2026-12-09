@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "manhattan-wms"
+version: "1.0.0"
+name: "Manhattan Active WMS"
+description: "Orchestrate distribution center waves, LPN containers, ASNs, and labor in Manhattan Active."
+vendor:
+  name: "Manhattan Associates"
+  domains:
+    - "manh.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wms"
+  - "enterprise-supply-chain"
+  - "omnichannel"
+tags:
+  - "manhattan"
+  - "waves"
+  - "lpn"
+  - "labor"
+docsUrl: "https://developer.manh.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.manh.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

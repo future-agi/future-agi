@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "duo-security"
+version: "1.0.0"
+name: "Cisco Duo Security"
+description: "Multi-factor authentication and adaptive device trust platform for workforce access."
+vendor:
+  name: "Cisco"
+  domains:
+    - "duo.com"
+    - "duosecurity.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mfa"
+  - "iam"
+  - "zero-trust"
+tags:
+  - "duo"
+  - "two-factor"
+  - "hardware-tokens"
+  - "push"
+docsUrl: "https://duo.com/docs/adminapi"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://duo.com/docs/adminapi"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

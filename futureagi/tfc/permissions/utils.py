@@ -105,7 +105,15 @@ def get_effective_workspace_level(user, workspace_id, *, organization=None):
     except WorkspaceMembership.DoesNotExist:
         return None
 
-    ws_level = ws_membership.level_or_legacy
+    from accounts.models.workspace import seat_admits_workspace_admin
+
+    ws_level = ws_membership.effective_level
+    if ws_level >= Level.WORKSPACE_ADMIN and not seat_admits_workspace_admin(
+        ws_membership
+    ):
+        # A seat that ranks as Workspace Admin through an organization role
+        # text is not a Workspace Admin seat: it acts at most as a Member.
+        ws_level = Level.WORKSPACE_MEMBER
 
     return max(org_level, ws_level)
 

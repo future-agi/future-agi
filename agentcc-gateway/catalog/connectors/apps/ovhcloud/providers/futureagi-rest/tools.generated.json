@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.ovh.com/console/",
+    "sha256": "c2f0952403d8c67e2209c2db920c60545423da71208fb160549b51f696d4654d"
+  },
+  "tools": [
+    {
+      "name": "list_ovh_cloud_instances",
+      "title": "List OVHcloud ovh cloud instances",
+      "description": "Retrieve a paginated list of ovh cloud instances from OVHcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/cloud/project/{service_name}/instance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ovh cloud instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ovh_cloud_instance",
+      "title": "Get OVHcloud ovh cloud instance",
+      "description": "Fetch full details for one OVHcloud ovh cloud instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/cloud/project/{service_name}/instance/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "OVHcloud ovh cloud instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ovh_cloud_instance",
+      "title": "Create OVHcloud ovh cloud instance",
+      "description": "Create a new ovh cloud instance record in OVHcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/cloud/project/{service_name}/instance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "flavorId": {
+            "type": "string",
+            "description": "Flavor ID"
+          },
+          "imageId": {
+            "type": "string",
+            "description": "Image ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "name",
+          "flavorId",
+          "imageId",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ovh_cloud_instance",
+      "title": "Delete OVHcloud ovh cloud instance",
+      "description": "Permanently delete a ovh cloud instance from OVHcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/cloud/project/{service_name}/instance/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "OVHcloud ovh cloud instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ovh_dedicated_servers",
+      "title": "List OVHcloud ovh dedicated servers",
+      "description": "Retrieve a paginated list of ovh dedicated servers from OVHcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/dedicated/server"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ovh dedicated servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ovh_dedicated_server",
+      "title": "Get OVHcloud ovh dedicated server",
+      "description": "Fetch full details for one OVHcloud ovh dedicated server by server_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/dedicated/server/{server_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_name": {
+            "type": "string",
+            "description": "OVHcloud ovh dedicated server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ovh_dedicated_server",
+      "title": "Update OVHcloud ovh dedicated server",
+      "description": "Update fields on an existing OVHcloud ovh dedicated server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/dedicated/server/{server_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_name": {
+            "type": "string",
+            "description": "OVHcloud ovh dedicated server identifier"
+          },
+          "monitoring": {
+            "type": "boolean",
+            "description": "Enable OVH hardware monitoring"
+          },
+          "state": {
+            "type": "string",
+            "description": "Operational state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vrack_networks",
+      "title": "List OVHcloud vrack networks",
+      "description": "Retrieve a paginated list of vrack networks from OVHcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/vrack"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vrack networks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vrack_network",
+      "title": "Get OVHcloud vrack network",
+      "description": "Fetch full details for one OVHcloud vrack network by vrack_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/vrack/{vrack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vrack_id": {
+            "type": "string",
+            "description": "OVHcloud vrack network identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "vrack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vrack_network",
+      "title": "Update OVHcloud vrack network",
+      "description": "Update fields on an existing OVHcloud vrack network.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/vrack/{vrack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vrack_id": {
+            "type": "string",
+            "description": "OVHcloud vrack network identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "vRack name"
+          },
+          "description": {
+            "type": "string",
+            "description": "vRack description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "vrack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ovh_kube_clusters",
+      "title": "List OVHcloud ovh kube clusters",
+      "description": "Retrieve a paginated list of ovh kube clusters from OVHcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/cloud/project/{service_name}/kube"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ovh kube clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ovh_kube_cluster",
+      "title": "Get OVHcloud ovh kube cluster",
+      "description": "Fetch full details for one OVHcloud ovh kube cluster by kube_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/cloud/project/{service_name}/kube/{kube_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "kube_id": {
+            "type": "string",
+            "description": "OVHcloud ovh kube cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "kube_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ovh_kube_cluster",
+      "title": "Create OVHcloud ovh kube cluster",
+      "description": "Create a new ovh kube cluster record in OVHcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/cloud/project/{service_name}/kube"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Managed Kubernetes name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "version": {
+            "type": "string",
+            "description": "Kubernetes version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "name",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ovh_kube_cluster",
+      "title": "Delete OVHcloud ovh kube cluster",
+      "description": "Permanently delete a ovh kube cluster from OVHcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/cloud/project/{service_name}/kube/{kube_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "kube_id": {
+            "type": "string",
+            "description": "OVHcloud ovh kube cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "kube_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "shelve_ovh_instance",
+      "title": "Shelve OVHcloud instance",
+      "description": "Shelve an idle OVHcloud Public Cloud instance to release compute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/cloud/project/{service_name}/instance/{instance_id}/shelve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_ovh_dedicated",
+      "title": "Reboot OVH dedicated server",
+      "description": "Perform a hardware reboot on an OVHcloud dedicated server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/dedicated/server/{server_name}/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_name": {
+            "type": "string",
+            "description": "Dedicated server name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_ovh_kube_cluster",
+      "title": "Reset OVH Kubernetes cluster",
+      "description": "Reset worker nodes and certificates on an OVH managed Kubernetes cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/cloud/project/{service_name}/kube/{kube_id}/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Public Cloud project ID"
+          },
+          "kube_id": {
+            "type": "string",
+            "description": "Kube cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu.api.ovh.com",
+        "required": [
+          "service_name",
+          "kube_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

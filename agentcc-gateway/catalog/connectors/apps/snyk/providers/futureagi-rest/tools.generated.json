@@ -1,0 +1,172 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.snyk.io/",
+    "sha256": "450208f4f4fb9a11709105b28d0f92e72a807280e4938e3f32538f9fb63688e1"
+  },
+  "tools": [
+    {
+      "name": "list_orgs",
+      "title": "List Snyk organizations",
+      "description": "List Snyk organizations accessible to the API token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/orgs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "API version (e.g. 2024-10-15)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 10,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "version"
+        ],
+        "x-origin": "https://api.snyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_projects",
+      "title": "List Snyk projects",
+      "description": "List scanned repositories and manifests inside a Snyk organization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/orgs/{org_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Snyk org UUID"
+          },
+          "version": {
+            "type": "string",
+            "description": "API version"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "org_id",
+          "version"
+        ],
+        "x-origin": "https://api.snyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_issues",
+      "title": "List Snyk security issues",
+      "description": "List open vulnerability and license issues in a Snyk organization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/orgs/{org_id}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Snyk org UUID"
+          },
+          "version": {
+            "type": "string",
+            "description": "API version"
+          },
+          "effective_severity_level": {
+            "type": "string",
+            "description": "Severity",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "org_id",
+          "version"
+        ],
+        "x-origin": "https://api.snyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_targets",
+      "title": "List Snyk targets",
+      "description": "List imported source targets (GitHub/container registries) in a Snyk org.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/orgs/{org_id}/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Snyk org UUID"
+          },
+          "version": {
+            "type": "string",
+            "description": "API version"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "org_id",
+          "version"
+        ],
+        "x-origin": "https://api.snyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

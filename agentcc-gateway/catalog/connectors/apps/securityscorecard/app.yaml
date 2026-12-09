@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "securityscorecard"
+version: "1.0.0"
+name: "SecurityScorecard"
+description: "Third-party cyber risk rating platform scoring vendor security across ten risk categories."
+vendor:
+  name: "SecurityScorecard"
+  domains:
+    - "securityscorecard.com"
+    - "securityscorecard.io"
+    - "readme.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "tprm"
+  - "risk-ratings"
+  - "security"
+tags:
+  - "securityscorecard"
+  - "vendor-risk"
+  - "cyber-ratings"
+docsUrl: "https://securityscorecard.readme.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://securityscorecard.readme.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

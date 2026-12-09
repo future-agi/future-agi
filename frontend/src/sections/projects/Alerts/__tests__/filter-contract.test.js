@@ -151,19 +151,26 @@ const editFormValues = (detail) =>
   getDefaultAlertConfigValues(normalizeAlertDetail(detail));
 
 describe("saved alert config hydration", () => {
-  it("hydrates the webhook method and exact stored destination", () => {
-    const url = "https://receiver.example.test/alert";
+  it("hydrates the webhook method without a stored destination", () => {
     const values = editFormValues({
       ...savedAlert,
-      slack_webhook_url: "",
+      slack_configured: false,
       slack_notes: "",
-      webhook_url: url,
+      webhook_configured: true,
     });
     expect(values.notification).toEqual({
       method: "webhook",
       emails: [],
-      slack: { webhookUrl: "", notes: "" },
-      webhook: { url },
+      slack: { webhookUrl: "", notes: "", configured: false, clear: false },
+      webhook: { url: "", configured: true, clear: false },
+      pagerduty: { routingKey: "", configured: false, clear: false },
+      // An alert saved without Dynatrace hydrates its empty, unconfigured fields.
+      dynatrace: {
+        environmentUrl: "",
+        savedEnvironmentUrl: "",
+        apiToken: "",
+        configured: false,
+      },
     });
   });
 
@@ -192,10 +199,20 @@ describe("saved alert config hydration", () => {
       method: "slack",
       emails: [],
       slack: {
-        webhookUrl: savedAlert.slack_webhook_url,
+        webhookUrl: "",
+        configured: true,
+        clear: false,
         notes: savedAlert.slack_notes,
       },
-      webhook: { url: "" },
+      webhook: { url: "", configured: false, clear: false },
+      pagerduty: { routingKey: "", configured: false, clear: false },
+      // An alert saved without Dynatrace hydrates its empty, unconfigured fields.
+      dynatrace: {
+        environmentUrl: "",
+        savedEnvironmentUrl: "",
+        apiToken: "",
+        configured: false,
+      },
     });
 
     expect(values.alert_frequency).not.toBe(
@@ -250,7 +267,7 @@ describe("saved alert config hydration", () => {
       threshold_metric_value: null,
       critical_threshold_value: "not-a-number",
       warning_threshold_value: undefined,
-      slack_webhook_url: "",
+      slack_configured: false,
       notification_emails: null,
     });
 
@@ -273,6 +290,6 @@ describe("saved alert config hydration", () => {
     );
     expect(values.notification.method).toBe("email");
     expect(values.notification.emails).toEqual([]);
-    expect(values.notification.slack).toEqual({ webhookUrl: "", notes: "" });
+    expect(values.notification.slack).toEqual({ webhookUrl: "", notes: "", configured: false, clear: false });
   });
 });

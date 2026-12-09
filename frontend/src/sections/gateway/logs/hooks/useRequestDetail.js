@@ -17,5 +17,9 @@ export default function useRequestDetail(logId) {
       return res.data;
     },
     enabled: Boolean(logId),
+    // The drawer handles the error and a missing request does not need a retry.
+    meta: { errorHandled: true },
+    retry: (failureCount, error) =>
+      error?.statusCode !== 404 && failureCount < 1,
   });
 }

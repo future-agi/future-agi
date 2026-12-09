@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from accounts.authentication import decrypt_message
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.services.handoff_exchange import (
+    KIND_SAML,
+    HandoffRefused,
+    binder_cookie_name,
+    redeem,
+)
 from saml2_auth.models import (
     SamlLoginAttempt,
     SAMLMetadataModel,
@@ -18,6 +26,40 @@ from saml2_auth.services import claim_attempt, resolve_login_idp, store_candidat
 from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
+
+
+def _redeemed_saml_session(completion) -> AuthToken:
+    """Redeem the completion's one-time SAML code and return its session row.
+
+    A completed login redirects with ``code=...&kind=saml``, never the session
+    itself, and sets the code's binder cookie on that same response. The code
+    redeems once, as kind saml and with that browser's binder, to the minted
+    credential.
+    """
+
+    location = completion["Location"]
+    assert "sso_token" not in location
+    query = parse_qs(urlsplit(location).query)
+    assert query.get("kind") == [KIND_SAML], location
+    codes = query.get("code", [])
+    assert len(codes) == 1, location
+    binder = completion.cookies[binder_cookie_name(codes[0])].value
+    payload = redeem(codes[0], KIND_SAML, binder=binder)
+    assert payload["refresh"] is None
+    with pytest.raises(HandoffRefused):
+        redeem(codes[0], KIND_SAML, binder=binder)
+    session = decrypt_message(payload["access"])
+    return AuthToken.no_workspace_objects.get(
+        id=session["id"], user_id=session["user_id"]
+    )
+
+
+def _assert_no_sign_in(location: str) -> None:
+    """A refused step carries neither a session nor a one-time code."""
+
+    assert "sso_token" not in location
+    assert "code" not in parse_qs(urlsplit(location).query), location
+    assert "denied=true" in location
 
 
 def test_unsolicited_response_denied(
@@ -77,8 +119,9 @@ def test_replay_of_consumed_attempt_denied(
     )
 
     assert first.status_code == 303
-    assert "sso_token" in completion["Location"]
+    assert _redeemed_saml_session(completion).user == saml_tenants.a2
     assert replay.status_code == 302
+    _assert_no_sign_in(replay["Location"])
     assert AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).count() == 1
 
 
@@ -102,9 +145,9 @@ def test_initiating_jar_bound_two_jars(
     assert "sso_token" not in candidate_response["Location"]
     candidate_key = candidate_response["Location"].split("c=", maxsplit=1)[1]
     attacker_completion = complete(attacker, candidate_key)
-    assert "sso_token" not in attacker_completion["Location"]
+    _assert_no_sign_in(attacker_completion["Location"])
     initiator_completion = complete(initiator, candidate_key)
-    assert "sso_token" in initiator_completion["Location"]
+    assert _redeemed_saml_session(initiator_completion).user == saml_tenants.a2
     assert AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).count() == 1
 
 

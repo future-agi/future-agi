@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gravitee"
+version: "1.0.0"
+name: "Gravitee"
+description: "Manage Gravitee API Management REST and event-native APIs, subscription plans, and developer apps."
+vendor:
+  name: "GraviteeSource"
+  domains:
+    - "gravitee.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-gateway"
+  - "event-management"
+  - "devops"
+tags:
+  - "gravitee"
+  - "apim"
+  - "plans"
+  - "subscriptions"
+docsUrl: "https://documentation.gravitee.io/apim/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.gravitee.io/apim/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

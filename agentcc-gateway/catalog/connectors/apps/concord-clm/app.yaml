@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "concord-clm"
+version: "1.0.0"
+name: "Concord CLM"
+description: "Collaborative CLM unifying contract drafting, live negotiation, e-sign, and deadlines."
+vendor:
+  name: "Concord"
+  domains:
+    - "concord.app"
+    - "concordnow.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "esignature"
+tags:
+  - "concord"
+  - "contract-repo"
+  - "negotiation"
+  - "deadlines"
+docsUrl: "https://developers.concordnow.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.concordnow.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

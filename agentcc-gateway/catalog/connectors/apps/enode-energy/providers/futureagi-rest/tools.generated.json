@@ -1,0 +1,624 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.enode.com/docs",
+    "sha256": "047b62b17bad5f838d212710e539125cc10ece18ef22d1090041f28d3a135ff1"
+  },
+  "tools": [
+    {
+      "name": "list_der_vehicles",
+      "title": "List Enode der vehicles",
+      "description": "Retrieve a paginated list of der vehicles from Enode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum der vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_der_vehicle",
+      "title": "Get Enode der vehicle",
+      "description": "Fetch full details for one Enode der vehicle by vehicle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Enode der vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_der_vehicles",
+      "title": "Search Enode der vehicles",
+      "description": "Search and filter Enode der vehicles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vehicles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for der vehicles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ev_chargers",
+      "title": "List Enode ev chargers",
+      "description": "Retrieve a paginated list of ev chargers from Enode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/chargers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ev chargers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ev_charger",
+      "title": "Get Enode ev charger",
+      "description": "Fetch full details for one Enode ev charger by charger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/chargers/{charger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charger_id": {
+            "type": "string",
+            "description": "Enode ev charger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "charger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ev_chargers",
+      "title": "Search Enode ev chargers",
+      "description": "Search and filter Enode ev chargers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/chargers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ev chargers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_solar_inverters",
+      "title": "List Enode solar inverters",
+      "description": "Retrieve a paginated list of solar inverters from Enode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inverters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum solar inverters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_solar_inverter",
+      "title": "Get Enode solar inverter",
+      "description": "Fetch full details for one Enode solar inverter by inverter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inverters/{inverter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inverter_id": {
+            "type": "string",
+            "description": "Enode solar inverter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "inverter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_solar_inverters",
+      "title": "Search Enode solar inverters",
+      "description": "Search and filter Enode solar inverters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inverters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for solar inverters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_charge_schedules",
+      "title": "List Enode charge schedules",
+      "description": "Retrieve a paginated list of charge schedules from Enode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vehicles/{vehicle_id}/charging-locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Enode EV UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charge schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charge_schedule",
+      "title": "Get Enode charge schedule",
+      "description": "Fetch full details for one Enode charge schedule by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vehicles/{vehicle_id}/charging-locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Enode EV UUID"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Enode charge schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "vehicle_id",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_charge_schedule",
+      "title": "Create Enode charge schedule",
+      "description": "Create a new charge schedule record in Enode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vehicles/{vehicle_id}/charging-locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Enode EV UUID"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Home charger latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Home charger longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "vehicle_id",
+          "latitude",
+          "longitude"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_charge_schedule",
+      "title": "Update Enode charge schedule",
+      "description": "Update fields on an existing Enode charge schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/vehicles/{vehicle_id}/charging-locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Enode EV UUID"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Enode charge schedule identifier"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Home charger latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Home charger longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "vehicle_id",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_charge_schedule",
+      "title": "Delete Enode charge schedule",
+      "description": "Permanently delete a charge schedule from Enode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/vehicles/{vehicle_id}/charging-locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Enode EV UUID"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Enode charge schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "vehicle_id",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "control_ev_charging",
+      "title": "Start or stop EV charging",
+      "description": "Dispatch smart grid start or pause charging command to a connected EV.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vehicles/{vehicle_id}/charging"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Enode EV UUID"
+          },
+          "action": {
+            "type": "string",
+            "description": "START or STOP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "vehicle_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enode_link",
+      "title": "Create Enode DER link session",
+      "description": "Generate a Link UI URL for a homeowner to authorize EV or solar gear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/users/{user_id}/link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Application user ID"
+          },
+          "scopes": {
+            "type": "array",
+            "description": "Requested DER control scopes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "user_id",
+          "scopes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unlink_der_vendor",
+      "title": "Unlink Enode energy vendor",
+      "description": "Disconnect an OEM vendor integration and revoke stored DER credentials.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/users/{user_id}/vendors/{vendor}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "vendor": {
+            "type": "string",
+            "description": "OEM slug e.g. TESLA or ENPHASE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://enode-api.production.enode.io",
+        "required": [
+          "user_id",
+          "vendor"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

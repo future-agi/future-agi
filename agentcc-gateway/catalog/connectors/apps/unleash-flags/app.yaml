@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "unleash-flags"
+version: "1.0.0"
+name: "Unleash"
+description: "Manage Unleash enterprise feature toggles, activation strategies, projects, and rollout segments."
+vendor:
+  name: "Unleash"
+  domains:
+    - "getunleash.io"
+    - "unleash-hosted.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "open-source"
+  - "devops"
+tags:
+  - "unleash"
+  - "feature-toggles"
+  - "strategies"
+  - "gradual-rollout"
+docsUrl: "https://docs.getunleash.io/reference/api/unleash"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getunleash.io/reference/api/unleash"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

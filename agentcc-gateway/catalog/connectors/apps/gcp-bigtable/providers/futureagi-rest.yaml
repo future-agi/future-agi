@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "gcp-bigtable"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gcp-bigtable/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Google Cloud Bigtable API key"
+      help: "API credential from your Google Cloud Bigtable developer settings."
+      helpUrl: "https://cloud.google.com/bigtable/docs/reference/admin/rest"
+  verify:
+    tool: "list_bt_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://cloud.google.com/bigtable/docs/reference/admin/rest"
+    format: "openapi-3"
+    sha256: "48f14977416a88117f1553cd6d45e98ac8d89e0796e7bf4442ebfe24d6e2100e"
+    licence: "Vendor API specification at cloud.google.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://cloud.google.com/bigtable/docs/reference/admin/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

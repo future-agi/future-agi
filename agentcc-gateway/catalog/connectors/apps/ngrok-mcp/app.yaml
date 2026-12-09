@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ngrok-mcp"
+version: "1.0.0"
+name: "ngrok Ingress MCP"
+description: "Remote MCP server for managing ngrok edge endpoints, Traffic Policy rules, and reserved domains."
+vendor:
+  name: "ngrok"
+  domains:
+    - "ngrok.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "networking"
+  - "ingress"
+  - "mcp"
+tags:
+  - "ngrok"
+  - "tunnels"
+  - "endpoints"
+  - "mcp"
+docsUrl: "https://ngrok.com/docs/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ngrok.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

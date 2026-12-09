@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.bitrise.io/",
+    "sha256": "9e0df457bf29e4852c8094ed2fb754635e5af5bb8d9d0f50a4349148370ae995"
+  },
+  "tools": [
+    {
+      "name": "list_bitrise_apps",
+      "title": "List Bitrise bitrise apps",
+      "description": "Retrieve a paginated list of bitrise apps from Bitrise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitrise apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitrise_app",
+      "title": "Get Bitrise bitrise app",
+      "description": "Fetch full details for one Bitrise bitrise app by app_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "Bitrise bitrise app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitrise_builds",
+      "title": "List Bitrise bitrise builds",
+      "description": "Retrieve a paginated list of bitrise builds from Bitrise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "Bitrise app slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitrise builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitrise_build",
+      "title": "Get Bitrise bitrise build",
+      "description": "Fetch full details for one Bitrise bitrise build by build_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}/builds/{build_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "Bitrise app slug"
+          },
+          "build_slug": {
+            "type": "string",
+            "description": "Bitrise bitrise build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "build_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitrise_build",
+      "title": "Create Bitrise bitrise build",
+      "description": "Create a new bitrise build record in Bitrise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0.1/apps/{app_slug}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "Bitrise app slug"
+          },
+          "hook_info": {
+            "type": "object",
+            "description": "Trigger hook metadata"
+          },
+          "build_params": {
+            "type": "object",
+            "description": "Branch and workflow_id"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "hook_info",
+          "build_params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitrise_artifacts",
+      "title": "List Bitrise bitrise artifacts",
+      "description": "Retrieve a paginated list of bitrise artifacts from Bitrise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}/builds/{build_slug}/artifacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "build_slug": {
+            "type": "string",
+            "description": "Build slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitrise artifacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "build_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitrise_artifact",
+      "title": "Get Bitrise bitrise artifact",
+      "description": "Fetch full details for one Bitrise bitrise artifact by artifact_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}/builds/{build_slug}/artifacts/{artifact_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "build_slug": {
+            "type": "string",
+            "description": "Build slug"
+          },
+          "artifact_slug": {
+            "type": "string",
+            "description": "Bitrise bitrise artifact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "build_slug",
+          "artifact_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bitrise_artifact",
+      "title": "Update Bitrise bitrise artifact",
+      "description": "Update fields on an existing Bitrise bitrise artifact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0.1/apps/{app_slug}/builds/{build_slug}/artifacts/{artifact_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "build_slug": {
+            "type": "string",
+            "description": "Build slug"
+          },
+          "artifact_slug": {
+            "type": "string",
+            "description": "Bitrise bitrise artifact identifier"
+          },
+          "is_public_page_enabled": {
+            "type": "boolean",
+            "description": "Enable public install page"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "build_slug",
+          "artifact_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bitrise_artifact",
+      "title": "Delete Bitrise bitrise artifact",
+      "description": "Permanently delete a bitrise artifact from Bitrise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0.1/apps/{app_slug}/builds/{build_slug}/artifacts/{artifact_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "build_slug": {
+            "type": "string",
+            "description": "Build slug"
+          },
+          "artifact_slug": {
+            "type": "string",
+            "description": "Bitrise bitrise artifact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "build_slug",
+          "artifact_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitrise_secrets",
+      "title": "List Bitrise bitrise secrets",
+      "description": "Retrieve a paginated list of bitrise secrets from Bitrise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitrise secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitrise_secret",
+      "title": "Get Bitrise bitrise secret",
+      "description": "Fetch full details for one Bitrise bitrise secret by secret_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Bitrise bitrise secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitrise_secret",
+      "title": "Create Bitrise bitrise secret",
+      "description": "Create a new bitrise secret record in Bitrise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0.1/apps/{app_slug}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret env var name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Secret value"
+          },
+          "is_protected": {
+            "type": "boolean",
+            "description": "Write-only protection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bitrise_secret",
+      "title": "Update Bitrise bitrise secret",
+      "description": "Update fields on an existing Bitrise bitrise secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0.1/apps/{app_slug}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Bitrise bitrise secret identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret env var name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Secret value"
+          },
+          "is_protected": {
+            "type": "boolean",
+            "description": "Write-only protection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bitrise_secret",
+      "title": "Delete Bitrise bitrise secret",
+      "description": "Permanently delete a bitrise secret from Bitrise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0.1/apps/{app_slug}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Bitrise bitrise secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_bitrise_build",
+      "title": "Abort Bitrise mobile build",
+      "description": "Cancel an in-progress Bitrise iOS or Android CI build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v0.1/apps/{app_slug}/builds/{build_slug}/abort"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "build_slug": {
+            "type": "string",
+            "description": "Build slug"
+          },
+          "abort_reason": {
+            "type": "string",
+            "description": "Cancellation reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "build_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bitrise_build_log",
+      "title": "Fetch Bitrise build log",
+      "description": "Retrieve build console log chunks and download URL for a Bitrise run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0.1/apps/{app_slug}/builds/{build_slug}/log"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "build_slug": {
+            "type": "string",
+            "description": "Build slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrise.io",
+        "required": [
+          "app_slug",
+          "build_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

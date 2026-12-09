@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kixie"
+version: "1.0.0"
+name: "Kixie"
+description: "Sales powerdialer and business SMS platform with local presence and CRM call logging."
+vendor:
+  name: "Kixie"
+  domains:
+    - "kixie.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-dialer"
+  - "sales-engagement"
+  - "crm"
+tags:
+  - "powerdialer"
+  - "sales-calls"
+  - "sms"
+  - "local-presence"
+docsUrl: "https://support.kixie.com/hc/en-us/articles/360046233673"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.kixie.com/hc/en-us/articles/360046233673"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

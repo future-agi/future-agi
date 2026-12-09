@@ -40,10 +40,8 @@ from model_hub.serializers.optimize_dataset import (
     OptimizeDatasetKbSerializer,
     OptimizeDatasetSerializer,
 )
-from model_hub.tasks.prompt_template_optimizer import (
-    _environment_code,
-    get_topk_prompts,
-)
+from model_hub.tasks.prompt_template_optimizer import get_topk_prompts
+from model_hub.throttles import CriteriaHelperThrottle, PlatformFeatureLimited
 from model_hub.utils.constant import optimize_table_columns
 from model_hub.utils.optimize import (
     get_prompt_template_columns,
@@ -69,45 +67,15 @@ logger = structlog.get_logger(__name__)
 RAG_PROMPT_OPTIMIZATION_UNAVAILABLE = "RAG prompt optimization is not available."
 
 
-def _non_negative_int(value, default):
-    """Coerce a LIMIT/OFFSET value to a non-negative int.
+def _events_filter_params(model_id, environment, version, **values):
+    """ClickHouse parameters for the stored model, version and environment."""
 
-    Falls back to ``default`` when the value is not an integer.
-    """
-    if isinstance(value, bool):
-        return default
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        return default
-    return max(number, 0)
-
-
-def _events_scope_params(model_id, org_id, environment, version):
-    """Bound values shared by every legacy optimize ``events`` read.
-
-    ``environment`` must already be a resolved numeric code (1-4).
-    """
     return {
         "model_id": str(model_id),
-        "org_id": str(org_id),
+        "version": str(version),
         "environment": environment,
-        "version": "" if version is None else str(version),
+        **values,
     }
-
-
-def _empty_page_response(page):
-    return Response(
-        {
-            "results": [],
-            "count": 0,
-            "total_pages": 0,
-            "current_page": page,
-            "next": False,
-            "previous": page > 1,
-            "message": "success",
-        }
-    )
 
 
 OPTIMIZE_DATASET_DYNAMIC_ROW_SCHEMA = openapi.Schema(
@@ -156,9 +124,7 @@ def _validate_request(serializer_class, data):
     return serializer.validated_data, None
 
 
-def _execute_clickhouse_read_or_empty(
-    clickhouse_client, query, params=None, *, operation
-):
+def _execute_clickhouse_read_or_empty(clickhouse_client, query, params, *, operation):
     try:
         return clickhouse_client.execute_read(query, params)
     except Exception as exc:
@@ -170,9 +136,11 @@ def _execute_clickhouse_read_or_empty(
         return []
 
 
-class OptimizedDatasetView(APIView):
+class OptimizedDatasetView(PlatformFeatureLimited, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+    # Starting a run (POST) is a request entry to the criteria helper; listing is not.
+    platform_throttle = CriteriaHelperThrottle
 
     @validated_request(
         query_serializer=OptimizeDatasetListQuerySerializer,
@@ -227,6 +195,9 @@ class OptimizedDatasetView(APIView):
         responses={
             200: OptimizeDatasetCreateResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
+            # Past the limit; while the limit store is down.
+            429: MODEL_HUB_ERROR_RESPONSES[500],
+            503: MODEL_HUB_ERROR_RESPONSES[500],
         },
         reject_unknown_fields=True,
     )
@@ -326,6 +297,13 @@ class OptimizedDatasetView(APIView):
 
 class OptimizeDetailView(APIView):
     permission_classes = [IsAuthenticated]
+    # Shares its id with the model's optimization list.
+    swagger_route_operation_ids = {
+        (
+            "get",
+            "/model-hub/optimize-dataset/{model_id}/{optimization_id}/",
+        ): "model-hub_optimize-dataset_optimization_read",
+    }
 
     @swagger_auto_schema(
         responses={
@@ -376,15 +354,6 @@ class RightAnswerResultsView(APIView):
 
         if filters is None:
             filters = []
-        params = _events_scope_params(model_id, org_id, environment, version)
-        params.update(
-            {
-                "start_date": str(start_date),
-                "end_date": str(end_date),
-                "limit": _non_negative_int(limit, 10),
-                "offset": _non_negative_int(offset, 0),
-            }
-        )
         query = """
             SELECT
                 UUID,
@@ -395,7 +364,6 @@ class RightAnswerResultsView(APIView):
                 arrayElement(PredictionLabel.Value, indexOf(PredictionLabel.Key, 'node_id')) AS output_node_id
             FROM events
                 WHERE AIModel = %(model_id)s
-                AND OrgID = %(org_id)s
                 AND ModelVersion = %(version)s
                 AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
@@ -404,6 +372,15 @@ class RightAnswerResultsView(APIView):
                 AND  EventDateTime < toDateTime(%(end_date)s)
             LIMIT %(limit)s OFFSET %(offset)s
         """
+        params = _events_filter_params(
+            model_id,
+            environment,
+            version,
+            start_date=start_date,
+            end_date=end_date,
+            limit=int(limit),
+            offset=int(offset),
+        )
 
         return query, params
 
@@ -511,14 +488,11 @@ class RightAnswerResultsView(APIView):
 
         if filters is None:
             filters = []
-        params = _events_scope_params(model_id, org_id, environment, version)
-        params.update({"start_date": str(start_date), "end_date": str(end_date)})
         query = """
             SELECT
                 COUNT(*)
             FROM events
                 WHERE AIModel = %(model_id)s
-                AND OrgID = %(org_id)s
                 AND ModelVersion = %(version)s
                 AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
@@ -526,6 +500,13 @@ class RightAnswerResultsView(APIView):
                 AND  EventDateTime < toDateTime(%(end_date)s)
                 AND deleted = 0
         """
+        params = _events_filter_params(
+            model_id,
+            environment,
+            version,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
         return query, params
 
@@ -567,17 +548,7 @@ class RightAnswerResultsView(APIView):
         page = payload["page"]
         limit = payload["limit"]
         offset = (int(page) - 1) * limit
-        environment = _environment_code(optimization.environment)
-        if environment is None:
-            # A stored environment that does not map to a ClickHouse code
-            # cannot match any event; answer like an empty ClickHouse read.
-            logger.warning(
-                "legacy_optimize_dataset_unknown_environment",
-                operation="right_answers",
-                optimization_id=str(optimization.id),
-            )
-            return _empty_page_response(page)
-        org_id = str(model.organization_id)
+        environment = OptimizeDataset.EnvTypes.events_number(optimization.environment)
         version = optimization.version
         start_date = optimization.start_date.strftime("%Y-%m-%d %H:%M:%S")
         end_date = optimization.end_date.strftime("%Y-%m-%d %H:%M:%S")
@@ -599,8 +570,15 @@ class RightAnswerResultsView(APIView):
         )
         raw_data_points = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            rows_query,
-            rows_params,
+            *self.construct_query(
+                model_id,
+                environment,
+                version,
+                start_date,
+                end_date,
+                limit,
+                offset,
+            ),
             operation="right_answers_rows",
         )
 
@@ -609,8 +587,9 @@ class RightAnswerResultsView(APIView):
         )
         data_points_count = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            count_query,
-            count_params,
+            *self.construct_count_query(
+                model_id, environment, version, start_date, end_date
+            ),
             operation="right_answers_count",
         )
 
@@ -738,12 +717,6 @@ class TemplateResultsView(APIView):
         *,
         org_id,
     ):
-        """Return ``(query, params)``; every value is a bound parameter."""
-        key_prefix = f"optimized_{optimization_id}_{metric_id}"
-        params = _events_scope_params(model_id, org_id, environment, version)
-        for i in range(5):
-            params[f"score_key_{i}"] = f"{key_prefix}_{i}_score"
-        params["original_key"] = f"{key_prefix}_original"
         query = """
             WITH
                 arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(score_key_0)s)) AS temp1_score,
@@ -762,7 +735,6 @@ class TemplateResultsView(APIView):
                 AVG(t1_score),AVG(t2_score),AVG(t3_score),AVG(t4_score),AVG(t5_score),AVG(og_score)
             FROM events
                 WHERE AIModel = %(model_id)s
-                AND OrgID = %(org_id)s
                 AND ModelVersion = %(version)s
                 AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
@@ -775,6 +747,16 @@ class TemplateResultsView(APIView):
                 AND og_score != -1
             GROUP BY AIModel
             """
+        params = _events_filter_params(
+            model_id,
+            environment,
+            version,
+            original_key=f"optimized_{optimization_id}_{metric_id}_original",
+            **{
+                f"score_key_{index}": f"optimized_{optimization_id}_{metric_id}_{index}_score"
+                for index in range(5)
+            },
+        )
         return query, params
 
     def construct_dynamic_query(
@@ -785,8 +767,6 @@ class TemplateResultsView(APIView):
         version: str,
         metric_id: str,
         num_templates: int,
-        *,
-        org_id: str,
     ) -> tuple[str, dict]:
         """
         Constructs a dynamic SQL query to handle a variable number of template_scores.
@@ -799,8 +779,7 @@ class TemplateResultsView(APIView):
         - org_id (str): The organization the model belongs to.
 
         Returns:
-        - tuple[str, dict]: The SQL text (placeholders only) and its bound
-          parameters. Placeholder names derive from loop indexes only.
+        - tuple[str, dict]: The query text and the ClickHouse parameters it uses.
         """
 
         num_templates = _non_negative_int(num_templates, 0)
@@ -811,12 +790,19 @@ class TemplateResultsView(APIView):
         score_columns: list[str] = []
         score_conditions: list[str] = []
         avg_scores: list[str] = []
+        params = _events_filter_params(
+            model_id,
+            environment,
+            version,
+            original_key=f"optimized_{optimization_id}_{metric_id}_original",
+        )
 
         for i in range(num_templates):
-            params[f"score_key_{i}"] = f"{key_prefix}_{i}_score"
+            params[f"score_key_{i}"] = (
+                f"optimized_{optimization_id}_{metric_id}_{i}_score"
+            )
             score_columns.append(
-                "arrayElement(EvalResults.Value,"
-                f" indexOf(EvalResults.Key, %(score_key_{i})s)) AS temp{i + 1}_score"
+                f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(score_key_{i})s)) AS temp{i + 1}_score"
             )
             score_conditions.append(
                 f"if(isNotNull(temp{i + 1}_score) AND temp{i + 1}_score != '', toFloat32(temp{i + 1}_score), -1) AS t{i + 1}_score"
@@ -826,8 +812,7 @@ class TemplateResultsView(APIView):
         # Include the original score column and condition
         params["original_key"] = f"{key_prefix}_original"
         score_columns.append(
-            "arrayElement(EvalResults.Value,"
-            " indexOf(EvalResults.Key, %(original_key)s)) AS original_score"
+            "arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(original_key)s)) AS original_score"
         )
         score_conditions.append(
             "if(isNotNull(original_score) AND original_score != '', toFloat32(original_score), -1) AS og_score"
@@ -843,7 +828,6 @@ class TemplateResultsView(APIView):
             {", ".join(avg_scores)}
         FROM events
         WHERE AIModel = %(model_id)s
-        AND OrgID = %(org_id)s
         AND ModelVersion = %(version)s
         AND Environment = %(environment)s
         AND has(Features.Key, 'node_id')
@@ -897,7 +881,7 @@ class TemplateResultsView(APIView):
                 dynamic_query, query_params = self.construct_dynamic_query(
                     model_id,
                     optimization_id,
-                    environment,
+                    OptimizeDataset.EnvTypes.events_number(optimization.environment),
                     optimization.version,
                     metric.id,
                     num_templates,
@@ -963,15 +947,6 @@ class TemplateExploreView(APIView):
 
         if filters is None:
             filters = []
-        params = _events_scope_params(model_id, org_id, environment, version)
-        params.update(
-            {
-                "start_date": str(start_date),
-                "end_date": str(end_date),
-                "limit": _non_negative_int(limit, 10),
-                "offset": _non_negative_int(offset, 0),
-            }
-        )
         query = """
             SELECT
                 UUID,
@@ -982,7 +957,6 @@ class TemplateExploreView(APIView):
                 arrayElement(PredictionLabel.Value, indexOf(PredictionLabel.Key, 'node_id')) AS output_node_id
             FROM events
                 WHERE AIModel = %(model_id)s
-                AND OrgID = %(org_id)s
                 AND ModelVersion = %(version)s
                 AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
@@ -991,6 +965,15 @@ class TemplateExploreView(APIView):
                 AND  EventDateTime < toDateTime(%(end_date)s)
             LIMIT %(limit)s OFFSET %(offset)s
         """
+        params = _events_filter_params(
+            model_id,
+            environment,
+            version,
+            start_date=start_date,
+            end_date=end_date,
+            limit=int(limit),
+            offset=int(offset),
+        )
 
         return query, params
 
@@ -1098,14 +1081,11 @@ class TemplateExploreView(APIView):
 
         if filters is None:
             filters = []
-        params = _events_scope_params(model_id, org_id, environment, version)
-        params.update({"start_date": str(start_date), "end_date": str(end_date)})
         query = """
             SELECT
                 COUNT(*)
             FROM events
                 WHERE AIModel = %(model_id)s
-                AND OrgID = %(org_id)s
                 AND ModelVersion = %(version)s
                 AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
@@ -1113,6 +1093,13 @@ class TemplateExploreView(APIView):
                 AND  EventDateTime < toDateTime(%(end_date)s)
                 AND deleted = 0
         """
+        params = _events_filter_params(
+            model_id,
+            environment,
+            version,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
         return query, params
 
@@ -1154,17 +1141,7 @@ class TemplateExploreView(APIView):
         page = payload["page"]
         limit = payload["limit"]
         offset = (int(page) - 1) * limit
-        environment = _environment_code(optimization.environment)
-        if environment is None:
-            # A stored environment that does not map to a ClickHouse code
-            # cannot match any event; answer like an empty ClickHouse read.
-            logger.warning(
-                "legacy_optimize_dataset_unknown_environment",
-                operation="prompt_template_explore",
-                optimization_id=str(optimization.id),
-            )
-            return _empty_page_response(page)
-        org_id = str(model.organization_id)
+        environment = OptimizeDataset.EnvTypes.events_number(optimization.environment)
         version = optimization.version
         start_date = optimization.start_date.strftime("%Y-%m-%d %H:%M:%S")
         end_date = optimization.end_date.strftime("%Y-%m-%d %H:%M:%S")
@@ -1187,8 +1164,15 @@ class TemplateExploreView(APIView):
         )
         raw_data_points = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            rows_query,
-            rows_params,
+            *self.construct_query(
+                model_id,
+                environment,
+                version,
+                start_date,
+                end_date,
+                limit,
+                offset,
+            ),
             operation="prompt_template_explore_rows",
         )
 
@@ -1197,8 +1181,9 @@ class TemplateExploreView(APIView):
         )
         data_points_count = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            count_query,
-            count_params,
+            *self.construct_count_query(
+                model_id, environment, version, start_date, end_date
+            ),
             operation="prompt_template_explore_count",
         )
 
@@ -1635,15 +1620,20 @@ class OptimizeDatasetPromptExploreColumnConfig(APIView):
         return Response({"message": "Columns updated", "status": "Success"})
 
 
-class OptimizedDatasetKbView(CreateAPIView):
+class OptimizedDatasetKbView(PlatformFeatureLimited, CreateAPIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
+    # Starting a run is a request entry to the criteria helper.
+    platform_throttle = CriteriaHelperThrottle
 
     @validated_request(
         request_serializer=OptimizeDatasetKnowledgeBaseRequestSerializer,
         responses={
             200: OptimizeDatasetKnowledgeBaseCreateResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
+            # Past the limit; while the limit store is down.
+            429: MODEL_HUB_ERROR_RESPONSES[500],
+            503: MODEL_HUB_ERROR_RESPONSES[500],
         },
         reject_unknown_fields=True,
     )

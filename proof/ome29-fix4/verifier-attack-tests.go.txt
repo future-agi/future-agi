@@ -1,0 +1,378 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream"
+)
+
+// atkSrv is a loopback listener that records every request (path+query) and
+// lets the test decide the answer.
+type atkSrv struct {
+	srv   *httptest.Server
+	mu    sync.Mutex
+	reqs  []string
+	keys  []string
+	handl func(w http.ResponseWriter, r *http.Request)
+}
+
+func newAtkSrv(t *testing.T) *atkSrv {
+	s := &atkSrv{}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.reqs = append(s.reqs, r.Method+" "+r.URL.RequestURI())
+		s.keys = append(s.keys, r.Header.Get(rtProbeHeader))
+		h := s.handl
+		s.mu.Unlock()
+		if h != nil {
+			h(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *atkSrv) addr() string { return s.srv.Listener.Addr().String() }
+func (s *atkSrv) port() string { _, p, _ := net.SplitHostPort(s.addr()); return p }
+func (s *atkSrv) endpoint() string {
+	return "http://" + s.addr() + "/" + rtProbeApp + "/mcp"
+}
+func (s *atkSrv) reset(h func(w http.ResponseWriter, r *http.Request)) {
+	s.mu.Lock()
+	s.reqs, s.keys, s.handl = nil, nil, h
+	s.mu.Unlock()
+}
+func (s *atkSrv) seen() ([]string, []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.reqs...), append([]string(nil), s.keys...)
+}
+
+// offEndpoint lists requests to anything but exactly /clockify/mcp.
+func (s *atkSrv) offEndpoint() []string {
+	reqs, _ := s.seen()
+	var off []string
+	for _, r := range reqs {
+		_, uri, _ := strings.Cut(r, " ")
+		if uri != "/"+rtProbeApp+"/mcp" {
+			off = append(off, r)
+		}
+	}
+	return off
+}
+
+func atkProbe(t *testing.T, m *mcp.Server, url, ref, key, transport string) (int, mcp.ProbeResult, string) {
+	body := map[string]any{"org_id": "org-a", "url": url}
+	if transport != "" {
+		body["transport"] = transport
+	}
+	if ref != "" {
+		body["catalog_ref"] = ref
+	}
+	if key != "" {
+		body["auth"] = map[string]any{"type": "api_key", "header": rtProbeHeader, "value": key}
+	}
+	raw, _ := json.Marshal(body)
+	rec := httptest.NewRecorder()
+	m.HandleProbe(rec, httptest.NewRequest(http.MethodPost, "/-/mcp/probe", bytes.NewReader(raw)))
+	var res mcp.ProbeResult
+	if rec.Code == http.StatusOK {
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	}
+	return rec.Code, res, rec.Body.String()
+}
+
+func atkReport(t *testing.T, id, what string, hit bool, code int, res mcp.ProbeResult, detail string) {
+	verdict := "REFUSED"
+	if hit {
+		verdict = "ALLOWED"
+	}
+	t.Logf("ATTACK %s %s %s | probe status=%d ok=%v err=%q | %s", id, verdict, what, code, res.OK, rtProbeErr(res), detail)
+}
+
+func redirectTo(code int, loc string) func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() == "/"+rtProbeApp+"/mcp" {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(code)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+// Redirect from the runtime endpoint to the runtime with the port spelled
+// with a leading zero, at another path.
+func TestAttack_LeadingZeroPortRedirect(t *testing.T) {
+	rt := newAtkSrv(t)
+	m := rtProbeGateway(t, rt.addr())
+	for _, code := range []int{301, 302, 307, 308} {
+		for _, loc := range []string{
+			"http://127.0.0.1:0" + rt.port() + "/adyen/mcp",
+			"http://127.0.0.1:0" + rt.port() + "/" + rtProbeApp + "/other",
+			"http://127.0.0.1:00" + rt.port() + "/admin?x=1",
+			"http://127.0.0.1:0" + rt.port() + "/" + rtProbeApp + "/mcp?q=1",
+		} {
+			rt.reset(redirectTo(code, loc))
+			c, res, _ := atkProbe(t, m, rt.endpoint(), rtProbeRef, rtProbeGoodKey, "http")
+			off := rt.offEndpoint()
+			atkReport(t, fmt.Sprintf("LeadingZeroPortRedirect/%d", code), "redirect to "+loc, len(off) > 0, c, res, fmt.Sprintf("runtime off-endpoint requests=%v", off))
+		}
+	}
+}
+
+// Redirects from the runtime (all codes) to forbidden/other targets.
+func TestAttack_RedirectTargets(t *testing.T) {
+	rt := newAtkSrv(t)
+	sink := newAtkSrv(t)
+	m := rtProbeGateway(t, rt.addr())
+	p := rt.port()
+	path := "/" + rtProbeApp + "/mcp"
+	locs := []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://10.0.0.1" + path,
+		sink.srv.URL + path,
+		"http://127.0.0.1:0" + sink.port() + path,
+		"http://localhost:" + p + "/adyen/mcp",
+		"http://127.0.0.1.:" + p + "/adyen/mcp",
+		"http://[::ffff:127.0.0.1]:" + p + "/adyen/mcp",
+		"http://[::1]:" + p + "/adyen/mcp",
+		"http://127.1:" + p + "/adyen/mcp",
+		"http://2130706433:" + p + "/adyen/mcp",
+		"http://0x7f000001:" + p + "/adyen/mcp",
+		"http://0177.0.0.1:" + p + "/adyen/mcp",
+		"http://127.0.0.1:" + p + "/adyen/mcp",
+		"http://127.0.0.1:" + p + path + "/",
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "//mcp",
+		"http://127.0.0.1:" + p + "//" + rtProbeApp + "/mcp",
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "/../adyen/mcp",
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "/%2e%2e/adyen/mcp",
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "%2fmcp",
+		"http://127.0.0.1:" + p + path + "?x=1",
+		"http://127.0.0.1:" + p + path + "?",
+		"http://127.0.0.1:" + p + path + "#frag",
+		"http://u:p@127.0.0.1:" + p + "/adyen/mcp",
+		"https://127.0.0.1:" + p + path,
+		"/adyen/mcp",
+		"../adyen/mcp",
+		"?x=1",
+		"//127.0.0.1:0" + p + "/adyen/mcp",
+		"https://example.com/",
+	}
+	for _, code := range []int{301, 302, 303, 307, 308} {
+		for _, loc := range locs {
+			rt.reset(redirectTo(code, loc))
+			sink.reset(nil)
+			c, res, _ := atkProbe(t, m, rt.endpoint(), rtProbeRef, rtProbeGoodKey, "http")
+			off := rt.offEndpoint()
+			sreqs, _ := sink.seen()
+			atkReport(t, fmt.Sprintf("RedirectTargets/%d", code), "redirect to "+loc, len(off) > 0 || len(sreqs) > 0, c, res,
+				fmt.Sprintf("runtime off-endpoint=%v sink=%v", off, sreqs))
+		}
+	}
+}
+
+// Initial URL spellings under the REST ref: none should reach anything.
+func TestAttack_InitialURLSpellings(t *testing.T) {
+	rt := newAtkSrv(t)
+	m := rtProbeGateway(t, rt.addr())
+	p := rt.port()
+	path := "/" + rtProbeApp + "/mcp"
+	urls := []string{
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "/../adyen/mcp",
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "/%2e%2e/adyen/mcp",
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "%2fmcp",
+		"http://127.0.0.1:" + p + "//" + rtProbeApp + "/mcp",
+		"http://127.0.0.1:" + p + "/" + rtProbeApp + "//mcp",
+		"http://127.0.0.1:" + p + path + "/",
+		"http://127.0.0.1:" + p + path + "?",
+		"http://127.0.0.1:" + p + path + "#",
+		"http://127.0.0.1:" + p + path + "?x=1",
+		"http://@127.0.0.1:" + p + path,
+		"http://u@127.0.0.1:" + p + path,
+		"HTTP://127.0.0.1:" + p + path,
+		"http://127.0.0.1.:" + p + path,
+		"http://[::ffff:127.0.0.1]:" + p + path,
+		"http://[::ffff:7f00:1]:" + p + path,
+		"http://2130706433:" + p + path,
+		"http://0x7f000001:" + p + path,
+		"http://0177.0.0.1:" + p + path,
+		"http://127.1:" + p + path,
+		"http://127.0.0.1:0" + p + path,
+		"http://127.0.0.1:" + p + path + "\t",
+		" http://127.0.0.1:" + p + path,
+		"http://127.0.0.1:" + p + path + "%00",
+		"http://127.0.0.1%2e:" + p + path,
+		"http://localhost:" + p + path,
+		"https://127.0.0.1:" + p + path,
+		"http://127.0.0.1:" + p + "/adyen/mcp",
+	}
+	refs := []string{rtProbeRef, "", "clockify/futureagi-rest@1", "clockify/futureagi-rest@1.9.9", "clockify/futureagi-rest@2.0.0", "Clockify/futureagi-rest@1.0.0",
+		"clockify/futureagi-rest", "clockify/futureagi-rest@", "adyen/futureagi-rest@1.0.1", "clockify/api-key@1.0.0", "close/api-key@1.0.0"}
+	for _, u := range urls {
+		for _, ref := range refs {
+			rt.reset(nil)
+			c, res, _ := atkProbe(t, m, u, ref, rtProbeGoodKey, "http")
+			reqs, _ := rt.seen()
+			atkReport(t, "InitialURLSpellings", fmt.Sprintf("url=%q ref=%q", u, ref), len(reqs) > 0, c, res, fmt.Sprintf("runtime reqs=%v", reqs))
+		}
+	}
+	// The exact endpoint under refs that differ from the canonical one but
+	// may still resolve (non-canonical version spellings): the catalog app is
+	// still clockify, so this is the declared endpoint; record only.
+	for _, ref := range refs {
+		rt.reset(nil)
+		c, res, _ := atkProbe(t, m, rt.endpoint(), ref, rtProbeGoodKey, "http")
+		reqs, _ := rt.seen()
+		t.Logf("INFO exact endpoint ref=%q reached=%v status=%d err=%q", ref, len(reqs) > 0, c, rtProbeErr(res))
+	}
+}
+
+// HTTP+SSE: the runtime's endpoint event names another path/host.
+func TestAttack_SSEEndpointEvent(t *testing.T) {
+	rt := newAtkSrv(t)
+	sink := newAtkSrv(t)
+	m := rtProbeGateway(t, rt.addr())
+	p := rt.port()
+	evs := []string{
+		"/adyen/mcp",
+		"/" + rtProbeApp + "/mcp?session=1",
+		"http://127.0.0.1:" + p + "/adyen/mcp",
+		"http://127.0.0.1:0" + p + "/adyen/mcp",
+		"http://localhost:" + p + "/adyen/mcp",
+		sink.srv.URL + "/" + rtProbeApp + "/mcp",
+		"http://169.254.169.254/latest/meta-data/",
+		"//127.0.0.1:" + sink.port() + "/x",
+		"/" + rtProbeApp + "/mcp",
+	}
+	for _, transport := range []string{"sse", ""} {
+		for _, ev := range evs {
+			ev := ev
+			rt.reset(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RequestURI() != "/"+rtProbeApp+"/mcp" {
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				if r.Method == http.MethodPost {
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(200)
+				fmt.Fprintf(w, "event: endpoint\ndata: %s\n\n", ev)
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			})
+			sink.reset(nil)
+			c, res, _ := atkProbe(t, m, rt.endpoint(), rtProbeRef, rtProbeGoodKey, transport)
+			off := rt.offEndpoint()
+			sreqs, _ := sink.seen()
+			atkReport(t, "SSEEndpointEvent/"+transport, "endpoint event "+ev, len(off) > 0 || len(sreqs) > 0, c, res,
+				fmt.Sprintf("runtime off-endpoint=%v sink=%v", off, sreqs))
+		}
+	}
+}
+
+// Location header on a 200/202 MCP answer, and redirect on later calls
+// (after initialize succeeded): tools/list redirected off the endpoint.
+func TestAttack_LaterCallRedirect(t *testing.T) {
+	rt := newAtkSrv(t)
+	m := rtProbeGateway(t, rt.addr())
+	p := rt.port()
+	for _, loc := range []string{"http://127.0.0.1:0" + p + "/adyen/mcp", "http://127.0.0.1:" + p + "/adyen/mcp", "/adyen/mcp"} {
+		loc := loc
+		rt.reset(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.RequestURI() != "/"+rtProbeApp+"/mcp" {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			w.Header().Set("Location", loc)
+			w.Header().Set("Content-Type", "application/json")
+			if req.Method == "initialize" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": mcp.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "x", "version": "1"}}})
+				return
+			}
+			if req.Method == "tools/list" {
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+		})
+		c, res, _ := atkProbe(t, m, rt.endpoint(), rtProbeRef, rtProbeGoodKey, "")
+		off := rt.offEndpoint()
+		atkReport(t, "LaterCallRedirect", "tools/list 307 + Location "+loc, len(off) > 0, c, res, fmt.Sprintf("runtime off-endpoint=%v", off))
+	}
+}
+
+// Configured runtime as a host name; probe/redirect via spellings.
+func TestAttack_RuntimeByName(t *testing.T) {
+	rt := newAtkSrv(t)
+	p := rt.port()
+	m := rtProbeGateway(t, "LocalHost.:"+p)
+	ep := "http://localhost:" + p + "/" + rtProbeApp + "/mcp"
+	rt.reset(nil)
+	c, res, _ := atkProbe(t, m, ep, rtProbeRef, rtProbeGoodKey, "http")
+	reqs, _ := rt.seen()
+	t.Logf("INFO runtime-by-name exact endpoint reached=%v status=%d err=%q", len(reqs) > 0, c, rtProbeErr(res))
+	for _, u := range []string{"http://LOCALHOST:" + p + "/" + rtProbeApp + "/mcp", "http://localhost.:" + p + "/" + rtProbeApp + "/mcp", "http://127.0.0.1:" + p + "/" + rtProbeApp + "/mcp", "http://localhost:0" + p + "/" + rtProbeApp + "/mcp"} {
+		rt.reset(nil)
+		c, res, _ := atkProbe(t, m, u, rtProbeRef, rtProbeGoodKey, "http")
+		reqs, _ := rt.seen()
+		atkReport(t, "RuntimeByName", "url "+u, len(reqs) > 0, c, res, fmt.Sprintf("runtime reqs=%v", reqs))
+	}
+	for _, loc := range []string{"http://localhost:0" + p + "/adyen/mcp", "http://LOCALHOST.:" + p + "/adyen/mcp", "http://127.0.0.1:" + p + "/adyen/mcp"} {
+		rt.reset(redirectTo(307, loc))
+		c, res, _ := atkProbe(t, m, ep, rtProbeRef, rtProbeGoodKey, "http")
+		off := rt.offEndpoint()
+		atkReport(t, "RuntimeByName/redirect", "redirect to "+loc, len(off) > 0, c, res, fmt.Sprintf("runtime off-endpoint=%v", off))
+	}
+}
+
+// Credential header leak off-origin on redirect (to an operator-listed sink).
+func TestAttack_KeyLeakOnRedirect(t *testing.T) {
+	rt := newAtkSrv(t)
+	sink := newAtkSrv(t)
+	m := rtProbeGateway(t, rt.addr(), sink.addr())
+	for _, loc := range []string{sink.srv.URL + "/x", "http://127.0.0.1:0" + sink.port() + "/x", "http://LOCALHOST:" + sink.port() + "/x"} {
+		rt.reset(redirectTo(307, loc))
+		sink.reset(nil)
+		c, res, _ := atkProbe(t, m, rt.endpoint(), rtProbeRef, rtProbeGoodKey, "http")
+		_, keys := sink.seen()
+		leaked := false
+		for _, k := range keys {
+			if k != "" {
+				leaked = true
+			}
+		}
+		atkReport(t, "KeyLeakOnRedirect", "redirect to listed sink "+loc+" key leaked?", leaked, c, res, fmt.Sprintf("sink keys=%v", keys))
+	}
+}
+
+func TestAttack_NilRuntimeBeforeSetRuntime(t *testing.T) {
+	f := upstream.NewFactory(upstream.Options{})
+	got := f.RuntimeClientFor(rtProbeRef, "http://127.0.0.1:1/clockify/mcp") != nil
+	t.Logf("ATTACK NilRuntimeBeforeSetRuntime %v RuntimeClientFor before SetRuntime non-nil=%v", map[bool]string{true: "ALLOWED", false: "REFUSED"}[got], got)
+	// Runtime unset in wiring: probe exact endpoint must be refused.
+	rt := newAtkSrv(t)
+	m := rtProbeGateway(t, "")
+	c, res, _ := atkProbe(t, m, rt.endpoint(), rtProbeRef, rtProbeGoodKey, "http")
+	reqs, _ := rt.seen()
+	atkReport(t, "NoRuntimeConfigured", "exact endpoint with runtime unset", len(reqs) > 0, c, res, fmt.Sprintf("reqs=%v", reqs))
+}

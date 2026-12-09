@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "v7-labs"
+version: "1.0.0"
+name: "V7 Darwin"
+description: "Automated AI training dataset management, polygon labeling, and QA review MCP."
+vendor:
+  name: "V7 Labs"
+  domains:
+    - "v7labs.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-labeling"
+  - "training-data"
+  - "datasets"
+tags:
+  - "v7"
+  - "darwin"
+  - "annotations"
+  - "datasets"
+docsUrl: "https://docs.v7labs.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.v7labs.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

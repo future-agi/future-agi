@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vlex-fastcase"
+version: "1.0.0"
+name: "vLex Fastcase"
+description: "Global legal intelligence database spanning 100+ jurisdictions with Vincent AI legal research."
+vendor:
+  name: "vLex"
+  domains:
+    - "vlex.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "legal-research"
+  - "case-law"
+  - "global-law"
+tags:
+  - "vlex"
+  - "fastcase"
+  - "vincent-ai"
+  - "global-statutes"
+docsUrl: "https://vlex.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://vlex.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

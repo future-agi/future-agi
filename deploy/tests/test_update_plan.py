@@ -1080,6 +1080,77 @@ class TrustAndSourceTests(PlanTestCase):
         self.assertReasonContaining(plan, f"service app pins {pinned} by digest")
         self.assertEqual(self.component(plan, "standalone")["current_tags"], ["latest"])
 
+    # The compose files ship the executor as futureagi/code-executor:${CODE_EXECUTOR_VERSION:-vX.Y.Z@sha256:...},
+    # recorded in deploy/code-executor-image.json: with the key unset that default is the release's pin, not one
+    # the operator wrote.
+    def shipped_executor_pin(self, version: str, digest: str = "sha256:" + "e" * 64, *,
+                             record: bool = True, configured: Optional[str] = None,
+                             others: Optional[str] = None) -> FakeInstallation:
+        if record:
+            self.write("deploy/code-executor-image.json", json.dumps({
+                "image": "futureagi/code-executor", "version": version, "digest": "sha256:" + "e" * 64,
+                "revision": "f" * 40}))
+        installation = self.distributed(others or version, tags={"CODE_EXECUTOR_VERSION": version})
+        installation._config["services"]["code-executor"]["image"] = f"futureagi/code-executor:{version}@{digest}"
+        if configured is None:
+            del installation.env["CODE_EXECUTOR_VERSION"]
+        else:
+            installation.env["CODE_EXECUTOR_VERSION"] = configured
+        return installation
+
+    def test_shipped_executor_pin_with_its_key_unset_is_updated(self):
+        plan = self.plan(self.shipped_executor_pin(PREVIOUS))
+        self.assertNoReasonContaining(plan, "digest")
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        item = self.component(plan, "code_executor")
+        self.assertEqual((item["action"], item["current_version"], item["current_tags"]),
+                         ("update", PREVIOUS, [PREVIOUS]))
+        self.assertIn("deploy/code-executor-image.json", item["current_source"])
+        self.assertEqual(plan["env_changes"]["CODE_EXECUTOR_VERSION"], TARGET)
+        self.assertIn("code_executor runs the digest deploy/code-executor-image.json pins (CODE_EXECUTOR_VERSION "
+                      "unset); an update sets CODE_EXECUTOR_VERSION to the release's version tag", plan["notes"])
+
+    def test_shipped_executor_pin_at_the_target_is_pinned_to_its_tag(self):
+        # Kept as it is, the key would stay unset and the digest would remain after the env change (apply's
+        # _check_config refuses that): an update writes the release's tag instead.
+        plan = self.plan(self.shipped_executor_pin(TARGET, others=PREVIOUS))
+        self.assertNoReasonContaining(plan, "digest")
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        self.assertEqual(self.component(plan, "code_executor")["action"], "pin")
+        self.assertEqual(plan["env_changes"]["CODE_EXECUTOR_VERSION"], TARGET)
+
+    def test_shipped_executor_pin_alone_at_the_target_is_up_to_date(self):
+        plan = self.plan(self.shipped_executor_pin(TARGET))
+        self.assertEqual(plan["decision"], UP_TO_DATE, plan["reasons"])
+        self.assertEqual(plan["env_changes"], {})
+
+    def test_executor_digest_in_the_env_file_is_still_blocked(self):
+        pinned = f"{PREVIOUS}@sha256:{'e' * 64}"
+        plan = self.plan(self.shipped_executor_pin(PREVIOUS, configured=pinned))
+        self.assertBlocked(plan)
+        self.assertReasonContaining(plan, f"CODE_EXECUTOR_VERSION in .env is {pinned}, which pins a digest")
+
+    def test_executor_digest_other_than_the_shipped_pin_is_still_blocked(self):
+        digest = "sha256:" + "d" * 64
+        plan = self.plan(self.shipped_executor_pin(PREVIOUS, digest))
+        self.assertBlocked(plan)
+        self.assertReasonContaining(plan, f"service code-executor pins futureagi/code-executor:{PREVIOUS}@{digest} "
+                                          "by digest in a compose file")
+
+    def test_executor_digest_without_a_pin_record_is_still_blocked(self):
+        plan = self.plan(self.shipped_executor_pin(PREVIOUS, record=False))
+        self.assertBlocked(plan)
+        self.assertReasonContaining(plan, "service code-executor pins futureagi/code-executor")
+
+    def test_shipped_pin_at_another_version_is_still_blocked(self):
+        # The record names PREVIOUS; a compose default of another tag with the same digest is not the shipped one.
+        installation = self.shipped_executor_pin(PREVIOUS)
+        services = installation._config["services"]
+        services["code-executor"]["image"] = f"futureagi/code-executor:{TARGET}@sha256:{'e' * 64}"
+        plan = self.plan(installation)
+        self.assertBlocked(plan)
+        self.assertReasonContaining(plan, "by digest in a compose file")
+
     def test_check_stack_reasons_are_propagated(self):
         stack = ["project 'futureagi' runs Distributed services (backend) but .env selects the Standalone stack."]
         installation = self.standalone(TARGET, stack_reasons=stack)
@@ -1243,6 +1314,18 @@ class MissingEnvKeyTests(PlanTestCase):
             "deploy/.env.production lacks keys that deploy/.env.production.example sets: NEW_SETTING, OTHER. "
             "Compose uses their defaults; add them explicitly if you need other values", plan["notes"])
         self.assertNoReasonContaining(plan, "lacks")
+
+    def test_a_missing_executor_token_names_deploy_setup_not_a_default(self):
+        """OME-934: production Compose has no default for CODE_EXECUTOR_API_TOKEN (it refuses to render without
+        it); deploy/setup.sh generates it."""
+        self.write("deploy/.env.production.example", PRODUCTION_EXAMPLE + "CODE_EXECUTOR_API_TOKEN=\n")
+        installation = self.distributed(PREVIOUS, mode="production", production=True)
+        plan = self.plan(installation)
+        self.assertEqual(plan["missing_env_keys"], ["CODE_EXECUTOR_API_TOKEN"])
+        notes = [note for note in plan["notes"] if "CODE_EXECUTOR_API_TOKEN" in note]
+        self.assertEqual(len(notes), 1, plan["notes"])
+        self.assertIn("./deploy/setup.sh --skip-up", notes[0])
+        self.assertNotIn("Compose uses their defaults", notes[0])
 
     def test_production_note_names_an_env_file_elsewhere(self):
         self.write("deploy/.env.production.example", PRODUCTION_EXAMPLE + "NEW_SETTING=on\n")

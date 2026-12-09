@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hebbia"
+version: "1.0.0"
+name: "Hebbia"
+description: "Matrix AI platform analyzing thousands of financial and legal documents at scale."
+vendor:
+  name: "Hebbia"
+  domains:
+    - "hebbia.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "document-ai"
+  - "financial-research"
+  - "enterprise-search"
+tags:
+  - "hebbia"
+  - "matrix"
+  - "diligence"
+  - "document-ai"
+docsUrl: "https://docs.hebbia.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hebbia.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

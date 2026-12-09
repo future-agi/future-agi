@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shipbob"
+version: "1.0.0"
+name: "ShipBob"
+description: "Manage 3PL DTC fulfillment orders, multi-node inventory, and warehouse receiving in ShipBob."
+vendor:
+  name: "ShipBob"
+  domains:
+    - "shipbob.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "third-party-logistics"
+  - "fulfillment"
+  - "warehousing"
+tags:
+  - "shipbob"
+  - "inventory"
+  - "wro"
+  - "dtc"
+docsUrl: "https://developer.shipbob.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.shipbob.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,564 @@
+"""Adversarial image-slot sweep orders on Postgres and a private MinIO bucket."""
+
+import base64
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from io import BytesIO
+from threading import Barrier, Event, Lock
+from uuid import uuid4
+
+import pytest
+from django.db import InternalError, OperationalError, connection, transaction
+from minio import Minio
+
+from accounts.models import Organization
+from accounts.services.hard_erase import authorized_scope
+from model_hub.models.choices import CellStatus, DataTypeChoices
+from model_hub.models.dataset_imports import ImportImageSlotClaim
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services import import_image_slots as slots
+from model_hub.tests import test_image_upload_worker_redrive as redrive
+from model_hub.views.utils import hugginface
+from tfc.temporal.schedules import retention
+from tfc.utils import storage
+
+pytestmark = redrive.pytestmark
+image_objects = redrive.image_objects
+image_events = redrive.image_events
+import_slot = redrive.import_slot
+
+_IMAGE_TYPE = DataTypeChoices.IMAGE.value
+_PAYLOAD = redrive._png("red", (11, 13))
+_IMAGE = base64.b64encode(_PAYLOAD).decode("ascii")
+_ONE_TICK = timedelta(microseconds=1)
+_WAIT = 8
+
+
+@pytest.fixture(autouse=True)
+def short_lease(monkeypatch):
+    monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", timedelta(seconds=3))
+
+
+def _import_slot(slot):
+    dataset, row, column = slot
+    hugginface._import_image_slot(dataset, column, row.pk, _IMAGE)
+
+
+def _cell(slot):
+    dataset, row, column = slot
+    return Cell._base_manager.get(dataset=dataset, row=row, column=column)
+
+
+def _seed(slot):
+    _import_slot(slot)
+    claim = redrive._slot_claim(slot)
+    assert claim is not None
+    assert claim.cell_id == _cell(slot).pk
+    return claim
+
+
+def _now():
+    return redrive._db_value("SELECT clock_timestamp()")
+
+
+def _later():
+    # Model a later scheduled run, beyond any of the 3-second leases + bound.
+    return _now() + timedelta(days=2)
+
+
+def _raw_delete(instance):
+    # Signal-free SQL; delete fixture dependents in dependency order first.
+    table = connection.ops.quote_name(instance._meta.db_table)
+    with connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {table} WHERE id = %s", [instance.pk])
+        assert cursor.rowcount == 1
+
+
+def _raw_remove_slot_target(slot, kind):
+    dataset, row, column = slot
+    with transaction.atomic():
+        _raw_delete(_cell(slot))
+        if kind in (Row, Dataset):
+            _raw_delete(row)
+        if kind in (Column, Dataset):
+            _raw_delete(column)
+        if kind is Dataset:
+            _raw_delete(dataset)
+
+
+def _claims(claim):
+    return ImportImageSlotClaim.objects.filter(pk=claim.pk)
+
+
+def _keys(claim):
+    return redrive._objects_under(claim.object_prefix)
+
+
+def _assert_gone(claim):
+    assert len(_keys(claim)) == 0, "objects remain under the deleted target's prefix"
+    assert not _claims(claim).exists(), "empty expired claim remains after sweep"
+
+
+def _extra_put(claim):
+    key = f"{claim.object_prefix}{uuid4()}"
+    storage.get_storage_client().put_object(
+        storage.UPLOAD_BUCKET_NAME, key, BytesIO(_PAYLOAD), len(_PAYLOAD)
+    )
+    return key
+
+
+def _committed(slot):
+    claim, cell = redrive._slot_claim(slot), _cell(slot)
+    assert claim.cell_id == cell.pk
+    assert cell.status == CellStatus.PASS.value
+    assert cell.value.endswith(f"/{claim.stored_key}")
+    assert redrive._stored_bytes(cell.value) == _PAYLOAD
+    return (cell.pk, cell.value, claim.stored_key, set(_keys(claim)))
+
+
+def _on_connection(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        connection.close()
+
+
+def _wait(event):
+    assert event.wait(_WAIT), "timed out waiting for the arranged order"
+
+
+def test_a_commit_survives_a_purge_that_never_starts(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(_IMAGE_TYPE)
+    claim = _seed(slot)
+    row = slot[1]
+    calls = []
+
+    def crash(_claims):
+        assert not connection.in_atomic_block
+        assert not Row._base_manager.filter(pk=row.pk).exists()
+        calls.append(True)
+        raise RuntimeError("stop before prefix purge")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(slots, "delete_slot_objects", crash)
+        Row.all_objects.filter(pk=row.pk).delete()
+    assert calls == [True] and not Row._base_manager.filter(pk=row.pk).exists()
+    assert len(_keys(claim)) == 1 and _claims(claim).exists()
+    slots.sweep_orphaned_slots(now=_later())
+    _assert_gone(claim)
+
+
+def test_b_a_sweep_finishes_a_partial_purge(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(_IMAGE_TYPE)
+    claim = _seed(slot)
+    _extra_put(claim)
+    before = _keys(claim)
+    assert len(before) == 2
+    remove = Minio.remove_object
+    attempts = []
+
+    def fail_second(self, bucket, key):
+        attempts.append(key)
+        if len(attempts) == 2:
+            raise RuntimeError("stop during prefix purge")
+        return remove(self, bucket, key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Minio, "remove_object", fail_second)
+        Column.all_objects.filter(pk=slot[2].pk).delete()
+    assert attempts == before
+    assert _keys(claim) == [attempts[1]] and _claims(claim).exists()
+    slots.sweep_orphaned_slots(now=_later())
+    _assert_gone(claim)
+
+
+class _SweepStopped(BaseException):
+    """Simulate a worker stop outside the ordinary per-claim error handler."""
+
+
+def test_c_worker_stops_after_keys_are_gone_before_claim_delete(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(_IMAGE_TYPE)
+    claim = _seed(slot)
+    _raw_remove_slot_target(slot, Dataset)
+    assert len(_keys(claim)) == 1
+    list_objects = Minio.list_objects
+
+    def list_then_stop(self, bucket, prefix=None, **kwargs):
+        found = list(list_objects(self, bucket, prefix=prefix, **kwargs))
+        if prefix == claim.object_prefix and not found:
+            assert _claims(claim).exists(), "claim deleted before empty re-list"
+            raise _SweepStopped()
+        return iter(found)
+
+    with monkeypatch.context() as patch, pytest.raises(_SweepStopped):
+        patch.setattr(Minio, "list_objects", list_then_stop)
+        slots.sweep_orphaned_slots(now=_later())
+    assert len(_keys(claim)) == 0 and _claims(claim).exists()
+    slots.sweep_orphaned_slots(now=_later())
+    _assert_gone(claim)
+
+
+def test_d_a_postgres_error_does_not_abort_other_claims_in_its_batch(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    candidates = []
+    for kind in (Dataset, Row, Column):
+        slot = import_slot(_IMAGE_TYPE)
+        candidates.append(_seed(slot))
+        _raw_remove_slot_target(slot, kind)
+    failed, *healthy = sorted(candidates, key=lambda claim: claim.pk)
+    purge = slots._purge_claim
+
+    def fail_first(client, bucket, claim, now):
+        if claim.pk == failed.pk:
+            # A real server error leaves the transaction unusable until rollback.
+            redrive._db_value("SELECT 1 / 0")
+        return purge(client, bucket, claim, now)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(slots, "_purge_claim", fail_first)
+        # Two batches: the walk starts at an hourly pivot, so the three claims
+        # can fall on both sides of it.
+        result = slots.sweep_orphaned_slots(now=_later(), batch_size=3, max_batches=2)
+    assert result == {
+        "claims": 3,
+        "objects_removed": 2,
+        "claims_removed": 2,
+        "kept": {"claim_failed": 1},
+    }
+    for claim in healthy:
+        _assert_gone(claim)
+    assert len(_keys(failed)) == 1 and _claims(failed).exists()
+    slots.sweep_orphaned_slots(now=_later())
+    _assert_gone(failed)
+
+
+def test_e_late_put_lands_after_first_sweep_and_claim_outlives_its_lease(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", timedelta(seconds=1))
+    slot = import_slot(_IMAGE_TYPE)
+    put = Minio.put_object
+    parked, resume = Event(), Event()
+    holder = {}
+
+    def stall(self, *args, **kwargs):
+        if not parked.is_set():
+            holder["pid"] = redrive._db_value("SELECT pg_backend_pid()")
+            holder["key"] = kwargs["object_name"]
+            parked.set()
+            _wait(resume)
+        return put(self, *args, **kwargs)
+
+    monkeypatch.setattr(Minio, "put_object", stall)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(_on_connection, _import_slot, slot)
+        try:
+            _wait(parked)
+            claim = redrive._slot_claim(slot)
+            assert claim.claim_token is not None and claim.image_url is None
+            boundary = claim.lease_granted_until + slots.PUT_LANDING_BOUND
+            redrive._wait_until(
+                lambda: (
+                    not redrive._db_value(
+                        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = %s)",
+                        [holder["pid"]],
+                    )
+                ),
+                "Postgres did not end the parked holder's session",
+                timeout=_WAIT,
+            )
+            assert _now() >= claim.lease_expires_at
+            _extra_put(claim)
+            _raw_delete(slot[1])
+            assert len(_keys(claim)) == 1
+            first = slots.sweep_orphaned_slots()
+            assert first["objects_removed"] == 1 and len(_keys(claim)) == 0
+            current = _claims(claim).get()
+            assert current.claim_token is None
+            assert current.lease_granted_until == claim.lease_granted_until
+        finally:
+            resume.set()
+        with pytest.raises((InternalError, OperationalError)):
+            worker.result(timeout=_WAIT)
+    assert _keys(claim) == [holder["key"]] and _claims(claim).exists()
+    # Fast-forward to immediately before the landing deadline; the late key
+    # goes on this sweep, but the now-empty prefix still has a receipt.
+    second = slots.sweep_orphaned_slots(now=boundary - _ONE_TICK)
+    assert second["objects_removed"] == 1 and len(_keys(claim)) == 0
+    assert _claims(claim).exists()
+    slots.sweep_orphaned_slots(now=boundary + _ONE_TICK)
+    _assert_gone(claim)
+
+
+@pytest.mark.parametrize("workers", [2, 3], ids=["two", "three"])
+def test_f_concurrent_sweeps_cannot_remove_a_claim_ahead_of_its_key(
+    monkeypatch, import_slot, image_objects, image_events, workers
+):
+    slot = import_slot(_IMAGE_TYPE)
+    claim = _seed(slot)
+    _raw_remove_slot_target(slot, Column)
+    now = _later()
+    ready = Barrier(workers, timeout=_WAIT)
+    removing, resume, others_done = Event(), Event(), Event()
+    pids, done = set(), []
+    lock = Lock()
+    tenants, remove = slots._sweep_tenants, Minio.remove_object
+
+    def same_candidates(gone):
+        result = tenants(gone)
+        pid = redrive._db_value("SELECT pg_backend_pid()")
+        with lock:
+            pids.add(pid)
+        ready.wait()
+        return result
+
+    def pause_remove(self, bucket, key):
+        removing.set()
+        _wait(resume)
+        assert _claims(claim).exists(), "claim gone before object removal"
+        return remove(self, bucket, key)
+
+    def sweep():
+        result = slots.sweep_orphaned_slots(now=now)
+        with lock:
+            done.append(result)
+            if len(done) == workers - 1:
+                others_done.set()
+        return result
+
+    monkeypatch.setattr(slots, "_sweep_tenants", same_candidates)
+    monkeypatch.setattr(Minio, "remove_object", pause_remove)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        attempts = [pool.submit(_on_connection, sweep) for _ in range(workers)]
+        try:
+            _wait(removing)
+            _wait(others_done)
+            assert len(pids) == workers
+            assert len(_keys(claim)) == 1 and _claims(claim).exists()
+        finally:
+            resume.set()
+        summaries = [attempt.result(timeout=_WAIT) for attempt in attempts]
+    assert sum(summary["claims"] for summary in summaries) == 1
+    assert sum(summary["claims_removed"] for summary in summaries) == 1
+    assert sum(summary["objects_removed"] for summary in summaries) == 1
+    _assert_gone(claim)
+
+
+def test_g_sweep_spares_an_object_in_an_uncommitted_live_put(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    monkeypatch.setattr(hugginface, "_IMAGE_SLOT_LEASE", timedelta(seconds=15))
+    slot = import_slot(_IMAGE_TYPE)
+    other = import_slot(_IMAGE_TYPE)
+    orphan = _seed(other)
+    _raw_remove_slot_target(other, Row)
+    put = Minio.put_object
+    stored, resume = Event(), Event()
+    landed = []
+
+    def put_then_park(self, *args, **kwargs):
+        result = put(self, *args, **kwargs)
+        landed.append(kwargs["object_name"])
+        stored.set()
+        _wait(resume)
+        return result
+
+    monkeypatch.setattr(Minio, "put_object", put_then_park)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(_on_connection, _import_slot, slot)
+        try:
+            _wait(stored)
+            pending = redrive._slot_claim(slot)
+            assert pending.cell_id is None and pending.claim_token is not None
+            with transaction.atomic():
+                assert not _claims(pending).select_for_update(skip_locked=True).exists()
+            assert _keys(pending) == landed
+            slots.sweep_orphaned_slots(now=_later())
+            _assert_gone(orphan)
+            assert _keys(pending) == landed and _claims(pending).exists()
+        finally:
+            resume.set()
+        worker.result(timeout=_WAIT)
+    assert _committed(slot)[2:] == (landed[0], set(landed))
+    before = _committed(slot)
+    slots.sweep_orphaned_slots(now=_later())
+    assert _committed(slot) == before
+
+
+def test_h_acquisition_waits_for_an_uncommitted_physical_row_delete(
+    import_slot, image_objects, image_events
+):
+    slot = import_slot(_IMAGE_TYPE)
+    dataset, row, _column = slot
+    storage.get_storage_client().make_bucket(storage.UPLOAD_BUCKET_NAME)
+    importer = []
+    started = Event()
+
+    def run_import():
+        importer.append(redrive._db_value("SELECT pg_backend_pid()"))
+        started.set()
+        _import_slot(slot)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            _raw_delete(row)
+            worker = pool.submit(_on_connection, run_import)
+            _wait(started)
+            # The importer's NOWAIT target lock finds the delete in progress
+            # and retries; it cannot finish while the delete is open.
+            time.sleep(1.5)
+            assert not worker.done(), (
+                "importer did not wait for the deleting transaction"
+            )
+            assert redrive._slot_claim(slot) is None and not image_objects(dataset)
+        worker.result(timeout=_WAIT)
+    assert not Row._base_manager.filter(pk=row.pk).exists()
+    assert redrive._slot_claim(slot) is None and not image_objects(dataset)
+    slots.sweep_orphaned_slots(now=_later())
+    assert redrive._slot_claim(slot) is None and not image_objects(dataset)
+
+
+def test_i_restoring_a_row_inside_the_window_preserves_its_image(
+    import_slot, image_objects, image_events
+):
+    slot = import_slot(_IMAGE_TYPE)
+    claim = _seed(slot)
+    _extra_put(claim)
+    before = _committed(slot)
+    row = Row._base_manager.filter(pk=slot[1].pk)
+    row.update(deleted=True, deleted_at=_now() - timedelta(days=30))
+    slots.sweep_orphaned_slots(now=_later())
+    assert row.get().deleted and _keys(claim)
+    row.update(deleted=False, deleted_at=None)
+    assert not row.get().deleted and _committed(slot) == before
+
+
+def test_j_soft_deleted_datasets_share_the_exact_platform_horizon(
+    import_slot, image_objects, image_events
+):
+    now = _later()
+    assert retention.SOFT_DELETE_RETENTION == timedelta(days=90)
+    cutoff = now - retention.SOFT_DELETE_RETENTION
+    preserved, expired = [], []
+    for deleted_at in (
+        now - timedelta(days=89),
+        cutoff,
+        cutoff - _ONE_TICK,
+        now - timedelta(days=91),
+    ):
+        slot = import_slot(_IMAGE_TYPE)
+        claim = _seed(slot)
+        _extra_put(claim)
+        before = _committed(slot)
+        Dataset._base_manager.filter(pk=slot[0].pk).update(
+            deleted=True, deleted_at=deleted_at
+        )
+        if deleted_at < cutoff:
+            expired.append(claim)
+        else:
+            preserved.append((slot, before))
+    slots.sweep_orphaned_slots(now=now)
+    for claim in expired:
+        _assert_gone(claim)
+    for slot, before in preserved:
+        assert _committed(slot) == before
+
+
+@pytest.mark.django_db(transaction=True)
+def test_k_tenant_erase_recovery_does_not_touch_another_tenants_live_slot(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    kept_slot = import_slot(_IMAGE_TYPE)
+    kept = _seed(kept_slot)
+    _extra_put(kept)
+    before = _committed(kept_slot)
+    tenant = Organization.objects.create(name="Synthetic erase target")
+    doomed_slot = import_slot(_IMAGE_TYPE)
+    dataset = doomed_slot[0]
+    Dataset._base_manager.filter(pk=dataset.pk).update(
+        organization=tenant, workspace=None
+    )
+    dataset.refresh_from_db()
+    doomed = _seed(doomed_slot)
+    assert doomed.organization_id == tenant.pk != kept.organization_id
+    _extra_put(doomed)
+    failed = []
+
+    def no_purge(_claims):
+        failed.append(True)
+        raise RuntimeError("erase callback unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(slots, "delete_slot_objects", no_purge)
+        with authorized_scope([tenant.pk], using="default"):
+            Organization.objects.filter(pk=tenant.pk).delete()
+    assert failed and not Organization.objects.filter(pk=tenant.pk).exists()
+    assert len(_keys(doomed)) == 2 and _claims(doomed).exists()
+    slots.sweep_orphaned_slots(now=_later())
+    _assert_gone(doomed)
+    assert _committed(kept_slot) == before
+
+
+def test_l_restore_committed_before_prefix_purge_spares_the_now_live_image(
+    monkeypatch, import_slot, image_objects, image_events
+):
+    slot = import_slot(_IMAGE_TYPE)
+    claim = _seed(slot)
+    before = _committed(slot)
+    row = Row._base_manager.filter(pk=slot[1].pk)
+    row.update(deleted=True, deleted_at=_now() - timedelta(days=91))
+    listing, allow_purge, starting_restore = Event(), Event(), Event()
+    sweep_pid, restore_pid = [], []
+    list_objects = Minio.list_objects
+
+    def pause_listing(self, bucket, prefix=None, **kwargs):
+        if prefix == claim.object_prefix and not listing.is_set():
+            sweep_pid.append(redrive._db_value("SELECT pg_backend_pid()"))
+            listing.set()
+            _wait(allow_purge)
+        return list_objects(self, bucket, prefix=prefix, **kwargs)
+
+    def restore():
+        restore_pid.append(redrive._db_value("SELECT pg_backend_pid()"))
+        starting_restore.set()
+        return row.update(deleted=False, deleted_at=None)
+
+    monkeypatch.setattr(Minio, "list_objects", pause_listing)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sweeping = pool.submit(_on_connection, slots.sweep_orphaned_slots, now=_later())
+        try:
+            _wait(listing)
+            restoring = pool.submit(_on_connection, restore)
+            _wait(starting_restore)
+            # A fix may serialize a restore against purge. Accept that order,
+            # but a restore that already committed must not lose its image.
+            redrive._wait_until(
+                lambda: (
+                    restoring.done()
+                    or redrive._db_value(
+                        "SELECT %s = ANY(pg_blocking_pids(%s))", sweep_pid + restore_pid
+                    )
+                ),
+                "restore neither committed nor serialized with the purge",
+                timeout=_WAIT,
+            )
+            restored_first = restoring.done()
+            if restored_first:
+                assert not row.get().deleted and _committed(slot) == before
+        finally:
+            allow_purge.set()
+        sweeping.result(timeout=_WAIT)
+        assert restoring.result(timeout=_WAIT) == 1
+    if restored_first:
+        assert (len(_keys(claim)), _claims(claim).exists()) == (1, True), (
+            "sweep erased the key or claim after the row became live"
+        )
+        assert _committed(slot) == before

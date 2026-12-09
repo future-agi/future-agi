@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "heroku"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/heroku/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Heroku API credential"
+      help: "Credential from your Heroku developer dashboard."
+      helpUrl: "https://devcenter.heroku.com/articles/platform-api-reference"
+  verify:
+    tool: "list_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://devcenter.heroku.com/articles/platform-api-reference"
+    format: "openapi-3"
+    sha256: "2235db89dcde0365c511538576007bc375d992fe3a7b88fbbf63cad5cbf47635"
+    licence: "Vendor API specification at heroku.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://devcenter.heroku.com/articles/platform-api-reference"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

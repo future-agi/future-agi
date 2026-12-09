@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-cloud-mcp"
+version: "1.0.0"
+name: "Microsoft Azure MCP Server"
+description: "Microsoft Azure remote MCP server for inspecting subscriptions, resource groups, AKS, and storage."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "azure"
+  - "cloud-infra"
+  - "mcp"
+tags:
+  - "azure"
+  - "arm"
+  - "aks"
+  - "mcp"
+docsUrl: "https://learn.microsoft.com/en-us/azure/developer/azure-mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/azure/developer/azure-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,12 +1,10 @@
 import structlog
-from asgiref.sync import async_to_sync
-from channels.layers import get_channel_layer
-from django.http.request import RawPostDataException
-from drf_yasg import openapi
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
-from sockets.targets import relay_delivery
+from tfc.websocket_relay import verify_relay
+
+from model_hub.utils.utils import send_message_to_channel, send_message_to_uuid
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     CallWebsocketErrorResponseSerializer,
@@ -57,7 +55,23 @@ class IsInternalRelayCaller(BasePermission):
 
 class CallWebsocketView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated, IsInternalRelayCaller]
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def dispatch(self, request, *args, **kwargs):
+        # Verify before serializer parsing consumes the exact signed body.
+        self.relay_organization = verify_relay(request)
+        return super().dispatch(request, *args, **kwargs)
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if self.relay_organization is None:
+            from rest_framework.exceptions import AuthenticationFailed
+
+            raise AuthenticationFailed("Invalid relay signature")
+
+    def get_authenticate_header(self, request):
+        return "Relay"
 
     # Sending message to websocket
     @validated_request(
@@ -97,12 +111,12 @@ class CallWebsocketView(APIView):
         try:
             data = request.validated_data
             message = data["message"]
-            subscription = data["uuid"] if data.get("send_to_uuid") else None
-            # Let enqueue failures reach the caller, rather than using the
-            # best-effort helpers that swallow channel-layer exceptions.
-            async_to_sync(get_channel_layer().group_send)(
-                *relay_delivery(organization.id, message, subscription)
-            )
+            org_id = self.relay_organization
+            if data.get("send_to_uuid"):
+                send_message_to_uuid(data.get("uuid"), message, org_id)
+            else:
+                send_message_to_channel(org_id, message)
+
             return self._gm.success_response("Message sent to websocket")
         except Exception as exc:  # noqa: BLE001 - relay boundary; logs a sanitized traceback
             logger.error(

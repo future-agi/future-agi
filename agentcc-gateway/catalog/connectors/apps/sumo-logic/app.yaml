@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sumo-logic"
+version: "1.0.0"
+name: "Sumo Logic"
+description: "Operate Sumo Logic log collectors, partitions, extraction rules, monitors, and search jobs."
+vendor:
+  name: "Sumo Logic"
+  domains:
+    - "sumologic.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "observability"
+  - "metrics"
+tags:
+  - "sumo-logic"
+  - "collectors"
+  - "monitors"
+  - "logs"
+docsUrl: "https://api.sumologic.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.sumologic.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

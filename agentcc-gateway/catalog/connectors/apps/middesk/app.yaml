@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "middesk"
+version: "1.0.0"
+name: "Middesk"
+description: "Business identity and KYB underwriting API verifying Secretary of State filings, TINs, and liens."
+vendor:
+  name: "Middesk"
+  domains:
+    - "middesk.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "kyb"
+  - "underwriting"
+  - "fintech"
+tags:
+  - "middesk"
+  - "sos-filings"
+  - "tin-match"
+  - "business-identity"
+docsUrl: "https://docs.middesk.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.middesk.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

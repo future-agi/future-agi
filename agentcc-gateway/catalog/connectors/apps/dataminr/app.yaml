@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dataminr"
+version: "1.0.0"
+name: "Dataminr Pulse"
+description: "Stream real-time global physical, geopolitical, and cyber risk alerts via Dataminr Pulse."
+vendor:
+  name: "Dataminr"
+  domains:
+    - "dataminr.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "threat-intel"
+  - "physical-risk"
+  - "crisis-monitoring"
+tags:
+  - "dataminr"
+  - "real-time-alerts"
+  - "osint"
+  - "corporate-security"
+docsUrl: "https://developer.dataminr.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dataminr.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "outreach"
+version: "1.0.0"
+name: "Outreach"
+description: "Manage sales prospects, email sequences, sequence enrollments, and outbound mailings via."
+vendor:
+  name: "Outreach"
+  domains:
+    - "outreach.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales"
+  - "crm"
+tags:
+  - "crm"
+  - "sales"
+docsUrl: "https://developers.outreach.io/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.outreach.io/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.outreach.io/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,6 +1,8 @@
 {
   "generated_from": "api_contracts/openapi/swagger.json",
   "summary": {
+    "paths": 1520,
+    "operations": 2000,
     "mutation_endpoints_without_body_schema": 0,
     "operations_without_response_schema": 0,
     "broad_success_response_schemas": 0,
@@ -9,6 +11,8 @@
   },
   "by_group": {
     "accounts": {
+      "paths": 88,
+      "operations": 112,
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
@@ -23,6 +27,8 @@
       "broad_error_response_schemas": 0
     },
     "agentcc": {
+      "paths": 190,
+      "operations": 259,
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
@@ -65,6 +71,8 @@
       "broad_error_response_schemas": 0
     },
     "integrations": {
+      "paths": 11,
+      "operations": 15,
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
@@ -79,6 +87,26 @@
       "broad_error_response_schemas": 0
     },
     "model-hub": {
+      "paths": 482,
+      "operations": 633,
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "omega-hub": {
+      "paths": 67,
+      "operations": 75,
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "omega-rollout": {
+      "paths": 10,
+      "operations": 12,
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
@@ -114,6 +142,8 @@
       "broad_error_response_schemas": 0
     },
     "tracer": {
+      "paths": 277,
+      "operations": 378,
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
@@ -121,6 +151,8 @@
       "broad_error_response_schemas": 0
     },
     "usage": {
+      "paths": 71,
+      "operations": 126,
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
@@ -135,6 +167,15 @@
       "broad_error_response_schemas": 0
     },
     "workspace-config": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "webhooks": {
+      "paths": 20,
+      "operations": 25,
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,

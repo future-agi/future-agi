@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.foxglove.dev/api",
+    "sha256": "134edd1eabb19d46be4338efea9755722d7c76834a4f0cf32cc22a480a7220d1"
+  },
+  "tools": [
+    {
+      "name": "list_robot_devices",
+      "title": "List Foxglove robot devices",
+      "description": "Retrieve a paginated list of robot devices from Foxglove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum robot devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_robot_device",
+      "title": "Get Foxglove robot device",
+      "description": "Fetch full details for one Foxglove robot device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Foxglove robot device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_robot_device",
+      "title": "Create Foxglove robot device",
+      "description": "Create a new robot device record in Foxglove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Autonomous robot or AV unit name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Hardware revision tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_robot_device",
+      "title": "Update Foxglove robot device",
+      "description": "Update fields on an existing Foxglove robot device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Foxglove robot device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Autonomous robot or AV unit name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Hardware revision tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_robot_device",
+      "title": "Delete Foxglove robot device",
+      "description": "Permanently delete a robot device from Foxglove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Foxglove robot device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mcap_recordings",
+      "title": "List Foxglove mcap recordings",
+      "description": "Retrieve a paginated list of mcap recordings from Foxglove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mcap recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mcap_recording",
+      "title": "Get Foxglove mcap recording",
+      "description": "Fetch full details for one Foxglove mcap recording by recording_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Foxglove mcap recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mcap_recordings",
+      "title": "Search Foxglove mcap recordings",
+      "description": "Search and filter Foxglove mcap recordings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for mcap recordings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mcap_recording",
+      "title": "Delete Foxglove mcap recording",
+      "description": "Permanently delete a mcap recording from Foxglove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Foxglove mcap recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_timeline_events",
+      "title": "List Foxglove timeline events",
+      "description": "Retrieve a paginated list of timeline events from Foxglove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum timeline events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_timeline_event",
+      "title": "Get Foxglove timeline event",
+      "description": "Fetch full details for one Foxglove timeline event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Foxglove timeline event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_timeline_event",
+      "title": "Create Foxglove timeline event",
+      "description": "Create a new timeline event record in Foxglove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Robot device ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO event start timestamp"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Disengagement or fault metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "device_id",
+          "start",
+          "metadata"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_timeline_event",
+      "title": "Update Foxglove timeline event",
+      "description": "Update fields on an existing Foxglove timeline event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Foxglove timeline event identifier"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Robot device ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO event start timestamp"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Disengagement or fault metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_timeline_event",
+      "title": "Delete Foxglove timeline event",
+      "description": "Permanently delete a timeline event from Foxglove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Foxglove timeline event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_edge_sites",
+      "title": "List Foxglove edge sites",
+      "description": "Retrieve a paginated list of edge sites from Foxglove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edge sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edge_site",
+      "title": "Get Foxglove edge site",
+      "description": "Fetch full details for one Foxglove edge site by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Foxglove edge site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_edge_site",
+      "title": "Create Foxglove edge site",
+      "description": "Create a new edge site record in Foxglove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Warehouse or depot edge ingest site"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_edge_site",
+      "title": "Delete Foxglove edge site",
+      "description": "Permanently delete a edge site from Foxglove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Foxglove edge site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stream_mcap_slice",
+      "title": "Export Foxglove MCAP time slice",
+      "description": "Generate a signed download stream for selected ROS 2 topics in a time range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data/stream"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Robot device ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO slice start"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO slice end"
+          },
+          "topics": {
+            "type": "array",
+            "description": "ROS topics e.g. /lidar/points",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "device_id",
+          "start",
+          "end",
+          "topics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_topic_schemas",
+      "title": "List Foxglove recording topics",
+      "description": "Inspect recorded ROS 2/Protobuf topic names, message rates, and schemas.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Robot device ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foxglove.dev",
+        "required": [
+          "device_id",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

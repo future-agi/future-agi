@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stedi-healthcare"
+version: "1.0.0"
+name: "Stedi Healthcare"
+description: "Run real-time 270/271 eligibility checks, 837 claim submissions, and 835 ERA parsing on Stedi."
+vendor:
+  name: "Stedi"
+  domains:
+    - "stedi.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "healthcare"
+  - "rcm"
+  - "clearinghouse"
+tags:
+  - "stedi"
+  - "edi"
+  - "x12"
+  - "eligibility"
+docsUrl: "https://www.stedi.com/docs/healthcare"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.stedi.com/docs/healthcare"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

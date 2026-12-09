@@ -1,0 +1,2868 @@
+From 9936beb73f4a8bc3f8857cee937ce710f7d17c53 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 08:58:20 +0000
+Subject: [PATCH 1/6] Keep acknowledged webhook names visible and safe when
+ editing again
+
+---
+ .../webhooks/CreateEditWebhookDialog.jsx      |  17 +-
+ .../webhooks/WebhookManagementSection.jsx     |   8 +-
+ .../__tests__/WebhooksReadback.test.jsx       | 359 ++++++++++++++++++
+ .../gateway/webhooks/hooks/useWebhooks.js     |  88 ++++-
+ 4 files changed, 458 insertions(+), 14 deletions(-)
+ create mode 100644 frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx
+
+diff --git a/frontend/src/sections/gateway/webhooks/CreateEditWebhookDialog.jsx b/frontend/src/sections/gateway/webhooks/CreateEditWebhookDialog.jsx
+index 4eeed9f76..5f8ca5507 100644
+--- a/frontend/src/sections/gateway/webhooks/CreateEditWebhookDialog.jsx
++++ b/frontend/src/sections/gateway/webhooks/CreateEditWebhookDialog.jsx
+@@ -84,6 +84,7 @@ const CreateEditWebhookDialog = ({
+   onSubmit,
+   onDraftChange,
+   webhook,
++  currentName,
+   createdId,
+   isPending,
+   timedOut,
+@@ -95,12 +96,14 @@ const CreateEditWebhookDialog = ({
+   const [form, setForm] = useState(EMPTY_FORM);
+   const [headerEntries, setHeaderEntries] = useState([{ key: "", value: "" }]);
+   const nameInput = useRef(null);
++  const nameEdited = useRef(false);
+   const urlInput = useRef(null);
+   const announcedRefusals = useRef(null);
+   const editId = webhook?.id ?? createdId;
+   const isEdit = webhook != null || createdId != null;
+ 
+   useEffect(() => {
++    nameEdited.current = false;
+     if (webhook) {
+       setForm({
+         name: webhook.name || "",
+@@ -122,6 +125,15 @@ const CreateEditWebhookDialog = ({
+     }
+   }, [webhook, open]);
+ 
++  useEffect(() => {
++    // A deliberate edit can return the field to its original value. Only
++    // follow the list if the person hasn't edited Name in this draft.
++    if (currentName == null || nameEdited.current) return;
++    setForm((draft) =>
++      draft.name === currentName ? draft : { ...draft, name: currentName },
++    );
++  }, [currentName, webhook, open]);
++
+   useLayoutEffect(() => {
+     onDraftChange?.({ form, headerEntries });
+   }, [form, headerEntries, onDraftChange]);
+@@ -144,8 +156,10 @@ const CreateEditWebhookDialog = ({
+     else if (urlRejection) urlInput.current?.focus();
+   }, [fieldRefusals, nameRejection, urlRejection]);
+ 
+-  const field = (name) => (event) =>
++  const field = (name) => (event) => {
++    if (name === "name") nameEdited.current = true;
+     setForm((f) => ({ ...f, [name]: event.target.value }));
++  };
+ 
+   const toggleEvent = (value) =>
+     setForm((f) => ({
+@@ -488,6 +502,7 @@ CreateEditWebhookDialog.propTypes = {
+   onSubmit: PropTypes.func.isRequired,
+   onDraftChange: PropTypes.func,
+   webhook: PropTypes.object,
++  currentName: PropTypes.string,
+   createdId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+   isPending: PropTypes.bool,
+   timedOut: PropTypes.bool,
+diff --git a/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx b/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
+index 5cc05fe59..ebc9bbde4 100644
+--- a/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
++++ b/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
+@@ -922,7 +922,8 @@ export default function WebhookManagementSection() {
+     deliveriesCapped: (events || []).length >= DELIVERY_PAGE_LIMIT,
+     testing: testMutation.isPending,
+     onTest: sendTest,
+-    onEdit: (webhook) => showDialog({ webhook }),
++    onEdit: (row) =>
++      showDialog({ webhook: webhooks?.find(({ id }) => id === row.id) || row }),
+     onDelete: setDeleteTarget,
+     onDeliveries: (webhook) => goTo(true, webhook.id),
+   };
+@@ -1172,6 +1173,11 @@ export default function WebhookManagementSection() {
+         onSubmit={save}
+         onDraftChange={rememberDraft}
+         webhook={dialog?.webhook || null}
++        currentName={
++          webhooks?.find(
++            ({ id }) => id === (dialog?.webhook?.id ?? dialog?.createdId),
++          )?.name
++        }
+         createdId={dialog?.createdId}
+         isPending={activeSave.pending}
+         timedOut={timedOut}
+diff --git a/frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx b/frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx
+new file mode 100644
+index 000000000..c49f78e48
+--- /dev/null
++++ b/frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx
+@@ -0,0 +1,359 @@
++import React from "react";
++import { HelmetProvider } from "react-helmet-async";
++import { Route, Routes } from "react-router-dom";
++import {
++  focusManager,
++  QueryClient,
++  QueryClientProvider,
++} from "@tanstack/react-query";
++import { SnackbarProvider } from "notistack";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import {
++  act,
++  fireEvent,
++  render,
++  screen,
++  waitFor,
++  within,
++} from "src/utils/test-utils";
++import userEvent from "@testing-library/user-event";
++import { endpoints } from "src/utils/axios";
++
++import WebhookManagementSection from "../WebhookManagementSection";
++
++vi.mock("src/contexts/OrganizationContext", () => ({
++  useOrganization: () => ({ orgLevel: 8 }),
++}));
++vi.mock("../../guardrails/hooks/useGuardrailsOff", () => ({
++  useGuardrailsOff: () => false,
++}));
++
++// Use the real mobile cards and dialog rather than relying on grid layout in jsdom.
++vi.mock("@mui/material/useMediaQuery", () => ({ default: () => true }));
++
++const http = vi.hoisted(() => ({ list: vi.fn(), patch: vi.fn() }));
++vi.mock("src/utils/axios", async (importOriginal) => {
++  const actual = await importOriginal();
++  return {
++    ...actual,
++    default: {
++      ...actual.default,
++      get: (url) =>
++        url === actual.endpoints.gateway.webhooks.list
++          ? http.list()
++          : Promise.resolve({ data: { result: [] } }),
++      patch: http.patch,
++    },
++  };
++});
++
++const original = {
++  id: "wh-ops",
++  name: "ops-events",
++  url: "https://hooks.example.com/ops",
++  events: ["error.occurred"],
++  is_active: true,
++  description: "Operations notifications",
++};
++const renamed = { ...original, name: "incident-events" };
++const reply = (result) => ({ data: { result } });
++
++function deferred() {
++  let resolve;
++  const promise = new Promise((done) => {
++    resolve = done;
++  });
++  return { promise, resolve };
++}
++
++function renderWebhooks() {
++  const path = "/dashboard/gateway/webhooks";
++  const client = new QueryClient({
++    defaultOptions: { queries: { retry: false } },
++  });
++  window.history.pushState({}, "", path);
++  render(
++    <QueryClientProvider client={client}>
++      <SnackbarProvider>
++        <HelmetProvider>
++          <Routes>
++            <Route path={path} element={<WebhookManagementSection />} />
++          </Routes>
++        </HelmetProvider>
++      </SnackbarProvider>
++    </QueryClientProvider>,
++  );
++  return client;
++}
++
++async function openEdit() {
++  await userEvent.click(
++    await screen.findByRole("button", { name: /actions for/i }),
++  );
++  await userEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
++  return within(await screen.findByRole("dialog", { name: "Edit webhook" }));
++}
++
++function setName(dialog, name) {
++  fireEvent.change(dialog.getByRole("textbox", { name: /Name/ }), {
++    target: { value: name },
++  });
++}
++
++function setDescription(dialog) {
++  fireEvent.change(dialog.getByRole("textbox", { name: "Description" }), {
++    target: { value: "A new description" },
++  });
++}
++
++async function save(dialog) {
++  await userEvent.click(dialog.getByRole("button", { name: "Save" }));
++}
++
++beforeEach(() => {
++  http.list.mockReset().mockResolvedValue(reply([renamed]));
++  http.patch.mockReset().mockResolvedValue(reply(renamed));
++});
++afterEach(() => {
++  focusManager.setFocused(undefined);
++  vi.useRealTimers();
++  vi.restoreAllMocks();
++});
++
++it("keeps an acknowledged rename when a reopened edit saves after a stale list reply", async () => {
++  const readback = deferred();
++  http.list
++    .mockResolvedValueOnce(reply([original]))
++    .mockReturnValueOnce(readback.promise);
++  renderWebhooks();
++
++  const edit = await openEdit();
++  setName(edit, renamed.name);
++  await save(edit);
++  expect(await screen.findByText("Webhook saved")).toBeInTheDocument();
++  await waitFor(() =>
++    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
++  );
++  expect(http.list).toHaveBeenCalledTimes(2);
++  const visibleName = screen
++    .getByRole("button", { name: /actions for/i })
++    .getAttribute("aria-label");
++
++  const reopened = await openEdit();
++  setDescription(reopened);
++  await act(async () => readback.resolve(reply([original])));
++  const formName = reopened.getByRole("textbox", { name: /Name/ }).value;
++  await save(reopened);
++  await waitFor(() =>
++    expect(http.patch).toHaveBeenNthCalledWith(
++      2,
++      endpoints.gateway.webhooks.update(original.id),
++      expect.objectContaining({
++        name: renamed.name,
++        description: "A new description",
++      }),
++    ),
++  );
++  expect(visibleName).toContain(renamed.name);
++  expect(formName).toBe(renamed.name);
++});
++
++it("updates the name in an older open draft without replacing its description", async () => {
++  const rename = deferred();
++  const readback = deferred();
++  http.list
++    .mockResolvedValueOnce(reply([original]))
++    .mockReturnValueOnce(readback.promise);
++  http.patch.mockReturnValueOnce(rename.promise);
++  renderWebhooks();
++
++  const edit = await openEdit();
++  setName(edit, renamed.name);
++  await save(edit);
++  await userEvent.click(edit.getByRole("button", { name: "Cancel" }));
++  const reopened = await openEdit();
++  setDescription(reopened);
++  await act(async () => rename.resolve(reply(renamed)));
++  expect(
++    await screen.findByText(`Webhook ${renamed.name} saved`),
++  ).toBeInTheDocument();
++  expect(reopened.getByRole("textbox", { name: /Name/ })).toHaveValue(
++    renamed.name,
++  );
++  expect(reopened.getByRole("textbox", { name: "Description" })).toHaveValue(
++    "A new description",
++  );
++  await save(reopened);
++  await waitFor(() =>
++    expect(http.patch).toHaveBeenNthCalledWith(
++      2,
++      endpoints.gateway.webhooks.update(original.id),
++      expect.objectContaining({
++        name: renamed.name,
++        description: "A new description",
++      }),
++    ),
++  );
++});
++
++it("ignores an older rename reply after the retry is acknowledged", async () => {
++  const first = deferred();
++  const second = deferred();
++  const olderName = "previous-attempt";
++  http.list
++    .mockResolvedValueOnce(reply([original]))
++    .mockResolvedValueOnce(reply([renamed]))
++    .mockResolvedValue(reply([{ ...original, name: olderName }]));
++  http.patch
++    .mockReturnValueOnce(first.promise)
++    .mockReturnValueOnce(second.promise);
++  renderWebhooks();
++  const edit = await openEdit();
++
++  vi.useFakeTimers();
++  try {
++    setName(edit, olderName);
++    fireEvent.click(edit.getByRole("button", { name: "Save" }));
++    await act(async () => vi.advanceTimersByTimeAsync(30_000));
++    setName(edit, renamed.name);
++    fireEvent.click(edit.getByRole("button", { name: "Try again" }));
++    await act(async () => vi.advanceTimersByTimeAsync(0));
++    expect(http.patch).toHaveBeenCalledTimes(2);
++    await act(async () => second.resolve(reply(renamed)));
++    await act(async () => vi.advanceTimersByTimeAsync(500));
++    expect(http.list).toHaveBeenCalledTimes(2);
++
++    await act(async () =>
++      first.resolve(reply({ ...original, name: olderName })),
++    );
++    await act(async () => vi.advanceTimersByTimeAsync(500));
++    expect(http.list).toHaveBeenCalledTimes(2);
++  } finally {
++    vi.useRealTimers();
++  }
++  expect(
++    await screen.findByRole("button", { name: `Actions for ${renamed.name}` }),
++  ).toBeInTheDocument();
++});
++
++it("keeps an intentional return to the previous name while a rename is saving", async () => {
++  const rename = deferred();
++  http.list.mockResolvedValueOnce(reply([original]));
++  http.patch
++    .mockReturnValueOnce(rename.promise)
++    .mockImplementation(async (_, updates) =>
++      reply({ ...original, ...updates }),
++    );
++  renderWebhooks();
++  const edit = await openEdit();
++
++  setName(edit, renamed.name);
++  await save(edit);
++  expect(edit.getByRole("button", { name: "Saving…" })).toBeDisabled();
++  // The same form is still editable. Explicitly request a return to the
++  // initial name as a new change, together with a new description.
++  setName(edit, original.name);
++  setDescription(edit);
++  await act(async () => rename.resolve(reply(renamed)));
++  expect(
++    await edit.findByText("Saved. Your newer changes are not saved yet."),
++  ).toBeInTheDocument();
++  expect(edit.getByRole("textbox", { name: "Description" })).toHaveValue(
++    "A new description",
++  );
++  const draftName = edit.getByRole("textbox", { name: /Name/ }).value;
++  await save(edit);
++  await waitFor(() =>
++    expect(http.patch).toHaveBeenNthCalledWith(
++      2,
++      endpoints.gateway.webhooks.update(original.id),
++      expect.objectContaining({
++        name: original.name,
++        description: "A new description",
++      }),
++    ),
++  );
++  expect(draftName).toBe(original.name);
++});
++
++it("keeps a confirmed rename when a later focus refresh returns the old name", async () => {
++  const staleRead = deferred();
++  const oldRow = { ...original, updated_at: "2026-11-20T12:00:00Z" };
++  const confirmed = { ...renamed, updated_at: "2026-11-20T12:00:01Z" };
++  http.list
++    .mockResolvedValueOnce(reply([oldRow]))
++    .mockResolvedValueOnce(reply([confirmed]))
++    .mockReturnValueOnce(staleRead.promise);
++  http.patch.mockResolvedValueOnce(reply(confirmed));
++  renderWebhooks();
++  const edit = await openEdit();
++  setName(edit, renamed.name);
++  await save(edit);
++  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
++  expect(
++    await screen.findByRole("button", { name: `Actions for ${renamed.name}` }),
++  ).toBeInTheDocument();
++  expect(http.list).toHaveBeenCalledTimes(2);
++
++  vi.useFakeTimers();
++  try {
++    await act(async () => focusManager.setFocused(false));
++    await act(async () => vi.advanceTimersByTimeAsync(31_000));
++    await act(async () => focusManager.setFocused(true));
++    expect(http.list).toHaveBeenCalledTimes(3);
++    await act(async () => staleRead.resolve(reply([oldRow])));
++    await act(async () => vi.advanceTimersByTimeAsync(10));
++  } finally {
++    vi.useRealTimers();
++  }
++  const visibleName = screen
++    .getByRole("button", { name: /actions for/i })
++    .getAttribute("aria-label");
++  const reopened = await openEdit();
++  const formName = reopened.getByRole("textbox", { name: /Name/ }).value;
++  setDescription(reopened);
++  await save(reopened);
++  await waitFor(() =>
++    expect(http.patch).toHaveBeenNthCalledWith(
++      2,
++      endpoints.gateway.webhooks.update(original.id),
++      expect.objectContaining({
++        name: renamed.name,
++        description: "A new description",
++      }),
++    ),
++  );
++  expect(visibleName).toBe(`Actions for ${renamed.name}`);
++  expect(formName).toBe(renamed.name);
++});
++
++it("shows a newer server rename after a local rename", async () => {
++  const confirmed = { ...renamed, updated_at: "2026-11-20T12:00:01Z" };
++  const external = {
++    ...renamed,
++    name: "team-events",
++    updated_at: "2026-11-20T12:00:02Z",
++  };
++  http.list
++    .mockResolvedValueOnce(reply([original]))
++    .mockResolvedValueOnce(reply([confirmed]))
++    .mockResolvedValueOnce(reply([external]));
++  http.patch.mockResolvedValueOnce(reply(confirmed));
++  const client = renderWebhooks();
++  const edit = await openEdit();
++  setName(edit, renamed.name);
++  await save(edit);
++  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
++  expect(http.list).toHaveBeenCalledTimes(2);
++
++  await act(async () =>
++    client.refetchQueries({ queryKey: ["agentcc-webhooks"], exact: true }),
++  );
++  expect(
++    await screen.findByRole("button", { name: `Actions for ${external.name}` }),
++  ).toBeInTheDocument();
++  const reopened = await openEdit();
++  expect(reopened.getByRole("textbox", { name: /Name/ })).toHaveValue(
++    external.name,
++  );
++});
+diff --git a/frontend/src/sections/gateway/webhooks/hooks/useWebhooks.js b/frontend/src/sections/gateway/webhooks/hooks/useWebhooks.js
+index ffb415990..1c05da3b0 100644
+--- a/frontend/src/sections/gateway/webhooks/hooks/useWebhooks.js
++++ b/frontend/src/sections/gateway/webhooks/hooks/useWebhooks.js
+@@ -10,12 +10,43 @@ import { isAlreadyDeliveredRefusal } from "../webhookErrors";
+ const WH_KEY = "agentcc-webhooks";
+ const WH_EVENT_KEY = "agentcc-webhook-events";
+ 
++// A list can return stale data even after a previous read confirmed a PATCH.
++// Once we acknowledge a rename, only a newer server version may replace it.
++const nameWritesByClient = new WeakMap();
++function nameWrites(client) {
++  if (!nameWritesByClient.has(client)) {
++    nameWritesByClient.set(client, { sequence: 0, byId: new Map() });
++  }
++  return nameWritesByClient.get(client);
++}
++
++function withName(row, name) {
++  return row.name === name ? row : { ...row, name };
++}
++
+ export function useWebhooks() {
++  const writes = nameWrites(useQueryClient());
+   return useQuery({
+     queryKey: [WH_KEY],
+-    queryFn: async () => {
+-      const { data } = await axios.get(endpoints.gateway.webhooks.list);
+-      return data.result || [];
++    queryFn: async ({ signal }) => {
++      const { data } = await axios.get(endpoints.gateway.webhooks.list, {
++        signal,
++      });
++      const rows = data.result || [];
++      if (signal.aborted) return rows;
++      return rows.map((row) => {
++        const write = writes.byId.get(row.id);
++        if (!write?.reconcileName) return row;
++        const updatedAt = Date.parse(row.updated_at);
++        const newer = Number.isFinite(write.updatedAt)
++          ? updatedAt > write.updatedAt
++          : Number.isFinite(updatedAt) && row.name === write.name;
++        if (newer) {
++          write.name = row.name;
++          write.updatedAt = updatedAt;
++        }
++        return withName(row, write.name);
++      });
+     },
+     staleTime: 30000,
+     placeholderData: keepPreviousData,
+@@ -60,11 +91,14 @@ function useReportedMutation(pageReports, request, handlers) {
+   };
+ }
+ 
+-function useWebhookSave(pageReports, request) {
++function useWebhookSave(pageReports, request, nameWriteHandlers) {
+   const qc = useQueryClient();
+   return useReportedMutation(pageReports, request, {
++    onMutate: nameWriteHandlers?.onMutate,
+     // A save has replied even if the follow-up read is still outstanding.
+-    onSuccess: () => {
++    onSuccess: (result, { payload }, sequence) => {
++      if (nameWriteHandlers?.acknowledge(result, payload, sequence) === false)
++        return;
+       void qc.invalidateQueries({ queryKey: [WH_KEY] });
+     },
+   });
+@@ -81,13 +115,43 @@ export function useCreateWebhook({ pageReports } = {}) {
+ }
+ 
+ export function useUpdateWebhook({ pageReports } = {}) {
+-  return useWebhookSave(pageReports, async ({ id, ...payload }) => {
+-    const { data } = await axios.patch(
+-      endpoints.gateway.webhooks.update(id),
+-      payload,
+-    );
+-    return data.result;
+-  });
++  const qc = useQueryClient();
++  const writes = nameWrites(qc);
++  return useWebhookSave(
++    pageReports,
++    async ({ id, ...payload }) => {
++      const { data } = await axios.patch(
++        endpoints.gateway.webhooks.update(id),
++        payload,
++      );
++      return data.result;
++    },
++    {
++      onMutate: () => ++writes.sequence,
++      acknowledge: (result, payload, sequence) => {
++        const { id } = payload;
++        const previous = writes.byId.get(id);
++        // A timed-out older write can reply after a newer one. It must not
++        // replace the newer acknowledgement or start another list refresh.
++        if (previous && previous.sequence >= sequence) return false;
++        const name = result?.name ?? payload.name;
++        const cached = qc.getQueryData([WH_KEY])?.find((row) => row.id === id);
++        writes.byId.set(id, {
++          sequence,
++          name,
++          updatedAt: Date.parse(result?.updated_at),
++          reconcileName:
++            name != null && (cached?.name !== name || previous?.reconcileName),
++        });
++        if (cached && name != null && name !== cached.name) {
++          qc.setQueryData([WH_KEY], (rows) =>
++            rows.map((row) => (row.id === id ? withName(row, name) : row)),
++          );
++        }
++        return true;
++      },
++    },
++  );
+ }
+ 
+ export function useDeleteWebhook() {
+-- 
+2.43.0
+
+
+From 886be10b84b40c1d33279008450a7c3489e56db5 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 08:29:47 +0000
+Subject: [PATCH 2/6] Show the approval decision as soon as the gateway
+ acknowledges it
+
+---
+ .../approvals/ApprovalsTab.decision.test.jsx  | 288 ++++++++++++++++++
+ .../gateway/mcp/approvals/ApprovalsTab.jsx    |  49 +--
+ .../gateway/mcp/approvals/useApprovals.js     |  69 ++++-
+ 3 files changed, 384 insertions(+), 22 deletions(-)
+ create mode 100644 frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx
+
+diff --git a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx
+new file mode 100644
+index 000000000..2bdf8569d
+--- /dev/null
++++ b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx
+@@ -0,0 +1,288 @@
++import React, { useState } from "react";
++import { beforeEach, expect, it, vi } from "vitest";
++import { act, fireEvent, screen, within } from "@testing-library/react";
++import { onlineManager } from "@tanstack/react-query";
++import { renderMcp } from "../testing/renderMcp";
++import ApprovalsTab from "./ApprovalsTab";
++
++const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
++vi.mock("src/utils/axios", () => ({
++  default: { get: http.get, post: http.post },
++  endpoints: {
++    gateway: {
++      mcpApprovals: "/agentcc/mcp/approvals/",
++      mcpApproval: (id) => `/agentcc/mcp/approvals/${id}/`,
++      mcpApprovalDecision: (id) => `/agentcc/mcp/approvals/${id}/decision/`,
++    },
++  },
++}));
++vi.mock("../hooks/useMCPConfig", () => ({
++  useMCPStatus: () => ({ data: { features: { approvals: true } } }),
++}));
++vi.mock("../../hooks/useGatewayAdmin", () => ({
++  useGatewayAdmin: () => ({ canEdit: true }),
++}));
++vi.mock("../../providers/hooks/useGatewayConfig", () => ({
++  useGatewayConfig: () => ({}),
++}));
++vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
++
++const pending = {
++  approval_id: "test-request",
++  tool: "demo__lookup",
++  principal: { kind: "user", user_id: "synthetic-user" },
++  args_hash: "a".repeat(64),
++  status: "pending",
++  requested_at: "2026-01-01T00:00:00Z",
++  expires_at: "2099-01-01T00:00:00Z",
++};
++const list = (row) => ({ data: { result: [row] } });
++const card = () =>
++  within(screen.getByRole("article", { name: "Approval for demo__lookup" }));
++const choose = (action, confirm) => {
++  fireEvent.click(card().getByRole("button", { name: action }));
++  fireEvent.click(screen.getByRole("button", { name: confirm }));
++};
++const advance = (ms) => act(async () => vi.advanceTimersByTimeAsync(ms));
++
++beforeEach(() => {
++  http.get.mockReset();
++  http.post.mockReset();
++});
++
++it.each([
++  ["Approve", "Approve tool call", "Approved"],
++  ["Deny", "Deny request", "Denied"],
++])(
++  "shows %s acknowledged while the list read is held past the reply deadline",
++  async (action, confirm, label) => {
++    vi.useFakeTimers();
++    try {
++      let finishRead;
++      const slowRead = new Promise((resolve) => {
++        finishRead = resolve;
++      });
++      http.get.mockResolvedValueOnce(list(pending)).mockReturnValue(slowRead);
++      http.post.mockResolvedValue({
++        data: { result: { ...pending, status: label.toLowerCase() } },
++      });
++      renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
++      await advance(10);
++      choose(action, confirm);
++      await advance(10);
++      await advance(31000);
++
++      // If the false timeout offers another submission, exercise it.
++      const retry = screen.queryByRole("button", { name: "Try again" });
++      const noReply = screen.queryByText(/The gateway did not reply/);
++      if (retry) {
++        fireEvent.click(retry);
++        await advance(10);
++      }
++      expect(http.get.mock.calls.length).toBeGreaterThan(1);
++      expect(http.post).toHaveBeenCalledTimes(1);
++      expect(noReply).toBeNull();
++      expect(retry).toBeNull();
++      expect(card().getByText(label)).toBeInTheDocument();
++      expect(
++        card().queryByRole("button", { name: /^(approve|deny)$/i }),
++      ).toBeNull();
++
++      // A stale list response must not restore a way to submit this decision.
++      finishRead(list(pending));
++      await advance(10);
++      expect(card().getByText(label)).toBeInTheDocument();
++      expect(
++        card().queryByRole("button", { name: /^(approve|deny)$/i }),
++      ).toBeNull();
++      expect(http.post).toHaveBeenCalledTimes(1);
++    } finally {
++      vi.useRealTimers();
++    }
++  },
++);
++
++// Switching console tabs unmounts approvals but preserves the query client.
++function ApprovalTabs() {
++  const [showApprovals, setShowApprovals] = useState(false);
++  return (
++    <>
++      <button type="button" onClick={() => setShowApprovals(!showApprovals)}>
++        {showApprovals ? "Tool calls" : "Approvals"}
++      </button>
++      {showApprovals && <ApprovalsTab gatewayId="synthetic-gateway" />}
++    </>
++  );
++}
++
++it("keeps an acknowledged approval when returning to the tab while its refresh is paused", async () => {
++  vi.useFakeTimers();
++  try {
++    let disconnectRead;
++    let finishRead;
++    http.get
++      .mockResolvedValueOnce(list(pending))
++      .mockReturnValueOnce(
++        new Promise((_, reject) => {
++          disconnectRead = reject;
++        }),
++      )
++      .mockReturnValue(
++        new Promise((resolve) => {
++          finishRead = resolve;
++        }),
++      );
++    let acknowledge;
++    http.post
++      .mockReturnValueOnce(
++        new Promise((resolve) => {
++          acknowledge = resolve;
++        }),
++      )
++      .mockRejectedValue({ statusCode: 409 });
++    const { client } = renderMcp(<ApprovalTabs />);
++    client.setDefaultOptions({ queries: { gcTime: 60_000, retry: 1 } });
++    fireEvent.click(screen.getByRole("button", { name: "Approvals" }));
++    await advance(20);
++    choose("Approve", "Approve tool call");
++    await advance(20);
++    expect(http.post).toHaveBeenCalledTimes(1);
++    await act(async () =>
++      acknowledge({ data: { result: { ...pending, status: "approved" } } }),
++    );
++    await advance(500);
++    expect(http.get).toHaveBeenCalledTimes(2);
++    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
++    expect(card().getByText("Approved")).toBeInTheDocument();
++
++    await act(async () => {
++      onlineManager.setOnline(false);
++      disconnectRead(new Error("Network disconnected"));
++    });
++    await advance(1500);
++    expect(
++      client.getQueryState(["mcp-approvals", "synthetic-gateway"])?.fetchStatus,
++    ).toBe("paused");
++    fireEvent.click(screen.getByRole("button", { name: "Tool calls" }));
++    await advance(61_000);
++    fireEvent.click(screen.getByRole("button", { name: "Approvals" }));
++    await advance(20);
++
++    await act(async () => onlineManager.setOnline(true));
++    await advance(20);
++    expect(http.get).toHaveBeenCalledTimes(3);
++    if (card().queryByRole("button", { name: "Approve" })) {
++      choose("Approve", "Approve tool call");
++      await advance(20);
++    }
++    expect(http.post).toHaveBeenCalledTimes(1);
++    expect(card().getByText("Approved")).toBeInTheDocument();
++
++    await act(async () => finishRead(list(pending)));
++    await advance(20);
++    expect(card().getByText("Approved")).toBeInTheDocument();
++    expect(
++      card().queryByRole("button", { name: /^(approve|deny)$/i }),
++    ).toBeNull();
++
++    fireEvent.click(screen.getByRole("button", { name: "Tool calls" }));
++    await advance(61_000);
++    expect(
++      client.getQueryState(["mcp-approvals", "synthetic-gateway"]),
++    ).toBeUndefined();
++    expect(
++      client.getQueryState(["mcp-approval-decisions", "synthetic-gateway"]),
++    ).toBeUndefined();
++  } finally {
++    onlineManager.setOnline(true);
++    vi.useRealTimers();
++  }
++});
++
++it.each([true, false])(
++  "keeps a late acknowledgement when the retry conflict arrives first: %s",
++  async (conflictFirst) => {
++    vi.useFakeTimers();
++    try {
++      let acknowledge;
++      let conflict;
++      http.get.mockResolvedValue(list(pending));
++      http.post
++        .mockImplementationOnce(
++          () =>
++            new Promise((resolve) => {
++              acknowledge = resolve;
++            }),
++        )
++        .mockImplementationOnce(
++          () =>
++            new Promise((_, reject) => {
++              conflict = reject;
++            }),
++        );
++      renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
++      await advance(10);
++      choose("Approve", "Approve tool call");
++      await advance(31000);
++      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
++      await advance(10);
++      expect(http.post).toHaveBeenCalledTimes(2);
++
++      const refuseRetry = async () => {
++        await act(async () => conflict({ statusCode: 409 }));
++        await advance(10);
++      };
++      if (conflictFirst) await refuseRetry();
++      await act(async () => acknowledge({ data: {} }));
++      await advance(10);
++      await advance(500);
++      expect(screen.queryByRole("dialog")).toBeNull();
++      expect(card().getByText("Approved")).toBeInTheDocument();
++      if (!conflictFirst) await refuseRetry();
++      expect(card().queryByRole("alert")).toBeNull();
++      expect(card().queryByRole("button", { name: "Approve" })).toBeNull();
++    } finally {
++      vi.useRealTimers();
++    }
++  },
++);
++
++it("does not close a different request when an earlier decision arrives", async () => {
++  vi.useFakeTimers();
++  try {
++    const other = {
++      ...pending,
++      approval_id: "other-request",
++      tool: "demo__review",
++    };
++    let acknowledge;
++    http.get.mockResolvedValue({ data: { result: [pending, other] } });
++    http.post.mockImplementation(
++      () =>
++        new Promise((resolve) => {
++          acknowledge = resolve;
++        }),
++    );
++    renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
++    await advance(10);
++    choose("Approve", "Approve tool call");
++    await advance(31000);
++    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
++    await advance(500);
++    const otherCard = screen.getByRole("article", {
++      name: "Approval for demo__review",
++    });
++    fireEvent.click(within(otherCard).getByRole("button", { name: "Deny" }));
++
++    await act(async () =>
++      acknowledge(list({ ...pending, status: "approved" })),
++    );
++    await advance(500);
++    expect(
++      screen.getByRole("dialog", { name: "Deny tool call?" }),
++    ).toHaveTextContent("demo__review");
++    expect(http.post).toHaveBeenCalledTimes(1);
++  } finally {
++    vi.useRealTimers();
++  }
++});
+diff --git a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx
+index cd46fa664..717033172 100644
+--- a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx
++++ b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx
+@@ -155,7 +155,12 @@ export default function ApprovalsTab({ gatewayId }) {
+   const { pending: pendingSave, timedOut, run, reset } = usePendingSave();
+   const { canEdit, disabledReason } = useGatewayAdmin();
+   const [selection, setSelection] = useState(null);
+-  const [error, setError] = useState(null);
++  const [decisionError, setError] = useState(null);
++  // A refusal from a retry must not mask an acknowledgement that arrived
++  // from the original POST. Leave errors for other requests alone.
++  const error = query.acknowledged?.has(decisionError?.approvalId)
++    ? null
++    : decisionError;
+   const [staleNotice, setStaleNotice] = useState("");
+   const noticeRef = useRef(null);
+   const decisionErrorRef = useRef(null);
+@@ -178,9 +183,24 @@ export default function ApprovalsTab({ gatewayId }) {
+     },
+     [closeConfirmation],
+   );
++  const acknowledged = query.acknowledged?.has(selection?.row.approval_id);
++  const selectedCard = selection?.card;
+   useEffect(() => {
+-    if (problem && !pendingSave) dismissStale(problem);
+-  }, [dismissStale, pendingSave, problem]);
++    if (acknowledged) {
++      // A timed-out POST may have replied while its retry was still pending.
++      focusAfterDecision.current = selectedCard;
++      closeConfirmation();
++    } else if (problem && !pendingSave) {
++      dismissStale(problem);
++    }
++  }, [
++    acknowledged,
++    closeConfirmation,
++    dismissStale,
++    pendingSave,
++    problem,
++    selectedCard,
++  ]);
+   if (!enabled)
+     return (
+       <Alert severity="warning">
+@@ -233,18 +253,14 @@ export default function ApprovalsTab({ gatewayId }) {
+       },
+       onError: (failure) => {
+         if (isPendingSaveTimeout(failure)) return;
+-        setError(
+-          failure?.statusCode === 409
+-            ? {
+-                approvalId: submitted.approvalId,
+-                message:
+-                  "Someone already decided this request. Refresh to see the latest.",
+-              }
+-            : {
+-                message:
+-                  "The decision could not be confirmed, so refresh before you try again.",
+-              },
+-        );
++        const conflict = failure?.statusCode === 409;
++        setError({
++          approvalId: submitted.approvalId,
++          conflict,
++          message: conflict
++            ? "Someone already decided this request. Refresh to see the latest."
++            : "The decision could not be confirmed, so refresh before you try again.",
++        });
+         closeConfirmation();
+       },
+     });
+@@ -263,8 +279,7 @@ export default function ApprovalsTab({ gatewayId }) {
+   const active = rows.filter((row) => !isExpired(row));
+   const expiredRows = rows.filter(isExpired);
+   const errorOnCard =
+-    error?.approvalId &&
+-    rows.some((row) => row.approval_id === error.approvalId);
++    error?.conflict && rows.some((row) => row.approval_id === error.approvalId);
+   const renderCard = (row) => {
+     const hasConflict = errorOnCard && row.approval_id === error.approvalId;
+     const expired = isExpired(row);
+diff --git a/frontend/src/sections/gateway/mcp/approvals/useApprovals.js b/frontend/src/sections/gateway/mcp/approvals/useApprovals.js
+index 60a3e26d6..03a094745 100644
+--- a/frontend/src/sections/gateway/mcp/approvals/useApprovals.js
++++ b/frontend/src/sections/gateway/mcp/approvals/useApprovals.js
+@@ -1,3 +1,4 @@
++import { useEffect } from "react";
+ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+ import axios, { endpoints } from "src/utils/axios";
+ import {
+@@ -15,11 +16,50 @@ export function approvalRoutesReady() {
+   );
+ }
+ 
++const APPROVALS_QUERY = "mcp-approvals";
++const approvalsKey = (gatewayId) => [APPROVALS_QUERY, gatewayId];
++const acknowledgedKey = (gatewayId) => ["mcp-approval-decisions", gatewayId];
++const linkedCaches = new WeakSet();
++
++function linkAcknowledgedDecisionsToList(cache) {
++  // The listener follows the query client, not the tab, so it also runs
++  // when the inactive list is collected after a tab switch.
++  if (linkedCaches.has(cache)) return;
++  linkedCaches.add(cache);
++  cache.getQueryCache().subscribe(({ type, query }) => {
++    if (type !== "removed") return;
++    const [name, gatewayId] = query.queryKey;
++    if (name === APPROVALS_QUERY) {
++      cache.removeQueries({
++        queryKey: acknowledgedKey(gatewayId),
++        exact: true,
++      });
++    }
++  });
++}
++
+ export function useApprovals(gatewayId, enabled) {
+   const cache = useQueryClient();
+   const runtimeOff = useMCPRuntimeOff(gatewayId);
+-  return useQuery({
+-    queryKey: ["mcp-approvals", gatewayId],
++  useEffect(() => linkAcknowledgedDecisionsToList(cache), [cache]);
++  // This cache is written by successful POSTs, not by list reads. A stale
++  // pending row cannot undo a decision, but a later Used or Expired row can
++  // still reflect the normal lifecycle.
++  const { data: acknowledged } = useQuery({
++    queryKey: acknowledgedKey(gatewayId),
++    enabled: false,
++    // A paused list fetch can outlive ordinary cache expiry after unmount.
++    // Keep acknowledgments until that list itself is removed.
++    gcTime: Infinity,
++  });
++  const list = useQuery({
++    queryKey: approvalsKey(gatewayId),
++    select: (rows) =>
++      rows.map((row) =>
++        row.status === "pending" && acknowledged?.has(row.approval_id)
++          ? { ...row, ...acknowledged.get(row.approval_id) }
++          : row,
++      ),
+     queryFn: async () => {
+       // Manual refetch also respects the existing retained runtime restriction.
+       if (!gatewayId || !enabled || isCachedMCPRuntimeOff(cache, gatewayId))
+@@ -39,10 +79,12 @@ export function useApprovals(gatewayId, enabled) {
+     refetchInterval: 5000,
+     staleTime: 0,
+   });
++  return { ...list, acknowledged };
+ }
+ 
+ export function useApprovalDecision(gatewayId) {
+   const cache = useQueryClient();
++  const key = acknowledgedKey(gatewayId);
+   return useMutation({
+     retry: false,
+     mutationFn: async ({ approvalId, decision }) => {
+@@ -50,13 +92,30 @@ export function useApprovalDecision(gatewayId) {
+         throw new Error("MCP is unavailable on this gateway.");
+       if (!approvalRoutesReady())
+         throw new Error("Approval routes are not installed.");
++      const knownDecision = cache.getQueryData(key)?.get(approvalId);
++      if (knownDecision) return knownDecision;
+       const { data } = await axios.post(
+         endpoints.gateway.mcpApprovalDecision(approvalId),
+         { decision },
+       );
+-      return data.result;
++      // A retry sent before the first acknowledgement may finish later. Keep
++      // the first acknowledged outcome for this request.
++      const decisions = cache.getQueryData(key);
++      if (decisions?.has(approvalId)) return decisions.get(approvalId);
++      const result = data?.result;
++      const status =
++        result?.status === "approved" || result?.status === "denied"
++          ? result.status
++          : decision === "approve"
++            ? "approved"
++            : "denied";
++      const acknowledged = { ...result, status };
++      cache.setQueryData(key, new Map(decisions).set(approvalId, acknowledged));
++      return acknowledged;
++    },
++    onSettled: () => {
++      // The reply deadline is for the POST, not its follow-up read.
++      void cache.invalidateQueries({ queryKey: approvalsKey(gatewayId) });
+     },
+-    onSettled: () =>
+-      cache.invalidateQueries({ queryKey: ["mcp-approvals", gatewayId] }),
+   });
+ }
+-- 
+2.43.0
+
+
+From dc05775cb1ec5ac58eb7511d4d7a7b7e0004a032 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 08:36:20 +0000
+Subject: [PATCH 3/6] Explain when an approval request expired and how to
+ request it again
+
+---
+ .../approvals/ApprovalsTab.decision.test.jsx  | 170 ++++++++++++++++++
+ .../gateway/mcp/approvals/ApprovalsTab.jsx    |  47 +++--
+ .../mcp/approvals/ApprovalsTab.r11.test.jsx   |   4 +-
+ 3 files changed, 208 insertions(+), 13 deletions(-)
+
+diff --git a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx
+index 2bdf8569d..4fd50b963 100644
+--- a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx
++++ b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx
+@@ -286,3 +286,173 @@ it("does not close a different request when an earlier decision arrives", async
+     vi.useRealTimers();
+   }
+ });
++
++const notPending = {
++  statusCode: 409,
++  message: "This approval is no longer pending. Refresh the list.",
++};
++
++it.each([
++  ["the deadline passes while deciding", 1000, "pending", 1100],
++  ["the refreshed list reports expiry", 60000, "expired", 1100],
++  ["the refusal arrives after the reply deadline", 1000, "pending", 31000],
++])(
++  "explains how to request a new approval when %s",
++  async (_scenario, expiresIn, readStatus, replyAfter) => {
++    vi.useFakeTimers();
++    try {
++      const expiring = {
++        ...pending,
++        expires_at: new Date(Date.now() + expiresIn).toISOString(),
++      };
++      let refuse;
++      http.get
++        .mockResolvedValueOnce(list(expiring))
++        .mockResolvedValue(list({ ...expiring, status: readStatus }));
++      http.post.mockImplementationOnce(
++        () =>
++          new Promise((_, reject) => {
++            refuse = reject;
++          }),
++      );
++      renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
++      await advance(10);
++      choose("Approve", "Approve tool call");
++      await advance(replyAfter);
++      await act(async () => refuse(notPending));
++      await advance(10);
++      await advance(500);
++
++      expect(screen.queryByRole("dialog")).toBeNull();
++      expect(screen.queryByText(/someone already decided/i)).toBeNull();
++      expect(
++        screen.getByText(/request expired\. Ask the agent.*new request/i),
++      ).toBeInTheDocument();
++      expect(card().getByText("Expired")).toBeInTheDocument();
++      expect(http.post).toHaveBeenCalledTimes(1);
++    } finally {
++      vi.useRealTimers();
++    }
++  },
++);
++
++it("keeps the competing decision explanation when the list reports expiry but records an earlier decision", async () => {
++  vi.useFakeTimers();
++  try {
++    const expiresAt = Date.now() + 1000;
++    const expiring = {
++      ...pending,
++      expires_at: new Date(expiresAt).toISOString(),
++    };
++    let finishRead;
++    let refuse;
++    http.get.mockResolvedValueOnce(list(expiring)).mockReturnValue(
++      new Promise((resolve) => {
++        finishRead = resolve;
++      }),
++    );
++    http.post.mockReturnValueOnce(
++      new Promise((_, reject) => {
++        refuse = reject;
++      }),
++    );
++    renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
++    await advance(10);
++    choose("Approve", "Approve tool call");
++    await advance(650);
++    await act(async () => refuse(notPending));
++    await advance(610);
++    expect(http.get).toHaveBeenCalledTimes(2);
++
++    // The list endpoint may project a decided record as expired after the deadline.
++    await act(async () =>
++      finishRead(
++        list({
++          ...expiring,
++          status: "expired",
++          decided_at: new Date(expiresAt - 500).toISOString(),
++          decided_by: "Synthetic reviewer",
++        }),
++      ),
++    );
++    await advance(10);
++    expect(card().getByText("Expired")).toBeInTheDocument();
++    expect(card().getByRole("alert")).toHaveTextContent(
++      /someone already decided/i,
++    );
++    expect(http.post).toHaveBeenCalledTimes(1);
++  } finally {
++    vi.useRealTimers();
++  }
++});
++
++it("keeps an ambiguous refusal neutral until the list confirms expiry", async () => {
++  vi.useFakeTimers();
++  try {
++    // The server's deadline has passed but the browser clock still shows time left.
++    const expiring = {
++      ...pending,
++      expires_at: new Date(Date.now() + 20_000).toISOString(),
++    };
++    let finishRead;
++    http.get.mockResolvedValueOnce(list(expiring)).mockReturnValue(
++      new Promise((resolve) => {
++        finishRead = resolve;
++      }),
++    );
++    http.post.mockRejectedValueOnce(notPending);
++    renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
++    await advance(10);
++    choose("Approve", "Approve tool call");
++    await advance(10);
++    await advance(500);
++    expect(http.get).toHaveBeenCalledTimes(2);
++    const unresolvedCopy = card().getByRole("alert").textContent;
++
++    await act(async () => finishRead(list({ ...expiring, status: "expired" })));
++    await advance(10);
++    expect(card().getByRole("alert")).toHaveTextContent(
++      /request expired.*new request/i,
++    );
++    expect(unresolvedCopy).toBe(
++      "The decision could not be confirmed, so refresh before you try again.",
++    );
++  } finally {
++    vi.useRealTimers();
++  }
++});
++
++it("keeps the decision conflict explanation when the list confirms another decision", async () => {
++  vi.useFakeTimers();
++  try {
++    const expiring = {
++      ...pending,
++      expires_at: new Date(Date.now() + 1000).toISOString(),
++    };
++    let refuse;
++    http.get
++      .mockResolvedValueOnce(list(expiring))
++      .mockResolvedValue(list({ ...expiring, status: "denied" }));
++    http.post.mockImplementationOnce(
++      () =>
++        new Promise((_, reject) => {
++          refuse = reject;
++        }),
++    );
++    renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
++    await advance(10);
++    choose("Approve", "Approve tool call");
++    await advance(1100);
++    await act(async () => refuse(notPending));
++    await advance(10);
++    await advance(500);
++
++    expect(card().getByText("Denied")).toBeInTheDocument();
++    expect(card().getByRole("alert")).toHaveTextContent(
++      "Someone already decided this request. Refresh to see the latest.",
++    );
++    expect(http.post).toHaveBeenCalledTimes(1);
++  } finally {
++    vi.useRealTimers();
++  }
++});
+diff --git a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx
+index 717033172..6f0561967 100644
+--- a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx
++++ b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.jsx
+@@ -30,6 +30,8 @@ import {
+ 
+ const date = (value) => <EventTime value={value} fallback="Not decided" />;
+ const EXPIRED_HEADING = "Expired requests";
++const EXPIRED_NOTICE = "This request expired.";
++const EXPIRED_DECISION = `${EXPIRED_NOTICE} Ask the agent to call the tool again for a new request.`;
+ 
+ // Why approvals are unavailable, by status, word for word as the server sends
+ // it (agentcc/views/mcp_approvals.py keeps the same words; change both
+@@ -116,7 +118,7 @@ function confirmationProblem(row, binding, isError) {
+   if (!row) return "This request is no longer available.";
+   if (row.status === "approved") return "This request was already approved.";
+   if (row.status === "denied") return "This request was already denied.";
+-  if (isExpired(row)) return "This request expired.";
++  if (isExpired(row)) return EXPIRED_NOTICE;
+   if (
+     row.status !== "pending" ||
+     !reviewable(row) ||
+@@ -191,7 +193,9 @@ export default function ApprovalsTab({ gatewayId }) {
+       focusAfterDecision.current = selectedCard;
+       closeConfirmation();
+     } else if (problem && !pendingSave) {
+-      dismissStale(problem);
++      dismissStale(
++        timedOut && problem === EXPIRED_NOTICE ? EXPIRED_DECISION : problem,
++      );
+     }
+   }, [
+     acknowledged,
+@@ -200,6 +204,7 @@ export default function ApprovalsTab({ gatewayId }) {
+     pendingSave,
+     problem,
+     selectedCard,
++    timedOut,
+   ]);
+   if (!enabled)
+     return (
+@@ -257,9 +262,7 @@ export default function ApprovalsTab({ gatewayId }) {
+         setError({
+           approvalId: submitted.approvalId,
+           conflict,
+-          message: conflict
+-            ? "Someone already decided this request. Refresh to see the latest."
+-            : "The decision could not be confirmed, so refresh before you try again.",
++          expiredAtReply: conflict && isExpired(selectedRow),
+         });
+         closeConfirmation();
+       },
+@@ -278,10 +281,32 @@ export default function ApprovalsTab({ gatewayId }) {
+   const rows = query.data || [];
+   const active = rows.filter((row) => !isExpired(row));
+   const expiredRows = rows.filter(isExpired);
+-  const errorOnCard =
+-    error?.conflict && rows.some((row) => row.approval_id === error.approvalId);
++  const conflictRow = error?.conflict
++    ? rows.find((row) => row.approval_id === error.approvalId)
++    : undefined;
++  // A delayed list read can report Expired even though the audit records a
++  // decision before the deadline. Only attribute a 409 to another decision
++  // when the list provides evidence of one; the refusal itself is ambiguous.
++  const conflictStatus = conflictRow?.status;
++  const competingDecision =
++    conflictStatus === "approved" ||
++    conflictStatus === "denied" ||
++    conflictStatus === "used" ||
++    (conflictStatus === "expired" &&
++      Date.parse(conflictRow.decided_at) < Date.parse(conflictRow.expires_at));
++  const expiryConflict =
++    conflictStatus === "expired" ||
++    ((!conflictRow || conflictStatus === "pending") && error?.expiredAtReply);
++  let errorMessage =
++    "The decision could not be confirmed, so refresh before you try again.";
++  if (competingDecision) {
++    errorMessage =
++      "Someone already decided this request. Refresh to see the latest.";
++  } else if (expiryConflict) {
++    errorMessage = EXPIRED_DECISION;
++  }
+   const renderCard = (row) => {
+-    const hasConflict = errorOnCard && row.approval_id === error.approvalId;
++    const hasConflict = row === conflictRow;
+     const expired = isExpired(row);
+     const currentStatus = expired ? "expired" : row.status;
+     const pending = currentStatus === "pending";
+@@ -408,7 +433,7 @@ export default function ApprovalsTab({ gatewayId }) {
+             aria-live="polite"
+             sx={{ mt: 1.5 }}
+           >
+-            {error.message}
++            {errorMessage}
+           </Alert>
+         )}
+         {pending && (
+@@ -469,14 +494,14 @@ export default function ApprovalsTab({ gatewayId }) {
+           {staleNotice}
+         </Alert>
+       )}
+-      {error && !errorOnCard && (
++      {error && !conflictRow && (
+         <Alert
+           ref={decisionErrorRef}
+           severity="error"
+           aria-live="polite"
+           tabIndex={-1}
+         >
+-          {error.message}
++          {errorMessage}
+         </Alert>
+       )}
+       {query.isError &&
+diff --git a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.r11.test.jsx b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.r11.test.jsx
+index 44d0e8a0c..a80b594ec 100644
+--- a/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.r11.test.jsx
++++ b/frontend/src/sections/gateway/mcp/approvals/ApprovalsTab.r11.test.jsx
+@@ -377,7 +377,7 @@ describe("MCP approval cards", () => {
+       const notice = within(pendingCard()).getByRole("alert");
+       expect(notice).toHaveAttribute("aria-live", "polite");
+       expect(notice).toHaveTextContent(
+-        "Someone already decided this request. Refresh to see the latest.",
++        "The decision could not be confirmed, so refresh before you try again.",
+       );
+       expect(pendingCard()).toHaveAccessibleDescription(notice.textContent);
+       expect(approveButton()).toBeDisabled();
+@@ -442,7 +442,7 @@ describe("MCP approval cards", () => {
+ 
+     const warning = () =>
+       screen.queryByText(
+-        "Someone already decided this request. Refresh to see the latest.",
++        "The decision could not be confirmed, so refresh before you try again.",
+       );
+     await waitFor(() => expect(warning()).toBeInTheDocument());
+     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+-- 
+2.43.0
+
+
+From 470bbacbe31342c37c912e313603c6d6a18fc42f Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 08:58:20 +0000
+Subject: [PATCH 4/6] Show webhook creation and refresh progress instead of an
+ empty list
+
+---
+ .../gateway/webhooks/WebhookEventLog.jsx      |  15 +-
+ .../webhooks/WebhookManagementSection.jsx     |  89 +++++++-
+ .../__tests__/WebhooksReadback.test.jsx       | 195 +++++++++++++++++-
+ 3 files changed, 288 insertions(+), 11 deletions(-)
+
+diff --git a/frontend/src/sections/gateway/webhooks/WebhookEventLog.jsx b/frontend/src/sections/gateway/webhooks/WebhookEventLog.jsx
+index e7acb245d..53366dae1 100644
+--- a/frontend/src/sections/gateway/webhooks/WebhookEventLog.jsx
++++ b/frontend/src/sections/gateway/webhooks/WebhookEventLog.jsx
+@@ -437,6 +437,7 @@ const WebhookEventLog = ({
+   onOpenEndpoints,
+   onTileChange,
+   noWebhooks = false,
++  createReadbackStatus,
+   onCreateWebhook,
+ }) => {
+   const [status, setStatus] = useState("all");
+@@ -618,7 +619,11 @@ const WebhookEventLog = ({
+         </>
+       )}
+ 
+-      {stacked && isLoading ? (
++      {emptyTile && createReadbackStatus ? (
++        <Box role="status">
++          <GatewayEmptyState {...createReadbackStatus} />
++        </Box>
++      ) : stacked && isLoading ? (
+         <StackedCardsSkeleton />
+       ) : stacked && !isLoading && rows.length > 0 ? (
+         <DeliveryCards
+@@ -725,6 +730,14 @@ WebhookEventLog.propTypes = {
+   onTileChange: PropTypes.func,
+   // True once the webhooks have loaded and there are none.
+   noWebhooks: PropTypes.bool,
++  // Replaces the unfiltered empty tile while the first webhook is being read back.
++  createReadbackStatus: PropTypes.shape({
++    icon: PropTypes.string.isRequired,
++    title: PropTypes.string.isRequired,
++    description: PropTypes.string.isRequired,
++    actionLabel: PropTypes.string,
++    onAction: PropTypes.func,
++  }),
+   // Opens Create webhook; absent for people who cannot create one.
+   onCreateWebhook: PropTypes.func,
+ };
+diff --git a/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx b/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
+index ebc9bbde4..42335c504 100644
+--- a/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
++++ b/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
+@@ -643,6 +643,10 @@ export default function WebhookManagementSection() {
+ 
+   const [search, setSearch] = useState("");
+   const [dialog, setDialog] = useState(null);
++  const [createReadback, setCreateReadback] = useState({
++    pending: 0,
++    acknowledged: false,
++  });
+   const [deleteTarget, setDeleteTarget] = useState(null);
+   // Keep only the current explicit attempt, in memory rather than a toast or
+   // a fabricated delivery row. A fresh send replaces the previous outcome.
+@@ -655,8 +659,24 @@ export default function WebhookManagementSection() {
+   // Creating, editing, deleting and test-sending a webhook are gateway
+   // writes: Owner or Admin only, as on Providers, API keys and Budgets.
+   const { canEdit } = useGatewayAdmin();
+-  const { data: webhooks, isLoading, error, refetch } = useWebhooks();
++  const {
++    data: webhooks,
++    isLoading,
++    isFetching,
++    error,
++    refetch,
++  } = useWebhooks();
+   const { data: events } = useWebhookEvents();
++  const noWebhooks = !webhooks?.length;
++  const pendingFirstCreate = noWebhooks && createReadback.pending > 0;
++  const awaitingFirstReadback = noWebhooks && createReadback.acknowledged;
++  useEffect(() => {
++    // Cached rows can disappear in a background read. Don't use them as
++    // evidence that the list is nonempty until the follow-up read settles.
++    if (!noWebhooks && !isFetching && !error && createReadback.acknowledged) {
++      setCreateReadback((state) => ({ ...state, acknowledged: false }));
++    }
++  }, [noWebhooks, isFetching, error, createReadback.acknowledged]);
+   // True while the page is on screen. A save that fails once the person has
+   // left it is told by the app-wide toast: the page cannot show it.
+   const mounted = useRef(false);
+@@ -730,6 +750,28 @@ export default function WebhookManagementSection() {
+     currentDraft.current = draft;
+   }, []);
+ 
++  // Track every POST: a nonempty cached list can become empty before the
++  // reply or readback arrives. The dialog can time out or close on its own.
++  const trackCreateReadback = async (request) => {
++    setCreateReadback((state) => ({
++      ...state,
++      pending: state.pending + 1,
++    }));
++    let acknowledged = false;
++    try {
++      const result = await request();
++      acknowledged = true;
++      return result;
++    } finally {
++      if (mounted.current) {
++        setCreateReadback((state) => ({
++          pending: state.pending - 1,
++          acknowledged: state.acknowledged || acknowledged,
++        }));
++      }
++    }
++  };
++
+   const save = (payload) => {
+     const asked = shownDialog.current;
+     if (!asked) return;
+@@ -776,9 +818,10 @@ export default function WebhookManagementSection() {
+       );
+     };
+ 
++    const request = () => mutation.mutateAsync(payload);
+     const token = flow.run(
+       { formKey: asked.formKey, draft: JSON.stringify(currentDraft.current) },
+-      () => mutation.mutateAsync(payload),
++      editing ? request : () => trackCreateReadback(request),
+       {
+         onSuccess: (result, completed) => {
+           if (!ownsForm(completed)) {
+@@ -928,6 +971,34 @@ export default function WebhookManagementSection() {
+     onDeliveries: (webhook) => goTo(true, webhook.id),
+   };
+ 
++  let createReadbackStatus;
++  if (awaitingFirstReadback) {
++    createReadbackStatus = {
++      icon: "webhooks",
++      title: isFetching
++        ? "Refreshing webhooks…"
++        : "Waiting for the new webhook",
++      description:
++        "The webhook was created and will appear when the list is up to date.",
++      ...(!isFetching && {
++        actionLabel: "Refresh list",
++        onAction: () => refetch?.(),
++      }),
++    };
++  } else if (pendingFirstCreate) {
++    createReadbackStatus = {
++      icon: "webhooks",
++      title: createSave.pending
++        ? "Creating webhook…"
++        : "Creation not confirmed yet",
++      description: "The list will update when the gateway replies.",
++      ...(canEdit && {
++        actionLabel: "Create webhook",
++        onAction: () => showDialog({ webhook: null }),
++      }),
++    };
++  }
++
+   let endpoints;
+   if (isLoading) {
+     endpoints = (
+@@ -950,11 +1021,16 @@ export default function WebhookManagementSection() {
+         onAction={() => refetch?.()}
+       />
+     );
++  } else if (createReadbackStatus) {
++    endpoints = (
++      <Box role="status">
++        <GatewayEmptyState {...createReadbackStatus} />
++      </Box>
++    );
+   } else {
+-    const none = (webhooks || []).length === 0;
+     endpoints = (
+       <>
+-        {!none && (
++        {!noWebhooks && (
+           <GatewayFilterBar
+             search={search}
+             onSearchChange={setSearch}
+@@ -1010,7 +1086,7 @@ export default function WebhookManagementSection() {
+             suppressCellFocus={false}
+             context={rowContext}
+             emptyState={
+-              none
++              noWebhooks
+                 ? {
+                     icon: "webhooks",
+                     title: "No webhooks yet",
+@@ -1158,7 +1234,8 @@ export default function WebhookManagementSection() {
+           onOpenEndpoints={
+             canEdit ? () => setTestPicker(true) : () => goTo(false)
+           }
+-          noWebhooks={!isLoading && !error && (webhooks || []).length === 0}
++          noWebhooks={!isLoading && !error && noWebhooks}
++          createReadbackStatus={createReadbackStatus}
+           onCreateWebhook={
+             canEdit ? () => showDialog({ webhook: null }) : undefined
+           }
+diff --git a/frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx b/frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx
+index c49f78e48..03d313a37 100644
+--- a/frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx
++++ b/frontend/src/sections/gateway/webhooks/__tests__/WebhooksReadback.test.jsx
+@@ -31,7 +31,11 @@ vi.mock("../../guardrails/hooks/useGuardrailsOff", () => ({
+ // Use the real mobile cards and dialog rather than relying on grid layout in jsdom.
+ vi.mock("@mui/material/useMediaQuery", () => ({ default: () => true }));
+ 
+-const http = vi.hoisted(() => ({ list: vi.fn(), patch: vi.fn() }));
++const http = vi.hoisted(() => ({
++  list: vi.fn(),
++  patch: vi.fn(),
++  post: vi.fn(),
++}));
+ vi.mock("src/utils/axios", async (importOriginal) => {
+   const actual = await importOriginal();
+   return {
+@@ -43,6 +47,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
+           ? http.list()
+           : Promise.resolve({ data: { result: [] } }),
+       patch: http.patch,
++      post: http.post,
+     },
+   };
+ });
+@@ -66,18 +71,28 @@ function deferred() {
+   return { promise, resolve };
+ }
+ 
+-function renderWebhooks() {
+-  const path = "/dashboard/gateway/webhooks";
++const root = "/dashboard/gateway/webhooks";
++
++function renderWebhooks({ path = root, cached } = {}) {
+   const client = new QueryClient({
+     defaultOptions: { queries: { retry: false } },
+   });
++  if (cached) {
++    client.setQueryData(["agentcc-webhooks"], cached, {
++      updatedAt: Date.now() - 60_000,
++    });
++  }
+   window.history.pushState({}, "", path);
+   render(
+     <QueryClientProvider client={client}>
+       <SnackbarProvider>
+         <HelmetProvider>
+           <Routes>
+-            <Route path={path} element={<WebhookManagementSection />} />
++            <Route path={root} element={<WebhookManagementSection />} />
++            <Route
++              path={`${root}/:tab`}
++              element={<WebhookManagementSection />}
++            />
+           </Routes>
+         </HelmetProvider>
+       </SnackbarProvider>
+@@ -113,6 +128,7 @@ async function save(dialog) {
+ beforeEach(() => {
+   http.list.mockReset().mockResolvedValue(reply([renamed]));
+   http.patch.mockReset().mockResolvedValue(reply(renamed));
++  http.post.mockReset().mockResolvedValue(reply(renamed));
+ });
+ afterEach(() => {
+   focusManager.setFocused(undefined);
+@@ -357,3 +373,174 @@ it("shows a newer server rename after a local rename", async () => {
+     external.name,
+   );
+ });
++
++async function fillFirstCreate() {
++  await userEvent.click(
++    await screen.findByRole("button", { name: "Create webhook" }),
++  );
++  const dialog = within(
++    await screen.findByRole("dialog", { name: "Create webhook" }),
++  );
++  setName(dialog, renamed.name);
++  fireEvent.change(dialog.getByRole("textbox", { name: /^URL/ }), {
++    target: { value: renamed.url },
++  });
++  await userEvent.click(
++    dialog.getByRole("checkbox", { name: /Error occurred/ }),
++  );
++  return dialog;
++}
++
++async function submitFirstCreate() {
++  const dialog = await fillFirstCreate();
++  await userEvent.click(dialog.getByRole("button", { name: "Create" }));
++  await waitFor(() => expect(http.post).toHaveBeenCalledTimes(1));
++}
++
++it("replaces the empty state while the first create is in flight", async () => {
++  const create = deferred();
++  http.list.mockResolvedValueOnce(reply([]));
++  http.post.mockReturnValueOnce(create.promise);
++  renderWebhooks();
++  expect(await screen.findByText("No webhooks yet")).toBeInTheDocument();
++
++  await submitFirstCreate();
++  expect(screen.queryByText("No webhooks yet")).not.toBeInTheDocument();
++  expect(screen.getByText("Creating webhook…")).toBeInTheDocument();
++  await act(async () => create.resolve(reply(renamed)));
++});
++
++it("does not show an empty list after the first create is acknowledged", async () => {
++  const readback = deferred();
++  http.list
++    .mockResolvedValueOnce(reply([]))
++    .mockReturnValueOnce(readback.promise);
++  renderWebhooks();
++  await submitFirstCreate();
++
++  expect(await screen.findByText("Webhook created")).toBeInTheDocument();
++  await waitFor(() =>
++    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
++  );
++  expect(http.list).toHaveBeenCalledTimes(2);
++  expect(screen.queryByText("No webhooks yet")).not.toBeInTheDocument();
++  expect(await screen.findByText("Refreshing webhooks…")).toBeInTheDocument();
++
++  await act(async () => readback.resolve(reply([])));
++  const refresh = await screen.findByRole("button", { name: "Refresh list" });
++  expect(screen.queryByText("No webhooks yet")).not.toBeInTheDocument();
++  await userEvent.click(refresh);
++  expect(
++    await screen.findByRole("button", { name: `Actions for ${renamed.name}` }),
++  ).toBeInTheDocument();
++  expect(http.post).toHaveBeenCalledTimes(1);
++});
++
++it("keeps the first create visible as pending readback across late replies", async () => {
++  const first = deferred();
++  const retry = deferred();
++  const olderReadback = deferred();
++  const newerReadback = deferred();
++  http.list
++    .mockResolvedValueOnce(reply([]))
++    .mockReturnValueOnce(olderReadback.promise)
++    .mockReturnValueOnce(newerReadback.promise);
++  http.post
++    .mockReturnValueOnce(first.promise)
++    .mockReturnValueOnce(retry.promise);
++  renderWebhooks();
++  const dialog = await fillFirstCreate();
++
++  vi.useFakeTimers();
++  try {
++    fireEvent.click(dialog.getByRole("button", { name: "Create" }));
++    await act(async () => vi.advanceTimersByTimeAsync(30_000));
++    fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
++    await act(async () => vi.advanceTimersByTimeAsync(0));
++    expect(http.post).toHaveBeenCalledTimes(2);
++
++    await act(async () => retry.resolve(reply(renamed)));
++    await act(async () => vi.advanceTimersByTimeAsync(500));
++    expect(http.list).toHaveBeenCalledTimes(2);
++    expect(screen.queryByText("No webhooks yet")).not.toBeInTheDocument();
++
++    await act(async () => first.resolve(reply(original)));
++    await act(async () => vi.advanceTimersByTimeAsync(500));
++    expect(http.list).toHaveBeenCalledTimes(3);
++
++    await act(async () => newerReadback.resolve(reply([renamed])));
++    await act(async () => vi.advanceTimersByTimeAsync(500));
++    await act(async () => olderReadback.resolve(reply([])));
++    await act(async () => vi.advanceTimersByTimeAsync(500));
++  } finally {
++    vi.useRealTimers();
++  }
++  expect(
++    await screen.findByRole("button", { name: `Actions for ${renamed.name}` }),
++  ).toBeInTheDocument();
++  expect(screen.queryByText("No webhooks yet")).not.toBeInTheDocument();
++});
++
++it("shows create progress when a background refresh removes the last cached webhook", async () => {
++  const backgroundRead = deferred();
++  const create = deferred();
++  const readback = deferred();
++  const created = { ...renamed, id: "wh-new" };
++  http.list
++    .mockReturnValueOnce(backgroundRead.promise)
++    .mockReturnValueOnce(readback.promise);
++  http.post.mockReturnValueOnce(create.promise);
++  renderWebhooks({ cached: [original] });
++
++  expect(await screen.findByText(original.name)).toBeInTheDocument();
++  await submitFirstCreate();
++  // The only cached row was already removed by another client.
++  await act(async () => backgroundRead.resolve(reply([])));
++  await waitFor(() =>
++    expect(screen.queryByText(original.name)).not.toBeInTheDocument(),
++  );
++  await act(async () => create.resolve(reply(created)));
++  expect(await screen.findByText("Webhook created")).toBeInTheDocument();
++  await waitFor(() =>
++    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
++  );
++  expect(http.list).toHaveBeenCalledTimes(2);
++  expect(screen.queryByText("No webhooks yet")).not.toBeInTheDocument();
++  expect(await screen.findByText("Refreshing webhooks…")).toBeInTheDocument();
++
++  await act(async () => readback.resolve(reply([created])));
++  expect(
++    await screen.findByRole("button", { name: `Actions for ${created.name}` }),
++  ).toBeInTheDocument();
++});
++
++it("offers a list refresh instead of another create in Deliveries after the first success", async () => {
++  const readback = deferred();
++  http.list
++    .mockResolvedValueOnce(reply([]))
++    .mockReturnValueOnce(readback.promise);
++  renderWebhooks({ path: `${root}/delivery` });
++  await submitFirstCreate();
++
++  expect(await screen.findByText("Webhook created")).toBeInTheDocument();
++  await waitFor(() =>
++    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
++  );
++  expect(http.list).toHaveBeenCalledTimes(2);
++  expect(
++    screen.queryByRole("button", { name: "Create webhook" }),
++  ).not.toBeInTheDocument();
++  expect(await screen.findByText("Refreshing webhooks…")).toBeInTheDocument();
++  expect(
++    screen.queryByRole("button", { name: "Send a test" }),
++  ).not.toBeInTheDocument();
++
++  await act(async () => readback.resolve(reply([])));
++  await userEvent.click(
++    await screen.findByRole("button", { name: "Refresh list" }),
++  );
++  expect(
++    await screen.findByRole("button", { name: "Send a test" }),
++  ).toBeInTheDocument();
++  expect(http.post).toHaveBeenCalledTimes(1);
++});
+-- 
+2.43.0
+
+
+From 4631a41daefe1f4e1f15a36aeed58f544219fe6c Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 08:57:18 +0000
+Subject: [PATCH 5/6] Keep phone feedback off View deliveries and the request
+ summary labels
+
+At 390 and 360 px the webhook receiver warning stays in the test result
+card, so View deliveries remains tappable, and the request drawer shows
+copy feedback beside Copy reference and Copy request link, so the
+Duration and Tokens labels stay readable. Desktop keeps its toasts.
+---
+ .../sections/gateway/logs/CopyIdsButton.jsx   |   9 +-
+ .../logs/RequestDetailDrawer.ids.test.jsx     | 138 +++++++++++++++++-
+ .../gateway/logs/RequestDetailDrawer.jsx      | 101 ++++++++++---
+ .../src/sections/gateway/models/copyText.js   |  16 +-
+ .../webhooks/WebhookManagementSection.jsx     |  41 ++++--
+ .../WebhooksPage.g24dLayout.test.jsx          | 138 +++++++++++++++++-
+ 6 files changed, 397 insertions(+), 46 deletions(-)
+
+diff --git a/frontend/src/sections/gateway/logs/CopyIdsButton.jsx b/frontend/src/sections/gateway/logs/CopyIdsButton.jsx
+index 24129d77b..b81f88a65 100644
+--- a/frontend/src/sections/gateway/logs/CopyIdsButton.jsx
++++ b/frontend/src/sections/gateway/logs/CopyIdsButton.jsx
+@@ -4,8 +4,6 @@ import { Button, MenuItem, MenuList, Tooltip } from "@mui/material";
+ 
+ import CustomPopover, { usePopover } from "src/components/custom-popover";
+ 
+-import { copyText } from "../models/copyText";
+-
+ /**
+  * The request drawer's one copy action: "Copy reference". A raw id is never
+  * shown as content (1122 ruling, A6); it sits behind this action. This
+@@ -13,7 +11,7 @@ import { copyText } from "../models/copyText";
+  * up) as its request id, so one button copies both. A log whose generation id
+  * differs gets one menu with a request and a generation reference.
+  */
+-export default function CopyIdsButton({ requestId, generationId }) {
++export default function CopyIdsButton({ requestId, generationId, onCopy }) {
+   const popover = usePopover();
+   const separate = Boolean(generationId) && generationId !== requestId;
+ 
+@@ -29,7 +27,7 @@ export default function CopyIdsButton({ requestId, generationId }) {
+         arrow
+         describeChild
+       >
+-        <Button onClick={() => copyText(requestId, "Reference copied")}>
++        <Button onClick={() => onCopy(requestId, "Reference copied")}>
+           Copy reference
+         </Button>
+       </Tooltip>
+@@ -38,7 +36,7 @@ export default function CopyIdsButton({ requestId, generationId }) {
+ 
+   const copy = (value, label) => {
+     popover.onClose();
+-    copyText(value, `${label} copied`);
++    onCopy(value, `${label} copied`);
+   };
+ 
+   return (
+@@ -71,4 +69,5 @@ export default function CopyIdsButton({ requestId, generationId }) {
+ CopyIdsButton.propTypes = {
+   requestId: PropTypes.string.isRequired,
+   generationId: PropTypes.string,
++  onCopy: PropTypes.func.isRequired,
+ };
+diff --git a/frontend/src/sections/gateway/logs/RequestDetailDrawer.ids.test.jsx b/frontend/src/sections/gateway/logs/RequestDetailDrawer.ids.test.jsx
+index c769c2250..822770946 100644
+--- a/frontend/src/sections/gateway/logs/RequestDetailDrawer.ids.test.jsx
++++ b/frontend/src/sections/gateway/logs/RequestDetailDrawer.ids.test.jsx
+@@ -1,5 +1,6 @@
+ import React from "react";
+-import { beforeEach, describe, expect, it, vi } from "vitest";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act } from "@testing-library/react";
+ import {
+   render,
+   screen,
+@@ -201,3 +202,138 @@ describe("Request drawer: no relative age and no milliseconds", () => {
+     expect(text).not.toContain("579");
+   });
+ });
++
++const copyFeedback = () =>
++  screen.getByRole("status", { name: "Copy feedback" });
++
++afterEach(() => vi.unstubAllGlobals());
++
++it("reports a desktop reference copy failure after a newer link copy succeeds", async () => {
++  vi.stubGlobal("innerWidth", 1440);
++  const user = userEvent.setup();
++  let rejectReference;
++  const writeText = vi
++    .spyOn(navigator.clipboard, "writeText")
++    .mockImplementationOnce(
++      () =>
++        new Promise((_, reject) => {
++          rejectReference = reject;
++        }),
++    )
++    .mockResolvedValueOnce();
++  open(LOG);
++  const drawer = within(screen.getByRole("dialog"));
++
++  await user.click(drawer.getByRole("button", { name: "Copy reference" }));
++  await user.click(drawer.getByRole("button", { name: "Copy request link" }));
++  expect(writeText).toHaveBeenCalledTimes(2);
++  expect(mockEnqueueSnackbar).toHaveBeenNthCalledWith(
++    1,
++    "Request link copied",
++    {
++      variant: "success",
++    },
++  );
++  await act(async () =>
++    rejectReference(new Error("Clipboard permission denied")),
++  );
++  expect(mockEnqueueSnackbar).toHaveBeenNthCalledWith(
++    2,
++    "Could not copy to clipboard",
++    {
++      variant: "error",
++    },
++  );
++});
++
++describe("Phone request drawer copy feedback", () => {
++  it.each([360, 390])(
++    "confirms both copies beside the controls without a toast at %s",
++    async (width) => {
++      vi.stubGlobal("innerWidth", width);
++      const user = userEvent.setup();
++      const writeText = vi
++        .spyOn(navigator.clipboard, "writeText")
++        .mockResolvedValue();
++      open(LOG);
++      const drawer = within(screen.getByRole("dialog"));
++      const reference = drawer.getByRole("button", { name: "Copy reference" });
++      const link = drawer.getByRole("button", { name: "Copy request link" });
++      const summary = within(drawer.getByRole("list", { name: "Summary" }));
++
++      await user.click(reference);
++      expect(writeText).toHaveBeenLastCalledWith(LOG.request_id);
++      const feedback = drawer.getByRole("status", { name: "Copy feedback" });
++      expect(feedback).toHaveTextContent("Reference copied");
++      expect(feedback.parentElement).toContainElement(reference);
++      expect(feedback.parentElement).toContainElement(link);
++
++      await user.click(link);
++      expect(new URL(writeText.mock.lastCall[0]).searchParams.get("log")).toBe(
++        LOG.id,
++      );
++      expect(feedback).toHaveTextContent("Request link copied");
++      expect(summary.getByText("Duration")).toBeVisible();
++      expect(summary.getByText("Tokens")).toBeVisible();
++      expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
++    },
++  );
++
++  it("keeps the latest copy feedback when the earlier copy finishes later", async () => {
++    vi.stubGlobal("innerWidth", 390);
++    const user = userEvent.setup();
++    let finishFirst;
++    vi.spyOn(navigator.clipboard, "writeText")
++      .mockImplementationOnce(
++        () =>
++          new Promise((resolve) => {
++            finishFirst = resolve;
++          }),
++      )
++      .mockResolvedValueOnce();
++    open(LOG);
++
++    await user.click(screen.getByRole("button", { name: "Copy reference" }));
++    await user.click(screen.getByRole("button", { name: "Copy request link" }));
++    expect(copyFeedback()).toHaveTextContent("Request link copied");
++    await act(async () => finishFirst());
++    expect(copyFeedback()).toHaveTextContent("Request link copied");
++    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
++  });
++
++  it("does not report a late copy completion in another request", async () => {
++    vi.stubGlobal("innerWidth", 390);
++    const user = userEvent.setup();
++    let finish;
++    vi.spyOn(navigator.clipboard, "writeText").mockImplementationOnce(
++      () =>
++        new Promise((resolve) => {
++          finish = resolve;
++        }),
++    );
++    const { rerender } = open(LOG);
++    await user.click(screen.getByRole("button", { name: "Copy request link" }));
++
++    detail.current = { ...LOG, id: "log-2", request_id: "req-2" };
++    rerender(<RequestDetailDrawer open logId="log-2" onClose={vi.fn()} />);
++    await act(async () => finish());
++    expect(screen.queryByText("Request link copied")).not.toBeInTheDocument();
++    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
++  });
++
++  it("reports a rejected copy inline without implying it succeeded", async () => {
++    vi.stubGlobal("innerWidth", 360);
++    const user = userEvent.setup();
++    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
++      new Error("Unavailable"),
++    );
++    open({ ...LOG, generation_id: "gen-77" });
++
++    await user.click(screen.getByRole("button", { name: "Copy reference" }));
++    await user.click(
++      screen.getByRole("menuitem", { name: "Generation reference" }),
++    );
++    expect(copyFeedback()).toHaveTextContent("Could not copy to clipboard");
++    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
++  });
++});
+diff --git a/frontend/src/sections/gateway/logs/RequestDetailDrawer.jsx b/frontend/src/sections/gateway/logs/RequestDetailDrawer.jsx
+index f850c28d6..5bbf8bc59 100644
+--- a/frontend/src/sections/gateway/logs/RequestDetailDrawer.jsx
++++ b/frontend/src/sections/gateway/logs/RequestDetailDrawer.jsx
+@@ -1,5 +1,6 @@
+-import React, { useEffect, useState } from "react";
++import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { useLocation } from "react-router-dom";
++import { enqueueSnackbar } from "notistack";
+ import Alert from "@mui/material/Alert";
+ import Button from "@mui/material/Button";
+ import Collapse from "@mui/material/Collapse";
+@@ -22,6 +23,7 @@ import Typography from "@mui/material/Typography";
+ import { RouterLink } from "src/routes/components";
+ import { paths } from "src/routes/paths";
+ import { CustomTabs } from "src/components/tabs/tabs";
++import { isPhoneToastWidth } from "src/components/snackbar/toastPlacement";
+ 
+ import {
+   GatewayDetailDrawer,
+@@ -627,16 +629,40 @@ function DrawerSkeleton() {
+   );
+ }
+ 
+-const RequestDetailDrawer = ({
+-  logId,
+-  open,
+-  onClose,
+-  navigation,
+-  onNavigate,
+-}) => {
++const COPY_FEEDBACK_MS = 4000;
++
++function RequestCopyActions({ logId, requestId, generationId }) {
+   const location = useLocation();
+-  const { data, isLoading, isFetching, error, refetch } =
+-    useRequestDetail(logId);
++  const [feedback, setFeedback] = useState(null);
++  const currentCopy = useRef(null);
++  useLayoutEffect(
++    () => () => {
++      currentCopy.current = null;
++    },
++    [],
++  );
++  useEffect(() => {
++    if (!feedback) return undefined;
++    const timer = setTimeout(() => setFeedback(null), COPY_FEEDBACK_MS);
++    return () => clearTimeout(timer);
++  }, [feedback]);
++
++  const copy = (text, message) => {
++    const operation = {};
++    currentCopy.current = operation;
++    setFeedback(null);
++    copyText(text, message, (notice, options) => {
++      // Desktop reports each copy; only the latest copy in this drawer
++      // session can update the shared inline feedback on phones.
++      const latest = currentCopy.current === operation;
++      if (latest) currentCopy.current = null;
++      if (!isPhoneToastWidth(window.innerWidth)) {
++        enqueueSnackbar(notice, options);
++      } else if (latest) {
++        setFeedback({ notice, variant: options.variant });
++      }
++    });
++  };
+   const copyRequestLink = () => {
+     // A drawer on Runs still links to Logs, without carrying run-page UI state.
+     const query = new URLSearchParams(
+@@ -644,8 +670,47 @@ const RequestDetailDrawer = ({
+     );
+     query.set("log", logId);
+     const url = new URL(logsLink(query), window.location.origin);
+-    copyText(url.href, "Request link copied");
++    copy(url.href, "Request link copied");
+   };
++
++  return (
++    <>
++      {logId && <Button onClick={copyRequestLink}>Copy request link</Button>}
++      {requestId != null && (
++        <CopyIdsButton
++          requestId={requestId}
++          generationId={generationId}
++          onCopy={copy}
++        />
++      )}
++      <Typography
++        role="status"
++        aria-label="Copy feedback"
++        typography="s2"
++        color={feedback?.variant === "error" ? "error.main" : "text.secondary"}
++        sx={{ flexBasis: "100%", "&:empty": { position: "absolute" } }}
++      >
++        {feedback?.notice}
++      </Typography>
++    </>
++  );
++}
++
++RequestCopyActions.propTypes = {
++  logId: PropTypes.string,
++  requestId: PropTypes.string,
++  generationId: PropTypes.string,
++};
++
++const RequestDetailDrawer = ({
++  logId,
++  open,
++  onClose,
++  navigation,
++  onNavigate,
++}) => {
++  const { data, isLoading, isFetching, error, refetch } =
++    useRequestDetail(logId);
+   const [tab, setTab] = useState("overview");
+ 
+   useEffect(() => {
+@@ -722,14 +787,12 @@ const RequestDetailDrawer = ({
+       }
+       actions={
+         !missing && (logId || log) ? (
+-          <>
+-            {logId && (
+-              <Button onClick={copyRequestLink}>Copy request link</Button>
+-            )}
+-            {log && (
+-              <CopyIdsButton requestId={id} generationId={log.generation_id} />
+-            )}
+-          </>
++          <RequestCopyActions
++            key={`${open}:${logId ?? id}`}
++            logId={logId}
++            requestId={log ? id : null}
++            generationId={log?.generation_id}
++          />
+         ) : null
+       }
+     >
+diff --git a/frontend/src/sections/gateway/models/copyText.js b/frontend/src/sections/gateway/models/copyText.js
+index e9a0f1a45..d4d31d678 100644
+--- a/frontend/src/sections/gateway/models/copyText.js
++++ b/frontend/src/sections/gateway/models/copyText.js
+@@ -1,18 +1,22 @@
+ import { enqueueSnackbar } from "notistack";
+ 
++const notifyInSnackbar = (text, options) => enqueueSnackbar(text, options);
++
+ // Clipboard access is missing on insecure origins (and in jsdom), so a copy
+ // button must not assume it.
+-export function copyText(text, message = "Copied to clipboard") {
++export function copyText(
++  text,
++  message = "Copied to clipboard",
++  notify = notifyInSnackbar,
++) {
+   if (!navigator.clipboard?.writeText) {
+-    enqueueSnackbar("Copying is not available in this browser", {
++    notify("Copying is not available in this browser", {
+       variant: "warning",
+     });
+     return;
+   }
+   navigator.clipboard
+     .writeText(text)
+-    .then(() => enqueueSnackbar(message, { variant: "success" }))
+-    .catch(() =>
+-      enqueueSnackbar("Could not copy to clipboard", { variant: "error" }),
+-    );
++    .then(() => notify(message, { variant: "success" }))
++    .catch(() => notify("Could not copy to clipboard", { variant: "error" }));
+ }
+diff --git a/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx b/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
+index 42335c504..26d107d31 100644
+--- a/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
++++ b/frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx
+@@ -23,6 +23,7 @@ import Typography from "@mui/material/Typography";
+ import { enqueueSnackbar } from "notistack";
+ 
+ import SvgColor from "src/components/svg-color";
++import { isPhoneToastWidth } from "src/components/snackbar/toastPlacement";
+ import { CustomTabs } from "src/components/tabs/tabs";
+ import { paths } from "src/routes/paths";
+ import { isWorkspaceRecoveryHandled } from "src/contexts/workspaceRefusalHold";
+@@ -880,6 +881,15 @@ export default function WebhookManagementSection() {
+     });
+   };
+ 
++  // Guard the interval before React Query's pending state reaches the controls,
++  // and let only the active send settle its result.
++  const testInFlight = useRef(null);
++  const dismissTestAttempt = useCallback(() => {
++    // Switching tabs hides the card but does not dismiss a pending result.
++    if (testInFlight.current) testInFlight.current.dismissed = true;
++    setTestAttempt(null);
++  }, []);
++
+   // Esc closes the test result card, unless a dialog or menu above it has
+   // already taken the key.
+   const hasTestAttempt = testAttempt !== null;
+@@ -888,35 +898,46 @@ export default function WebhookManagementSection() {
+     if (!hasTestAttempt || overlayOpen) return undefined;
+     const onKey = (event) => {
+       if (event.key === "Escape" && !event.defaultPrevented) {
+-        setTestAttempt(null);
++        dismissTestAttempt();
+       }
+     };
+     document.addEventListener("keydown", onKey);
+     return () => document.removeEventListener("keydown", onKey);
+-  }, [hasTestAttempt, overlayOpen]);
++  }, [dismissTestAttempt, hasTestAttempt, overlayOpen]);
+ 
+-  // Guard the interval before React Query's pending state reaches the controls.
+-  const testInFlight = useRef(false);
+   const sendTest = (webhook) => {
+     if (!canEdit || testInFlight.current || testMutation.isPending)
+       return false;
+-    testInFlight.current = true;
+     const target = { id: webhook.id, name: webhook.name, url: webhook.url };
++    const pending = { dismissed: false };
++    testInFlight.current = pending;
+     setTestAttempt({ ...target, label: "Sending test…", tone: "info" });
++    const finish = () => {
++      if (testInFlight.current !== pending) return false;
++      testInFlight.current = null;
++      return mounted.current;
++    };
+     testMutation.mutate(webhook.id, {
+       onSuccess: (result) => {
+-        testInFlight.current = false;
++        if (!finish()) return;
+         const code = result?.status_code;
+         const delivered =
+           result?.success !== false && code >= 200 && code < 300;
+         const error = typeof result?.error === "string" ? result.error : "";
+-        setTestAttempt({
++        const outcome = {
+           ...target,
+           label: delivered ? "Delivered" : "Not delivered",
+           tone: delivered ? "success" : "danger",
+           response: code == null ? "No receiver response" : `HTTP ${code}`,
+           error,
+-        });
++        };
++        if (!delivered && isPhoneToastWidth(window.innerWidth)) {
++          // The result card already reports the receiver's answer. A second,
++          // expandable warning can cover View deliveries on a phone.
++          if (!pending.dismissed) setTestAttempt(outcome);
++          return;
++        }
++        setTestAttempt(outcome);
+         if (delivered) {
+           enqueueSnackbar(`Test delivered: ${webhook.name} answered ${code}`, {
+             variant: "success",
+@@ -930,7 +951,7 @@ export default function WebhookManagementSection() {
+         }
+       },
+       onError: (err) => {
+-        testInFlight.current = false;
++        if (!finish()) return;
+         const error = getErrorMessage(err, "The test could not be confirmed");
+         // A request error may precede dispatch, or leave its outcome unknown.
+         // It is not evidence of a receiver response or a completed delivery.
+@@ -1214,7 +1235,7 @@ export default function WebhookManagementSection() {
+             </Button>
+             <Button
+               variant="text"
+-              onClick={() => setTestAttempt(null)}
++              onClick={dismissTestAttempt}
+               sx={{ flexShrink: 0 }}
+             >
+               Dismiss
+diff --git a/frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g24dLayout.test.jsx b/frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g24dLayout.test.jsx
+index cb317c005..0a279a8df 100644
+--- a/frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g24dLayout.test.jsx
++++ b/frontend/src/sections/gateway/webhooks/__tests__/WebhooksPage.g24dLayout.test.jsx
+@@ -3,8 +3,15 @@ import { HelmetProvider } from "react-helmet-async";
+ import { Route, Routes } from "react-router-dom";
+ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+ import { SnackbarProvider } from "notistack";
+-import { beforeEach, describe, expect, it, vi } from "vitest";
+-import { render, screen } from "src/utils/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { act } from "@testing-library/react";
++import {
++  render,
++  screen,
++  userEvent,
++  waitFor,
++  within,
++} from "src/utils/test-utils";
+ 
+ import WebhookManagementSection from "../WebhookManagementSection";
+ 
+@@ -125,15 +132,15 @@ const OPS = {
+   created_at: "2026-10-20T09:26:39Z",
+ };
+ 
+-function renderAt(path) {
++function renderAt(path, client = new QueryClient()) {
+   window.history.pushState({}, "", path);
+   return render(
+-    <QueryClientProvider client={new QueryClient()}>
++    <QueryClientProvider client={client}>
+       <SnackbarProvider>
+         <HelmetProvider>
+           <Routes>
+             <Route
+-              path="/dashboard/gateway/webhooks"
++              path="/dashboard/gateway/webhooks/:tab?"
+               element={<WebhookManagementSection />}
+             />
+           </Routes>
+@@ -158,7 +165,10 @@ function phone(narrow) {
+ 
+ beforeEach(() => {
+   grids.list = [];
++  enqueueSnackbar.mockClear();
+   http.get.mockReset();
++  http.post.mockReset();
++  state.realDeliveryHooks = false;
+   state.webhooks = [OPS];
+   state.webhooksLoading = false;
+   state.webhooksError = null;
+@@ -192,3 +202,121 @@ describe("Webhooks list at 390 (g24d layout)", () => {
+     expect(screen.getByTestId("webhooks-loading")).toBeInTheDocument();
+   });
+ });
++
++afterEach(() => vi.unstubAllGlobals());
++
++async function sendOnPhone(user) {
++  await user.click(
++    screen.getByRole("button", { name: "Actions for ops-events" }),
++  );
++  await user.click(screen.getByRole("menuitem", { name: "Send test" }));
++}
++
++const receiverWarning = {
++  success: false,
++  status_code: 500,
++  error: "The receiver is unavailable and could not process this test event.",
++};
++const resultCard = () =>
++  screen.getByRole("status", { name: "Latest webhook test" });
++
++describe("Send test warning placement", () => {
++  it.each([360, 390])(
++    "keeps the receiver warning in the result card at %s",
++    async (width) => {
++      const user = userEvent.setup();
++      vi.stubGlobal("innerWidth", width);
++      phone(true);
++      state.test.mockImplementation((_id, callbacks) =>
++        callbacks.onSuccess(receiverWarning),
++      );
++      renderAt("/dashboard/gateway/webhooks");
++
++      await sendOnPhone(user);
++
++      const result = within(resultCard());
++      expect(result.getByText("Test to ops-events")).toBeVisible();
++      expect(result.getByText("Not delivered")).toBeVisible();
++      expect(result.getByText("HTTP 500")).toBeVisible();
++      expect(result.getByText(receiverWarning.error)).toBeVisible();
++      expect(enqueueSnackbar).not.toHaveBeenCalled();
++      await user.click(result.getByRole("button", { name: "View deliveries" }));
++      expect(window.location.search).toBe("?webhook=wh-ops");
++    },
++  );
++
++  it("ignores a repeated reply after the next test starts", async () => {
++    const user = userEvent.setup();
++    vi.stubGlobal("innerWidth", 390);
++    phone(true);
++    renderAt("/dashboard/gateway/webhooks");
++
++    await sendOnPhone(user);
++    const first = state.test.mock.calls[0][1];
++    act(() => first.onSuccess(receiverWarning));
++    await sendOnPhone(user);
++    const second = state.test.mock.calls[1][1];
++    act(() =>
++      first.onSuccess({ ...receiverWarning, error: "Old receiver reply" }),
++    );
++    expect(resultCard()).toHaveTextContent("Sending test…");
++    act(() =>
++      second.onSuccess({ ...receiverWarning, error: "New receiver reply" }),
++    );
++    act(() => first.onSuccess(receiverWarning));
++    expect(resultCard()).toHaveTextContent("New receiver reply");
++  });
++
++  it("shows the receiver warning after switching tabs during a test", async () => {
++    const user = userEvent.setup();
++    vi.stubGlobal("innerWidth", 390);
++    phone(true);
++    state.realDeliveryHooks = true;
++    const client = new QueryClient();
++    client.setQueryData(["agentcc-webhook-events", {}], []);
++    http.get.mockResolvedValue({ data: { result: [] } });
++    let reply;
++    http.post.mockImplementationOnce(
++      () =>
++        new Promise((resolve) => {
++          reply = resolve;
++        }),
++    );
++    renderAt("/dashboard/gateway/webhooks", client);
++
++    await sendOnPhone(user);
++    await waitFor(() => expect(http.post).toHaveBeenCalledTimes(1));
++    expect(resultCard()).toHaveTextContent("Sending test…");
++    const deliveries = screen.getByRole("tab", { name: "Deliveries" });
++    await user.click(deliveries);
++    expect(deliveries).toHaveAttribute("aria-selected", "true");
++    const webhooks = screen.getByRole("tab", { name: /^Webhooks/ });
++    await user.click(webhooks);
++    expect(webhooks).toHaveAttribute("aria-selected", "true");
++
++    await act(async () => reply({ data: { result: receiverWarning } }));
++    expect(await screen.findByText(receiverWarning.error)).toBeVisible();
++    const result = within(resultCard());
++    expect(result.getByText("Not delivered")).toBeVisible();
++    expect(result.getByText("HTTP 500")).toBeVisible();
++    expect(enqueueSnackbar).not.toHaveBeenCalled();
++  });
++
++  it("does not reopen a dismissed warning card when the reply arrives", async () => {
++    const user = userEvent.setup();
++    vi.stubGlobal("innerWidth", 390);
++    phone(true);
++    renderAt("/dashboard/gateway/webhooks");
++
++    await sendOnPhone(user);
++    const callbacks = state.test.mock.calls[0][1];
++    await user.click(
++      within(resultCard()).getByRole("button", { name: "Dismiss" }),
++    );
++    act(() => callbacks.onSuccess(receiverWarning));
++    expect(
++      screen.queryByRole("status", { name: "Latest webhook test" }),
++    ).not.toBeInTheDocument();
++    expect(enqueueSnackbar).not.toHaveBeenCalled();
++  });
++});
+-- 
+2.43.0
+
+
+From 5b06d9473c482a7658fd28e25221f5d5ce9af9c8 Mon Sep 17 00:00:00 2001
+From: nik13 <oss@futureagi.com>
+Date: Sat, 28 Nov 2026 08:23:51 +0000
+Subject: [PATCH 6/6] Explain admission policy reload failures and offer Retry
+ without losing the draft
+
+---
+ .../budgets/admission/AdmissionCapEditor.jsx  | 85 +++++++++--------
+ .../AdmissionCapEditor.reload.test.jsx        | 95 +++++++++++++++----
+ .../budgets/admission/useAdmissionPolicy.js   | 17 +++-
+ 3 files changed, 140 insertions(+), 57 deletions(-)
+
+diff --git a/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.jsx b/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.jsx
+index abebe1d86..d4c97bc25 100644
+--- a/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.jsx
++++ b/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.jsx
+@@ -146,8 +146,12 @@ function ScopedEditor({
+   // Without the gateway's spend ledger only switching daily caps on is
+   // blocked: its control stays shown, disabled, with the reason beside it.
+   // Edits to caps already on and deactivation stay available.
+-  const ledgerMissing = policy.ledger !== "ready";
+-  const ledgerBlocksOn = ledgerMissing && !enabled;
++  // A failed or pending read is not evidence that the ledger is unavailable.
++  // A refusal from a write is evidence, even if its follow-up read failed.
++  const ledgerBlocksOn =
++    policy.ledger !== "ready" &&
++    !enabled &&
++    (policy.ledgerRefused || (!policy.loading && !policy.error));
+   const canActivate =
+     draftOpen &&
+     !policy.loading &&
+@@ -181,7 +185,42 @@ function ScopedEditor({
+       setDraft(submitted);
+     }
+   };
+-  const denied = [401, 403].includes(admissionStatus(policy.error));
++  const status = admissionStatus(policy.error);
++  const denied = [401, 403].includes(status);
++  const draftReloadFailed =
++    draftOpen && !policy.ledgerRefused && status >= 500 && status < 600;
++  // Say what the read couldn't do without exposing server details. For a
++  // draft reload, put Retry where the Reload control was, below the form.
++  const readError = denied ? (
++    <Alert severity="error" data-testid="admission-denied">
++      Access denied. {admissionError(policy.error)}
++    </Alert>
++  ) : (
++    <Alert
++      severity="error"
++      data-testid="admission-error"
++      action={
++        <Button
++          size="small"
++          variant="outlined"
++          color="inherit"
++          onClick={reload}
++          disabled={policy.saving}
++          sx={{ height: 32, borderRadius: "6px", whiteSpace: "nowrap" }}
++        >
++          {draftReloadFailed ? "Retry" : "Try again"}
++        </Button>
++      }
++    >
++      {draftReloadFailed
++        ? "A server error prevented reloading the admission policy. Your draft is still here."
++        : isPendingSaveTimeout(policy.error)
++          ? draftOpen
++            ? policy.error.message
++            : "The server did not reply. Try again."
++          : "Couldn't load the admission policy for this organization. Check the organization you have selected, then try again."}
++    </Alert>
++  );
+   // One notice, beside the action blocked: Activate in an open draft, else
+   // the button that opens one.
+   const ledgerNoticeId = useId();
+@@ -255,7 +294,7 @@ function ScopedEditor({
+           {policy.notice.text}
+         </Alert>
+       )}
+-      {policy.loading && !draftOpen ? (
++      {policy.loading && (!draftOpen || policy.config === undefined) ? (
+         <Stack
+           data-testid="admission-loading"
+           role="status"
+@@ -267,38 +306,9 @@ function ScopedEditor({
+           </Typography>
+         </Stack>
+       ) : policy.error ? (
+-        <>
+-          {denied ? (
+-            <Alert severity="error" data-testid="admission-denied">
+-              Access denied. {admissionError(policy.error)}
+-            </Alert>
+-          ) : (
+-            // A plain sentence and one way out; the server's own wording
+-            // (codes, "organization mismatch") is not for this panel.
+-            <Alert
+-              severity="error"
+-              data-testid="admission-error"
+-              action={
+-                <Button
+-                  size="small"
+-                  variant="outlined"
+-                  color="inherit"
+-                  onClick={reload}
+-                  disabled={policy.saving}
+-                  sx={{ height: 32, borderRadius: "6px", whiteSpace: "nowrap" }}
+-                >
+-                  Try again
+-                </Button>
+-              }
+-            >
+-              {isPendingSaveTimeout(policy.error)
+-                ? draftOpen
+-                  ? policy.error.message
+-                  : "The server did not reply. Try again."
+-                : "Couldn't load the admission policy for this organization. Check the organization you have selected, then try again."}
+-            </Alert>
+-          )}
+-        </>
++        draftReloadFailed ? null : (
++          readError
++        )
+       ) : (
+         <>
+           <AdmissionPolicySummary
+@@ -359,7 +369,8 @@ function ScopedEditor({
+         </>
+       )}
+       {denied ? draftNavigation : form}
+-      {/* A failed read has its own Try again in the error notice. */}
++      {draftReloadFailed && readError}
++      {/* A failed read has its own retry action in the error notice. */}
+       {!(policy.error && !denied) && (
+         <Button
+           size="small"
+diff --git a/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.reload.test.jsx b/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.reload.test.jsx
+index a35b7d151..23b185744 100644
+--- a/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.reload.test.jsx
++++ b/frontend/src/sections/gateway/budgets/admission/AdmissionCapEditor.reload.test.jsx
+@@ -31,12 +31,24 @@ const ceiling = () => screen.getByLabelText("Per-run ceiling (USD)");
+ const setCeiling = (value) =>
+   fireEvent.change(ceiling(), { target: { value } });
+ 
+-async function openDraft() {
++async function openDraft({ active = false } = {}) {
+   const client = new QueryClient({
+     defaultOptions: { queries: { retry: false } },
+   });
+-  const config = { organization: "org-a", budgets: { policy_revision: 5 } };
+-  const backend = createFakeBackend({ config });
++  const config = {
++    organization: "org-a",
++    budgets: {
++      policy_revision: 5,
++      ...(active && {
++        admission_caps_enabled: true,
++        enabled: true,
++        fail_mode: "closed",
++        no_max_tokens: "clamp",
++      }),
++    },
++    ...(active && { routing: { agents: { max_run_usd: 10 } } }),
++  };
++  const backend = createFakeBackend({ config, ledger: "ready" });
+   get.mockImplementation(backend.get);
+   post.mockImplementation(backend.post);
+   render(
+@@ -55,14 +67,17 @@ async function openDraft() {
+   const reads = [];
+   get.mockImplementation((url, options) =>
+     url === ACTIVE_URL
+-      ? new Promise((resolve) => reads.push(resolve))
++      ? new Promise((resolve, reject) => reads.push({ resolve, reject }))
+       : backend.get(url, options),
+   );
+   const reply = (revision = 5) => ({
+     data: {
+       status: true,
+       admission_cap_ledger: "ready",
+-      result: { ...config, budgets: { policy_revision: revision } },
++      result: {
++        ...config,
++        budgets: { ...config.budgets, policy_revision: revision },
++      },
+     },
+   });
+   return { reads, reply };
+@@ -81,28 +96,76 @@ it("preserves the draft and edits typed while the policy is reloading", async ()
+   expect(button("Reloading admission policy…")).toBeDisabled();
+   expect(button("Activate draft")).toBeDisabled();
+   setCeiling("37.24");
+-  await act(async () => reads[0](reply()));
++  await act(async () => reads[0].resolve(reply()));
+ 
+   expect(ceiling()).toHaveValue(37.24);
+   expect(button("Activate draft")).toBeEnabled();
+   expect(post).not.toHaveBeenCalled();
+ });
+ 
+-it("keeps the draft after a read times out and ignores its reply after a newer reload", async () => {
+-  const { reads, reply } = await openDraft();
+-  vi.useFakeTimers();
++it("shows a server error, then loads the saved policy on retry without losing the draft", async () => {
++  const { reads, reply } = await openDraft({ active: true });
++  expect(
++    screen.getByText("Daily caps active in saved policy"),
++  ).toBeInTheDocument();
++  expect(button("Activate draft")).toBeEnabled();
++
+   fireEvent.click(button("Reload admission policy"));
+-  act(() => vi.advanceTimersByTime(PENDING_SAVE_TIMEOUT_MS));
++  await act(async () => reads[0].reject({ statusCode: 500 }));
+ 
+-  expect(screen.getByText(/The server did not reply/)).toBeInTheDocument();
+   expect(ceiling()).toHaveValue(29.14);
+-  fireEvent.click(button("Try again"));
+-  await act(async () => reads[1](reply(6)));
+-  setCeiling("37.24");
+-  await act(async () => reads[0](reply(5)));
++  expect(button("Activate draft")).toBeDisabled();
++  expect(screen.queryByText(/in this release/i)).not.toBeInTheDocument();
++  expect(screen.getByTestId("admission-error")).toHaveTextContent(
++    /server error/i,
++  );
++  const retry = button("Retry");
++  fireEvent.click(retry);
++  fireEvent.click(retry);
++  expect(reads).toHaveLength(2);
++  expect(ceiling()).toHaveValue(29.14);
++  expect(button("Reloading admission policy…")).toBeDisabled();
++  expect(screen.queryByText(/in this release/i)).not.toBeInTheDocument();
++  expect(button("Activate draft")).toBeDisabled();
++  expect(screen.queryByText("Daily caps inactive")).not.toBeInTheDocument();
++  expect(
++    screen.queryByText("No admission caps configured"),
++  ).not.toBeInTheDocument();
++  expect(
++    screen.getByRole("status", { name: "Loading admission policy" }),
++  ).toBeVisible();
++  await act(async () => reads[1].resolve(reply(6)));
+ 
+-  expect(ceiling()).toHaveValue(37.24);
++  expect(screen.getByText("Daily caps active in saved policy")).toBeVisible();
++  expect(screen.queryByTestId("admission-error")).not.toBeInTheDocument();
++  expect(ceiling()).toHaveValue(29.14);
+   expect(button("Activate draft")).toBeDisabled();
+   expect(screen.getByText(/The saved policy changed/)).toBeInTheDocument();
+   expect(post).not.toHaveBeenCalled();
+ });
++
++it.each(["success", "server error"])(
++  "keeps the draft after a timeout and ignores a late %s after a newer reload",
++  async (outcome) => {
++    const { reads, reply } = await openDraft();
++    vi.useFakeTimers();
++    fireEvent.click(button("Reload admission policy"));
++    act(() => vi.advanceTimersByTime(PENDING_SAVE_TIMEOUT_MS));
++
++    expect(screen.getByText(/The server did not reply/)).toBeInTheDocument();
++    expect(ceiling()).toHaveValue(29.14);
++    fireEvent.click(button("Try again"));
++    await act(async () => reads[1].resolve(reply(6)));
++    setCeiling("37.24");
++    await act(async () => {
++      if (outcome === "success") reads[0].resolve(reply(5));
++      else reads[0].reject({ statusCode: 500 });
++    });
++
++    expect(screen.queryByTestId("admission-error")).not.toBeInTheDocument();
++    expect(ceiling()).toHaveValue(37.24);
++    expect(button("Activate draft")).toBeDisabled();
++    expect(screen.getByText(/The saved policy changed/)).toBeInTheDocument();
++    expect(post).not.toHaveBeenCalled();
++  },
++);
+diff --git a/frontend/src/sections/gateway/budgets/admission/useAdmissionPolicy.js b/frontend/src/sections/gateway/budgets/admission/useAdmissionPolicy.js
+index 2843ca6c8..2fc8f96b0 100644
+--- a/frontend/src/sections/gateway/budgets/admission/useAdmissionPolicy.js
++++ b/frontend/src/sections/gateway/budgets/admission/useAdmissionPolicy.js
+@@ -33,7 +33,8 @@ export default function useAdmissionPolicy(
+   // on the config or beside a null result), "unknown" until it is read.
+   const [state, setState] = useState({
+     loading: true,
+-    config: null,
++    // Only a successful read can report an empty policy (null).
++    config: undefined,
+     ledger: "unknown",
+     error: null,
+   });
+@@ -75,7 +76,7 @@ export default function useAdmissionPolicy(
+             }
+             setState({
+               loading: false,
+-              config: null,
++              config: undefined,
+               ledger: "unknown",
+               error,
+             });
+@@ -148,7 +149,7 @@ export default function useAdmissionPolicy(
+       const current = await reload();
+       if (alive.current && current !== undefined) onApplied?.(current);
+       if (alive.current && [401, 403].includes(admissionStatus(error))) {
+-        setState({ loading: false, config: null, error });
++        setState({ loading: false, config: undefined, error });
+       }
+       if (alive.current && refusal !== null) {
+         setRefusedLedger(refusal);
+@@ -162,5 +163,13 @@ export default function useAdmissionPolicy(
+   };
+ 
+   const ledger = refusedLedger ?? state.ledger;
+-  return { ...state, ledger, notice, saving, reload, save };
++  return {
++    ...state,
++    ledger,
++    ledgerRefused: refusedLedger !== null,
++    notice,
++    saving,
++    reload,
++    save,
++  };
+ }
+-- 
+2.43.0
+

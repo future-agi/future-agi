@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sec-edgar-mcp"
+version: "1.0.0"
+name: "SEC EDGAR Filings MCP"
+description: "Local stdio MCP server retrieving US SEC EDGAR 10-K, 10-Q, 8-K filings, and XBRL company facts."
+vendor:
+  name: "US SEC"
+  domains:
+    - "sec.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "sec-filings"
+  - "fundamentals"
+  - "public-data"
+tags:
+  - "sec-edgar"
+  - "form-10k"
+  - "form-10q"
+  - "xbrl"
+  - "cik"
+docsUrl: "https://www.sec.gov/edgar/sec-api-documentation"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.sec.gov/edgar/sec-api-documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

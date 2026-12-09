@@ -284,87 +284,26 @@ def _launch(source_run, user, targets=(KEYS[0],), protected=()):
     )
 
 
-def _locked_version(run, *, test=(), train=(), unlocked=False, label="2026.11.1"):
-    """A locked version of ``run``'s pair whose splits put ``test`` and ``train`` there,
-    each a member of the run's suite that grades "refunded", a goal its environment
-    version grades."""
-    assert run.environment_version_id and run.suite_version_id
-    version = HarnessEnvironmentVersion._base_manager.get(id=run.environment_version_id)
-    documents = dict(version.documents or {})
-    catalogue = list(documents.get("sub_goals") or [])
-    if not any(goal.get("name") == "refunded" for goal in catalogue):
-        documents["sub_goals"] = [*catalogue, {"name": "refunded"}]
-        HarnessEnvironmentVersion._base_manager.filter(id=version.id).update(
-            documents=documents
-        )
-    members = HarnessSuiteMember.no_workspace_objects.filter(
-        suite_version_id=run.suite_version_id, scenario_key__in=[*test, *train]
-    )
-    for member in members:
-        member.content = {**(member.content or {}), "sub_goals": [{"name": "refunded"}]}
-        member.save(update_fields=["content"])
-    now = timezone.now()
-    locked_version = HarnessLockedVersion.no_workspace_objects.create(
-        environment=run.environment,
-        environment_version_id=run.environment_version_id,
-        suite_version_id=run.suite_version_id,
-        label=label,
-        locked_at=now,
-        unlocked_at=now if unlocked else None,
-        train_count=len(train),
-        test_count=len(test),
-    )
-    for member in members:
-        split = TaskSplit.TEST if member.scenario_key in test else TaskSplit.TRAIN
-        HarnessTaskSplit.no_workspace_objects.create(
-            scenario_id=member.scenario_id,
-            split=split,
-            first_locked_version=locked_version,
-        )
-        # The lock's roster, as lock_version writes it.
-        HarnessLockedVersionMember.no_workspace_objects.create(
-            locked_version=locked_version, scenario_id=member.scenario_id, split=split
-        )
-    return locked_version
-
-
-def _both_failing(environment):
-    """A finished run on which both scenarios failed "refunded"."""
-    run = _run(environment, key="both-failing")
-    _receipts(run, dict.fromkeys(KEYS, {"refunded": False}))
-    return run
-
-
-def _measured_by_the_sandbox(source_run, instrumentation="none"):
-    """The run's agent as a source agent that names ``instrumentation``: with "none", only
-    the sandbox's own measuring saw its model calls, in the agent's hidden project."""
-    execution = source_run.test_execution
-    version = execution.agent_version or execution.run_test.agent_version
-    store_agent(
-        agent_version_id=version.id,
-        agent=source_agent(instrumentation=instrumentation),
-        sdk_version="0.2.3",
-    )
-    ensure_simulation_project(agent_of_run(execution))
-
-
-def _tree(files=AGENT):
+def _tree(files=AGENT, *, modes=None):
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as archive:
         for path, data in files.items():
             member = tarfile.TarInfo(f"source/{path}")
             member.size = len(data)
+            member.mode = (modes or {}).get(path, 0o644)
             archive.addfile(member, io.BytesIO(data))
     return out.getvalue()
 
 
-def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT):
+def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT, base_modes=None):
     """A candidate added the engine's way on ``base``, with a preflight that passes."""
     with ExitStack() as stack:
         for one in _passing():
             stack.enter_context(one)
         stack.enter_context(
-            patch.object(engine, "source_archive", return_value=_tree(base))
+            patch.object(
+                engine, "source_archive", return_value=_tree(base, modes=base_modes)
+            )
         )
         return engine.add_candidate(
             fix_run, attempt=attempt, summary=f"attempt {attempt}", tree=tree or _tree()
@@ -1560,6 +1499,78 @@ class TestAddCandidate:
         patch_body = storage.objects[candidate.patch_object_key]
         assert _applied(tmp_path / "applied", base, patch_body) == tree
         assert b"prompts/system.md" not in patch_body
+
+    @pytest.mark.parametrize(
+        ("base_data", "data", "base_mode", "expected_mode"),
+        [
+            (None, b"#!/bin/sh\nexit 0\n", 0o644, 0o755),
+            (None, b"plain text\n", 0o644, 0o644),
+            (b"#!/bin/sh\nexit 1\n", b"#!/bin/sh\nexit 0\n", 0o755, 0o755),
+            (b"#!/bin/sh\nexit 1\n", b"#!/bin/sh\nexit 0\n", 0o644, 0o755),
+            (b"exit 1\n", b"#!/bin/sh\nexit 0\n", 0o644, 0o755),
+            (b"#!/bin/sh\nexit 1\n", b"exit 0\n", 0o755, 0o644),
+            (b"#!/bin/sh\nexit 0\n", b"#!/bin/sh\nexit 0\n", 0o644, 0o755),
+        ],
+        ids=[
+            "new-script",
+            "new-plain-file",
+            "edit-executable-script",
+            "edit-non-executable-shebang",
+            "add-shebang",
+            "remove-shebang",
+            "mode-only-change",
+        ],
+    )
+    def test_shipped_patch_modes_match_checked_archive(
+        self, source_run, storage, tmp_path, base_data, data, base_mode, expected_mode
+    ):
+        fix_run = _fix_run(source_run)
+        path = "tools/run.sh"
+        base = dict(BASE_AGENT)
+        if base_data is not None:
+            base[path] = base_data
+        files = {**base, path: data}
+        candidate = _candidate(
+            fix_run, tree=_tree(files), base=base, base_modes={path: base_mode}
+        )
+        runtime = _runtime(candidate.agent_version_id)
+        source = storage.objects[
+            _source_object_key(
+                fix_run.organization_id, runtime.source["archive_artifact_id"]
+            )
+        ]
+        with tarfile.open(fileobj=io.BytesIO(source), mode="r:gz") as archive:
+            member = archive.getmember(f"source/{path}")
+            assert member.mode == expected_mode
+            assert archive.extractfile(member).read() == data
+
+        # Match shipping's real git apply --index path, including the base index modes.
+        repo = tmp_path / "shipping"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "config", "core.filemode", "true"], check=True
+        )
+        for name, content in base.items():
+            target = repo / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            target.chmod(base_mode if name == path else 0o644)
+        subprocess.run(
+            ["git", "-C", str(repo), "add", "--", *sorted(base)], check=True
+        )
+        subprocess.run(
+            ["git", "-C", str(repo), "apply", "--index", "--binary", "-"],
+            input=storage.objects[candidate.patch_object_key],
+            capture_output=True,
+            check=True,
+        )
+        entry = subprocess.check_output(
+            ["git", "-C", str(repo), "ls-files", "--stage", "--", path]
+        )
+        assert entry.split()[0] == f"{0o100000 | expected_mode:o}".encode()
+        assert (repo / path).read_bytes() == data
+        assert bool((repo / path).stat().st_mode & 0o111) == (expected_mode == 0o755)
 
     def test_refuses_a_tree_over_the_unpacked_limit(self, source_run, settings):
         settings.AGENT_FIX_MAX_TREE_BYTES = 10

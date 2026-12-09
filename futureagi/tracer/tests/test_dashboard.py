@@ -1278,6 +1278,263 @@ def test_dashboard_dataset_worker_includes_authorized_legacy_null_dataset(
     assert any(config.get("workspace_id") == "" for config in builder_configs)
 
 
+def _dashboard_workspace_member(organization, workspace):
+    """A signed-in workspace member (not an admin) and their API client."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from conftest import WorkspaceAwareAPIClient
+    from tfc.constants.levels import Level
+
+    person = User.objects.create_user(
+        email=f"member-{uuid.uuid4()}@example.test",
+        name="Workspace member",
+        organization=organization,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=person,
+        organization=organization,
+        defaults={"level": Level.MEMBER, "role": "Member", "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=person,
+        workspace=workspace,
+        defaults={
+            "level": Level.WORKSPACE_MEMBER,
+            "role": "workspace_member",
+            "organization_membership": membership,
+            "is_active": True,
+        },
+    )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=person)
+    client.set_workspace(workspace)
+    return person, client
+
+
+def _no_access_grant(member, granted_by):
+    return {
+        "user_id": str(member.pk),
+        "level": "none",
+        "granted_by": {"id": str(granted_by.pk), "name": granted_by.name},
+        "granted_at": "2026-11-01T00:00:00+00:00",
+    }
+
+
+def _dataset_row_count_query(**extra):
+    return {
+        "granularity": "day",
+        "time_range": {"preset": "30D"},
+        "metrics": [
+            {
+                "id": "row_count",
+                "name": "row_count",
+                "type": "system_metric",
+                "source": "datasets",
+                "aggregation": "count",
+            }
+        ],
+        "filters": [],
+        "breakdowns": [],
+        **extra,
+    }
+
+
+@pytest.mark.django_db
+def test_dashboard_dataset_widget_hides_dataset_denied_to_requesting_user(
+    organization,
+    workspace,
+    user,
+):
+    from django.db import DatabaseError
+
+    from model_hub.models.dataset_share import DatasetAccessRecord
+
+    denied = Dataset.no_workspace_objects.create(
+        name="Denied to one member",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    open_dataset = Dataset.no_workspace_objects.create(
+        name="Open to the workspace",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    blocked_member, blocked_client = _dashboard_workspace_member(
+        organization, workspace
+    )
+    _default_member, default_client = _dashboard_workspace_member(
+        organization, workspace
+    )
+    DatasetAccessRecord.objects.create(
+        dataset=denied,
+        grants=[_no_access_grant(blocked_member, user)],
+    )
+
+    scopes = {}
+    for name, client in (("blocked", blocked_client), ("default", default_client)):
+        # Stop right after the scope is frozen; no ClickHouse read is needed
+        # to see which datasets this user's widget would aggregate.
+        with patch(
+            "tracer.views.dashboard._bind_dashboard_annotation_completeness",
+            side_effect=DatabaseError("stop after scope"),
+        ) as bind:
+            response = client.post(
+                "/tracer/dashboard/query/",
+                _dataset_row_count_query(project_ids=[]),
+                format="json",
+            )
+        assert response.status_code == 503
+        assert bind.call_count == 1
+        scopes[name] = bind.call_args.args[0]["dataset_ids"]
+
+    # The per-dataset "none" grant hides the dataset's aggregates from that
+    # user only; a member with default access still sees it.
+    assert str(denied.id) not in scopes["blocked"]
+    assert str(open_dataset.id) in scopes["blocked"]
+    assert str(denied.id) in scopes["default"]
+    assert str(open_dataset.id) in scopes["default"]
+
+
+@pytest.mark.django_db
+def test_dashboard_dataset_scope_without_user_fails_closed_on_restricted_datasets(
+    organization,
+    workspace,
+    user,
+):
+    from model_hub.models.dataset_share import DatasetAccessRecord
+
+    def dataset(name):
+        return Dataset.no_workspace_objects.create(
+            name=name,
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+
+    granted = dataset("Has a member grant")
+    narrowed = dataset("Has a narrowed workspace level")
+    plain = dataset("No access record")
+    defaults = dataset("Access record at defaults")
+    member, _client = _dashboard_workspace_member(organization, workspace)
+    DatasetAccessRecord.objects.create(
+        dataset=granted,
+        grants=[_no_access_grant(member, user)],
+    )
+    DatasetAccessRecord.objects.create(dataset=narrowed, workspace_level="view")
+    DatasetAccessRecord.objects.create(dataset=defaults)
+
+    scoped = _materialize_dashboard_query_scope(
+        _dataset_row_count_query(project_ids=[], dataset_ids=[]),
+        workspace,
+        trace_metrics=[],
+        dataset_metrics=[{"source": "datasets"}],
+    )
+
+    assert str(granted.id) not in scoped["dataset_ids"]
+    assert str(narrowed.id) not in scoped["dataset_ids"]
+    assert str(plain.id) in scoped["dataset_ids"]
+    assert str(defaults.id) in scoped["dataset_ids"]
+
+
+@pytest.mark.django_db
+def test_dashboard_dataset_worker_replay_fails_closed_on_restricted_dataset(
+    organization,
+    workspace,
+    user,
+):
+    from model_hub.models.dataset_share import DatasetAccessRecord
+
+    restricted = Dataset.no_workspace_objects.create(
+        name="Restricted dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    plain = Dataset.no_workspace_objects.create(
+        name="Default access dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    member, _client = _dashboard_workspace_member(organization, workspace)
+    DatasetAccessRecord.objects.create(
+        dataset=restricted,
+        grants=[_no_access_grant(member, user)],
+    )
+
+    def replay(dataset_ids):
+        query_config = _dataset_row_count_query(
+            project_ids=[],
+            dataset_ids=[str(value) for value in dataset_ids],
+        )
+        builder_configs = []
+        with (
+            patch(
+                "tracer.views.dashboard.DatasetQueryBuilder",
+                _recording_dashboard_builder(builder_configs),
+            ),
+            patch(
+                "tracer.views.dashboard.get_clickhouse_client",
+                return_value=object(),
+            ),
+            patch(
+                "tracer.views.dashboard.AnalyticsQueryService",
+                return_value=_DashboardFullWindowAnalytics(),
+            ),
+        ):
+            response = DashboardWidgetViewSet()._execute_ch_query_config(
+                query_config,
+                workspace,
+                _exact_worker=True,
+                cache_identity_override={
+                    "workspace_id": str(workspace.id),
+                    "query_config": query_config,
+                },
+            )
+        return response, builder_configs
+
+    # A replay has no user to check grants for, so a frozen scope naming a
+    # restricted dataset is refused rather than read or silently narrowed.
+    for dataset_ids in ([restricted.id], [restricted.id, plain.id]):
+        response, builder_configs = replay(dataset_ids)
+        assert response.status_code == 400
+        assert not any(
+            str(restricted.id) in (config.get("dataset_ids") or [])
+            for config in builder_configs
+        )
+
+    response, builder_configs = replay([plain.id])
+    assert response.status_code == 200
+    assert any(
+        config.get("dataset_ids") == [str(plain.id)] for config in builder_configs
+    )
+
+
+@pytest.mark.django_db
+@patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
+@patch.object(DashboardWidgetViewSet, "_execute_ch_query_config")
+def test_saved_widget_query_reads_as_the_requesting_user(
+    mock_execute,
+    _mock_ch_enabled,
+    auth_client,
+    dashboard,
+    dashboard_widget,
+    user,
+):
+    mock_execute.side_effect = RuntimeError("stop after dispatch")
+
+    response = auth_client.post(
+        f"/tracer/dashboard/{dashboard.id}/widgets/{dashboard_widget.id}/query/"
+    )
+
+    assert response.status_code == 400
+    assert mock_execute.call_count == 1
+    assert mock_execute.call_args.kwargs.get("user") == user
+
+
 def test_join_alias_prefixing_never_rewrites_quoted_customer_data():
     clause = (
         "project_id IN %(project_ids)s "
@@ -6442,7 +6699,9 @@ class TestDashboardQueryBuilder:
         builder = DashboardQueryBuilder(config)
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        assert "sum(cost)" in sql
+        ratio = "span_attr_num['fi.sampling.ratio']"
+        stamp = "span_attr_str['fi.sampling.ratio.validated'] = 'true'"
+        assert f"sum(cost / if({stamp} AND {ratio} > 0 AND {ratio} <= 1, {ratio}, 1.0)) AS value" in sql
 
     def test_system_metric_median_aggregation(self):
         config = {
@@ -8576,9 +8835,10 @@ class TestFrontendPayloadSimulation:
         builder = DashboardQueryBuilder(config)
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        # count() aggregation doesn't reference the column, just verify query builds
+        # Count spans with this string key, including the reciprocal sampling weight.
         assert "FROM spans" in sql
-        assert "count()" in sql
+        assert "mapContains(span_attr_str, %(custom_metric_attr_key)s)" in sql
+        assert "sum(1.0 / " in sql
 
     # --- Multiple metrics at once ---
 
@@ -11898,8 +12158,25 @@ class TestDashboardWorkspaceIsolation:
     ):
         other = self._other_ws_dashboard(organization, user)
         response = auth_client.get(f"/tracer/dashboard/{other.id}/")
-        assert response.status_code == 400
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
         assert "Other WS Dashboard" not in response.content.decode()
+
+    @pytest.mark.django_db
+    def test_retrieve_missing_dashboard_returns_not_found(self, auth_client):
+        response = auth_client.get(f"/tracer/dashboard/{uuid.uuid4()}/")
+        assert response.status_code == 404
+        body = response.json()
+        assert body["code"] == "not_found"
+        assert body["message"] == "Dashboard not found."
+
+    @pytest.mark.django_db
+    def test_retrieve_deleted_dashboard_returns_not_found(self, auth_client, dashboard):
+        dashboard.deleted = True
+        dashboard.save(update_fields=["deleted"])
+        response = auth_client.get(f"/tracer/dashboard/{dashboard.id}/")
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
 
     @pytest.mark.django_db
     def test_update_other_workspace_dashboard_is_blocked(

@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.hireright.com/",
+    "sha256": "93f6430a357d8765fdf9eba02d38529de77b103378c91ed5be861b5b8b68237f"
+  },
+  "tools": [
+    {
+      "name": "list_hr_orders",
+      "title": "List HireRight hr orders",
+      "description": "Retrieve a paginated list of hr orders from HireRight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_order",
+      "title": "Get HireRight hr order",
+      "description": "Fetch full details for one HireRight hr order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "HireRight hr order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hr_orders",
+      "title": "Search HireRight hr orders",
+      "description": "Search and filter HireRight hr orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hr orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hr_order",
+      "title": "Create HireRight hr order",
+      "description": "Create a new hr order record in HireRight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package_code": {
+            "type": "string",
+            "description": "Configured HireRight screening package"
+          },
+          "applicant_email": {
+            "type": "string",
+            "description": "Applicant email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "package_code",
+          "applicant_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hr_order",
+      "title": "Update HireRight hr order",
+      "description": "Update fields on an existing HireRight hr order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "HireRight hr order identifier"
+          },
+          "package_code": {
+            "type": "string",
+            "description": "Configured HireRight screening package"
+          },
+          "applicant_email": {
+            "type": "string",
+            "description": "Applicant email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hr_order",
+      "title": "Delete HireRight hr order",
+      "description": "Permanently delete a hr order from HireRight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "HireRight hr order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_i9_cases",
+      "title": "List HireRight i9 cases",
+      "description": "Retrieve a paginated list of i9 cases from HireRight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/i9/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum i9 cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_i9_case",
+      "title": "Get HireRight i9 case",
+      "description": "Fetch full details for one HireRight i9 case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/i9/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "HireRight i9 case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_i9_case",
+      "title": "Create HireRight i9 case",
+      "description": "Create a new i9 case record in HireRight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/i9/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_email": {
+            "type": "string",
+            "description": "New hire email address"
+          },
+          "hire_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD employment start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "employee_email",
+          "hire_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_i9_case",
+      "title": "Update HireRight i9 case",
+      "description": "Update fields on an existing HireRight i9 case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/i9/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "HireRight i9 case identifier"
+          },
+          "employee_email": {
+            "type": "string",
+            "description": "New hire email address"
+          },
+          "hire_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD employment start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mvr_checks",
+      "title": "List HireRight mvr checks",
+      "description": "Retrieve a paginated list of mvr checks from HireRight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mvr/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mvr checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mvr_check",
+      "title": "Get HireRight mvr check",
+      "description": "Fetch full details for one HireRight mvr check by mvr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mvr/requests/{mvr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mvr_id": {
+            "type": "string",
+            "description": "HireRight mvr check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "mvr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mvr_check",
+      "title": "Create HireRight mvr check",
+      "description": "Create a new mvr check record in HireRight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mvr/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_license_state": {
+            "type": "string",
+            "description": "2-letter issuing US state"
+          },
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "driver_license_state",
+          "applicant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drug_tests",
+      "title": "List HireRight drug tests",
+      "description": "Retrieve a paginated list of drug tests from HireRight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drug-screening/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drug tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drug_test",
+      "title": "Get HireRight drug test",
+      "description": "Fetch full details for one HireRight drug test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drug-screening/orders/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "HireRight drug test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drug_test",
+      "title": "Create HireRight drug test",
+      "description": "Create a new drug test record in HireRight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/drug-screening/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "panel_code": {
+            "type": "string",
+            "description": "5-panel or DOT 10-panel code"
+          },
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "panel_code",
+          "applicant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drug_test",
+      "title": "Delete HireRight drug test",
+      "description": "Permanently delete a drug test from HireRight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/drug-screening/orders/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "HireRight drug test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_adjudication_score",
+      "title": "Check HireRight adjudication status",
+      "description": "Retrieve automated Meets Company Standards vs Review Required matrix outcome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{order_id}/adjudication"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "HireRight order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_everify_status",
+      "title": "Poll HireRight E-Verify result",
+      "description": "Check DHS/SSA Employment Authorized or TNC status for a Form I-9 case.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/i9/cases/{case_id}/everify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Form I-9 case ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hireright.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

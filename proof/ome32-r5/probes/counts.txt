@@ -1,0 +1,16 @@
+OME-32 r5 probes4 shard (re-run of the 4 prior probes at FINAL)
+inputs: sha256sum -c SHA256SUMS -> 7/7 OK (prior-probes/SHA256SUMS 4/4 OK)
+trees: BASE=392343473b5b9929bd4fe39c61ac92356c6bb6cd R4=f9cbb8b6f19277441169b43362b1689409162f07 FINAL=0c7f99bc7e098c16ad4e7c15026c65c76ee46cbc
+BASE and R4 columns reused from /srv/fleet/work/r5proof/probes/cases-base.tsv and cases-r4.tsv (same 208 case ids); R4 not re-run
+FINAL run (go1.26.10, GOPROXY=off, proxies to 127.0.0.1:9) in detached worktree: go test -count=1 -v -run '^TestLens' ./internal/models/ ; -run '^TestLensStreamErrorEvents$' ./internal/server/ ; -run '^TestLens_depth' ./internal/privacy/ ; extracted with the unchanged extract.sh
+build: all 4 probe files compiled at FINAL (no build failures, no panics, no SLOW); models/privacy pkg FAIL = expected LEAK subtests, server ok
+total cases: 208 (verify 43, verify-cut 9, verify-cutscan 4, server 3, depth subtests 148 = 135 + PrivacyPath 13, Multi cut-text 1); join by id, 0 missing, 0 duplicate ids
+LEAK: BASE 136, R4 66, FINAL 66
+NEW leaks (OK at R4, LEAK at FINAL): 0 -> []
+fixed at FINAL (LEAK at R4, OK at FINAL): 0
+status changes R4 -> FINAL: 0
+FINAL vs prior TIP 6552b189 (probes/cases-tip.tsv), b7c2327c (probes2/cases-final.tsv), 97f1fac9 (probes3/cases-final.tsv): 0 differences each (sorted)
+OK at BASE, LEAK at FINAL: 0; LEAK at BASE, OK at FINAL: 70
+all 66 FINAL leaks also LEAK at R4 and at BASE
+acceptance (LEAK final <= LEAK R4, NEW=0): PASS
+raw logs (payload-bearing) deleted

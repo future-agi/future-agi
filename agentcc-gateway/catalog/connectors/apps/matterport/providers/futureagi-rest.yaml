@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "matterport"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/matterport/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Matterport API key"
+      help: "API credential from your Matterport developer settings."
+      helpUrl: "https://matterport.github.io/showcase-sdk/"
+  verify:
+    tool: "list_twin_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://matterport.github.io/showcase-sdk/"
+    format: "openapi-3"
+    sha256: "dd6c4832df7648950e809119b968bf2c6c790ae5338087c2223ea2544281641d"
+    licence: "Vendor API specification at matterport.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://matterport.github.io/showcase-sdk/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

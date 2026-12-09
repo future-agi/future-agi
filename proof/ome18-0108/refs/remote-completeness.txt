@@ -1,0 +1,2 @@
++ compare advertised object IDs against native head tracking refs and tags
+advertised rows=247 local ref rows=249

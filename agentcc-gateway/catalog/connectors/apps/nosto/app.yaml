@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nosto"
+version: "1.0.0"
+name: "Nosto"
+description: "Commerce Experience Platform powering AI product recommendations, category merchandising, and UGC."
+vendor:
+  name: "Nosto Solutions"
+  domains:
+    - "nosto.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-personalization"
+  - "merchandising"
+  - "retail"
+tags:
+  - "cxe"
+  - "recommendations"
+  - "ugc"
+  - "merchandising"
+docsUrl: "https://docs.nosto.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nosto.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

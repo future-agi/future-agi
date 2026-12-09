@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.cashfree.com/docs/api-reference/pg/latest",
+    "sha256": "553e40cd5286b1350afcb465799cc1482146379b8410a82e5fd90fc26fdf836e"
+  },
+  "tools": [
+    {
+      "name": "list_cf_orders",
+      "title": "List Cashfree Payments cf orders",
+      "description": "Retrieve a paginated list of cf orders from Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_order",
+      "title": "Get Cashfree Payments cf order",
+      "description": "Fetch full details for one Cashfree Payments cf order by cf_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/orders/{cf_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/EXPIRED"
+          },
+          "cf_order_id": {
+            "type": "string",
+            "description": "Cashfree Payments cf order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "cf_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_order",
+      "title": "Create Cashfree Payments cf order",
+      "description": "Create a new cf order record in Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pg/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/EXPIRED"
+          },
+          "order_amount": {
+            "type": "number",
+            "description": "Order total INR"
+          },
+          "order_currency": {
+            "type": "string",
+            "description": "INR"
+          },
+          "customer_details": {
+            "type": "object",
+            "description": "Customer phone and ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "order_amount",
+          "order_currency",
+          "customer_details"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_order",
+      "title": "Update Cashfree Payments cf order",
+      "description": "Update fields on an existing Cashfree Payments cf order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/pg/orders/{cf_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/EXPIRED"
+          },
+          "cf_order_id": {
+            "type": "string",
+            "description": "Cashfree Payments cf order identifier"
+          },
+          "order_amount": {
+            "type": "number",
+            "description": "Order total INR"
+          },
+          "order_currency": {
+            "type": "string",
+            "description": "INR"
+          },
+          "customer_details": {
+            "type": "object",
+            "description": "Customer phone and ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "cf_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_payment_links",
+      "title": "List Cashfree Payments cf payment links",
+      "description": "Retrieve a paginated list of cf payment links from Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf payment links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_payment_link",
+      "title": "Get Cashfree Payments cf payment link",
+      "description": "Fetch full details for one Cashfree Payments cf payment link by cf_payment_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/links/{cf_payment_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/CANCELLED"
+          },
+          "cf_payment_link_id": {
+            "type": "string",
+            "description": "Cashfree Payments cf payment link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "cf_payment_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_payment_link",
+      "title": "Create Cashfree Payments cf payment link",
+      "description": "Create a new cf payment link record in Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pg/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/CANCELLED"
+          },
+          "link_id": {
+            "type": "string",
+            "description": "Unique link ID"
+          },
+          "link_amount": {
+            "type": "number",
+            "description": "Payable amount"
+          },
+          "link_purpose": {
+            "type": "string",
+            "description": "Payment memo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "link_id",
+          "link_amount",
+          "link_purpose"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_payment_link",
+      "title": "Delete Cashfree Payments cf payment link",
+      "description": "Permanently delete a cf payment link from Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/pg/links/{cf_payment_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_status": {
+            "type": "string",
+            "description": "ACTIVE/PAID/CANCELLED"
+          },
+          "cf_payment_link_id": {
+            "type": "string",
+            "description": "Cashfree Payments cf payment link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "cf_payment_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_beneficiaries",
+      "title": "List Cashfree Payments cf beneficiaries",
+      "description": "Retrieve a paginated list of cf beneficiaries from Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/payout/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifsc": {
+            "type": "string",
+            "description": "Filter by IFSC prefix"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf beneficiaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_beneficiary",
+      "title": "Get Cashfree Payments cf beneficiary",
+      "description": "Fetch full details for one Cashfree Payments cf beneficiary by cf_beneficiary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/payout/beneficiaries/{cf_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifsc": {
+            "type": "string",
+            "description": "Filter by IFSC prefix"
+          },
+          "cf_beneficiary_id": {
+            "type": "string",
+            "description": "Cashfree Payments cf beneficiary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "cf_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_beneficiary",
+      "title": "Create Cashfree Payments cf beneficiary",
+      "description": "Create a new cf beneficiary record in Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pg/payout/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifsc": {
+            "type": "string",
+            "description": "Filter by IFSC prefix"
+          },
+          "bene_id": {
+            "type": "string",
+            "description": "Beneficiary identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account holder name"
+          },
+          "bank_account": {
+            "type": "string",
+            "description": "Bank account number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "bene_id",
+          "name",
+          "bank_account"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_beneficiary",
+      "title": "Delete Cashfree Payments cf beneficiary",
+      "description": "Permanently delete a cf beneficiary from Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/pg/payout/beneficiaries/{cf_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifsc": {
+            "type": "string",
+            "description": "Filter by IFSC prefix"
+          },
+          "cf_beneficiary_id": {
+            "type": "string",
+            "description": "Cashfree Payments cf beneficiary identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "cf_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_settlements",
+      "title": "List Cashfree Payments cf settlements",
+      "description": "Retrieve a paginated list of cf settlements from Cashfree Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/settlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf settlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_settlement",
+      "title": "Get Cashfree Payments cf settlement",
+      "description": "Fetch full details for one Cashfree Payments cf settlement by cf_settlement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/settlements/{cf_settlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "cf_settlement_id": {
+            "type": "string",
+            "description": "Cashfree Payments cf settlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "cf_settlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cf_settlements",
+      "title": "Search Cashfree Payments cf settlements",
+      "description": "Search and filter Cashfree Payments cf settlements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pg/settlements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cf settlements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_cf_bank_acct",
+      "title": "Cashfree Penny-Drop Verification",
+      "description": "Verify Indian bank account ownership via penny-drop or penniless rail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/pg/verification/bank-account/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bank_account": {
+            "type": "string",
+            "description": "Account number"
+          },
+          "ifsc": {
+            "type": "string",
+            "description": "11-char IFSC code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "bank_account",
+          "ifsc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "initiate_cf_refund",
+      "title": "Create Cashfree Order Refund",
+      "description": "Refund an order via instant or standard bank settlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/pg/orders/{order_id}/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Cashfree order ID"
+          },
+          "refund_amount": {
+            "type": "number",
+            "description": "Refund amount"
+          },
+          "refund_id": {
+            "type": "string",
+            "description": "Unique refund ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cashfree.com",
+        "required": [
+          "order_id",
+          "refund_amount",
+          "refund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

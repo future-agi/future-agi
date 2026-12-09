@@ -1,0 +1,80 @@
++ git -C /srv/fleet/work/w1 rev-list --stdin over captured local-ref snapshot tips; git -C /srv/fleet/work/w1 cat-file --batch-check for each commit:path (see history-proof.sh and all-reachable-commits.tsv)
+NEW	25
+OLD	24
+absent	2714
+other	4
+
++ for every other-body commit: git ls-tree <sha> -- <path>; git show -s --format=%H,%P,%s <sha>
+6bb0d490afc0d0eabb488da72c2faaa6b4085f73 746f95bff038e887604ec12acafd754c0722023c test: the 0108 foreign key swap and the old-image erase probe are classified SQL sites, 0108 is listed after the bridge, and the 0108 reverse/re-apply test reports its own failure
+100644 blob ad51537d5f809c611e11d056d03ef9d6bb6dd4d4	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+746f95bff038e887604ec12acafd754c0722023c 4cca67540ce0201e28b35513f18681a0e9caed03 fix(agentcc): per-app upstream clients cascade with their organization in the database; hosted phases accept 0108
+100644 blob ad51537d5f809c611e11d056d03ef9d6bb6dd4d4	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+b026a77a274f1aa6e9e974fe776f1e631da8441e 657e35f32a70e5dc55842b0bf780a790919fa6e8 test: the 0108 foreign key swap and the old-image erase probe are classified SQL sites, 0108 is listed after the bridge, and the 0108 reverse/re-apply test reports its own failure
+100644 blob ad51537d5f809c611e11d056d03ef9d6bb6dd4d4	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+657e35f32a70e5dc55842b0bf780a790919fa6e8 971637080b501b3a439534f3972ca7e2c2bcf6e5 fix(agentcc): per-app upstream clients cascade with their organization in the database; hosted phases accept 0108
+100644 blob ad51537d5f809c611e11d056d03ef9d6bb6dd4d4	futureagi/agentcc/migrations/0108_mcp_upstream_client_per_app.py
+
++ git diff OLD_blob other_blob -- (migration body differences only)
+diff --git a/aed7a753eaf15255d7a94df685002bb3405f452a b/ad51537d5f809c611e11d056d03ef9d6bb6dd4d4
+index aed7a753e..ad51537d5 100644
+--- a/aed7a753eaf15255d7a94df685002bb3405f452a
++++ b/ad51537d5f809c611e11d056d03ef9d6bb6dd4d4
+@@ -1,6 +1,47 @@
+ import django.db.models.deletion
+ from django.db import migrations, models
+ 
++# Django creates app_organization's foreign key with no ON DELETE in the
++# database (NO ACTION, DEFERRABLE INITIALLY DEFERRED); its collector cascades.
++# After a rollback, the previous image's Organization hard erase does not know
++# this field, so its deferred check would refuse the commit for any organization
++# that owns per-app clients. The database cascades instead, still deferred.
++# The constraint keeps Django's own (hashed) name, looked up here, and Django's
++# migration state is unchanged: the model already says CASCADE.
++_REPLACE_APP_ORGANIZATION_FK = """
++DO $$
++DECLARE
++    fk_name text;
++    found integer := 0;
++BEGIN
++    FOR fk_name IN
++        SELECT c.conname
++          FROM pg_constraint c
++          JOIN pg_attribute a
++            ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
++         WHERE c.conrelid = 'agentcc_mcp_upstream_client'::regclass
++           AND c.contype = 'f'
++           AND a.attname = 'app_organization_id'
++    LOOP
++        found := found + 1;
++        EXECUTE format(
++            'ALTER TABLE agentcc_mcp_upstream_client DROP CONSTRAINT %%I', fk_name
++        );
++        EXECUTE format(
++            'ALTER TABLE agentcc_mcp_upstream_client ADD CONSTRAINT %%I '
++            'FOREIGN KEY (app_organization_id) REFERENCES accounts_organization(id) '
++            '%s DEFERRABLE INITIALLY DEFERRED',
++            fk_name
++        );
++    END LOOP;
++    IF found <> 1 THEN
++        RAISE EXCEPTION
++            'expected one foreign key on agentcc_mcp_upstream_client.app_organization_id, found %%', found;
++    END IF;
++END
++$$;
++"""
++
+ 
+ class Migration(migrations.Migration):
+     dependencies = [
+@@ -24,6 +65,10 @@ class Migration(migrations.Migration):
+                 to="accounts.organization",
+             ),
+         ),
++        migrations.RunSQL(
++            sql=_REPLACE_APP_ORGANIZATION_FK % "ON DELETE CASCADE",
++            reverse_sql=_REPLACE_APP_ORGANIZATION_FK % "ON DELETE NO ACTION",
++        ),
+         migrations.AddField(
+             model_name="agentccmcpupstreamclient",
+             name="metadata_digest",

@@ -2,6 +2,7 @@ import structlog
 from django.core.cache import cache
 from django.utils import timezone
 
+from accounts.services.auth_cache import cache_access_token
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -13,37 +14,12 @@ from accounts.models.auth_token import (
 logger = structlog.get_logger(__name__)
 
 
-def accept_pending_invites(user):
-    """Accept every unexpired pending invite for this user.
-
-    Signing in, finishing 2FA or a passkey, or loading orgs in an
-    already-open session is the existing user's accept. A first
-    membership in another org stays inactive until this runs.
-    """
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-
-    pending_invites = list(
-        OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            status=InviteStatus.PENDING,
-        )
-    )
-    for pending in pending_invites:
-        if pending.is_expired:
-            continue
-        try:
-            pending.accept(user)
-        except ValueError:
-            logger.exception(
-                "invite_accept_failed",
-                user_id=str(user.id),
-                organization_id=str(pending.organization_id),
-            )
-
-
-def issue_tokens(user):
+def issue_tokens(user, *, interactive=False):
     """Create access + refresh tokens for the user.
     Extracted from CustomTokenObtainPairView.post().
+    `interactive` is set only by a caller that has just checked the person's credential
+    (a password, a second factor, a passkey): the new session then starts with an
+    interactive-check time. Nothing else may set it.
     Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     """
     accept_pending_invites(user)
@@ -74,14 +50,17 @@ def issue_tokens(user):
         auth_type=AuthTokenType.ACCESS.value,
         last_used_at=timezone.now(),
         is_active=True,
+        interactive_auth_at=timezone.now() if interactive else None,
     )
     access_token_encrypted = generate_encrypted_message(
         {"user_id": str(user.id), "id": str(access_token.id)}
     )
-    cache.set(
-        f"access_token_{str(access_token.id)}",
-        {"token": access_token_encrypted, "user": user},
+    cache_access_token(
+        str(access_token.id),
+        access_token_encrypted,
+        user,
         timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+        cache_backend=cache,
     )
 
     return {
@@ -121,10 +100,12 @@ def issue_sos_tokens(user):
     access_token_encrypted = generate_encrypted_message(
         {"user_id": str(user.id), "id": str(access_token.id)}
     )
-    cache.set(
-        f"access_token_{str(access_token.id)}",
-        {"token": access_token_encrypted, "user": user},
+    cache_access_token(
+        str(access_token.id),
+        access_token_encrypted,
+        user,
         timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+        cache_backend=cache,
     )
 
     return {

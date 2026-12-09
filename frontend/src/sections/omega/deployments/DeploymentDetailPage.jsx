@@ -1,0 +1,327 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import Typography from "@mui/material/Typography";
+import LoadingButton from "@mui/lab/LoadingButton";
+import { alpha } from "@mui/material/styles";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "react-router-dom";
+
+import { useDeploymentsApi } from "./api/DeploymentsApiContext";
+import { deploymentKeys, useDeployment, useScope } from "./api/queries";
+import DeployIcon from "./components/DeployIcon";
+import DeploymentErrorState from "./components/DeploymentErrorState";
+import DeploymentsFrame from "./components/DeploymentsFrame";
+import SessionGate, { LoadingRows } from "./components/SessionGate";
+import { QuietTag } from "./components/StatusChip";
+import {
+  DeploymentEnvSecretsPane,
+  DeploymentLiveLogs,
+  DeploymentOverviewMetrics,
+  DeploymentRevisionsPane,
+  DeploymentTracesPane,
+  TestEndpointDialog,
+} from "./detail/DeploymentLiveWorkspace";
+import {
+  DEPLOYMENT_TABS,
+  deploymentPath,
+  deploymentsPath,
+} from "./lib/links";
+
+const TAB_LABELS = {
+  overview: "Overview & Metrics",
+  logs: "Live Logs",
+  revisions: "Revisions",
+  runs: "Traces & Runs",
+  settings: "Settings & Scaling",
+};
+
+const TAB_ORDER = ["overview", "logs", "revisions", "runs", "settings"];
+
+const BACK = { href: deploymentsPath(), label: "Deployments" };
+const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
+
+const pendingTitle = (id) => `Deployment · ${id}`;
+
+function DetailBody({ id, tab }) {
+  const navigate = useNavigate();
+  const api = useDeploymentsApi();
+  const queryClient = useQueryClient();
+  const scope = useScope();
+  const query = useDeployment(id);
+  const deployment = query.data;
+  const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
+
+  const [testOpen, setTestOpen] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [actionBusy, setActionBusy] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
+
+  if (query.isLoading || !deployment) {
+    return (
+      <DeploymentsFrame
+        title={pendingTitle(id)}
+        documentTitle="Deployment · Deployments"
+        back={BACK}
+        testId="omega-tab-deployment-detail"
+      >
+        {query.isLoading ? (
+          <LoadingRows />
+        ) : (
+          <DeploymentErrorState
+            error={query.error}
+            onRetry={() => query.refetch()}
+          />
+        )}
+      </DeploymentsFrame>
+    );
+  }
+
+  const isLive =
+    !deployment.stopped &&
+    String(deployment.status || "live").toLowerCase() === "live";
+  const readyReplicas = deployment.readyReplicas ?? deployment.replicas ?? 2;
+  const totalReplicas = deployment.replicas ?? readyReplicas;
+  const endpointUrl =
+    deployment.url || `https://${deployment.name}.agents.futureagi.com`;
+
+  const copyUrl = () => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(endpointUrl).catch(() => {});
+    }
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 1600);
+  };
+
+  const handleRedeploy = async () => {
+    setActionBusy("redeploy");
+    setActionNotice("");
+    try {
+      await api.redeployLive(deployment.id, {
+        summary: "Manual redeploy triggered from Operations Workspace",
+      });
+      setActionNotice("Triggered zero-downtime redeploy — new revision is live.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
+        queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
+        queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
+      ]);
+    } finally {
+      setActionBusy("");
+    }
+  };
+
+  const handleRollback = async () => {
+    const prev = deployment.previousRevision || "rev_20261204_02";
+    setActionBusy("rollback");
+    setActionNotice("");
+    try {
+      await api.rollbackLive(deployment.id, prev, "Quick rollback from top bar");
+      setActionNotice(`Rolled back live traffic to ${prev}.`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
+        queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
+        queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
+      ]);
+    } finally {
+      setActionBusy("");
+    }
+  };
+
+  const panels = {
+    overview: <DeploymentOverviewMetrics deployment={deployment} />,
+    logs: <DeploymentLiveLogs deployment={deployment} />,
+    revisions: <DeploymentRevisionsPane deployment={deployment} />,
+    runs: <DeploymentTracesPane deployment={deployment} />,
+    settings: <DeploymentEnvSecretsPane deployment={deployment} />,
+  };
+
+  return (
+    <DeploymentsFrame
+      testId="omega-tab-deployment-detail"
+      title={deployment.name}
+      documentTitle={`${deployment.name} · Deployments`}
+      back={BACK}
+      meta={
+        <>
+          <Chip
+            size="small"
+            data-testid="deployment-live-status"
+            label={isLive ? "Live · Healthy" : deployment.status || "Stopped"}
+            icon={
+              <Box
+                component="span"
+                sx={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: "50%",
+                  ml: 1,
+                  bgcolor: isLive ? "success.main" : "warning.main",
+                  ...(isLive && {
+                    boxShadow: (theme) =>
+                      `0 0 0 3px ${alpha(theme.palette.success.main, 0.25)}`,
+                  }),
+                }}
+              />
+            }
+            sx={(theme) => ({
+              fontWeight: 600,
+              bgcolor: alpha(
+                isLive ? theme.palette.success.main : theme.palette.warning.main,
+                0.12,
+              ),
+              color: isLive ? "success.main" : "warning.main",
+            })}
+          />
+          <QuietTag>{deployment.region || "us-central1"}</QuietTag>
+          <QuietTag testId="deployment-replicas">
+            {readyReplicas}/{totalReplicas} ready
+          </QuietTag>
+          <QuietTag testId="live-revision">
+            {deployment.liveRevision || deployment.revision || "rev_04"}
+          </QuietTag>
+          <Box
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.75,
+              px: 1,
+              py: 0.25,
+              borderRadius: 1,
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+            }}
+          >
+            <Typography
+              typography="s3"
+              sx={{ fontFamily: MONO, color: "text.primary" }}
+              data-testid="deployment-endpoint-url"
+            >
+              {endpointUrl}
+            </Typography>
+            <Button
+              size="small"
+              variant="text"
+              onClick={copyUrl}
+              sx={{ minWidth: 0, py: 0, px: 0.5 }}
+              data-testid="deployment-copy-url"
+            >
+              {copiedUrl ? "Copied" : "Copy"}
+            </Button>
+          </Box>
+        </>
+      }
+      action={
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={() => setTestOpen(true)}
+            startIcon={<DeployIcon name="rocket" size={15} />}
+            data-testid="deployment-test-endpoint-btn"
+          >
+            Test Endpoint
+          </Button>
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            color="inherit"
+            loading={actionBusy === "redeploy"}
+            disabled={Boolean(actionBusy)}
+            onClick={handleRedeploy}
+            data-testid="deployment-redeploy-btn"
+          >
+            Redeploy
+          </LoadingButton>
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            color="warning"
+            loading={actionBusy === "rollback"}
+            disabled={Boolean(actionBusy)}
+            onClick={handleRollback}
+            data-testid="deployment-rollback-btn"
+          >
+            Rollback
+          </LoadingButton>
+        </Box>
+      }
+    >
+      {actionNotice && (
+        <Alert
+          severity="success"
+          onClose={() => setActionNotice("")}
+          sx={{ mb: 2 }}
+        >
+          {actionNotice}
+        </Alert>
+      )}
+      <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
+        <Tabs
+          value={current}
+          onChange={(_, value) =>
+            navigate(deploymentPath(deployment.id, value))
+          }
+          variant="scrollable"
+          scrollButtons={false}
+          aria-label="Deployment sections"
+        >
+          {TAB_ORDER.map((key) => (
+            <Tab
+              key={key}
+              value={key}
+              label={TAB_LABELS[key]}
+              data-testid={`tab-${key}`}
+              disableRipple
+            />
+          ))}
+        </Tabs>
+      </Box>
+      <Box
+        role="tabpanel"
+        data-testid={`panel-${current}`}
+        sx={{ minWidth: 0 }}
+      >
+        {panels[current]}
+      </Box>
+
+      <TestEndpointDialog
+        open={testOpen}
+        onClose={() => setTestOpen(false)}
+        deployment={deployment}
+      />
+    </DeploymentsFrame>
+  );
+}
+
+DetailBody.propTypes = {
+  id: PropTypes.string.isRequired,
+  tab: PropTypes.string,
+};
+
+export default function DeploymentDetailPage() {
+  const { id, tab } = useParams();
+  return (
+    <SessionGate
+      fallbackFrame={(node) => (
+        <DeploymentsFrame
+          title={pendingTitle(id)}
+          documentTitle="Deployment · Deployments"
+          back={BACK}
+          testId="omega-tab-deployment-detail"
+        >
+          {node}
+        </DeploymentsFrame>
+      )}
+    >
+      <DetailBody key={id} id={id} tab={tab} />
+    </SessionGate>
+  );
+}

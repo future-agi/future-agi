@@ -41,6 +41,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     is_internal_trace_root_filter,
     simulator_call_root_predicate,
 )
+from tracer.services.eval_quality import ch_eval_scored_expr
 from tracer.utils.filter_operators import normalize_span_attribute_filter_type
 
 _OUTER_SOURCE_SENTINEL = "graph_outer_span_rows"
@@ -48,6 +49,14 @@ _RELATIONAL_SQL_PATTERN = re.compile(r"\b(?:SELECT|FROM|JOIN)\b", re.IGNORECASE)
 _SPANS_SOURCE_PATTERN = re.compile(
     r"\b(?:FROM|JOIN)\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?spans\b",
     re.IGNORECASE,
+)
+# The eval late rule's lookup (``ch_eval_not_assessed_expr``): spans read only
+# for the eval rows' own (trace, span) ids, scoped to one bound project.
+_BOUNDED_LATE_LOOKUP_HEAD = (
+    r"\(SELECT late_span\.trace_id, late_span\.id FROM "
+    r"\(SELECT id, trace_id, is_deleted, [A-Za-z_, ]*? FROM spans FINAL "
+    r"WHERE project_id = toUUID\(%\({scope}\)s\) "
+    r"AND \(toString\(trace_id\), id\) IN \("
 )
 _ZERO_UUID = "00000000-0000-0000-0000-000000000000"
 
@@ -96,6 +105,71 @@ def _filter_parts(item: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     if not isinstance(column_id, str) or not column_id or not isinstance(config, dict):
         raise UnsupportedFilterShapeError("filter key and config are required")
     return column_id, config_key, config
+
+
+def _closing_paren(sql: str, open_index: int) -> int | None:
+    """Index of the ``)`` matching the ``(`` at *open_index* (quote-aware)."""
+
+    depth = 0
+    in_quote = False
+    index = open_index
+    while index < len(sql):
+        char = sql[index]
+        if in_quote:
+            if char == "\\":
+                index += 1
+            elif char == "'":
+                in_quote = False
+        elif char == "'":
+            in_quote = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def strip_bounded_eval_late_span_lookups(
+    sql: str, *, scope_param: str = "project_id"
+) -> tuple[str, int]:
+    """Elide the eval late rule's bounded spans lookups from *sql*.
+
+    Returns ``(stripped_sql, count)``. A lookup is elided only when it has the
+    exact shape ``ch_eval_not_assessed_expr`` emits with a single bound project
+    scope (``project_id = toUUID(%(scope_param)s)``), and neither its eval-row
+    window nor the rest of it reads spans. Anything else is left in place, so
+    a spans-source check on the result still sees it.
+    """
+
+    head = re.compile(_BOUNDED_LATE_LOOKUP_HEAD.format(scope=re.escape(scope_param)))
+    pieces: list[str] = []
+    position = 0
+    count = 0
+    while True:
+        match = head.search(sql, position)
+        if match is None:
+            break
+        start = match.start()
+        end = _closing_paren(sql, start)
+        window_close = _closing_paren(sql, match.end() - 1)
+        if end is None or window_close is None or window_close > end:
+            break
+        window = sql[match.end() : window_close]
+        remainder = sql[window_close + 1 : end]
+        if any(
+            _OUTER_SOURCE_SENTINEL in part or _SPANS_SOURCE_PATTERN.search(part)
+            for part in (window, remainder)
+        ):
+            break
+        pieces.append(sql[position:start])
+        pieces.append("(0)")
+        position = end + 1
+        count += 1
+    pieces.append(sql[position:])
+    return "".join(pieces), count
 
 
 def _namespace_params(
@@ -527,19 +601,43 @@ def _compile_has_eval_filter(
             f"toUUID('{_ZERO_UUID}') AND "
             "notEmpty(toString(eval_scan.observation_span_id))"
         )
+    # Presence counts scored evals only: a late (not assessed) result does not
+    # make a trace or span "have an eval". The late-span lookup is bounded by
+    # the same project-scoped eval rows and never scans the whole project.
+    scan_where = (
+        "WHERE eval_scan.custom_eval_config_id "
+        "IN %(project_eval_config_ids)s "
+        f"AND {inner_identity} "
+    )
+    lifecycle = (
+        "'' AS skipped_reason, '' AS status"
+        if table.endswith("_v2")
+        else "eval_scan.skipped_reason AS skipped_reason, eval_scan.status AS status"
+    )
+    scored_sql, scored_params = ch_eval_scored_expr(
+        "latest_eval",
+        "SELECT toString(eval_scan.trace_id), "
+        "ifNull(eval_scan.observation_span_id, '') "
+        f"FROM {table} AS eval_scan {scan_where}",
+        project_param="eval_scope_project_id",
+    )
+    params = {
+        **params,
+        **scored_params,
+        "eval_scope_project_id": _validated_uuid(project_id, field="project_id"),
+    }
     predicate = (
         f"{outer_identity} IN ("
         f"SELECT {selected_identity} FROM ("
         "SELECT eval_scan.id, eval_scan.trace_id, "
-        f"eval_scan.observation_span_id, {projection} "
+        "eval_scan.observation_span_id, eval_scan.target_type AS target_type, "
+        f"{lifecycle}, {projection} "
         f"FROM {table} AS eval_scan "
-        "WHERE eval_scan.custom_eval_config_id "
-        "IN %(project_eval_config_ids)s "
-        f"AND {inner_identity} "
+        f"{scan_where}"
         f"ORDER BY eval_scan.{version_column} DESC "
         "LIMIT 1 BY eval_scan.id"
         ") AS latest_eval "
-        f"WHERE {live_predicate})"
+        f"WHERE {live_predicate} AND {scored_sql})"
     )
     return predicate, required, params
 
@@ -760,8 +858,16 @@ def compile_exact_graph_row_predicates(
                 required,
                 predicate_params,
             ) in enumerate(relation_requirements):
-                if _OUTER_SOURCE_SENTINEL in predicate or _SPANS_SOURCE_PATTERN.search(
-                    predicate
+                # has_eval's late-span lookup reads spans only for the eval
+                # rows' own (trace, span) ids, scoped to the project this leaf
+                # binds; exempt exactly that lookup and refuse any other read.
+                guarded_predicate = predicate
+                if column_id == "has_eval" and not is_raw_attribute:
+                    guarded_predicate, _ = strip_bounded_eval_late_span_lookups(
+                        predicate, scope_param="eval_scope_project_id"
+                    )
+                if _OUTER_SOURCE_SENTINEL in predicate or (
+                    _SPANS_SOURCE_PATTERN.search(guarded_predicate)
                 ):
                     raise UnsupportedFilterShapeError(
                         f"graph filter {column_id!r} requires another spans read"
@@ -861,8 +967,29 @@ def compile_exact_graph_row_predicates(
             raise UnsupportedFilterShapeError(
                 f"graph filter {column_id!r} did not produce a predicate"
             )
-        if _OUTER_SOURCE_SENTINEL in predicate or _SPANS_SOURCE_PATTERN.search(
-            predicate
+        guarded_predicate = predicate
+        if normalized_col_type == "EVAL_METRIC" and not structured_attribute:
+            # The late rule reads spans only for the eval rows' own ids, scoped
+            # to the graph's project. Bind that scope under a name this leaf
+            # owns, then exempt exactly that lookup from the spans-read guard;
+            # any other spans read in the predicate is still refused.
+            guarded_predicate, bounded_lookups = strip_bounded_eval_late_span_lookups(
+                predicate
+            )
+            if bounded_lookups:
+                predicate = predicate.replace(
+                    "FROM spans FINAL WHERE project_id = toUUID(%(project_id)s)",
+                    "FROM spans FINAL WHERE project_id = "
+                    "toUUID(%(eval_scope_project_id)s)",
+                )
+                predicate_params = {
+                    **predicate_params,
+                    "eval_scope_project_id": _validated_uuid(
+                        project_id, field="project_id"
+                    ),
+                }
+        if _OUTER_SOURCE_SENTINEL in guarded_predicate or _SPANS_SOURCE_PATTERN.search(
+            guarded_predicate
         ):
             raise UnsupportedFilterShapeError(
                 f"graph filter {column_id!r} requires another spans read"

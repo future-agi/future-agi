@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile
+from . import envfile, executor_token, mcp_state_keys, media_secret, pepper, remedy_0108
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
 from .manifest import (DEPLOYMENT_FILE_LIST, ManifestError, _skipped_in_directory_hash, component_tag, hash_path,
@@ -63,7 +63,7 @@ from .manifest import (DEPLOYMENT_FILE_LIST, ManifestError, _skipped_in_director
 from .plan import (BLOCKED, UP_TO_DATE, _manifest_of, cd_prefix, classify_strays, command_prefix, install_command,
                    jobs_text, on_release, plan_text, selected_keys, stray_states, unfinished)
 from .readiness import NotReady, Readiness, standalone_settings
-from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub
+from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub, secret_values
 from .settings import Settings
 
 STAGES_BEFORE_ROLLOUT = ("prepare", "env_written", "pulled")
@@ -87,13 +87,22 @@ _GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OB
 GIT_TIMEOUT_SECONDS = 120
 # A release's compose files, read at its tag: the paths they bind-mount or name as env files are its deployment
 # files too, whether or not its deployment-files.txt lists them (a release from before the list has none).
-RELEASE_COMPOSE_FILES = ("docker-compose.yml", "docker-compose.distributed.yml", "deploy/docker-compose.production.yml")
+RELEASE_COMPOSE_FILES = ("docker-compose.yml", "docker-compose.distributed.yml", "deploy/docker-compose.production.yml",
+                         "deploy/docker-compose.production.hub.yml")
 # ${VAR:-default} and ${VAR-default}: Compose reads the default with the variable unset.
 _COMPOSE_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}")
 
 
 class UpdateError(RuntimeError):
     exit_code = 2
+
+
+class PostApplyRemedyStopped(UpdateError):
+    """The rollout succeeded, but the required post-apply remedy did not."""
+
+    def __init__(self, word: str, receipt: Path):
+        super().__init__(remedy_0108.operator_line(word))
+        self.receipt = receipt
 
 
 class Blocked(UpdateError):
@@ -551,6 +560,21 @@ def preview_recovery(installation: Installation, journal: Mapping[str, Any],
     return dict(journal, status=status), notes
 
 
+def production_pepper_refusal(installation: Installation) -> Optional[str]:
+    """Why bin/update --production refuses before planning (None: it does not).
+
+    The production overlay renders only with a pepper of the install's own,
+    and bin/update never writes a production env file: deploy/setup.sh sets
+    one, by the same rule (pepper.py).
+    """
+
+    if not installation.production or not pepper.replaced(installation.env.get(pepper.PEPPER)):
+        return None
+    env_name = installation.relative(installation.env_file)
+    command = f"{cd_prefix(installation)}./deploy/setup.sh --skip-up" if env_name == PRODUCTION_ENV else None
+    return pepper.production_text(env_name, command)
+
+
 class Updater:
     def __init__(self, installation: Installation, settings: Settings, state: StateDir, *,
                  out: TextIO = sys.stderr, readiness: Optional[Readiness] = None,
@@ -581,6 +605,7 @@ class Updater:
         self.automatic_ledger = None
         self.automatic_outcome = None
         self.automatic_receipt = None
+        self.post_apply_remedy: Optional[str] = None  # The 0108 remedy's fixed operator line, once it ran.
         # The release options this run was given (--manifest, --bundle, --policy, --channel), as argv words:
         # every apply (or check) command it prints carries them, so it plans with the same release.
         self.command_options = list(command_options)
@@ -746,9 +771,256 @@ class Updater:
                 "journal without exact recovery data needs operator-assisted recovery from an independent backup; "
                 "found_values/previous_values cannot prove the original bytes") from exc
 
+    # ----------------------------------------------------- pepper step --
+    def _pepper_refusal(self) -> None:
+        """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
+
+        Production installs were sent to deploy/setup.sh before planning. An
+        unattended run never writes the pepper: it refuses with
+        required_env_missing while the install has none of its own, and the
+        operator runs `bin/update apply` by hand (README, the reason table). A
+        manual run refuses a shell export of either name, which Compose would
+        prefer to the env file, and env file syntax the step cannot rewrite.
+        """
+
+        if self.installation.production:
+            return
+        if self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            try:
+                needed = pepper.replaced(pepper.read_values(self.installation.env_file)[0])
+            except (pepper.PepperRefused, envfile.EnvFileError):
+                needed = True
+            if needed:
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING)
+            return
+        names = pepper.exported(self.installation.environ)
+        if names:
+            raise Blocked(pepper.exported_text(names, self._env_name()))
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            if pepper.replaced(current):
+                pepper.retired_list(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _set_pepper(self) -> bool:
+        """Give an install still on a published API secret pepper its own, in an env commit of its own.
+
+        pepper.py's rule (bin/install's): an unset, empty, published or
+        CHANGEME- FI_API_SECRET_PEPPER gets a new value, and the previous one
+        joins FI_API_SECRET_PEPPERS_RETIRED, both in ONE commit through the
+        primitives the update's own commit uses. It runs after the refusals and
+        before the backup and the update's env snapshot (_execute), so a
+        restore of that snapshot keeps it. Returns whether it wrote anything.
+        Unattended and production runs never write it.
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            return False
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            changes = pepper.rotation(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        if changes is None:
+            return False
+        path = self._env_path()
+        literal = {key: envfile.Literal(value) for key, value in changes.items()}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {pepper.PEPPER} stopped before the backup") from exc
+        self.installation.reload_env()
+        # A later failure's text may quote the new values: receipts scrub them too.
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(pepper.set_text(self._env_name()))
+        return True
 
 
 
+
+
+    def _media_secret_refusal(self) -> None:
+        """Refuse, before the plan is printed, a shell export of the collector media secret the step cannot keep.
+
+        media_secret.decide's rule: a weak export, or one that differs from
+        the env file's value. Production and unattended runs never write it,
+        so they never refuse it either (_set_media_secret says why).
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            return
+        try:
+            media_secret.decide(self.installation.env, self.installation.environ)
+        except media_secret.MediaSecretRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _media_secret_note(self) -> None:
+        """One line naming the variable when a production or unattended run leaves it missing or weak."""
+
+        environ = self.installation.environ
+        value = environ.get(media_secret.NAME) if media_secret.NAME in environ else \
+            self.installation.env.get(media_secret.NAME)
+        if not media_secret.weak(value):
+            return
+        env_name = self._env_name()
+        if self.installation.production:
+            if env_name == PRODUCTION_ENV and not (value or "").strip():
+                how = (f"run `{cd_prefix(self.installation)}./deploy/setup.sh --skip-up`, the install secrets "
+                       "step, to add one")
+            else:
+                how = (f"set a new one in {env_name} (`openssl rand -hex 32`); deploy/setup.sh, the install "
+                       "secrets step, adds one only when it is missing")
+            self.say(media_secret.unwritten_text("production", how))
+            return
+        self.say(media_secret.unwritten_text(
+            "unattended", f"run `{self._command('apply')}` by hand once; it generates one in {env_name}, as "
+                          "bin/install's secrets step does"))
+
+    def _set_media_secret(self, *, before_backup: bool = True) -> bool:
+        """Give an install without a usable collector media secret one, in an env commit of its own.
+
+        An absent, empty, short (under 32 characters) or published starting
+        value would make the collector keep span media inline, so offload
+        would be silently off after an update. An operator's valid value is
+        never changed, and nothing is said about it. A usable value exported
+        in the shell over an env file without one is used, and said so; a
+        weak or differing export is refused (media_secret.decide). The value
+        is never said. Production and unattended runs never write it: they
+        say, in one line, that it is missing or weak. `before_backup` is False
+        for an install already on the release, where no backup follows.
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            self._media_secret_note()
+            return False
+        try:
+            decision = media_secret.decide(self.installation.env, self.installation.environ)
+            if decision == media_secret.SHELL:
+                self.say(media_secret.shell_text(self._env_name()))
+            if decision != media_secret.GENERATE:
+                return False
+            value = media_secret.new_secret()
+        except media_secret.MediaSecretRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {media_secret.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            where = "before the backup" if before_backup else "and nothing else was changed"
+            raise UpdateError(f"{exc}. Setting {media_secret.NAME} stopped {where}") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        if before_backup:
+            self.say(f"Generated {media_secret.NAME} in its own env commit before the backup")
+        else:
+            self.say(f"Generated {media_secret.NAME} in its own env commit; the collector uses it from its "
+                     "next restart")
+        return True
+
+    def _executor_token_refusal(self) -> None:
+        """Refuse, before the plan is printed, a shell export of the executor token the step cannot keep."""
+
+        if self.installation.production or self.automation_guard is not None:
+            return
+        try:
+            executor_token.decide(self.installation.env, self.installation.environ)
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _executor_token_note(self) -> None:
+        """One line naming the variable when a production or unattended run leaves it missing or weak."""
+
+        environ = self.installation.environ
+        name = executor_token.NAME
+        value = environ.get(name) if name in environ else self.installation.env.get(name)
+        if not executor_token.weak(value):
+            return
+        env_name = self._env_name()
+        if self.installation.production:
+            self.say(executor_token.unwritten_text(
+                "production", f"run `{cd_prefix(self.installation)}./deploy/setup.sh --skip-up`, the install "
+                              f"secrets step, to add one, or set one in {env_name} (`openssl rand -hex 32`) and "
+                              "give every backend service and the code-executor the same value"))
+            return
+        self.say(executor_token.unwritten_text(
+            "unattended", f"run `{self._command('apply')}` by hand once; it generates one in {env_name}, as "
+                          "bin/install's secrets step does"))
+
+    def _set_executor_token(self, *, before_backup: bool = True) -> bool:
+        """Give a Standalone or Distributed install without a usable code executor API token one, in an env
+        commit of its own, as bin/install's secrets step does on any install. An operator's usable value is
+        never changed or mentioned, and the value is never said. Production (deploy/setup.sh fills it) and
+        unattended runs never write it: they say, in one line, that it is missing or weak."""
+
+        if self.installation.production or self.automation_guard is not None:
+            self._executor_token_note()
+            return False
+        try:
+            decision = executor_token.decide(self.installation.env, self.installation.environ)
+            if decision == executor_token.SHELL:
+                self.say(executor_token.shell_text(self._env_name()))
+            if decision != executor_token.GENERATE:
+                return False
+            value = executor_token.new_token()
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {executor_token.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            where = "before the backup" if before_backup else "and nothing else was changed"
+            raise UpdateError(f"{exc}. Setting {executor_token.NAME} stopped {where}") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        if before_backup:
+            self.say(f"Generated {executor_token.NAME} in its own env commit before the backup")
+        else:
+            self.say(f"Generated {executor_token.NAME} in its own env commit; the app and the code executor use "
+                     "it once they are recreated (`docker compose up -d`)")
+        return True
+
+    def _mcp_state_keys_refusal(self) -> None:
+        """Validate manual fills only; unattended paths retain their existing policy."""
+        if self.automation_guard is not None:
+            return
+        try:
+            mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _set_mcp_state_keys(self) -> bool:
+        """One manual env commit before backup, including production; never rotate lists."""
+        if self.automation_guard is not None:
+            return False
+        try:
+            current = mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+            if current:
+                return False
+            value = mcp_state_keys.new_key()
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {mcp_state_keys.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {mcp_state_keys.NAME} stopped before the backup") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the backup")
+        return True
 
     def _check_journal_owner(self, journal: Mapping[str, Any], again: str = "") -> None:
         """Only the install a run was for may recover it (its env file holds the keys to put back).
@@ -1500,6 +1772,11 @@ class Updater:
                         raise GuardRefused(ReasonCode.BACKUP_REQUIRED) from None
                 else:
                     self._backup_preflight(backup_command, allow_no_backup)
+            self._pepper_refusal()
+            if not dry_run:
+                self._mcp_state_keys_refusal()
+                self._media_secret_refusal()
+                self._executor_token_refusal()
         except Blocked as exc:
             return exc
         return None
@@ -1721,9 +1998,36 @@ class Updater:
             self.state.clear_journal()  # immutable decision/record now owns replay
         lifecycle.complete_success(self, path)
         ledger.checkpoint('success_metadata_committed')
-        ledger.checkpoint('succeeded')
+        # 'succeeded' waits for the 0108 remedy's continue word: the forward run
+        # marks it after the remedy, recovery after its own re-check.
         self.automatic_outcome = 'succeeded'
         return path
+
+    def recheck_update_safety_0108_locked(self, installation_factory, *, ledger) -> str:
+        """Recovery of a decided success checks the 0108 remedy exactly once more.
+
+        Caller holds runner.lock -> update.lock and has finalized the success
+        metadata (without Docker). A durable success decision does not prove the
+        remedy ran: the process may have died before or during it. This uses the
+        forward run's own entry, remedy_0108.run (pin check before any database
+        contact, then the single outcome line), on the live registered
+        installation. Only a continue word marks the ledger succeeded; a stop, an
+        unknown result or no live installation leaves it for the next tick. No
+        retry here, whatever the word.
+        """
+        from .orchestrator import require
+        require(self.state.lock_holder(automation=True) is not None and ledger.direction == 'success_decided'
+                and ledger.phase == 'success_metadata_committed', ReasonCode.RECOVERY_REQUIRED)
+        try:
+            installation = installation_factory()
+        except Exception:  # its checks and errors are private; the result is unknown
+            word = remedy_0108.RUNNER_FAILED
+        else:
+            word = remedy_0108.run(installation)
+        self.post_apply_remedy = remedy_0108.operator_line(word)
+        if word in remedy_0108.CONTINUE_WORDS:
+            ledger.checkpoint('succeeded')
+        return word
 
     def _reconcile_automatic_env_locked(self, ledger):
         """Only native envcommit can resolve an interrupted env exchange."""
@@ -1997,6 +2301,8 @@ class Updater:
             plan = make_plan(self._history())
             self.active_plan = plan
             require(not plan.get('resume') and not plan.get('reasons'), ReasonCode.CONFIGURATION_CHANGED)
+            # Never written here; a missing or weak media secret is named, not silent.
+            self._media_secret_note()
             if plan['decision'] == UP_TO_DATE:
                 return None
             refusal = self._refusal(plan, manifest, None, None, stage=False, dry_run=False,
@@ -2124,7 +2430,22 @@ class Updater:
                 from .orchestrator import require
                 require(not stage and not dry_run and not allow_no_backup and backup_command is None,
                         ReasonCode.CONTROL_INVALID)
-                return self._apply_automatic_scope_locked(make_plan, manifest)
+                path = self._apply_automatic_scope_locked(make_plan, manifest)
+                if path is not None:
+                    # The success decision, receipt and metadata are durable. Do not route a
+                    # remedy failure into the automatic transaction's backup-restore path.
+                    self._after_apply(manifest["version"], path)
+                    # Only a continue word completes the accepted transaction. A stop, or a
+                    # process killed before or during the remedy, leaves the ledger short of
+                    # succeeded, so the next tick's recovery checks the remedy again.
+                    if self.automatic_ledger is not None:
+                        self.automatic_ledger.checkpoint('succeeded')
+                return path
+            if self.installation.production and self.automation_guard is None:
+                # Its overlay renders only with a pepper of its own: nothing can be planned without one.
+                refused = production_pepper_refusal(self.installation)
+                if refused is not None:
+                    raise Blocked(refused)
             notes: List[str] = []
             if not dry_run:
                 self._guard('before_recovery')
@@ -2165,11 +2486,20 @@ class Updater:
             if refusal is not None:
                 raise refusal
             if plan["decision"] == UP_TO_DATE:
+                # Offload stays on for an install already on the release: only the media secret step runs.
+                if not dry_run:
+                    self._set_media_secret(before_backup=False)
+                    self._set_executor_token(before_backup=False)
                 self.say("Nothing to do: this install already runs the release.")
                 return None
             if dry_run:
                 self.say(self._dry_run_text(plan, resumed, stage))
                 return None
+            # Independent env commits, after refusals and before backup and the update snapshot.
+            self._set_mcp_state_keys()
+            self._set_media_secret()
+            self._set_executor_token()
+            self._set_pepper()
             self._guard('before_backup')
             target = plan["target_version"]
             items = plan["components"]
@@ -2249,8 +2579,79 @@ class Updater:
             if stage:
                 self.say(self._staged_text(target, expected, path))
             else:
-                self.say(f"Updated to {target}. Receipt: {path}")
+                self._after_apply(target, path)
             return path
+
+    def _after_apply(self, target: str, path: Path) -> None:
+        """Check the FK after rollout is durable, before any optional backfill."""
+        self.say(f"Updated to {target}. Receipt: {path}")
+        self._update_safety_0108(path)
+        self._harness_versions_backfill()
+
+    def _update_safety_0108(self, path: Path) -> None:
+        word = remedy_0108.run(self.installation)
+        # Keep only the fixed line for the word, for the scheduler's event record.
+        self.post_apply_remedy = remedy_0108.operator_line(word)
+        if word not in remedy_0108.CONTINUE_WORDS:
+            raise PostApplyRemedyStopped(word, path)
+        self.say(self.post_apply_remedy)
+
+    def _harness_versions_backfill(self) -> None:
+        """Run the harness versions backfill once, after a manual apply restarted the stack.
+
+        The one-shot operator command ./bin/install runs (SERVICE_TYPE=bootstrap,
+        STARTUP_DB_MUTATION_MODE=operator) in the app service: `app` on Standalone,
+        `backend` on Distributed and production (install.py's markers of each
+        stack). Only the state and counts of its last result line are printed. It
+        reports and never fails: the apply's result, receipt and journal stay as
+        they are, and the message names the command to run it again. A run under
+        an automation guard (scheduled) never starts it: an unattended database
+        change needs its own qualification.
+        """
+
+        if self.automation_guard is not None:
+            return
+        from .install import DISTRIBUTED_ONLY_SERVICES, STANDALONE_ONLY_SERVICES
+        service = (STANDALONE_ONLY_SERVICES[0] if self.installation.mode == "standalone"
+                   else DISTRIBUTED_ONLY_SERVICES[0])
+        words = ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator", service,
+                 "python", "manage.py", "harness_versions_backfill", "--auto"]
+        compose = self.installation.compose_hint()
+        again = f"Run it again with: {compose} {' '.join(words)}"
+        try:
+            result = self.installation.compose_run(*words, check=False)
+        except Exception as exc:  # cannot start it, or ownership changed: report, the update stands
+            # The error's type only: its text could carry a command line.
+            self.say(f"Warning: the harness versions backfill could not run ({type(exc).__name__}). "
+                     f"The update is done. {again}")
+            return
+        line = ""
+        for text in result.stdout.splitlines():
+            if text.startswith("Harness versions backfill: state="):
+                line = text
+        found = re.match(r"Harness versions backfill: state=([a-z_]+)", line)
+        state = found.group(1) if found else ""
+        numbers = {}
+        for key in ("total", "processed", "succeeded", "failed", "skipped", "busy_organizations"):
+            count = re.search(rf"(?:^|\s){key}=(\d+)(?=\s|$)", line)
+            if count:
+                numbers[key] = count.group(1)
+        counts = "".join(f" {key}={value}" for key, value in numbers.items())
+        if result.returncode == 0 and state == "complete":
+            self.say(f"Harness versions backfilled ({numbers.get('processed', '0')} environments)")
+        elif result.returncode == 0 and state == "off":
+            self.say("Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill")
+        elif result.returncode == 0 and state == "already_running":
+            self.say("A backfill is already running; check versioning status for progress.")
+        elif result.returncode == 0 and not state:
+            self.say(f"Warning: the harness versions backfill printed no result. {again}")
+        elif result.returncode == 0:
+            self.say(f"Warning: the harness versions backfill ended with state={state}{counts}. {again}")
+        else:
+            shown = f", state={state}{counts}" if state else ""
+            self.say(f"Warning: harness versions backfill failed (exit {result.returncode}{shown}). The update is "
+                     f"done. It is a one-shot command in the {service} service; its service log: "
+                     f"{compose} logs {service}. {again}")
 
     @staticmethod
     def _component_record(item: Mapping[str, Any]) -> Dict[str, Any]:

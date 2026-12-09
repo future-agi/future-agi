@@ -189,6 +189,9 @@ func emitToLog(rec TraceRecord) {
 	if rec.ErrorCode != "" {
 		attrs = append(attrs, slog.String("error_code", rec.ErrorCode))
 	}
+	if rec.ErrorCategory != "" {
+		attrs = append(attrs, slog.String("error_category", rec.ErrorCategory))
+	}
 
 	slog.LogAttrs(nil, slog.LevelInfo, "request.trace", attrs...)
 }

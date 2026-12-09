@@ -266,6 +266,13 @@ class EventRecord:
     sequence: int
     event: OperationEvent
     target: Optional[TargetIdentity]
+    # Optional, private scheduler log (never public status). Schema version 1 is
+    # unchanged: a record without a remedy line serializes byte-for-byte as
+    # before (the key is omitted), and readers default a missing key to None.
+    # When present, it is one fixed operator line from remedy_0108, on an
+    # apply event only: a continue line on a succeeded event, a stop line on a
+    # failed or recovery_required one. No raw output, DSN, SQL or row data.
+    post_apply_remedy: Optional[str] = None
 
     def __post_init__(self) -> None:
         _require(type(self.schema_version) is int and self.schema_version == 1)
@@ -273,11 +280,19 @@ class EventRecord:
         _require(isinstance(self.event, OperationEvent))
         _token(self.event.operation_token)
         _require(self.target is None or isinstance(self.target, TargetIdentity))
+        if self.post_apply_remedy is not None:
+            from . import remedy_0108
+            _require(type(self.post_apply_remedy) is str and self.event.kind == "apply"
+                     and self.post_apply_remedy in remedy_0108.operator_lines())
+            stopped = not self.post_apply_remedy.startswith("UPDATE-SAFETY-0108 remedy: ")
+            _require(self.event.state in (("failed", "recovery_required") if stopped else ("succeeded",)))
 
 
 def _wire(value: Any) -> Any:
     if dataclasses.is_dataclass(value):
-        return {field.name: _wire(getattr(value, field.name)) for field in fields(value)}
+        return {field.name: _wire(getattr(value, field.name)) for field in fields(value)
+                if not (isinstance(value, EventRecord) and field.name == "post_apply_remedy"
+                        and value.post_apply_remedy is None)}
     if isinstance(value, datetime):
         return utc(value).isoformat(timespec="microseconds").replace("+00:00", "Z")
     if isinstance(value, (Path, Enum)):
@@ -336,9 +351,15 @@ def _decode(kind, raw):
     try:
         _require(len(raw) <= MAX_DOCUMENT_BYTES)
         value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=lambda _: (_require(False)))
-        # Exact legacy v1 state remains readable. No other missing field is defaulted.
-        if kind is RunnerState and type(value) is dict and "baseline_head" not in value:
-            value["baseline_head"] = None
+        if type(value) is dict:
+            # Keep legacy state and ordinary scheduler event records readable.
+            if kind is RunnerState:
+                value.setdefault("baseline_head", None)
+            elif kind is EventRecord:
+                # An earlier writer of this branch named the stop-only key post_apply_stop.
+                if "post_apply_stop" in value and "post_apply_remedy" not in value:
+                    value["post_apply_remedy"] = value.pop("post_apply_stop")
+                value.setdefault("post_apply_remedy", None)
         return _typed(kind, value)
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
         raise StoreError() from None
@@ -725,10 +746,11 @@ class RunnerStateStore:
             except FileNotFoundError:
                 return ()
 
-    def append_event(self, event: OperationEvent, target: Optional[TargetIdentity] = None) -> EventRecord:
+    def append_event(self, event: OperationEvent, target: Optional[TargetIdentity] = None, *,
+                     post_apply_remedy: Optional[str] = None) -> EventRecord:
         with self._lock("state.lock") as directory:
             state = self.read_state()
-            record = EventRecord(1, state.next_event_sequence, event, target)
+            record = EventRecord(1, state.next_event_sequence, event, target, post_apply_remedy)
             # Validate counters and the record BEFORE pruning any old metadata.
             new = replace(state, generation=_increment(state.generation),
                           next_event_sequence=_increment(state.next_event_sequence))

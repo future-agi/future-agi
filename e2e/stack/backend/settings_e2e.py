@@ -87,96 +87,22 @@ product_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
 product_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
 GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
 
-# Connecting a Vapi agent reads its assistant from Vapi first. mock-llm answers
-# 404 to every route it does not serve, as Vapi does for an unknown assistant,
-# so AGENT-E2E-007 sees the refusal without a real Vapi account.
-VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
-
-# Request-scoped Cloud billing fixture (e2e/lib/cloud-billing-customer.ts):
-# enables real per-run credit limits, estimates, run cost breakdowns and
-# workspace run-policy enforcement ONLY for requests carrying the synthetic
-# E2E Cloud-Billing User-Agent. Every ordinary E2E actor stays in OSS mode
-# (billing_off) so existing flows and entitlement checks remain untouched.
-import threading as _threading
-from contextvars import ContextVar as _ContextVar
-from decimal import Decimal as _Decimal
-
-E2E_CLOUD_BILLING_UA = "FutureAGI-E2E-Cloud-Billing"
-_e2e_cloud_billing_active: _ContextVar[bool] = _ContextVar(
-    "_e2e_cloud_billing_active", default=False
-)
-_e2e_cloud_billing_lock = _threading.Lock()
-_e2e_cloud_billing_installed = False
-
-
-def _ensure_e2e_cloud_billing_hooks() -> None:
-    global _e2e_cloud_billing_installed
-    if _e2e_cloud_billing_installed:
-        return
-    with _e2e_cloud_billing_lock:
-        if _e2e_cloud_billing_installed:
-            return
-        from ee.usage.schemas.billing_config import PricingTier
-        from ee.usage.services.config import BillingConfig
-        from simulate.selectors import run_cost as _run_cost_selector
-        from simulate.services import harness_usage as _harness_usage
-        from simulate.services import native_run_budget as _native_run_budget
-        from simulate.views import run_policy as _run_policy_view
-
-        _tiers = {
-            "text_sim_tokens": [
-                PricingTier(up_to=_Decimal("100000"), price_per_unit=_Decimal("0")),
-                PricingTier(up_to=None, price_per_unit=_Decimal("0.000002")),
-            ],
-            "voice_sim_minutes": [
-                PricingTier(up_to=_Decimal("100"), price_per_unit=_Decimal("0")),
-                PricingTier(up_to=None, price_per_unit=_Decimal("0.08")),
-            ],
-        }
-        _orig_is_oss = _harness_usage.is_oss
-        _orig_cloud_active = _harness_usage.is_cloud_billing_active
-        _orig_get_tiers = BillingConfig.get_pricing_tiers
-
-        def _is_oss() -> bool:
-            if _e2e_cloud_billing_active.get():
-                return False
-            return _orig_is_oss()
-
-        def _is_cloud_billing_active() -> bool:
-            if _e2e_cloud_billing_active.get():
-                return True
-            return _orig_cloud_active()
-
-        def _get_pricing_tiers(self, dim_key: str):
-            if _e2e_cloud_billing_active.get() and dim_key in _tiers:
-                return list(_tiers[dim_key])
-            return _orig_get_tiers(self, dim_key)
-
-        _harness_usage.is_oss = _is_oss
-        _harness_usage.is_cloud_billing_active = _is_cloud_billing_active
-        _run_cost_selector.is_cloud_billing_active = _is_cloud_billing_active
-        _run_policy_view.is_cloud_billing_active = _is_cloud_billing_active
-        _native_run_budget.is_cloud_billing_active = _is_cloud_billing_active
-        BillingConfig.get_pricing_tiers = _get_pricing_tiers
-        _e2e_cloud_billing_installed = True
-
-
-class E2ECloudBillingMiddleware:
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        active = request.headers.get("User-Agent") == E2E_CLOUD_BILLING_UA
-        if active:
-            _ensure_e2e_cloud_billing_hooks()
-        token = _e2e_cloud_billing_active.set(active)
-        try:
-            return self.get_response(request)
-        finally:
-            _e2e_cloud_billing_active.reset(token)
-
-
-MIDDLEWARE = [
-    "tfc.settings.e2e.E2ECloudBillingMiddleware",
-    *production_settings.MIDDLEWARE,
-]
+# AUTH-E2E-018 invite cells: the fixture-only rendered-mail transport
+# (e2e/lib/local_mail_backend.py). Off unless the stack is started with the
+# runner's socket path (bin/e2e adds docker-compose.mail-capture*.yml, which binds
+# the runner's e2e-mail-<uuid4> directory read-only at the same absolute path).
+# Invitation links then point at the harness app origin the fixture checks.
+_E2E_MAIL_CAPTURE_SOCKET = os.environ.get("E2E_MAIL_CAPTURE_SOCKET", "")
+if _E2E_MAIL_CAPTURE_SOCKET:
+    EMAIL_BACKEND = "local_mail_backend.EmailBackend"
+    E2E_MAIL_CAPTURE_SOCKET = _E2E_MAIL_CAPTURE_SOCKET
+    # The runner's uid, which owns the socket (bin/e2e exports `id -u`); the
+    # backend may run as another user and still requires that exact owner.
+    _E2E_MAIL_CAPTURE_UID = os.environ.get("E2E_MAIL_CAPTURE_UID", "")
+    if _E2E_MAIL_CAPTURE_UID:
+        if not _E2E_MAIL_CAPTURE_UID.isdigit():
+            raise ValueError("E2E_MAIL_CAPTURE_UID must be a uid")
+        E2E_MAIL_CAPTURE_UID = int(_E2E_MAIL_CAPTURE_UID)
+    _E2E_APP_ORIGIN = os.environ.get("E2E_MAIL_APP_ORIGIN", "http://localhost:3100")
+    product_settings.APP_URL = APP_URL = _E2E_APP_ORIGIN
+    product_settings.APP_BASE_URL = APP_BASE_URL = _E2E_APP_ORIGIN

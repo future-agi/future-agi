@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.gupshup.io/",
+    "sha256": "7a1fccc0db9f1ee2ec6091e1f13c874ff2044968e07694b30eeb719b1581ac09"
+  },
+  "tools": [
+    {
+      "name": "list_gs_messages",
+      "title": "List Gupshup gs messages",
+      "description": "Retrieve a paginated list of gs messages from Gupshup.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/msg"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gs messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gs_message",
+      "title": "Get Gupshup gs message",
+      "description": "Fetch full details for one Gupshup gs message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/msg/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Gupshup gs message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gs_message",
+      "title": "Create Gupshup gs message",
+      "description": "Create a new gs message record in Gupshup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wa/api/v1/msg"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "whatsapp"
+          },
+          "source": {
+            "type": "string",
+            "description": "Business WABA phone"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Customer phone"
+          },
+          "message": {
+            "type": "string",
+            "description": "JSON message payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "channel",
+          "source",
+          "destination",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gs_message",
+      "title": "Delete Gupshup gs message",
+      "description": "Permanently delete a gs message from Gupshup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/wa/api/v1/msg/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Gupshup gs message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gs_templates",
+      "title": "List Gupshup gs templates",
+      "description": "Retrieve a paginated list of gs templates from Gupshup.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/template/list/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gs templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gs_template",
+      "title": "Get Gupshup gs template",
+      "description": "Fetch full details for one Gupshup gs template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/template/list/{app_name}/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Gupshup gs template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gs_template",
+      "title": "Create Gupshup gs template",
+      "description": "Create a new gs template record in Gupshup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wa/api/v1/template/list/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "element_name": {
+            "type": "string",
+            "description": "Template API name"
+          },
+          "category": {
+            "type": "string",
+            "description": "UTILITY, AUTHENTICATION, or MARKETING"
+          },
+          "content": {
+            "type": "string",
+            "description": "Template body text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name",
+          "element_name",
+          "category",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gs_template",
+      "title": "Delete Gupshup gs template",
+      "description": "Permanently delete a gs template from Gupshup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/wa/api/v1/template/list/{app_name}/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Gupshup gs template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gs_optins",
+      "title": "List Gupshup gs optins",
+      "description": "Retrieve a paginated list of gs optins from Gupshup.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/users/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gs optins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gs_optin",
+      "title": "Get Gupshup gs optin",
+      "description": "Fetch full details for one Gupshup gs optin by user_phone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/users/{app_name}/{user_phone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "user_phone": {
+            "type": "string",
+            "description": "Gupshup gs optin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name",
+          "user_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gs_optin",
+      "title": "Create Gupshup gs optin",
+      "description": "Create a new gs optin record in Gupshup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wa/api/v1/users/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "user": {
+            "type": "string",
+            "description": "Customer E.164 phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name",
+          "user"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gs_optin",
+      "title": "Delete Gupshup gs optin",
+      "description": "Permanently delete a gs optin from Gupshup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/wa/api/v1/users/{app_name}/{user_phone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Gupshup app name parameter"
+          },
+          "user_phone": {
+            "type": "string",
+            "description": "Gupshup gs optin identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name",
+          "user_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gs_apps",
+      "title": "List Gupshup gs apps",
+      "description": "Retrieve a paginated list of gs apps from Gupshup.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gs apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gs_app",
+      "title": "Get Gupshup gs app",
+      "description": "Fetch full details for one Gupshup gs app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Gupshup gs app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gs_apps",
+      "title": "Search Gupshup gs apps",
+      "description": "Search and filter Gupshup gs apps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wa/api/v1/apps/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gs apps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gs_app",
+      "title": "Update Gupshup gs app",
+      "description": "Update fields on an existing Gupshup gs app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/wa/api/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Gupshup gs app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "WhatsApp app title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_gupshup_template_msg",
+      "title": "Send Gupshup WhatsApp template",
+      "description": "Deliver an approved WhatsApp Business utility or auth template message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wa/api/v1/template/msg"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "WABA sender phone"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Customer phone"
+          },
+          "template": {
+            "type": "string",
+            "description": "Template ID and params JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "source",
+          "destination",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "optout_gupshup_user",
+      "title": "Mark Gupshup user opted out",
+      "description": "Revoke WhatsApp Business proactive messaging opt-in for a phone number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/wa/api/v1/app/opt/out/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "App name"
+          },
+          "user": {
+            "type": "string",
+            "description": "Customer E.164 phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gupshup.io",
+        "required": [
+          "app_name",
+          "user"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

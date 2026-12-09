@@ -1,0 +1,11 @@
+--- /srv/fleet/work/w1/proof/ome18-0108/schema/A.sql	2026-11-28 04:07:55.302978625 +0000
++++ /srv/fleet/work/w1/proof/ome18-0108/schema/B.sql	2026-11-28 04:09:18.813907551 +0000
+@@ -24709,7 +24709,7 @@
+ --
+ 
+ ALTER TABLE ONLY public.agentcc_mcp_upstream_client
+-    ADD CONSTRAINT agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ FOREIGN KEY (app_organization_id) REFERENCES public.accounts_organization(id) DEFERRABLE INITIALLY DEFERRED;
++    ADD CONSTRAINT agentcc_mcp_upstream_app_organization_id_c23b4713_fk_accounts_ FOREIGN KEY (app_organization_id) REFERENCES public.accounts_organization(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+ 
+ 
+ --

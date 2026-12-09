@@ -405,6 +405,22 @@ class TestEvalChanges:
         assert pending.count() == 4
         assert list(pending.values_list("error_message", flat=True)) == [None] * 4
 
+    def test_requeue_clears_an_upstream_wait(self, project, custom_eval_config):
+        """A requeue starts a new execution: an entry that was waiting on its
+        upstream is claimable at once rather than after the old wait."""
+        _make_spans(project, 2)
+        task = _task(project, evals=[custom_eval_config])
+        reconcile(task)
+        _live(task).update(
+            next_attempt_at=timezone.now() + timedelta(minutes=5),
+            config_hash="stale-hash",
+        )
+
+        assert reconcile(task).requeued == 2
+
+        pending = _live(task, status=EvalEntryStatus.PENDING)
+        assert list(pending.values_list("next_attempt_at", flat=True)) == [None] * 2
+
     def test_skipped_entry_requeued_when_its_row_changed_in_delta_pass(
         self, project, custom_eval_config
     ):

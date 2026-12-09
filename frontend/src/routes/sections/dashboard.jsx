@@ -1,29 +1,58 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import { Suspense } from "react";
+import PropTypes from "prop-types";
 import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
+import {
+  PROTOTYPE_ABSENT_FALLBACK,
+  isAbsentInPrototype,
+} from "./prototypeAbsentRoutes";
+import { launchRedirect } from "src/launch/launchRoutes";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 
 import { AuthGuard } from "src/auth/guard";
-import DashboardLayout from "src/layouts/dashboard";
+import { SplashScreen } from "src/components/loading-screen";
 
-import { LoadingScreen } from "src/components/loading-screen";
-import EmptyContent from "src/components/empty-content";
+import RouteSkeleton from "src/layouts/dashboard/RouteSkeleton";
 import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
 import HarnessToEnvironment from "../components/harness-to-environment";
-import LegacyMetricsRedirect from "../components/legacy_metrics_redirect";
-import MetricsGate from "src/sections/derived-metrics/MetricsGate";
 import RoleProtection from "../components/role-protection";
+// Shown on the Billing URL to a role that cannot open Billing.
+import BillingNoAccess from "src/sections/settings/BillingV2/BillingNoAccess";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import { GatewayProvider } from "src/sections/gateway/context/GatewayContext";
 import GatewayGuard from "src/sections/gateway/components/GatewayGuard";
+import GatewayNotFound from "src/sections/gateway/components/GatewayNotFound";
+import GatewayRedirect from "src/sections/gateway/shell/GatewayRedirect";
+import CapabilitiesRedirect from "src/sections/gateway/shell/CapabilitiesRedirect";
+import {
+  hiddenPageRedirect,
+  isGatewayControlHidden,
+  isGatewayPageHidden,
+} from "src/sections/gateway/shell/page-status";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
+import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import { paths } from "src/routes/paths";
+import { useExperimentDetail } from "src/api/develop/runs";
+import { classifyLegacyCompare } from "src/utils/legacyRunIds";
+import { defaultRunsTab } from "src/sections/common/Runs/runKind";
+import DatasetTabGate from "./DatasetTabGate.jsx";
+import DatasetListPageGate from "./DatasetListPageGate";
+import LegacyMetricsRedirect from "../components/legacy_metrics_redirect";
+import MetricsGate from "src/sections/derived-metrics/MetricsGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+// The dashboard shell (nav, palette, run tray, rerun host) is its own chunk:
+// sign-in and other public pages never download it (perf #1).
+const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
+// The native compare index decision pulls in the leaderboard and results
+// models; it loads with the page so the entry chunk stays small.
+const NativeCompareIndexRedirect = lazyWithRetry(
+  () => import("./NativeCompareIndexRedirect"),
+);
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
@@ -46,76 +75,48 @@ const ExperimentData = lazyWithRetry(
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
 );
-const EditSyntheticDataDrawer = lazyWithRetry(
-  () =>
-    import(
-      "src/sections/develop/AddRowDrawer/EditSyntheticData/EditSyntheticDataDrawer"
-    ),
+// Matrix tab of an experiment (R2-SPEC P1).
+const ExperimentMatrix = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/ExperimentMatrix"),
 );
-const PricingPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/pricing"),
+// R4 (implementation): the Paths tab and the prototype-only lab.
+const ExperimentPaths = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/ExperimentPaths"),
 );
-const CheckoutPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/checkoutPage"),
+// the interface contract: the Traces tab of an experiment.
+const ExperimentTraces = lazyWithRetry(
+  () => import("src/sections/experiment-detail/traces/ExperimentTraces"),
 );
-const Success = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/Success"),
+// Prototype builds only: the env check is static, so production bundles do
+// not emit the lab chunk or its fixture id generators (tests F7).
+const PROTOTYPE_BUILD =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true";
+// L7b absent-sweep (url:dev-pages): the R4 lab is a dev-server page only;
+// preview and walk builds (vite build) do not ship it.
+const R4Lab =
+  PROTOTYPE_BUILD && import.meta.env.DEV
+    ? lazyWithRetry(() => import("src/pages/dashboard/Develop/R4Lab"))
+    : null;
+// The one global host of the Add-data sheet (R2-SPEC P5): every entry point
+// opens it through openAddData(...) (sections/common/AddData/addDataStore).
+const AddDataSheet = lazyWithRetry(
+  () => import("src/sections/common/AddData/AddDataSheet"),
 );
-const Cancel = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/Cancel"),
+// Compare runs across experiments and the focused review page
+// (PRODUCT-SPEC §2.1); siblings of :dataset.
+const DatasetCompare = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/DatasetCompare"),
 );
-const AIProviders = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/AIProviders"),
+const TaskCompare = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/TaskCompare"),
 );
-const IntegrationsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/Integrations"),
+const DatasetReview = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/DatasetReview"),
 );
-const DeveloperSettingsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/Developer"),
-);
-const MCPServerPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/MCPServer"),
-);
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
-);
-const IntegrationDetailPage = lazyWithRetry(
-  () => import("src/sections/settings/integrations/IntegrationDetail"),
-);
-const ApiKeys = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/ApiKeys"),
-);
-const ComingSoon = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/ComingSoon"),
-);
-const UsageSummary = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/UsageSummary/UsageSummary"),
-);
-// const UserManagement = lazyWithRetry(
-//   () => import("src/pages/dashboard/settings/UserManagement"),
-// );
-const WorkSpaceManagement = lazyWithRetry(
-  () =>
-    import("src/pages/dashboard/settings/UserManagementV2/WorkSpaceManagement"),
-);
-const UserManagementV2 = lazyWithRetry(
-  () =>
-    import("src/pages/dashboard/settings/UserManagementV2/UserManagementV2"),
-);
-const BillingPageV2 = lazyWithRetry(
-  () => import("src/sections/settings/BillingV2/BillingPage"),
-);
-const HostUpdatesPage = lazyWithRetry(
-  () => import("src/sections/settings/Updates/HostUpdatesPage"),
-);
-const LicensePage = lazyWithRetry(
-  () => import("src/sections/settings/License/LicensePage"),
-);
-const ProfileSettings = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/ProfileSettings"),
-);
-const OrgSettings = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/OrgSettings"),
+// Workspace leaderboard definitions and rankings are served by the API.
+const Leaderboards = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/Leaderboards"),
 );
 const SkillsSpendPolicyPage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillsSpendPolicyPage"),
@@ -156,6 +157,78 @@ const SkillEditorPage = lazyWithRetry(
 const SkillComparePage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillComparePage"),
 );
+const EditSyntheticDataDrawer = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/develop/AddRowDrawer/EditSyntheticData/EditSyntheticDataDrawer"
+    ),
+);
+const PricingPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/pricing"),
+);
+const CheckoutPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/checkoutPage"),
+);
+const Success = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Success"),
+);
+const Cancel = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Cancel"),
+);
+const _AIProviders = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/AIProviders"),
+);
+const _IntegrationsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Integrations"),
+);
+const _DeveloperSettingsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Developer"),
+);
+const MCPServerPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/MCPServer"),
+);
+const FalconAIConnectorsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
+);
+const IntegrationDetailPage = lazyWithRetry(
+  () => import("src/sections/settings/integrations/IntegrationDetail"),
+);
+const WebhookEndpointPage = lazyWithRetry(
+  () =>
+    import("src/sections/settings/integrations/webhooks/WebhookEndpointPage"),
+);
+const IntegrationsWorkspaceScope = lazyWithRetry(
+  () => import("src/sections/settings/integrations/IntegrationsWorkspaceScope"),
+);
+const UsageSummary = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/UsageSummary/UsageSummary"),
+);
+// const UserManagement = lazyWithRetry(
+//   () => import("src/pages/dashboard/settings/UserManagement"),
+// );
+const WorkSpaceManagement = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/UserManagementV2/WorkSpaceManagement"),
+);
+const UserManagementV2 = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/UserManagementV2/UserManagementV2"),
+);
+const BillingPageV2 = lazyWithRetry(
+  () => import("src/sections/settings/BillingV2/BillingPage"),
+);
+const HostUpdatesPage = lazyWithRetry(
+  () => import("src/sections/settings/Updates/HostUpdatesPage"),
+);
+const LicensePage = lazyWithRetry(
+  () => import("src/sections/settings/License/LicensePage"),
+);
+const ProfileSettings = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/ProfileSettings"),
+);
+const OrgSettings = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/OrgSettings"),
+);
 const Prompt = lazyWithRetry(() => import("src/pages/dashboard/Prompt/Prompt"));
 const Evals = lazyWithRetry(() => import("src/pages/dashboard/evals/Evals"));
 const EvalsUsage = lazyWithRetry(
@@ -188,8 +261,17 @@ const GatewayAnalytics = lazyWithRetry(
 const GatewayKeys = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayKeys"),
 );
+const GatewayConnectedAccounts = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayConnectedAccounts"),
+);
 const GatewayProviders = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayProviders"),
+);
+const GatewayIntegrations = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayIntegrations"),
+);
+const GatewayModels = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayModels"),
 );
 const GatewayGuardrails = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayGuardrails"),
@@ -215,8 +297,23 @@ const GatewayCustomProperties = lazyWithRetry(
 const GatewayFallbacks = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayFallbacks"),
 );
-const GatewayMCP = lazyWithRetry(
+const _GatewayMCP = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayMCP"),
+);
+const GatewayRuns = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayRuns"),
+);
+const GatewayRunDetail = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayRunDetail"),
+);
+const GatewayPolicies = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayPolicies"),
+);
+const GatewayPlayground = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayPlayground"),
+);
+const GatewayCapabilities = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayCapabilities"),
 );
 const ObserveList = lazyWithRetry(
   () => import("src/pages/dashboard/projects/ObserveList"),
@@ -291,6 +388,9 @@ const VoiceFullPage = lazyWithRetry(
 const SessionsView = lazyWithRetry(
   () => import("src/sections/projects/SessionsView/Sessions-view"),
 );
+const ScoreAnalyticsView = lazyWithRetry(
+  () => import("src/sections/projects/ScoreAnalytics/ScoreAnalyticsView"),
+);
 const InsightsView = lazyWithRetry(
   () => import("src/sections/projects/Insights/InsightsView"),
 );
@@ -312,9 +412,6 @@ const CrossProjectUserDetailPage = lazyWithRetry(
 
 const GetStarted = lazyWithRetry(
   () => import("src/pages/dashboard/get-started/GetStarted"),
-);
-const ErrorFallbackView = lazyWithRetry(
-  () => import("src/sections/error/ErrorFallbackView"),
 );
 const TasksPage = lazyWithRetry(
   () => import("src/pages/dashboard/tasks/TasksPage"),
@@ -383,20 +480,14 @@ const SimulateEnvironmentWorkspace = lazyWithRetry(
   () =>
     import("src/pages/dashboard/simulate/environments/EnvironmentWorkspace"),
 );
+const SimulateEpochs = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/Epochs"),
+);
 const WorkspaceExecutionDetail = lazyWithRetry(
   () =>
     import(
       "src/sections/simulate/environments/workspace/runs/WorkspaceExecutionDetail"
     ),
-);
-const WorkspaceRunCompare = lazyWithRetry(
-  () =>
-    import(
-      "src/sections/simulate/environments/workspace/runs/compare/WorkspaceRunCompare"
-    ),
-);
-const SimulateEpochs = lazyWithRetry(
-  () => import("src/pages/dashboard/simulate/Epochs"),
 );
 const WorkspaceImprovementDetail = lazyWithRetry(
   () =>
@@ -472,6 +563,11 @@ const WorkspaceAIProviders = lazyWithRetry(
       "src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAIProviders"
     ),
 );
+// Workspace audit uses the same scoped read as the dataset drawer.
+const WorkspaceAuditLog = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog"),
+);
 const WorkspaceGeneral = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceGeneral"),
@@ -509,6 +605,131 @@ function LegacyFeedDetailRedirect() {
 function ModelDetailDefaultRedirect() {
   const { id } = useParams();
   return <Navigate to={`/dashboard/models/${id}/performance`} replace />;
+}
+
+// A tabbed gateway page renders only for one of its known tabs. `tabPaths` is
+// its paths entry: `root` plus one URL per tab, in tab order. A missing or
+// unknown tab goes to the first tab.
+function ConnectorCatalogAlias() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      replace
+      to={{ pathname: paths.dashboard.gateway.integrations, search, hash }}
+      state={state}
+    />
+  );
+}
+
+const MCP_SLUG_TO_HUB = {
+  overview: { hub: "mcp", sub: "overview" },
+  connect: { hub: "mcp", sub: "overview" },
+  servers: { hub: "mcp", sub: "servers" },
+  tools: { hub: "mcp", sub: "servers" },
+  virtual: { hub: "mcp", sub: "virtual" },
+  registry: { hub: "mcp", sub: "registry" },
+  resources: { hub: "mcp", sub: "resources" },
+  prompts: { hub: "mcp", sub: "resources" },
+  playground: { hub: "try", sub: "" },
+  guardrails: { hub: "security", sub: "guardrails" },
+  approvals: { hub: "security", sub: "approvals" },
+  credentials: { hub: "security", sub: "credentials" },
+  clients: { hub: "security", sub: "clients" },
+  trust: { hub: "security", sub: "trust" },
+  calls: { hub: "calls", sub: "" },
+};
+
+function McpUnifiedHubRedirect() {
+  const { tab: pathTab } = useParams();
+  const { search, hash, state } = useLocation();
+  const params = new URLSearchParams(search);
+  const slug = String(pathTab || params.get("tab") || "overview").toLowerCase();
+  const target = MCP_SLUG_TO_HUB[slug] || { hub: "mcp", sub: "overview" };
+  params.delete("tab");
+  params.set("hub", target.hub);
+  if (target.sub) params.set("sub", target.sub);
+  else params.delete("sub");
+  return (
+    <Navigate
+      replace
+      to={{
+        pathname: paths.dashboard.gateway.integrations,
+        search: `?${params.toString()}`,
+        hash,
+      }}
+      state={state}
+    />
+  );
+}
+
+function McpConsoleAlias() {
+  return <McpUnifiedHubRedirect />;
+}
+
+function GatewayTabRoute({ tabPaths, children }) {
+  const { tab } = useParams();
+  const location = useLocation();
+  const { root: _root, ...tabUrls } = tabPaths;
+  if (!Object.prototype.hasOwnProperty.call(tabUrls, tab)) {
+    // Keep the query and hash: a bookmarked filter survives the redirect.
+    return (
+      <Navigate
+        to={{
+          pathname: Object.values(tabUrls)[0],
+          search: location.search,
+          hash: location.hash,
+        }}
+        replace
+      />
+    );
+  }
+  return children;
+}
+GatewayTabRoute.propTypes = {
+  tabPaths: PropTypes.objectOf(PropTypes.string).isRequired,
+  children: PropTypes.node.isRequired,
+};
+const gatewayPoliciesPage = (
+  <GatewayTabRoute tabPaths={paths.dashboard.gateway.policies}>
+    <GatewayPolicies />
+  </GatewayTabRoute>
+);
+// A hidden gateway page (sections/gateway/shell/page-status.js) redirects to
+// the nearest page that works, query and hash kept; the page itself comes
+// back when its entry there is deleted.
+const gatewayPage = (pageId, element) =>
+  isGatewayPageHidden(pageId) ? (
+    <GatewayRedirect to={hiddenPageRedirect(pageId)} />
+  ) : (
+    element
+  );
+// `/compare` -> `/compare/<default tab>`, keeping ?runs=&baseline=. Follows
+// the same rule as Compare links (compareOpeningTab): `matrix` for 3+ runs
+// or mixed kinds, else `data` (R2-SPEC §0.3), or `summary` when that tab
+// can't line the runs up; nothing renders until the dataset's runs resolve.
+function CompareIndexRedirect() {
+  const { search } = useLocation();
+  if (classifyLegacyCompare(search))
+    return <Navigate to={{ pathname: "data", search }} replace />;
+  return (
+    <Suspense fallback={null}>
+      <NativeCompareIndexRedirect />
+    </Suspense>
+  );
+}
+// Experiment index -> `data`, or `matrix` when its runs are of more than one
+// kind (R2-SPEC §0.3).
+function ExperimentIndexRedirect() {
+  const { search } = useLocation();
+  const { experimentId } = useParams();
+  const { data, isError } = useExperimentDetail(experimentId);
+  if (!data && !isError) return null;
+  return (
+    <Navigate
+      to={{ pathname: defaultRunsTab(data?.runs ?? []), search }}
+      replace
+    />
+  );
 }
 const QueueDetailPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/queue-detail"),
@@ -627,6 +848,8 @@ const Executions = lazyWithRetry(
 
 const DashboardRoutes = () => {
   const location = useLocation();
+  // L6: null outside a launch build (prototype builds and unit tests).
+  const launchTo = PROTOTYPE_BUILD ? null : launchRedirect(location);
 
   React.useEffect(() => {
     const { eventName, extras = {} } = getPageViewEvent(
@@ -638,26 +861,46 @@ const DashboardRoutes = () => {
 
   return (
     <AuthGuard>
-      <DashboardLayout>
-        <Suspense fallback={<LoadingScreen sx={undefined} />}>
-          <Outlet />
-        </Suspense>
-      </DashboardLayout>
+      {/* The shell chunk loads once, at boot; after that it stays. */}
+      <Suspense fallback={<SplashScreen />}>
+        <DashboardLayout>
+          {/* R3 G0: the shell stays; never the full-screen rocket after boot. */}
+          <Suspense fallback={<RouteSkeleton />}>
+            {/* L7b absent-sweep: a page absent from a prototype build lands
+                on the Datasets list (prototypeAbsentRoutes.js). */}
+            {PROTOTYPE_BUILD && isAbsentInPrototype(location.pathname) ? (
+              <Navigate to={PROTOTYPE_ABSENT_FALLBACK} replace />
+            ) : launchTo ? (
+              // L6 launch switch: a hidden surface's route or deep-link key
+              // lands on its fallback (src/launch/launchRoutes.js).
+              <Navigate to={launchTo.to} replace />
+            ) : (
+              <Outlet />
+            )}
+          </Suspense>
+          <Suspense fallback={null}>
+            <AddDataSheet />
+          </Suspense>
+        </DashboardLayout>
+      </Suspense>
     </AuthGuard>
   );
 };
 
+// `falconAI`: whether the deployment allows Falcon AI, as the router reads
+// it (useFeatureRouteAnswer): "allowed", "denied" or "pending". Left out, it
+// is "denied". `omega`: the Omega switch as the router reads it
+// (useOmegaConsole: `{ enabled, pending }`). Left out, routes/sections/omega.jsx
+// reads it itself.
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false } = {},
+  { isCloud = false, falconAI = "denied", omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
   const isOwner = user === null ? true : userOrgRole === "Owner";
   const effectiveWsRole = workspaceRole || userDefaultWsRole;
-  const isAdmin =
-    userOrgRole === "Admin" || effectiveWsRole === "workspace_admin";
   // Orgs created after the cutoff see only Environments in Simulate; the other
   // Simulate pages are not registered for them, so their URLs reach the 404.
   const restrictSimulateToEnvironments = Boolean(
@@ -710,11 +953,11 @@ export const dashboardRoutes = (
 
     {
       path: "api_keys",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <ApiKeys />
-        </RoleProtection>
-      ),
+      element: <Navigate to="/dashboard/keys" replace />,
+    },
+    {
+      path: "keys",
+      element: <Navigate to="/dashboard/keys" replace />,
     },
     {
       path: "usage-summary",
@@ -739,14 +982,6 @@ export const dashboardRoutes = (
       element: (
         <RoleProtection allowedRoles={["Owner", "Admin"]}>
           <UserManagementV2 />
-        </RoleProtection>
-      ),
-    },
-    {
-      path: "coming-soon",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <ComingSoon />
         </RoleProtection>
       ),
     },
@@ -785,35 +1020,11 @@ export const dashboardRoutes = (
     // },
     {
       path: "ai-providers",
-      element: (
-        <RoleProtection
-          allowedRoles={[
-            "Owner",
-            "Admin",
-            "Member",
-            "workspace_admin",
-            "workspace_member",
-          ]}
-        >
-          <AIProviders />
-        </RoleProtection>
-      ),
+      element: <Navigate to="/dashboard/gateway/providers" replace />,
     },
     {
       path: "integrations",
-      element: (
-        <RoleProtection
-          allowedRoles={[
-            "Owner",
-            "Admin",
-            "Member",
-            "workspace_admin",
-            "workspace_member",
-          ]}
-        >
-          <IntegrationsPage />
-        </RoleProtection>
-      ),
+      element: <Navigate to="/dashboard/gateway/connectors" replace />,
     },
     {
       path: "integrations/:connectionId",
@@ -832,22 +1043,24 @@ export const dashboardRoutes = (
       ),
     },
     {
-      path: "developer",
+      path: "integrations/webhooks/:endpointId",
       element: (
         <RoleProtection
           allowedRoles={[
             "Owner",
             "Admin",
             "Member",
-            "Viewer",
             "workspace_admin",
             "workspace_member",
-            "workspace_viewer",
           ]}
         >
-          <DeveloperSettingsPage />
+          <WebhookEndpointPage />
         </RoleProtection>
       ),
+    },
+    {
+      path: "developer",
+      element: <Navigate to="/dashboard/gateway/providers" replace />,
     },
     {
       path: "mcp-server",
@@ -857,47 +1070,73 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
-    {
-      path: "falcon-ai-connectors",
-      element: <Navigate to="/dashboard/settings/connectors" replace />,
-    },
-    {
-      path: "connectors",
-      element: (
-        <RoleProtection
-          allowedRoles={[
-            "Owner",
-            "Admin",
-            "Member",
-            "workspace_admin",
-            "workspace_member",
-          ]}
-        >
-          <FalconAIConnectorsPage />
-        </RoleProtection>
-      ),
-    },
   ];
 
-  // Conditionally include billing routes:
-  // - Hidden entirely in OSS mode (no billing infrastructure)
-  // - Role-gated in Cloud/EE mode
+  // Connectors (was "Falcon AI Connectors"), with the same roles as
+  // Integrations, where the deployment allows Falcon AI ("allowed"), and while
+  // that answer is still coming ("pending": the page's capability gate shows
+  // loading or retry). Where it is not allowed the URL is no route, so the
+  // app's 404 answers.
+  if (falconAI === "allowed" || falconAI === "pending") {
+    settingsRoute.push(
+      // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+      {
+        path: "falcon-ai-connectors",
+        element: <Navigate to="/dashboard/settings/connectors" replace />,
+      },
+      {
+        path: "connectors",
+        element: (
+          <RoleProtection
+            allowedRoles={[
+              "Owner",
+              "Admin",
+              "Member",
+              "workspace_admin",
+              "workspace_member",
+            ]}
+          >
+            <FalconAIConnectorsPage />
+          </RoleProtection>
+        ),
+      },
+    );
+  }
+
+  // Billing routes, role-gated:
+  // - Billing is the one central billing page. It registers in every mode and
+  //   for every role: on cloud it holds the platform plan, and wherever the
+  //   gateway's managed credit ledger answers it holds the AI Gateway credits
+  //   (the page sends anyone else to their profile). A role that cannot open
+  //   it is told who can, on the same URL, and the page never loads.
+  // - Plans & Pricing and the cloud license page are cloud only.
   const billingAllowedRoles = ["Owner", "Admin", "workspace_admin"];
-  const hasBillingAccess =
-    isCloud && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
+  const canOpenBilling =
+    isOwner || billingAllowedRoles.includes(effectiveWsRole);
+  const hasBillingAccess = isCloud && canOpenBilling;
+  // Where the old gateway billing URLs go: Settings > Billing on cloud (the
+  // platform plan), or off cloud once gateway credits are shown; else the
+  // gateway overview.
+  const gatewayBillingTarget =
+    isCloud || !isGatewayControlHidden("managedCredits")
+      ? paths.dashboard.settings.billing
+      : paths.dashboard.gateway.overview;
+
+  settingsRoute.push({
+    path: "billing",
+    element: (
+      <RoleProtection
+        allowedRoles={isCloud ? billingAllowedRoles : ["Owner", "Admin"]}
+        fallback={<BillingNoAccess />}
+      >
+        <BillingPageV2 />
+      </RoleProtection>
+    ),
+  });
 
   if (hasBillingAccess) {
     settingsRoute.push(
       ...[
-        {
-          path: "billing",
-          element: (
-            <RoleProtection allowedRoles={billingAllowedRoles}>
-              <BillingPageV2 />
-            </RoleProtection>
-          ),
-        },
         {
           path: "ee-licenses",
           element: (
@@ -920,7 +1159,7 @@ export const dashboardRoutes = (
 
   // License management is available on self-hosted (EE) deployments too. The
   // nav shows Settings → License for org admins off-cloud, so the route must
-  // register there or it 404s. (billing/pricing above stay cloud-only.)
+  // register there or it 404s. (pricing above stays cloud-only.)
   const hasLicenseAccess =
     !isCloud && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
   if (hasLicenseAccess) {
@@ -933,6 +1172,11 @@ export const dashboardRoutes = (
       ),
     });
   }
+
+  // Settings → Sandboxes (Omega): workspace owners and admins narrow the
+  // operator's sandbox policy. Registered only with the Omega switch on
+  // (held on the loading screen while its gateway probe is out).
+  settingsRoute.push(...omegaSettingsRoutes(omega));
 
   if (user === null || user?.ws_enabled) {
     settingsRoute.push({
@@ -989,6 +1233,20 @@ export const dashboardRoutes = (
                 </WorkspaceRoleProtection>
               ),
             },
+            ...(WorkspaceAuditLog
+              ? [
+                  {
+                    path: "audit-log",
+                    element: (
+                      <WorkspaceRoleProtection
+                        allowedRoles={["workspace_admin"]}
+                      >
+                        <WorkspaceAuditLog />
+                      </WorkspaceRoleProtection>
+                    ),
+                  },
+                ]
+              : []),
             {
               path: "integrations",
               element: (
@@ -1005,7 +1263,19 @@ export const dashboardRoutes = (
                 <WorkspaceRoleProtection
                   allowedRoles={["workspace_admin", "workspace_member"]}
                 >
-                  <IntegrationDetailPage />
+                  <IntegrationsWorkspaceScope>
+                    <IntegrationDetailPage />
+                  </IntegrationsWorkspaceScope>
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
+              path: "integrations/webhooks/:endpointId",
+              element: (
+                <WorkspaceRoleProtection
+                  allowedRoles={["workspace_admin", "workspace_member"]}
+                >
+                  <WebhookEndpointPage />
                 </WorkspaceRoleProtection>
               ),
             },
@@ -1028,6 +1298,12 @@ export const dashboardRoutes = (
   const dashboardChildren = [
     {
       index: true,
+      element: <Navigate to="/dashboard/develop" replace />,
+    },
+    // dataset integration FE-0 removed the Runners page (connect / generated runners);
+    // an old link lands on Datasets, not on a 404 (options-truth L5 G5).
+    {
+      path: "runners/*",
       element: <Navigate to="/dashboard/develop" replace />,
     },
     {
@@ -1171,6 +1447,28 @@ export const dashboardRoutes = (
         },
       ],
     },
+    {
+      path: "skills",
+      element: <SkillsWorkspaceLayout />,
+      children: [
+        { index: true, element: <SkillsLibraryPage /> },
+        { path: "contexts", element: <ContextLibraryPage /> },
+        { path: "contexts/rollouts", element: <ContextCampaignPage /> },
+        {
+          path: "contexts/rollouts/:campaignId",
+          element: <ContextCampaignPage />,
+        },
+        { path: "contexts/:contextId/review", element: <ContextReviewPage /> },
+        { path: "contexts/:contextId/edit", element: <ContextEditorPage /> },
+        { path: "contexts/:contextId", element: <ContextDetailPage /> },
+        { path: "reviews", element: <SkillsReviewsPage /> },
+        { path: "archived", element: <ArchivedSkillsPage /> },
+        { path: "allowance", element: <SkillsSpendPolicyPage /> },
+        { path: ":skillId", element: <SkillDetailPage /> },
+        { path: ":skillId/edit", element: <SkillEditorPage /> },
+        { path: ":skillId/compare", element: <SkillComparePage /> },
+      ],
+    },
     // {
     //   path: "sync",
     //   element: <SyncData />,
@@ -1299,9 +1597,12 @@ export const dashboardRoutes = (
           path: "llm-tracing",
           element: <LLMTracingView />,
         },
+        // L7b absent-sweep (url:observe-voice): there is no separate voice
+        // page; voice calls are listed on the project's LLM tracing, so the
+        // path (and the call page's close fallback) lands there in every build.
         {
           path: "voice",
-          element: <EmptyContent title="Voice observability coming soon" />,
+          element: <Navigate to="../llm-tracing" replace />,
         },
         {
           path: "sessions",
@@ -1310,6 +1611,10 @@ export const dashboardRoutes = (
         {
           path: "users",
           element: <UsersView />,
+        },
+        {
+          path: "score-analytics",
+          element: <ScoreAnalyticsView />,
         },
         // Insights and Instant eval are Enterprise: without the capability
         // (e.g. open source) the route shows the upgrade gate, as Error Feed.
@@ -1337,7 +1642,13 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Develop />,
+          // L7c g1 (url:owned-elsewhere): ?page= past the end opens the
+          // last page with a notice.
+          element: (
+            <DatasetListPageGate>
+              <Develop />
+            </DatasetListPageGate>
+          ),
         },
         // Synthetic data ships open on self-hosted; cloud plans enforce via
         // the backend capability check. Gate the routes too (not just the
@@ -1345,6 +1656,7 @@ export const dashboardRoutes = (
         // it shows the upgrade screen instead of a page that 402s on generate.
         {
           path: "create-synthetic-dataset",
+          // the interface contract-8a: prototype builds generate from the world's generator.
           element: (
             <CapabilityGate feature={CAPABILITY.SYNTHETIC_DATA}>
               <CreateSyntheticData />
@@ -1360,9 +1672,50 @@ export const dashboardRoutes = (
           ),
         },
 
+        // Declared before :dataset; the static second segment never collides
+        // with its only child, preview/:id. The page renders the Data, Matrix
+        // or Summary body from the last path segment.
+        // R3: side by side, full width (no compare tabs).
+        {
+          path: ":dataset/compare/tasks",
+          element: <TaskCompare />,
+        },
+        {
+          path: ":dataset/compare",
+          element: <DatasetCompare />,
+          children: [
+            { index: true, element: <CompareIndexRedirect /> },
+            { path: "data", element: null },
+            { path: "matrix", element: null },
+            { path: "paths", element: null }, // R4-F frozen line
+            { path: "summary", element: null },
+          ],
+        },
+        // R4 (implementation): prototype-only lab (logos, lenses); not in the nav.
+        ...(R4Lab ? [{ path: "r4-lab", element: <R4Lab /> }] : []),
+        // Workspace leaderboards (static, before :dataset).
+        ...(Leaderboards
+          ? [
+              { path: "leaderboards", element: <Leaderboards /> },
+              {
+                path: "leaderboards/:leaderboardId",
+                element: <Leaderboards />,
+              },
+            ]
+          : []),
+        // AnnotateWorkspaceView reads the queue with useParams().queueId.
+        {
+          path: ":dataset/review/:queueId",
+          element: <DatasetReview />,
+        },
         {
           path: ":dataset",
-          element: <DevelopDetail />,
+          // L7c g1 (url:dataset): an unknown ?tab= opens Data with a notice.
+          element: (
+            <DatasetTabGate>
+              <DevelopDetail />
+            </DatasetTabGate>
+          ),
           children: [
             {
               path: "preview/:id",
@@ -1376,16 +1729,22 @@ export const dashboardRoutes = (
           children: [
             {
               index: true,
-              element: <Navigate to="data" replace />,
+              element: <ExperimentIndexRedirect />,
             },
             {
               path: "data",
               element: <ExperimentData />,
             },
             {
+              path: "matrix",
+              element: <ExperimentMatrix />,
+            },
+            { path: "paths", element: <ExperimentPaths /> }, // R4-F frozen line
+            {
               path: "summary",
               element: <ExperimentSummary />,
             },
+            { path: "traces", element: <ExperimentTraces /> },
           ],
         },
         {
@@ -1435,28 +1794,6 @@ export const dashboardRoutes = (
       ],
     },
     {
-      path: "skills",
-      element: <SkillsWorkspaceLayout />,
-      children: [
-        { index: true, element: <SkillsLibraryPage /> },
-        { path: "contexts", element: <ContextLibraryPage /> },
-        { path: "contexts/rollouts", element: <ContextCampaignPage /> },
-        {
-          path: "contexts/rollouts/:campaignId",
-          element: <ContextCampaignPage />,
-        },
-        { path: "contexts/:contextId/review", element: <ContextReviewPage /> },
-        { path: "contexts/:contextId/edit", element: <ContextEditorPage /> },
-        { path: "contexts/:contextId", element: <ContextDetailPage /> },
-        { path: "reviews", element: <SkillsReviewsPage /> },
-        { path: "archived", element: <ArchivedSkillsPage /> },
-        { path: "allowance", element: <SkillsSpendPolicyPage /> },
-        { path: ":skillId", element: <SkillDetailPage /> },
-        { path: ":skillId/edit", element: <SkillEditorPage /> },
-        { path: ":skillId/compare", element: <SkillComparePage /> },
-      ],
-    },
-    {
       path: "workbench",
       children: [
         {
@@ -1478,6 +1815,8 @@ export const dashboardRoutes = (
         },
       ],
     },
+    // dataset integration FE-0: the Runners page (machines joined with a live-connection
+    // command that does not exist) is absent until that path is real.
     {
       path: "agents",
       children: [
@@ -1641,11 +1980,8 @@ export const dashboardRoutes = (
     },
     {
       path: "huggingface",
+      // the interface contract: prototype builds import from the world hub (repo@revision).
       element: <HuggingFacePage />,
-    },
-    {
-      path: "loremipsum",
-      element: <ErrorFallbackView />,
     },
     {
       path: "simulate",
@@ -1666,6 +2002,14 @@ export const dashboardRoutes = (
         },
         {
           path: "improvements",
+          element: (
+            <CapabilityGate feature={CAPABILITY.FIX_MY_AGENT} label="Epochs">
+              <SimulateEpochs />
+            </CapabilityGate>
+          ),
+        },
+        {
+          path: "epochs",
           element: (
             <CapabilityGate feature={CAPABILITY.FIX_MY_AGENT} label="Epochs">
               <SimulateEpochs />
@@ -1696,7 +2040,6 @@ export const dashboardRoutes = (
               path: "improvements/:fixId",
               element: <WorkspaceImprovementDetail />,
             },
-            { path: "compare", element: <WorkspaceRunCompare /> },
             {
               path: "runs/:testId/:executionId",
               element: <WorkspaceExecutionDetail />,
@@ -1882,6 +2225,21 @@ export const dashboardRoutes = (
       path: "gateway",
       element: <GatewayProvider />,
       children: [
+        // Billing lives in the central Settings > Billing page; the old
+        // gateway billing URLs land there, query and hash kept, whether or
+        // not the org has a gateway yet. Off cloud that page has nothing to
+        // show while gateway credits are hidden, so they open the gateway
+        // overview instead.
+        {
+          path: "billing",
+          element: <GatewayRedirect to={gatewayBillingTarget} />,
+        },
+        {
+          path: "billing/*",
+          element: <GatewayRedirect to={gatewayBillingTarget} />,
+        },
+        // One playground: this URL opens the Prompts workbench playground.
+        { path: "playground", element: <GatewayPlayground /> },
         {
           element: (
             <GatewayGuard>
@@ -1890,9 +2248,30 @@ export const dashboardRoutes = (
           ),
           children: [
             { index: true, element: <GatewayOverview /> },
+            {
+              path: "overview",
+              element: <Navigate to={paths.dashboard.gateway.root} replace />,
+            },
             { path: "keys", element: <GatewayKeys /> },
+            { path: "accounts", element: <GatewayConnectedAccounts /> },
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
+            { path: "connectors", element: <GatewayIntegrations /> },
+            { path: "integrations", element: <ConnectorCatalogAlias /> },
+            { path: "models", element: <GatewayModels /> },
+            { path: "models/:tab", element: <GatewayModels /> },
+            // A model page; futureagi.com/models deep-links here.
+            { path: "models/:provider/:model", element: <GatewayModels /> },
+            // Hidden: the Catalog where managed models are offered, else the
+            // Overview (a deployment with none has no Catalog).
+            {
+              path: "capabilities",
+              element: isGatewayPageHidden("capabilities") ? (
+                <CapabilitiesRedirect />
+              ) : (
+                <GatewayCapabilities />
+              ),
+            },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },
@@ -1905,10 +2284,33 @@ export const dashboardRoutes = (
             { path: "webhooks", element: <GatewayWebhooks /> },
             { path: "webhooks/:tab", element: <GatewayWebhooks /> },
             { path: "sessions", element: <GatewaySessions /> },
+            { path: "runs", element: gatewayPage("runs", <GatewayRuns />) },
+            {
+              path: "runs/:runId",
+              element: gatewayPage("runs", <GatewayRunDetail />),
+            },
             { path: "custom-properties", element: <GatewayCustomProperties /> },
             { path: "fallbacks", element: <GatewayFallbacks /> },
-            { path: "mcp", element: <GatewayMCP /> },
-            { path: "mcp/:tab", element: <GatewayMCP /> },
+            {
+              path: "policies",
+              element: gatewayPage("policies", gatewayPoliciesPage),
+            },
+            {
+              path: "policies/:tab",
+              element: gatewayPage("policies", gatewayPoliciesPage),
+            },
+            {
+              path: "mcp",
+              element: gatewayPage("mcp", <McpUnifiedHubRedirect />),
+            },
+            {
+              path: "mcp-tools",
+              element: <McpUnifiedHubRedirect />,
+            },
+            {
+              path: "mcp/:tab",
+              element: gatewayPage("mcp", <McpUnifiedHubRedirect />),
+            },
             // { path: "experiments", element: <GatewayExperiments /> },
             // {
             //   path: "experiments/:experimentId",
@@ -1918,7 +2320,22 @@ export const dashboardRoutes = (
             { path: "settings/:tab", element: <GatewaySettings /> },
           ],
         },
+        // Any other gateway URL stays in the console: a not-found page in
+        // the gateway frame with a way back, not the app-wide 404.
+        { path: "*", element: <GatewayNotFound /> },
       ],
+    },
+    {
+      path: "billing",
+      element: <Navigate to="/dashboard/settings/billing" replace />,
+    },
+    {
+      path: "evals",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
+      path: "knowledge-base",
+      element: <Navigate to="/dashboard/knowledge" replace />,
     },
     {
       path: "metrics",
@@ -1956,12 +2373,30 @@ export const dashboardRoutes = (
     },
   ];
 
-  if (isOwner || isAdmin) {
-    dashboardChildren.push({
-      path: "keys",
-      element: <DevKeysPage />,
-    });
-  }
+  // Everyone manages their own personal keys. The API scopes the list and
+  // management of other people's keys to organization Owners and Admins.
+  dashboardChildren.push({
+    path: "keys",
+    element: <DevKeysPage />,
+  });
+
+  // Top-level aliases so direct links to /dashboard/connectors and
+  // /dashboard/mcp land cleanly on the governed Connectors Catalog and
+  // Virtual MCP Control Plane instead of a 404.
+  dashboardChildren.push(
+    {
+      path: "connectors",
+      element: <ConnectorCatalogAlias />,
+    },
+    {
+      path: "mcp",
+      element: <McpConsoleAlias />,
+    },
+  );
+
+  // Studio, Deployments, Sandboxes and the /dashboard/squad redirect; empty
+  // unless the Omega switch is on (held while its gateway probe is out).
+  dashboardChildren.push(...omegaDashboardRoutes(omega));
 
   return [
     {

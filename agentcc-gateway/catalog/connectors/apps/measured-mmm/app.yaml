@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "measured-mmm"
+version: "1.0.0"
+name: "Measured"
+description: "Incrementality geo-experiments and cross-channel media mix modeling analytics MCP."
+vendor:
+  name: "Measured"
+  domains:
+    - "measured.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "mmm"
+  - "incrementality"
+  - "marketing-analytics"
+tags:
+  - "measured"
+  - "mmm"
+  - "geo-lift"
+  - "media-mix"
+docsUrl: "https://docs.measured.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.measured.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

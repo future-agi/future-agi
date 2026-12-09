@@ -1,0 +1,3930 @@
+{
+  "checks": [
+    {
+      "id": "S1-OFF-ENTRY s1h admin 390 dark empty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1h admin 390 dark nonempty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1b admin 390 dark empty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1b admin 390 dark nonempty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1-neutral admin 390 dark empty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1-neutral admin 390 dark nonempty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s3m member 390 dark empty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s3m member 390 dark nonempty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1bm member 390 dark empty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1bm member 390 dark nonempty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1-neutral member 390 dark empty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S1-OFF-ENTRY s1-neutral member 390 dark nonempty",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 1440 light list-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 390 light list-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 1440 dark list-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S2-GUIDE-READ s2a admin 390 dark list-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S3-MEMBER-JOURNEY s3m member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S3-MEMBER-JOURNEY s3m member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-C1-ADMIN-LINE s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-C1-ADMIN-LINE s2a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-C1-ADMIN-LINE s1h admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-C1-ADMIN-LINE s1h admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-C1-ADMIN-LINE s3m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-C1-ADMIN-LINE s3m member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 1440 light same-and-copy",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 390 light same-and-copy",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 1440 light guide-return",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 390 light guide-return",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 1440 light guide-disappears",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 390 light guide-disappears",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 1440 light list-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s2a admin 390 light list-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s9a admin 1440 light updates-return",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s9a admin 390 light updates-return",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s9a admin 1440 light updates-revoked",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-FOCUS-KBD s9a admin 390 light updates-revoked",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-CLIPBOARD-FALLBACK s1bm member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-CLIPBOARD-FALLBACK s1bm member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-CLIPBOARD-FALLBACK s1bm member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 light second-write-rejected",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 dark second-write-rejected",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 light workspace-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 dark workspace-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 light workspace-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 dark workspace-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 light same-snapshot-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 dark same-snapshot-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 light same-snapshot-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s1bm member 390 dark same-snapshot-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-CLIPBOARD-FALLBACK s9a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-CLIPBOARD-FALLBACK s9a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R2-CLIPBOARD-FALLBACK s9a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light second-write-rejected",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark second-write-rejected",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light workspace-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark workspace-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light workspace-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark workspace-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light permission-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark permission-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light permission-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark permission-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light same-snapshot-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark same-snapshot-accept",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light same-snapshot-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark same-snapshot-reject",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 light diagnostic-timestamp",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S4-COPY-OUTCOMES s9a admin 390 dark diagnostic-timestamp",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 1440 light same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 390 light same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 1440 dark same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 390 dark same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 1440 light changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 390 light changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 1440 dark changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s2a admin 390 dark changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s2a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s2a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s2a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 1440 light same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 390 light same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 1440 dark same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 390 dark same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 1440 light changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 390 light changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 1440 dark changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s3m member 390 dark changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s3m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s3m member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s3m member 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s3m member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 1440 light same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 390 light same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 1440 dark same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 390 dark same-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 3,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 1440 light changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 390 light changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 1440 dark changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-LAST-CHECKED s9a admin 390 dark changed-passive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 4,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s9a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s9a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s9a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-SPINNER s9a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9e admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9e admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9e admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9e admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9m member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9m member 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-STATUS-503 s9m member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9e admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9e admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9e admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9e admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9w workspace-admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9w workspace-admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9w workspace-admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9w workspace-admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9m member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9m member 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-UPDATES s9m member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 1440 light no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 390 light no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 1440 dark no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 390 dark no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 1440 light stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 390 light stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 1440 dark stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s3m member 390 dark stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 1440 light no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 390 light no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 1440 dark no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 390 dark no-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 1440 light stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 390 light stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 1440 dark stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "COV-PARTIAL-ADMIN-NAME s1bm member 390 dark stale-roster",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 1440 light completed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 390 light completed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 390 dark completed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 1440 light manual-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 390 light manual-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 390 dark manual-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 1440 light copy-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 390 light copy-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9a admin 390 dark copy-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 1440 light completed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 390 light completed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 390 dark completed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 1440 light manual-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 390 light manual-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 390 dark manual-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 1440 light copy-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 390 light copy-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "S9-ADMIN-TO-MEMBER s9e admin 390 dark copy-held",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h admin 1440 light throw",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h admin 390 dark throw",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h admin 1440 light malformed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h admin 390 dark malformed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h admin 1440 light stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h admin 390 dark stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h member 1440 light throw",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h member 390 dark throw",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h member 1440 light malformed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h member 390 dark malformed",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h member 1440 light stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "BS-RESOLVER-FROZEN s1h member 390 dark stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1b admin 1440 light 409-canonical-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1b admin 390 light 409-canonical-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1bm member 1440 light 409-canonical-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1bm member 390 light 409-canonical-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1b admin 1440 light 409-stock-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1b admin 390 light 409-stock-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1bm member 1440 light 409-stock-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1bm member 390 light 409-stock-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1b admin 1440 light 409-canonical-control",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1b admin 390 light 409-canonical-control",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1bm member 1440 light 409-canonical-control",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S1-WIRE-CONFLICT s1bm member 390 light 409-canonical-control",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1b admin 1440 light 409-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1b admin 390 dark 409-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1bm member 1440 light 409-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1bm member 390 dark 409-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1b admin 1440 light 409-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1b admin 390 dark 409-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1bm member 1440 light 409-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1bm member 390 dark 409-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 409-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 409-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 409-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 409-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 409-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 409-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 409-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 409-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 409-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 409-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 409-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 409-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1b admin 1440 light 503-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1b admin 390 dark 503-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1bm member 1440 light 503-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-CONFLICT s1bm member 390 dark 503-conflict",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1b admin 1440 light 503-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1b admin 390 dark 503-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1bm member 1440 light 503-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-STOCK-SUBSTANTIVE s1bm member 390 dark 503-stock-substantive",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 503-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 503-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 503-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 503-message-only",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 503-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 503-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 503-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 503-stock-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 1440 light 503-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1b admin 390 dark 503-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 1440 light 503-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-B4-MESSAGE-FALLBACK s1bm member 390 dark 503-canonical-reason",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 1440 light accept-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 light accept-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 dark accept-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 1440 light reject-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 light reject-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 dark reject-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 1440 light replace-fallback",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 light replace-fallback",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1b admin 390 dark replace-fallback",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 1440 light accept-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 light accept-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 dark accept-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 1440 light reject-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 light reject-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 dark reject-stale",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 1440 light replace-fallback",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 light replace-fallback",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "R3-GAP-S4-COPY-PAYLOAD-REPLACEMENT s1bm member 390 dark replace-fallback",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L027 s2a admin 1440 light C1-to-C4-join",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 1,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L027 s2a admin 390 light C1-to-C4-join",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 1,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L002 s1b admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L002 s1b admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L002 s1bm member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L002 s1bm member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L003 s1b admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L005 s1b admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L006 s1b admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L007 s1h admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L007 s1b admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L008 s1h admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L008 s1b admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L008 s3m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L008 s1bm member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L009 s1bm member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L010 s1h admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L010 s1b admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L010 s1bm member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L011 s1h admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L012 s1bm member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L014 s1bm member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L015 s1b admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L015 s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L024 s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L015 s9a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L024 s9a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L013 s1b admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L017 s1h admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L017 s2a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L016 s1b admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L018 s2a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L019 s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L020 s2a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L021 s2a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L022 s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L022 s2a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L023 s2a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L025 s2a admin 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L028 s2a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L028 s3m member 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L029 s2a admin 390 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L030 s2a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L031 s2a admin 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L032 s3m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L033 s3m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L034 s3m member 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L035 s3m member 1440 light",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L036 s3m member 390 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 1,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    },
+    {
+      "id": "L144 s2a admin 1440 dark",
+      "pass": true,
+      "detail": {
+        "counts": {
+          "list": 2,
+          "get": 0,
+          "settings": 0,
+          "saveSettings": 0,
+          "create": 0
+        }
+      }
+    }
+  ]
+}

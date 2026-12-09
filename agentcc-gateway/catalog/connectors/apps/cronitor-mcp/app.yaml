@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cronitor-mcp"
+version: "1.0.0"
+name: "Cronitor Telemetry MCP"
+description: "Remote MCP server for Cronitor scheduled job monitors, uptime probes, and status pages."
+vendor:
+  name: "Cronitor"
+  domains:
+    - "cronitor.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "uptime-monitoring"
+  - "cron-monitoring"
+  - "mcp"
+tags:
+  - "cronitor"
+  - "heartbeats"
+  - "uptime"
+  - "mcp"
+docsUrl: "https://cronitor.io/docs/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cronitor.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

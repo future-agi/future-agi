@@ -1,0 +1,835 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.campaignmonitor.com/api/v3-3/",
+    "sha256": "7320c5466dd9945d21b58266fdfa49812d8acb776ea3143132bc1abbd75f5aac"
+  },
+  "tools": [
+    {
+      "name": "list_cm_lists",
+      "title": "List Campaign Monitor cm lists",
+      "description": "Retrieve a paginated list of cm lists from Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/lists/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_list",
+      "title": "Get Campaign Monitor cm list",
+      "description": "Fetch full details for one Campaign Monitor cm list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/lists/{client_id}/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor cm list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_list",
+      "title": "Create Campaign Monitor cm list",
+      "description": "Create a new cm list record in Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3.3/lists/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Subscriber list title"
+          },
+          "confirmed_opt_in": {
+            "type": "boolean",
+            "description": "Double opt-in flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cm_list",
+      "title": "Update Campaign Monitor cm list",
+      "description": "Update fields on an existing Campaign Monitor cm list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3.3/lists/{client_id}/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor cm list identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Subscriber list title"
+          },
+          "confirmed_opt_in": {
+            "type": "boolean",
+            "description": "Double opt-in flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_list",
+      "title": "Delete Campaign Monitor cm list",
+      "description": "Permanently delete a cm list from Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3.3/lists/{client_id}/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor cm list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_subscribers",
+      "title": "List Campaign Monitor cm subscribers",
+      "description": "Retrieve a paginated list of cm subscribers from Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/subscribers/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_subscriber",
+      "title": "Get Campaign Monitor cm subscriber",
+      "description": "Fetch full details for one Campaign Monitor cm subscriber by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/subscribers/{list_id}/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Campaign Monitor cm subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_subscriber",
+      "title": "Create Campaign Monitor cm subscriber",
+      "description": "Create a new cm subscriber record in Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3.3/subscribers/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          },
+          "consent_to_track": {
+            "type": "string",
+            "description": "Yes, No, or Unchanged"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id",
+          "email_address",
+          "consent_to_track"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cm_subscriber",
+      "title": "Update Campaign Monitor cm subscriber",
+      "description": "Update fields on an existing Campaign Monitor cm subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3.3/subscribers/{list_id}/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Campaign Monitor cm subscriber identifier"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          },
+          "consent_to_track": {
+            "type": "string",
+            "description": "Yes, No, or Unchanged"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_subscriber",
+      "title": "Delete Campaign Monitor cm subscriber",
+      "description": "Permanently delete a cm subscriber from Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3.3/subscribers/{list_id}/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Campaign Monitor cm subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_campaigns",
+      "title": "List Campaign Monitor cm campaigns",
+      "description": "Retrieve a paginated list of cm campaigns from Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/campaigns/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_campaign",
+      "title": "Get Campaign Monitor cm campaign",
+      "description": "Fetch full details for one Campaign Monitor cm campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/campaigns/{client_id}/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign Monitor cm campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_campaign",
+      "title": "Create Campaign Monitor cm campaign",
+      "description": "Create a new cm campaign record in Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3.3/campaigns/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "from_email": {
+            "type": "string",
+            "description": "Sender email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id",
+          "name",
+          "subject",
+          "from_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_campaign",
+      "title": "Delete Campaign Monitor cm campaign",
+      "description": "Permanently delete a cm campaign from Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3.3/campaigns/{client_id}/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Campaign Monitor client id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign Monitor cm campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "client_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_segments",
+      "title": "List Campaign Monitor cm segments",
+      "description": "Retrieve a paginated list of cm segments from Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/segments/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_segment",
+      "title": "Get Campaign Monitor cm segment",
+      "description": "Fetch full details for one Campaign Monitor cm segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/segments/{list_id}/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Campaign Monitor cm segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_segment",
+      "title": "Create Campaign Monitor cm segment",
+      "description": "Create a new cm segment record in Campaign Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3.3/segments/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dynamic segment title"
+          },
+          "rule_groups": {
+            "type": "array",
+            "description": "Segment rule expressions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id",
+          "title",
+          "rule_groups"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cm_segment",
+      "title": "Update Campaign Monitor cm segment",
+      "description": "Update fields on an existing Campaign Monitor cm segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3.3/segments/{list_id}/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Campaign Monitor list id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Campaign Monitor cm segment identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dynamic segment title"
+          },
+          "rule_groups": {
+            "type": "array",
+            "description": "Segment rule expressions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "list_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_cm_draft_campaign",
+      "title": "Send Campaign Monitor draft",
+      "description": "Dispatch or schedule a finalized Campaign Monitor draft email campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3.3/campaigns/{campaign_id}/send.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "confirmation_email": {
+            "type": "string",
+            "description": "Confirmation recipient"
+          },
+          "send_date": {
+            "type": "string",
+            "description": "Immediately or YYYY-MM-DD HH:MM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "campaign_id",
+          "confirmation_email",
+          "send_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_campaign_summary",
+      "title": "Get Campaign Monitor summary",
+      "description": "Fetch recipients, opens, clicks, forwards, and unsubscribes for a campaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.3/campaigns/{campaign_id}/summary.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.createsend.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

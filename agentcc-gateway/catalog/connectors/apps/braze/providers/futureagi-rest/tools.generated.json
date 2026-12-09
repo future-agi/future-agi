@@ -1,0 +1,162 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.braze.com/docs/api/basics/",
+    "sha256": "2ad2343cbf84ba348501af872516cdd526fd57d7552c8cee8ccf9d0d77c6f650"
+  },
+  "tools": [
+    {
+      "name": "track_users",
+      "title": "Track Braze user attributes & events",
+      "description": "Record user attributes, custom events, and purchase events in Braze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/users/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attributes": {
+            "type": "array",
+            "description": "User attribute objects",
+            "items": {
+              "type": "object"
+            }
+          },
+          "events": {
+            "type": "array",
+            "description": "Custom event objects",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.iad-01.braze.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_users_by_ids",
+      "title": "Export Braze user profiles",
+      "description": "Export full user profile attributes and engagement data by external_ids or email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/users/export/ids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_ids": {
+            "type": "array",
+            "description": "External user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Optional email lookup"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.iad-01.braze.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_campaigns",
+      "title": "List Braze campaigns",
+      "description": "List lifecycle marketing campaigns in Braze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/campaigns/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page number",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.iad-01.braze.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_campaign_send",
+      "title": "Trigger Braze API campaign",
+      "description": "Send an API-triggered campaign message to specific Braze recipients.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/campaigns/trigger/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Braze campaign ID"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Recipient objects",
+            "items": {
+              "type": "object"
+            }
+          },
+          "trigger_properties": {
+            "type": "object",
+            "description": "Liquid template properties",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "campaign_id"
+        ],
+        "x-origin": "https://rest.iad-01.braze.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

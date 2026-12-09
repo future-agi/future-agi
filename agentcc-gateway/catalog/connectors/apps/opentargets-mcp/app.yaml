@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "opentargets-mcp"
+version: "1.0.0"
+name: "Open Targets MCP"
+description: "Evaluate genetic disease-target associations, tractability, and drug safety on Open Targets MCP."
+vendor:
+  name: "Open Targets"
+  domains:
+    - "opentargets.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "drug-discovery"
+  - "genetics"
+  - "mcp"
+tags:
+  - "opentargets"
+  - "target-validation"
+  - "gwas"
+  - "mcp"
+docsUrl: "https://platform-docs.opentargets.org/data-access/graphql-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://platform-docs.opentargets.org/data-access/graphql-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

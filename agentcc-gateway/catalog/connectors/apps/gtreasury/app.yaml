@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gtreasury"
+version: "1.0.0"
+name: "GTreasury"
+description: "Digital treasury and risk platform covering cash positioning, debt, and hedge accounting."
+vendor:
+  name: "GTreasury"
+  domains:
+    - "gtreasury.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "treasury"
+  - "risk-mgmt"
+  - "finance"
+tags:
+  - "gtreasury"
+  - "cash-mgmt"
+  - "debt"
+  - "hedging"
+docsUrl: "https://developer.gtreasury.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.gtreasury.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

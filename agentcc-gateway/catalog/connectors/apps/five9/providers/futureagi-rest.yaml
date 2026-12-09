@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "five9"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/five9/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Five9 API key"
+      help: "API credential from your Five9 developer settings."
+      helpUrl: "https://webapps.five9.com/assets/files/for_customers/documentation/apis/"
+  verify:
+    tool: "list_cc_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://webapps.five9.com/assets/files/for_customers/documentation/apis/"
+    format: "openapi-3"
+    sha256: "d09daa7d31bb130bbd93f2e4e71e6ec995fb5812c2e8c5708ab8639f6fceb9bf"
+    licence: "Vendor API specification at five9.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://webapps.five9.com/assets/files/for_customers/documentation/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

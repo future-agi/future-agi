@@ -311,7 +311,7 @@ describe("two-choice task data selection", () => {
       ).toHaveTextContent(
         `10 ${pickNames(unit)} · 1,000 ${rowNames(rowType)} evaluated`,
       );
-      expect(screen.getByText(/Preview only, not a reservation/)).toBeVisible();
+      expect(screen.getByText(/These counts are an estimate/)).toBeVisible();
       for (const label of [
         /Plan sample size/,
         /Coverage options/,
@@ -397,9 +397,18 @@ describe("two-choice task data selection", () => {
     });
     choice.focus();
     await userEvent.keyboard(" ");
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "retained, not truncated",
+    const windowDialog = await screen.findByRole("dialog");
+    // Title, body and button all name the same choice.
+    expect(windowDialog).toHaveTextContent(
+      "Pick whole groups from a past window",
     );
+    expect(windowDialog).toHaveTextContent(
+      "Your percentage setting and its date range stay as they are",
+    );
+    expect(
+      screen.getByRole("button", { name: "Pick groups from this window" }),
+    ).toBeVisible();
+    expect(windowDialog).not.toHaveTextContent(/retained|truncated|bounded/);
     expect(form.getValues()).toEqual(before);
     await userEvent.keyboard("{Escape}");
     await closeDialog();
@@ -407,7 +416,7 @@ describe("two-choice task data selection", () => {
     expect(form.getValues()).toEqual(before);
     await userEvent.click(choice);
     await userEvent.click(
-      screen.getByRole("button", { name: "Use group picking" }),
+      screen.getByRole("button", { name: "Pick groups from this window" }),
     );
     await closeDialog();
     expect(form.getValues("samplingPolicy.default")).toEqual({ target_n: 100 });
@@ -697,7 +706,9 @@ describe("two-choice task data selection", () => {
     expect(form.getValues("samplingPolicy")).toEqual(policy);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
-      screen.getByText(/New groups are not admitted after membership freezes/),
+      screen.getByText(
+        /Groups that first appear after the task's first run are not added/,
+      ),
     ).toBeVisible();
   });
 

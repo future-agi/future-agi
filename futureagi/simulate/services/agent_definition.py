@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.services.agent_api_key_storage import encrypt_api_key
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 
 MASKED_VALUE = "********"
@@ -29,45 +30,113 @@ def is_masked(value: str) -> bool:
     return False
 
 
-class CredentialsNeedReentry(Exception):
-    """Saved secrets would be sent to a new address, so they must be typed again."""
-
-    def __init__(self, message: str, code: str | None = None):
-        super().__init__(message)
-        self.message = message
-        self.code = code
-
-
-def mask_websocket_headers(headers: dict[str, str] | None) -> dict[str, str] | None:
-    if not isinstance(headers, dict):
-        return headers
-    return dict.fromkeys(headers, MASKED_VALUE)
-
-
-def mask_websocket_url(url: str | None) -> str | None:
-    if not url:
-        return url
-    parts = urlsplit(url)
-    netloc = parts.netloc
-    if "@" in netloc:
-        netloc = f"{MASKED_VALUE}@{netloc.rsplit('@', 1)[1]}"
-    query = urlencode(
-        [
-            (name, MASKED_VALUE)
-            for name, _ in parse_qsl(parts.query, keep_blank_values=True)
-        ],
-        safe="*",
+def _has_credential_fields(data: ProviderCredentialsInput) -> bool:
+    return (
+        data.provider_was_provided
+        or bool(getattr(data, "remove_vapi_public_key", False))
+        or any(
+            value is not None
+            for value in [
+                data.api_key,
+                data.assistant_id,
+                data.livekit_url,
+                data.livekit_api_key,
+                data.livekit_api_secret,
+                data.livekit_agent_name,
+                data.livekit_config_json,
+                data.livekit_max_concurrency,
+                getattr(data, "vapi_public_key", None),
+            ]
+        )
     )
     return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
 
 
-class WebsocketFields(TypedDict, total=False):
-    websocket_url: str | None
-    websocket_headers: dict[str, str] | None
+def _apply_secrets(
+    creds,
+    *,
+    api_key: str,
+    api_secret: str,
+    provider_changed: bool,
+    encrypt_secret: bool = False,
+):
+    if api_key and not is_masked(api_key):
+        # Client input is always clear, even if it starts with enc::.
+        # ProviderCredentials.save must only see authenticated storage here.
+        creds.api_key = encrypt_api_key(api_key)
+    elif provider_changed:
+        creds.api_key = ""
+    if api_secret and not is_masked(api_secret):
+        # A Vapi public key is client input too: encrypt it here so a value
+        # that starts with enc:: is never stored as if it were ciphertext.
+        if encrypt_secret:
+            api_secret = encrypt_api_key(api_secret)
+        creds.api_secret = api_secret
+    elif provider_changed:
+        creds.api_secret = ""
 
 
-def _destination(url: str) -> tuple[str, str | None, int | str | None]:
-    parts = urlsplit(url)
+def _apply_vapi_public_key(creds, *, public_key: str, remove: bool):
+    """Save or remove a Vapi assistant's public key and its policy flag.
+
+    The key lives in the encrypted ``api_secret`` column, which Vapi rows use
+    for nothing else. Saving a key says the assistant has control
+    authentication on; removing it says it has not, and removes an older key
+    kept in ``config_json`` too, which the runner would read otherwise. A blank
+    key changes nothing.
+    """
+    if remove:
+        creds.api_secret = ""
+        flag = False
+    elif public_key and not is_masked(public_key):
+        flag = True
+    else:
+        return
+    config = dict(creds.config_json) if isinstance(creds.config_json, dict) else {}
+    if remove:
+        config.pop("public_api_key", None)
+    plan = config.get("monitorPlan")
+    plan = dict(plan) if isinstance(plan, dict) else {}
+    plan["controlAuthenticationEnabled"] = flag
+    config["monitorPlan"] = plan
+    creds.config_json = config
+
+
+def _apply_non_secrets(
+    creds,
+    *,
+    assistant_id: str,
+    server_url: str,
+    agent_name: str,
+    config_json: dict | None,
+    max_concurrency: int | None,
+    provider_changed: bool,
+):
+    if provider_changed:
+        creds.assistant_id = assistant_id
+        creds.server_url = server_url
+        creds.agent_name = agent_name
+        creds.config_json = config_json if config_json is not None else {}
+        creds.max_concurrency = (
+            int(max_concurrency)
+            if max_concurrency is not None
+            else settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
+        )
+    else:
+        if assistant_id:
+            creds.assistant_id = assistant_id
+        if server_url:
+            creds.server_url = server_url
+        if agent_name:
+            creds.agent_name = agent_name
+        if config_json is not None:
+            creds.config_json = config_json
+        if max_concurrency is not None:
+            creds.max_concurrency = int(max_concurrency)
+
+
+def _adopt_legacy_credentials(version):
+    """Migrate credentials from the old agent_definition FK to this version."""
     try:
         port: int | str | None = parts.port
     except ValueError:
@@ -160,7 +229,9 @@ def sync_provider_credentials(version, data: ProviderCredentialsInput):
     """Return the written version; a changed destination belongs to a successor."""
     from simulate.services.voice_binding_writer import sync_locked
 
-    return sync_locked(version, data)
+    provider = (data.provider or "").strip()
+    vapi_public_key = ""
+    remove_vapi_public_key = False
 
 
 class VapiConfigurationError(ValueError):
@@ -217,17 +288,58 @@ def resolve_vapi_configuration_for_version(
         key, assistant = agent.api_key, agent.assistant_id
         source = "definition"
     else:
-        try:
-            key = row.get_api_key()
-        except ValueError:
-            raise VapiConfigurationError("Vapi credential could not be read") from None
-        assistant = row.assistant_id or assistant
+        provider_type = ProviderCredentials.ProviderType.VAPI
+        api_key = (data.api_key or "").strip()
+        # Only a Vapi assistant has a public key; it is saved in api_secret,
+        # which no other Vapi setting uses.
+        is_vapi = provider in ("", "vapi")
+        vapi_public_key = (getattr(data, "vapi_public_key", None) or "").strip()
+        remove_vapi_public_key = bool(getattr(data, "remove_vapi_public_key", False))
+        if not is_vapi:
+            vapi_public_key = ""
+            remove_vapi_public_key = False
+        api_secret = vapi_public_key
+        assistant_id = (data.assistant_id or "").strip()
+        server_url = ""
+        agent_name = ""
+        config_json = None
+        max_concurrency = data.livekit_max_concurrency
 
-    if not isinstance(key, str) or not key.strip():
-        raise VapiConfigurationError("Vapi API key is not configured")
-    if not isinstance(assistant, str) or not assistant.strip():
-        raise VapiConfigurationError("Vapi assistant ID is not configured")
-    return VapiConfiguration(key, assistant, source)
+    try:
+        creds = ProviderCredentials.objects.get(agent_version=version)
+    except ProviderCredentials.DoesNotExist:
+        if _adopt_legacy_credentials(version):
+            creds = ProviderCredentials.objects.get(agent_version=version)
+        else:
+            creds = ProviderCredentials(
+                agent_version=version,
+                provider_type=provider_type,
+            )
+    provider_changed = creds.provider_type != provider_type
+    creds.provider_type = provider_type
+
+    _apply_secrets(
+        creds,
+        api_key=api_key,
+        api_secret=api_secret,
+        provider_changed=provider_changed,
+        encrypt_secret=provider_type == ProviderCredentials.ProviderType.VAPI,
+    )
+    _apply_non_secrets(
+        creds,
+        assistant_id=assistant_id,
+        server_url=server_url,
+        agent_name=agent_name,
+        config_json=config_json,
+        max_concurrency=max_concurrency,
+        provider_changed=provider_changed,
+    )
+    if provider_type == ProviderCredentials.ProviderType.VAPI:
+        # After the non-secrets: a provider change resets config_json there.
+        _apply_vapi_public_key(
+            creds, public_key=vapi_public_key, remove=remove_vapi_public_key
+        )
+    creds.save()
 
 
 def resolve_api_key_for_version(version):
@@ -397,67 +509,29 @@ def resolve_stored_api_key(
     return key
 
 
-def _soft_delete(ids: list[UUID]) -> tuple[int, int]:
-    now = timezone.now()
-    agents_deleted = AgentDefinition.objects.filter(id__in=ids).update(
-        deleted=True, deleted_at=now, updated_at=now
+def has_vapi_public_key(creds) -> bool:
+    """True when a Vapi credentials row holds a saved public key.
+
+    Answers only whether a key is saved; the key itself is never returned.
+    """
+    return bool(
+        creds is not None
+        and getattr(creds, "provider_type", "") == "vapi"
+        and getattr(creds, "api_secret", "")
     )
-    versions_deleted = AgentVersion.objects.filter(agent_definition_id__in=ids).update(
-        deleted=True, deleted_at=now, updated_at=now
-    )
-    return agents_deleted, versions_deleted
 
 
-def delete_agent(organization, agent_id) -> tuple[int, int]:
-    """Soft-delete one of the organization's agents and its versions. Refuses,
-    deleting nothing, while an environment still tests it; the agent is locked so
-    an environment can't bind to it in between."""
-    from simulate.services.agent_overview import testing_environment_counts
-    from simulate.services.hosted_harness import HostedHarnessError
+def resolve_vapi_public_key_for_version(version):
+    """Read a version's saved Vapi public key, decrypted, or None.
 
-    with transaction.atomic():
-        agent = (
-            AgentDefinition.objects.select_for_update(of=("self",))
-            .filter(id=agent_id, organization=organization, deleted=False)
-            .only("id", "agent_name")
-            .first()
-        )
-        if agent is None:
-            return 0, 0
-        if testing_environment_counts([agent.id]).get(agent.id):
-            # The agent's tab may list none of what tests it, so the refusal names no
-            # count and asks for nothing the page doesn't show.
-            raise HostedHarnessError(
-                "agent_in_use",
-                f"{agent.agent_name} is still tested by an environment, so it can't"
-                " be deleted.",
-                status_code=409,
-            )
-        return _soft_delete([agent.id])
-
-
-def delete_agents(organization, agent_ids) -> tuple[int, int, list[UUID]]:
-    """Soft-delete the organization's agents that no environment tests, with their
-    versions, and skip the rest; returns the skipped ids in the order asked. The
-    agents are locked so an environment can't bind to one in between."""
-    from simulate.services.agent_overview import testing_environment_counts
-
-    with transaction.atomic():
-        agents = list(
-            AgentDefinition.objects.select_for_update(of=("self",))
-            .filter(id__in=agent_ids, organization=organization, deleted=False)
-            .only("id")
-            .order_by("id")
-        )
-        counts = testing_environment_counts([agent.id for agent in agents])
-        found = {agent.id for agent in agents}
-        skipped = [
-            agent_id
-            for agent_id in dict.fromkeys(agent_ids)
-            if agent_id in found and counts.get(agent_id)
-        ]
-        ids = [agent.id for agent in agents if not counts.get(agent.id)]
-        if not ids:
-            return 0, 0, skipped
-        agents_deleted, versions_deleted = _soft_delete(ids)
-    return agents_deleted, versions_deleted, skipped
+    Used to carry the key onto a new version when the edit form sends it blank.
+    """
+    if version is None:
+        return None
+    try:
+        creds = version.credentials
+    except AgentVersion.credentials.RelatedObjectDoesNotExist:
+        return None
+    if creds is None or creds.provider_type != "vapi":
+        return None
+    return creds.get_api_secret() or None

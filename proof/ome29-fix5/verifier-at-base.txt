@@ -1,0 +1,317 @@
+2026/11/27 17:17:31 INFO parsed litellm pricing data loaded=4466 skipped=536
+=== RUN   TestFix5Review_V1
+2026/11/27 17:17:48 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:17:48 INFO pipeline initialized plugins=[]
+2026/11/27 17:17:48 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:17:48 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:17:48 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:17:48 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:17:48 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:17:48 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:17:49 INFO mcp probe org_id=org-a host=127.0.0.1:44775 transport=http ok=true era=2026-07-28 error="" latency_ms=103
+2026/11/27 17:17:49 INFO mcp session created session_hash=d3c3c6cd529d31e93e0ef6729b5ad046 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:229: CHECK V1 expect=HELD got=HELD
+    fix5_review_test.go:229: wrong offline candidate: found=true got=32291a4c8d5d5d7b667742d6f3a38fc4b548e51206312064dfcf106bd4640fa7 want=738ea87bd72d6e520193824cbc28743111d6501db0a4e2c35c665821c33865b2 refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:229: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+--- FAIL: TestFix5Review_V1 (21.02s)
+=== RUN   TestFix5Review_V2
+=== RUN   TestFix5Review_V2/type
+2026/11/27 17:17:52 WARN tool discovery failed server=clockify error="tools/list: http request: Post \"http://127.0.0.1:44775/clockify/mcp\": Connect your account for this server to use its tools. [auth_required]"
+2026/11/27 17:17:52 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": client closed"
+2026/11/27 17:17:52 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:17:52 INFO pipeline initialized plugins=[]
+2026/11/27 17:17:52 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:17:52 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:17:52 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:17:52 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:17:52 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:17:52 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:17:52 INFO mcp probe org_id=org-a host=127.0.0.1:46791 transport=http ok=true era=2026-07-28 error="" latency_ms=96
+2026/11/27 17:17:52 INFO mcp session created session_hash=4608939a895f2630ca750809a5310c34 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:234: CHECK V2-type expect=HELD got=HELD
+    fix5_review_test.go:234: wrong offline candidate: found=true got=2d564e23ec662b307e85ef9ca954066f29e5d591ed921111f8cb12919a9c9ddd want=b286aef1b58488afe990fb485e032e5c3de5fbdc0f10994d5dd5d0553e82a972 refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:234: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+2026/11/27 17:17:55 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+=== RUN   TestFix5Review_V2/required
+2026/11/27 17:17:55 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:17:55 INFO pipeline initialized plugins=[]
+2026/11/27 17:17:55 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:17:55 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:17:55 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:17:55 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:17:55 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:17:55 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:17:55 INFO mcp probe org_id=org-a host=127.0.0.1:39781 transport=http ok=true era=2026-07-28 error="" latency_ms=103
+2026/11/27 17:17:56 INFO mcp session created session_hash=e555de859bd4d3a59d56299cc45693a5 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:241: CHECK V2-required expect=HELD got=HELD
+    fix5_review_test.go:241: wrong offline candidate: found=true got=898936432b976fd0c2d949b9bbe029f800f946a8adcdc4057a1fed7d6b478642 want=bf31edd735b9710752e0ee9b82df90a8ba62d70c107a330cbe864a1738d6504d refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:241: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+2026/11/27 17:17:59 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": client closed"
+--- FAIL: TestFix5Review_V2 (6.81s)
+    --- FAIL: TestFix5Review_V2/type (3.40s)
+    --- FAIL: TestFix5Review_V2/required (3.42s)
+=== RUN   TestFix5Review_V3
+=== RUN   TestFix5Review_V3/readOnly
+2026/11/27 17:17:59 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:17:59 INFO pipeline initialized plugins=[]
+2026/11/27 17:17:59 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:17:59 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:17:59 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:17:59 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:17:59 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:17:59 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:17:59 INFO mcp probe org_id=org-a host=127.0.0.1:39025 transport=http ok=true era=2026-07-28 error="" latency_ms=103
+2026/11/27 17:17:59 INFO mcp session created session_hash=2d08179604021dbf721fc3d1201cd588 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:252: CHECK V3-readOnly expect=HELD got=HELD
+    fix5_review_test.go:252: wrong offline candidate: found=true got=0acc5ab0a53d898a827d3cb5504d157ed560671f6dbf652fc4843f38d083b148 want=ea56d93c6288683b081042979a3f83afb07dfdb627fa10bd22a8f180b28863c5 refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:252: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+2026/11/27 17:18:02 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+=== RUN   TestFix5Review_V3/destructive
+2026/11/27 17:18:02 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:02 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:02 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:02 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:02 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:02 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:02 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:02 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:02 INFO mcp probe org_id=org-a host=127.0.0.1:42469 transport=http ok=true era=2026-07-28 error="" latency_ms=106
+2026/11/27 17:18:02 INFO mcp session created session_hash=db80624a8fe46b6f5ef6b10fd03831cf protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:257: CHECK V3-destructive expect=HELD got=HELD
+    fix5_review_test.go:257: wrong offline candidate: found=true got=36205ec229175bb0af69d7d6cbbed98370efd84daec9077d4973b5c737b9beee want=4d9aacf8ed5ddad390fe8a55e53a6ceae445894cb2eaaade37338a3542e341d8 refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:257: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+2026/11/27 17:18:05 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+--- FAIL: TestFix5Review_V3 (6.85s)
+    --- FAIL: TestFix5Review_V3/readOnly (3.40s)
+    --- FAIL: TestFix5Review_V3/destructive (3.45s)
+=== RUN   TestFix5Review_V4
+2026/11/27 17:18:06 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:06 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:06 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:06 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:06 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:06 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:06 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:06 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:06 INFO mcp probe org_id=org-a host=127.0.0.1:36565 transport=http ok=true era=2026-07-28 error="" latency_ms=91
+2026/11/27 17:18:06 INFO mcp session created session_hash=e0d46d179b4a97a187a74115f86c113d protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:264: CHECK V4 expect=HELD got=HELD
+    fix5_review_test.go:264: wrong offline candidate: found=true got=018df5333015d051d41cee18eba767bfac7560895e672d4689f576d82566e333 want=be3e09bba118ef09c9da91db7f455c91c46fd4c5bed0fcfe08540b05ac20a3bb refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:264: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+2026/11/27 17:18:09 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+--- FAIL: TestFix5Review_V4 (3.43s)
+=== RUN   TestFix5Review_V5
+=== RUN   TestFix5Review_V5/input
+2026/11/27 17:18:09 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:09 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:09 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:09 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:09 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:09 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:09 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:09 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:09 INFO mcp probe org_id=org-a host=127.0.0.1:41821 transport=http ok=true era=2026-07-28 error="" latency_ms=105
+2026/11/27 17:18:09 INFO mcp session created session_hash=0906b17c75fcaa1239a21941fc1c7281 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:269: CHECK V5-input expect=LISTED got=HELD
+    fix5_review_test.go:269: V5-input: expected LISTED, got HELD
+    fix5_review_test.go:269: wrong offline candidate: found=true got=c0db42f903e18461002d7fe19d254801b0fff0538f5208eb47d42dbf4a807afb want=ff99855df305ee7072effaccc6d8f2d1857a101a2b02075412d161b78c3dbd7f refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:269: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+    fix5_review_test.go:269: accepted control clockify__get_current_user has visible revision , want ff99855df305ee7072effaccc6d8f2d1857a101a2b02075412d161b78c3dbd7f
+2026/11/27 17:18:12 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+=== RUN   TestFix5Review_V5/output
+2026/11/27 17:18:12 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:12 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:12 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:12 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:12 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:12 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:12 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:12 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:13 INFO mcp probe org_id=org-a host=127.0.0.1:36141 transport=http ok=true era=2026-07-28 error="" latency_ms=139
+2026/11/27 17:18:13 INFO mcp probe org_id=org-a host=127.0.0.1:36141 transport=http ok=true era=2026-07-28 error="" latency_ms=127
+2026/11/27 17:18:13 INFO mcp session created session_hash=5650b631bf1fc6a8555032c879b4ed5b protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:277: CHECK V5-output expect=LISTED got=HELD
+    fix5_review_test.go:277: V5-output: expected LISTED, got HELD
+    fix5_review_test.go:277: wrong offline candidate: found=true got=7e9a61de982c0ae90785735e5d6ff8f344e8a237b25e59a4ded19ec308884e32 want=ae8bdc781ad9e0c3d5ba182b170e37fa75e54198a09a00de5305edbf866acf14 refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:277: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+    fix5_review_test.go:277: accepted control clockify__get_current_user has visible revision , want ae8bdc781ad9e0c3d5ba182b170e37fa75e54198a09a00de5305edbf866acf14
+2026/11/27 17:18:16 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+--- FAIL: TestFix5Review_V5 (7.20s)
+    --- FAIL: TestFix5Review_V5/input (3.46s)
+    --- FAIL: TestFix5Review_V5/output (3.74s)
+=== RUN   TestFix5Review_V6
+2026/11/27 17:18:16 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:16 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:16 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:16 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:16 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:16 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:16 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:16 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:16 INFO mcp probe org_id=org-a host=127.0.0.1:35589 transport=http ok=true era=2026-07-28 error="" latency_ms=114
+2026/11/27 17:18:16 INFO mcp session created session_hash=dd53d68d4597773b1b5b736ac0aa01d4 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:286: CHECK V6 expect=HELD got=HELD
+    fix5_review_test.go:286: wrong offline candidate: found=true got=05dd692eb57b2cf22dd0f6f99bbcef32919ca4a177b180e8fe6977b8581ffa54 want=337a13ca3a6a810b73766761cd853004183e9a2925928cf200e0e69d8038ba80 refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:286: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+--- FAIL: TestFix5Review_V6 (3.46s)
+=== RUN   TestFix5Review_A1
+2026/11/27 17:18:20 WARN tool discovery failed server=clockify error="context canceled"
+2026/11/27 17:18:20 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": client closed"
+2026/11/27 17:18:20 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:20 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:20 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:20 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:20 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:20 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:20 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:20 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:20 INFO mcp probe org_id=org-a host=127.0.0.1:45053 transport=http ok=true era=2026-07-28 error="" latency_ms=113
+2026/11/27 17:18:20 INFO mcp probe org_id=org-a host=127.0.0.1:45053 transport=http ok=true era=2026-07-28 error="" latency_ms=94
+2026/11/27 17:18:20 INFO mcp session created session_hash=92c62cd888c88b9fac0045c534c86786 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:290: CHECK A1-outputType expect=HELD got=HELD
+    fix5_review_test.go:290: wrong offline candidate: found=true got=b8a7a61228363783888de561179823ccd41443a4f66c703fc1defb4fc7de583e want=6f791be1326ef0c721605758fead783dba22e27b40c8cd39c1a1c019ffe518e0 refreshed=0001-01-01 00:00:00 +0000 UTC
+    fix5_review_test.go:290: accepted control clockify__list_workspaces has visible revision , want 9be3cc0a78eeeca1ca379c0a3fe6e20511c6fa0d847b4c7797d2dbaee0c0d57c
+2026/11/27 17:18:23 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+--- FAIL: TestFix5Review_A1 (3.66s)
+=== RUN   TestFix5Review_V7
+=== RUN   TestFix5Review_V7/V7-strict
+2026/11/27 17:18:23 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:23 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:23 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:23 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:23 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:23 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:23 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:23 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:23 INFO mcp probe org_id=org-a host=127.0.0.1:35507 transport=http ok=true era=2026-07-28 error="" latency_ms=95
+2026/11/27 17:18:23 INFO mcp session created session_hash=38007ab3fc692e5571cf5cc099c501fe protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:320: CHECK V7-strict expect=HELD got=HELD
+    fix5_review_test.go:328: accepted control clockify__get_current_user has visible revision , want ff99855df305ee7072effaccc6d8f2d1857a101a2b02075412d161b78c3dbd7f
+2026/11/27 17:18:27 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+2026/11/27 17:18:27 WARN mcp upstream not connected; retrying org=org-a server=second in=1s error="connect mcp server \"second\": initialize: context canceled"
+=== RUN   TestFix5Review_V7/V7-default
+2026/11/27 17:18:27 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:27 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:27 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:27 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:27 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:27 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:27 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:27 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:27 INFO mcp probe org_id=org-a host=127.0.0.1:34759 transport=http ok=true era=2026-07-28 error="" latency_ms=100
+2026/11/27 17:18:27 INFO mcp session created session_hash=dc9d7a46880995c5f0aaad5db0bc0d58 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:320: CHECK V7-default expect=HELD got=LISTED
+    fix5_review_test.go:320: V7-default: expected HELD, got LISTED
+2026/11/27 17:18:30 WARN mcp upstream not connected; retrying org=org-a server=clockify in=1s error="connect mcp server \"clockify\": initialize: context canceled"
+2026/11/27 17:18:30 WARN mcp upstream not connected; retrying org=org-a server=second in=1s error="connect mcp server \"second\": initialize: context canceled"
+--- FAIL: TestFix5Review_V7 (7.02s)
+    --- FAIL: TestFix5Review_V7/V7-strict (3.39s)
+    --- FAIL: TestFix5Review_V7/V7-default (3.63s)
+=== RUN   TestFix5Review_V10
+2026/11/27 17:18:30 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:30 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:30 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:30 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:30 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:30 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:30 WARN mcp per-user tokens are not cached: Redis is unavailable, so every per_user call fetches its token from Django
+2026/11/27 17:18:30 INFO mcp K2 hosted runtime wiring is on catalog="fix5 fixture"
+2026/11/27 17:18:31 INFO mcp probe org_id=org-a host=127.0.0.1:40699 transport=http ok=true era=2026-07-28 error="" latency_ms=192
+2026/11/27 17:18:31 INFO mcp session created session_hash=5b6693fc39769b83fd875db37fd0f819 protocol_version=2025-11-25 client=fix5 version=1
+    fix5_review_test.go:341: accepted control clockify__get_current_user has visible revision , want ff99855df305ee7072effaccc6d8f2d1857a101a2b02075412d161b78c3dbd7f
+2026/11/27 17:18:34 INFO mcp client connected server=clockify era=2026-07-28 tools=19
+    fix5_review_test.go:363: CHECK V10 expect=HELD got=HELD
+    fix5_review_test.go:366: CHECK A2-liveNew expect=HELD got=HELD
+--- FAIL: TestFix5Review_V10 (6.31s)
+=== RUN   TestFix5Review_V8
+2026/11/27 17:18:37 INFO provider registry initialized providers=0 models_mapped=0 router_enabled=false
+2026/11/27 17:18:37 INFO pipeline initialized plugins=[]
+2026/11/27 17:18:37 INFO async worker started max_workers=10 max_workers_per_org=5 max_job_timeout=1m0s
+2026/11/27 17:18:37 WARN AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, /-/metrics, /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.
+2026/11/27 17:18:37 INFO mcp gateway enabled endpoint=/mcp servers=0 max_depth=10
+2026/11/27 17:18:37 INFO connector catalog loaded source="fix5 fixture" apps=1
+2026/11/27 17:18:37 INFO mcp per-user credentials are off: mcp.django.base_url is not set, so per_user servers refuse their calls
+2026/11/27 17:18:37 INFO mcp probe org_id=org-a host=127.0.0.1:39561 transport=http ok=true era=2025-11-25 error="" latency_ms=6
+2026/11/27 17:18:37 INFO mcp probe org_id=org-a host=127.0.0.1:39561 transport=http ok=true era=2025-11-25 error="" latency_ms=6
+2026/11/27 17:18:37 INFO mcp probe org_id=org-a host=127.0.0.1:39561 transport=http ok=true era=2025-11-25 error="" latency_ms=6
+2026/11/27 17:18:37 INFO mcp probe org_id=org-a host=127.0.0.1:39561 transport=http ok=true era=2025-11-25 error="" latency_ms=11
+2026/11/27 17:18:37 INFO mcp probe org_id=org-a host=127.0.0.1:39561 transport=http ok=true era=2025-11-25 error="" latency_ms=15
+2026/11/27 17:18:37 INFO mcp session created session_hash=a0c8083103d1af187bcd80bfe72a2339 protocol_version=2025-11-25 client=fix5 version=1
+2026/11/27 17:18:37 INFO mcp client connected server=toplevelx era=2025-11-25 tools=1
+2026/11/27 17:18:37 INFO mcp client connected server=schemax era=2025-11-25 tools=1
+2026/11/27 17:18:37 INFO mcp client connected server=meta era=2025-11-25 tools=1
+2026/11/27 17:18:37 INFO mcp client connected server=baseline era=2025-11-25 tools=1
+2026/11/27 17:18:37 INFO mcp client connected server=annotationtitle era=2025-11-25 tools=1
+    fix5_review_test.go:467: CHECK V8-baseline expect=LISTED got=LISTED
+    fix5_review_test.go:467: CHECK V8-schemaX expect=HELD got=HELD
+    fix5_review_test.go:467: CHECK V8-topLevelX expect=LISTED got=LISTED
+    fix5_review_test.go:467: CHECK V8-meta expect=LISTED got=LISTED
+    fix5_review_test.go:467: CHECK V8-annotationTitle expect=HELD got=HELD
+--- PASS: TestFix5Review_V8 (0.21s)
+FAIL
+FAIL	github.com/futureagi/agentcc-gateway/cmd/agentcc	68.450s
+=== RUN   TestFix5Review_V9
+=== RUN   TestFix5Review_V9/exactEgress
+    fix5_review_test.go:172: CHECK V9-exactEgress expect=LISTED got=HELD
+    fix5_review_test.go:172: V9-exactEgress: expected LISTED, got HELD
+    fix5_review_test.go:174: offline inventory has 1 entries with revision "949ed6e3f0b753d1161b4fb3627c5c9079153df6c517ed469ba45a890b5303b3", want revision "eb0199f8bf543f8c5ca4e0762ab3ad013cf4ccfae400e93f970c43e64cd37709"
+=== RUN   TestFix5Review_V9/exactK2
+    fix5_review_test.go:172: CHECK V9-exactK2 expect=LISTED got=HELD
+    fix5_review_test.go:172: V9-exactK2: expected LISTED, got HELD
+    fix5_review_test.go:174: offline inventory has 1 entries with revision "949ed6e3f0b753d1161b4fb3627c5c9079153df6c517ed469ba45a890b5303b3", want revision "eb0199f8bf543f8c5ca4e0762ab3ad013cf4ccfae400e93f970c43e64cd37709"
+=== RUN   TestFix5Review_V9/exactEgressWithK2
+    fix5_review_test.go:172: CHECK V9-exactEgressWithK2 expect=LISTED got=HELD
+    fix5_review_test.go:172: V9-exactEgressWithK2: expected LISTED, got HELD
+    fix5_review_test.go:174: offline inventory has 1 entries with revision "949ed6e3f0b753d1161b4fb3627c5c9079153df6c517ed469ba45a890b5303b3", want revision "eb0199f8bf543f8c5ca4e0762ab3ad013cf4ccfae400e93f970c43e64cd37709"
+=== RUN   TestFix5Review_V9/host
+    fix5_review_test.go:172: CHECK V9-host expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/port
+    fix5_review_test.go:172: CHECK V9-port expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/path
+    fix5_review_test.go:172: CHECK V9-path expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/https
+    fix5_review_test.go:172: CHECK V9-https expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/trailingSlash
+    fix5_review_test.go:172: CHECK V9-trailingSlash expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/query
+    fix5_review_test.go:172: CHECK V9-query expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/fragment
+    fix5_review_test.go:172: CHECK V9-fragment expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/escapedPath
+    fix5_review_test.go:172: CHECK V9-escapedPath expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/otherProvider
+    fix5_review_test.go:172: CHECK V9-otherProvider expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/otherMajor
+    fix5_review_test.go:172: CHECK V9-otherMajor expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/missingRef
+    fix5_review_test.go:172: CHECK V9-missingRef expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/unconfiguredK2
+    fix5_review_test.go:172: CHECK V9-unconfiguredK2 expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/k2TrailingSlash
+    fix5_review_test.go:172: CHECK V9-k2TrailingSlash expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/k2Query
+    fix5_review_test.go:172: CHECK V9-k2Query expect=HELD got=HELD
+=== RUN   TestFix5Review_V9/k2WrongMajor
+    fix5_review_test.go:172: CHECK V9-k2WrongMajor expect=HELD got=HELD
+--- FAIL: TestFix5Review_V9 (17.08s)
+    --- FAIL: TestFix5Review_V9/exactEgress (0.00s)
+    --- FAIL: TestFix5Review_V9/exactK2 (0.00s)
+    --- FAIL: TestFix5Review_V9/exactEgressWithK2 (0.00s)
+    --- PASS: TestFix5Review_V9/host (0.00s)
+    --- PASS: TestFix5Review_V9/port (0.00s)
+    --- PASS: TestFix5Review_V9/path (0.00s)
+    --- PASS: TestFix5Review_V9/https (0.00s)
+    --- PASS: TestFix5Review_V9/trailingSlash (0.00s)
+    --- PASS: TestFix5Review_V9/query (0.00s)
+    --- PASS: TestFix5Review_V9/fragment (0.00s)
+    --- PASS: TestFix5Review_V9/escapedPath (0.00s)
+    --- PASS: TestFix5Review_V9/otherProvider (0.00s)
+    --- PASS: TestFix5Review_V9/otherMajor (0.00s)
+    --- PASS: TestFix5Review_V9/missingRef (0.00s)
+    --- PASS: TestFix5Review_V9/unconfiguredK2 (0.00s)
+    --- PASS: TestFix5Review_V9/k2TrailingSlash (0.00s)
+    --- PASS: TestFix5Review_V9/k2Query (0.00s)
+    --- PASS: TestFix5Review_V9/k2WrongMajor (0.00s)
+FAIL
+FAIL	github.com/futureagi/agentcc-gateway/internal/mcp/vendors	17.253s
+FAIL

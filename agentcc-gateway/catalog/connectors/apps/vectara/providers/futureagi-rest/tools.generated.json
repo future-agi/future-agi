@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.vectara.com",
+    "sha256": "943b32f1b3bffc159efcfab54f31fe5a4e34cc641d857881f583702b11d8e774"
+  },
+  "tools": [
+    {
+      "name": "list_vectara_corpora",
+      "title": "List Vectara vectara corpora",
+      "description": "Retrieve a paginated list of vectara corpora from Vectara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/corpora"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vectara corpora per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vectara_corpus",
+      "title": "Get Vectara vectara corpus",
+      "description": "Fetch full details for one Vectara vectara corpus by vectara_corpus_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/corpora/{vectara_corpus_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vectara_corpus_id": {
+            "type": "string",
+            "description": "Vectara vectara corpus identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "vectara_corpus_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vectara_corpus",
+      "title": "Create Vectara vectara corpus",
+      "description": "Create a new vectara corpus record in Vectara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/corpora"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Corpus key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Corpus display name"
+          },
+          "filter_attributes": {
+            "type": "array",
+            "description": "Metadata filter definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vectara_corpus",
+      "title": "Update Vectara vectara corpus",
+      "description": "Update fields on an existing Vectara vectara corpus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/corpora/{vectara_corpus_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vectara_corpus_id": {
+            "type": "string",
+            "description": "Vectara vectara corpus identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Corpus key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Corpus display name"
+          },
+          "filter_attributes": {
+            "type": "array",
+            "description": "Metadata filter definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "vectara_corpus_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vectara_corpus",
+      "title": "Delete Vectara vectara corpus",
+      "description": "Permanently delete a vectara corpus from Vectara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/corpora/{vectara_corpus_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vectara_corpus_id": {
+            "type": "string",
+            "description": "Vectara vectara corpus identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "vectara_corpus_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_corpus_documents",
+      "title": "List Vectara corpus documents",
+      "description": "Retrieve a paginated list of corpus documents from Vectara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/corpora/{corpus_key}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus_key": {
+            "type": "string",
+            "description": "Corpus key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum corpus documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "corpus_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_corpus_document",
+      "title": "Get Vectara corpus document",
+      "description": "Fetch full details for one Vectara corpus document by corpus_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/corpora/{corpus_key}/documents/{corpus_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus_key": {
+            "type": "string",
+            "description": "Corpus key"
+          },
+          "corpus_document_id": {
+            "type": "string",
+            "description": "Vectara corpus document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "corpus_key",
+          "corpus_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_corpus_document",
+      "title": "Create Vectara corpus document",
+      "description": "Create a new corpus document record in Vectara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/corpora/{corpus_key}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus_key": {
+            "type": "string",
+            "description": "Corpus key"
+          },
+          "id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "sections": {
+            "type": "array",
+            "description": "Text section objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "corpus_key",
+          "id",
+          "title",
+          "sections"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_corpus_document",
+      "title": "Delete Vectara corpus document",
+      "description": "Permanently delete a corpus document from Vectara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/corpora/{corpus_key}/documents/{corpus_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus_key": {
+            "type": "string",
+            "description": "Corpus key"
+          },
+          "corpus_document_id": {
+            "type": "string",
+            "description": "Vectara corpus document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "corpus_key",
+          "corpus_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vectara_api_keys",
+      "title": "List Vectara vectara api keys",
+      "description": "Retrieve a paginated list of vectara api keys from Vectara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api_keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vectara api keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vectara_api_key",
+      "title": "Get Vectara vectara api key",
+      "description": "Fetch full details for one Vectara vectara api key by vectara_api_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api_keys/{vectara_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vectara_api_key_id": {
+            "type": "string",
+            "description": "Vectara vectara api key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "vectara_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vectara_api_key",
+      "title": "Create Vectara vectara api key",
+      "description": "Create a new vectara api key record in Vectara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/api_keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Key name"
+          },
+          "api_key_role": {
+            "type": "string",
+            "description": "serving or serving_and_indexing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "name",
+          "api_key_role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vectara_api_key",
+      "title": "Update Vectara vectara api key",
+      "description": "Update fields on an existing Vectara vectara api key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/api_keys/{vectara_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vectara_api_key_id": {
+            "type": "string",
+            "description": "Vectara vectara api key identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Key name"
+          },
+          "api_key_role": {
+            "type": "string",
+            "description": "serving or serving_and_indexing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "vectara_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vectara_encoders",
+      "title": "List Vectara vectara encoders",
+      "description": "Retrieve a paginated list of vectara encoders from Vectara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/encoders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vectara encoders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vectara_encoder",
+      "title": "Get Vectara vectara encoder",
+      "description": "Fetch full details for one Vectara vectara encoder by vectara_encoder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/encoders/{vectara_encoder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vectara_encoder_id": {
+            "type": "string",
+            "description": "Vectara vectara encoder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "vectara_encoder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vectara_encoders",
+      "title": "Search Vectara vectara encoders",
+      "description": "Search and filter Vectara vectara encoders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/encoders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for vectara encoders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_vectara_rag",
+      "title": "Query Vectara RAG corpus",
+      "description": "Run hybrid search with grounded summarization and HHEM factual score.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/corpora/{corpus_key}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus_key": {
+            "type": "string",
+            "description": "Corpus key"
+          },
+          "query": {
+            "type": "string",
+            "description": "Natural language query"
+          },
+          "generation": {
+            "type": "object",
+            "description": "Summary and citation settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "corpus_key",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_vectara_corpus",
+      "title": "Reset Vectara corpus documents",
+      "description": "Delete all indexed documents inside a corpus while keeping schema.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/corpora/{corpus_key}/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus_key": {
+            "type": "string",
+            "description": "Corpus key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vectara.io",
+        "required": [
+          "corpus_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

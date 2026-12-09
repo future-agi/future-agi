@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ros2-mcp"
+version: "1.0.0"
+name: "ROS 2 Robotics Local MCP"
+description: "Inspect local ROS 2 nodes, subscribe to sensor topics, and call robotics actions over stdio MCP."
+vendor:
+  name: "Open Robotics"
+  domains:
+    - "ros.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "robotics"
+  - "ros2"
+  - "mcp-local"
+tags:
+  - "ros2"
+  - "topics"
+  - "tf2"
+  - "stdio"
+docsUrl: "https://docs.ros.org/en/jazzy/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ros.org/en/jazzy/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

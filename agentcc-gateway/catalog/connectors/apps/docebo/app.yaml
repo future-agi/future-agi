@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "docebo"
+version: "1.0.0"
+name: "Docebo"
+description: "Enterprise AI learning management system for courses, enrollments, and certs."
+vendor:
+  name: "Docebo"
+  domains:
+    - "docebo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "lms"
+  - "learning-development"
+  - "training"
+tags:
+  - "docebo"
+  - "lms"
+  - "courses"
+  - "enrollments"
+docsUrl: "https://help.docebo.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.docebo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "octopus-deploy-mcp"
+version: "1.0.0"
+name: "Octopus Deploy MCP"
+description: "Official Octopus Deploy remote MCP server for releases, deployment logs, and ops runbooks."
+vendor:
+  name: "Octopus Deploy"
+  domains:
+    - "octopus.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "continuous-delivery"
+  - "devops"
+  - "mcp"
+tags:
+  - "octopus"
+  - "releases"
+  - "runbooks"
+  - "mcp"
+docsUrl: "https://octopus.com/docs/octopus-rest-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://octopus.com/docs/octopus-rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

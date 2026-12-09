@@ -1,0 +1,809 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://appwrite.io/docs/references",
+    "sha256": "12b124b0ec00d37940dcabfb34314a6780f108e6ad115658c1d544d1a3d133cb"
+  },
+  "tools": [
+    {
+      "name": "list_appwrite_databases",
+      "title": "List Appwrite appwrite databases",
+      "description": "Retrieve a paginated list of appwrite databases from Appwrite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appwrite databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appwrite_database",
+      "title": "Get Appwrite appwrite database",
+      "description": "Fetch full details for one Appwrite appwrite database by database_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Appwrite appwrite database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_appwrite_database",
+      "title": "Create Appwrite appwrite database",
+      "description": "Create a new appwrite database record in Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "databaseId": {
+            "type": "string",
+            "description": "Database ID or unique()"
+          },
+          "name": {
+            "type": "string",
+            "description": "Database name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "databaseId",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_appwrite_database",
+      "title": "Update Appwrite appwrite database",
+      "description": "Update fields on an existing Appwrite appwrite database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Appwrite appwrite database identifier"
+          },
+          "databaseId": {
+            "type": "string",
+            "description": "Database ID or unique()"
+          },
+          "name": {
+            "type": "string",
+            "description": "Database name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_appwrite_database",
+      "title": "Delete Appwrite appwrite database",
+      "description": "Permanently delete a appwrite database from Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Appwrite appwrite database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appwrite_collections",
+      "title": "List Appwrite appwrite collections",
+      "description": "Retrieve a paginated list of appwrite collections from Appwrite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databases/{database_id}/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appwrite collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appwrite_collection",
+      "title": "Get Appwrite appwrite collection",
+      "description": "Fetch full details for one Appwrite appwrite collection by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Appwrite appwrite collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_appwrite_collection",
+      "title": "Create Appwrite appwrite collection",
+      "description": "Create a new appwrite collection record in Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/databases/{database_id}/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collectionId": {
+            "type": "string",
+            "description": "Collection ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "documentSecurity": {
+            "type": "boolean",
+            "description": "Per-document RBAC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collectionId",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_appwrite_collection",
+      "title": "Update Appwrite appwrite collection",
+      "description": "Update fields on an existing Appwrite appwrite collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Appwrite appwrite collection identifier"
+          },
+          "collectionId": {
+            "type": "string",
+            "description": "Collection ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "documentSecurity": {
+            "type": "boolean",
+            "description": "Per-document RBAC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_appwrite_collection",
+      "title": "Delete Appwrite appwrite collection",
+      "description": "Permanently delete a appwrite collection from Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Appwrite appwrite collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appwrite_buckets",
+      "title": "List Appwrite appwrite buckets",
+      "description": "Retrieve a paginated list of appwrite buckets from Appwrite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/storage/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appwrite buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appwrite_bucket",
+      "title": "Get Appwrite appwrite bucket",
+      "description": "Fetch full details for one Appwrite appwrite bucket by bucket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/storage/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "Appwrite appwrite bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_appwrite_bucket",
+      "title": "Create Appwrite appwrite bucket",
+      "description": "Create a new appwrite bucket record in Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/storage/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucketId": {
+            "type": "string",
+            "description": "Bucket ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "encryption": {
+            "type": "boolean",
+            "description": "Encrypt objects at rest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "bucketId",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_appwrite_bucket",
+      "title": "Delete Appwrite appwrite bucket",
+      "description": "Permanently delete a appwrite bucket from Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/storage/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "Appwrite appwrite bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appwrite_documents",
+      "title": "List Appwrite appwrite documents",
+      "description": "Retrieve a paginated list of appwrite documents from Appwrite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appwrite documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appwrite_document",
+      "title": "Get Appwrite appwrite document",
+      "description": "Fetch full details for one Appwrite appwrite document by document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}/documents/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection ID"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Appwrite appwrite document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_appwrite_document",
+      "title": "Create Appwrite appwrite document",
+      "description": "Create a new appwrite document record in Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection ID"
+          },
+          "documentId": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "data": {
+            "type": "object",
+            "description": "Document JSON fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id",
+          "documentId",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_appwrite_document",
+      "title": "Delete Appwrite appwrite document",
+      "description": "Permanently delete a appwrite document from Appwrite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}/documents/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection ID"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Appwrite appwrite document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_appwrite_index",
+      "title": "Create Appwrite collection index",
+      "description": "Build a key, unique, or fulltext index on an Appwrite collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/databases/{database_id}/collections/{collection_id}/indexes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection ID"
+          },
+          "key": {
+            "type": "string",
+            "description": "Index key name"
+          },
+          "type": {
+            "type": "string",
+            "description": "key, fulltext, or unique"
+          },
+          "attributes": {
+            "type": "array",
+            "description": "Indexed attribute names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "database_id",
+          "collection_id",
+          "key",
+          "type",
+          "attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_appwrite_function",
+      "title": "Execute Appwrite function",
+      "description": "Trigger an asynchronous or synchronous Appwrite cloud function run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/functions/{function_id}/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_id": {
+            "type": "string",
+            "description": "Function ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Request payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.appwrite.io",
+        "required": [
+          "function_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

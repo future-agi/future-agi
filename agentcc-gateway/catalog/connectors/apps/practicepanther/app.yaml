@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "practicepanther"
+version: "1.0.0"
+name: "PracticePanther"
+description: "Legal practice management API for law firm matters, legal billing, tasks, and expense tracking."
+vendor:
+  name: "Paradigm"
+  domains:
+    - "practicepanther.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-practice"
+  - "matters"
+  - "legal-billing"
+tags:
+  - "practicepanther"
+  - "law-firms"
+  - "matters"
+  - "invoices"
+docsUrl: "https://app.practicepanther.com/api/v2/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.practicepanther.com/api/v2/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

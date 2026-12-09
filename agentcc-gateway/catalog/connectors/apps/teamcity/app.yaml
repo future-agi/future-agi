@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "teamcity"
+version: "1.0.0"
+name: "JetBrains TeamCity"
+description: "Control JetBrains TeamCity build configurations, queued builds, cloud agent pools, and VCS roots."
+vendor:
+  name: "JetBrains"
+  domains:
+    - "jetbrains.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "build-automation"
+  - "devtools"
+tags:
+  - "teamcity"
+  - "jetbrains"
+  - "build-configs"
+  - "agents"
+docsUrl: "https://www.jetbrains.com/help/teamcity/rest-api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.jetbrains.com/help/teamcity/rest-api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

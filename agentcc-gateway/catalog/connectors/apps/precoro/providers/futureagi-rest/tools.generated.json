@@ -1,0 +1,714 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.precoro.com/",
+    "sha256": "9fc142ea554327bd072fe793365f833147d99e95c01b27f5a30b9d0fa24dd25f"
+  },
+  "tools": [
+    {
+      "name": "list_precoro_prs",
+      "title": "List Precoro precoro prs",
+      "description": "Retrieve a paginated list of precoro prs from Precoro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchaserequisitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Draft/InApproval/Approved"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum precoro prs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_precoro_pr",
+      "title": "Get Precoro precoro pr",
+      "description": "Fetch full details for one Precoro precoro pr by precoro_pr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchaserequisitions/{precoro_pr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Draft/InApproval/Approved"
+          },
+          "precoro_pr_id": {
+            "type": "string",
+            "description": "Precoro precoro pr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_pr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_precoro_pr",
+      "title": "Create Precoro precoro pr",
+      "description": "Create a new precoro pr record in Precoro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/purchaserequisitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Draft/InApproval/Approved"
+          },
+          "location_id": {
+            "type": "integer",
+            "description": "Delivery location ID"
+          },
+          "delivery_date": {
+            "type": "string",
+            "description": "Requested date"
+          },
+          "items": {
+            "type": "array",
+            "description": "Requested catalog items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "location_id",
+          "delivery_date",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_precoro_pr",
+      "title": "Delete Precoro precoro pr",
+      "description": "Permanently delete a precoro pr from Precoro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/purchaserequisitions/{precoro_pr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Draft/InApproval/Approved"
+          },
+          "precoro_pr_id": {
+            "type": "string",
+            "description": "Precoro precoro pr identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_pr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_precoro_pos",
+      "title": "List Precoro precoro pos",
+      "description": "Retrieve a paginated list of precoro pos from Precoro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchaseorders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Pending/Approved/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum precoro pos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_precoro_po",
+      "title": "Get Precoro precoro po",
+      "description": "Fetch full details for one Precoro precoro po by precoro_po_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchaseorders/{precoro_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Pending/Approved/Closed"
+          },
+          "precoro_po_id": {
+            "type": "string",
+            "description": "Precoro precoro po identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_precoro_po",
+      "title": "Create Precoro precoro po",
+      "description": "Create a new precoro po record in Precoro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/purchaseorders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Pending/Approved/Closed"
+          },
+          "supplier_id": {
+            "type": "integer",
+            "description": "Supplier ID"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "items": {
+            "type": "array",
+            "description": "PO items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "supplier_id",
+          "currency",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_precoro_po",
+      "title": "Update Precoro precoro po",
+      "description": "Update fields on an existing Precoro precoro po.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/purchaseorders/{precoro_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Pending/Approved/Closed"
+          },
+          "precoro_po_id": {
+            "type": "string",
+            "description": "Precoro precoro po identifier"
+          },
+          "supplier_id": {
+            "type": "integer",
+            "description": "Supplier ID"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "items": {
+            "type": "array",
+            "description": "PO items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_precoro_invoices",
+      "title": "List Precoro precoro invoices",
+      "description": "Retrieve a paginated list of precoro invoices from Precoro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paid_status": {
+            "type": "string",
+            "description": "unpaid/partially_paid/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum precoro invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_precoro_invoice",
+      "title": "Get Precoro precoro invoice",
+      "description": "Fetch full details for one Precoro precoro invoice by precoro_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{precoro_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paid_status": {
+            "type": "string",
+            "description": "unpaid/partially_paid/paid"
+          },
+          "precoro_invoice_id": {
+            "type": "string",
+            "description": "Precoro precoro invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_precoro_invoice",
+      "title": "Create Precoro precoro invoice",
+      "description": "Create a new precoro invoice record in Precoro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paid_status": {
+            "type": "string",
+            "description": "unpaid/partially_paid/paid"
+          },
+          "supplier_id": {
+            "type": "integer",
+            "description": "Supplier ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Invoice number"
+          },
+          "items": {
+            "type": "array",
+            "description": "Billed line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "supplier_id",
+          "invoice_number",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_precoro_invoice",
+      "title": "Delete Precoro precoro invoice",
+      "description": "Permanently delete a precoro invoice from Precoro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/invoices/{precoro_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paid_status": {
+            "type": "string",
+            "description": "unpaid/partially_paid/paid"
+          },
+          "precoro_invoice_id": {
+            "type": "string",
+            "description": "Precoro precoro invoice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_precoro_receipts",
+      "title": "List Precoro precoro receipts",
+      "description": "Retrieve a paginated list of precoro receipts from Precoro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/receipts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum precoro receipts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_precoro_receipt",
+      "title": "Get Precoro precoro receipt",
+      "description": "Fetch full details for one Precoro precoro receipt by precoro_receipt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/receipts/{precoro_receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "precoro_receipt_id": {
+            "type": "string",
+            "description": "Precoro precoro receipt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_precoro_receipt",
+      "title": "Create Precoro precoro receipt",
+      "description": "Create a new precoro receipt record in Precoro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/receipts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "integer",
+            "description": "Source PO ID"
+          },
+          "received_date": {
+            "type": "string",
+            "description": "Receipt date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "po_id",
+          "received_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_precoro_receipt",
+      "title": "Update Precoro precoro receipt",
+      "description": "Update fields on an existing Precoro precoro receipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/receipts/{precoro_receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "precoro_receipt_id": {
+            "type": "string",
+            "description": "Precoro precoro receipt identifier"
+          },
+          "po_id": {
+            "type": "integer",
+            "description": "Source PO ID"
+          },
+          "received_date": {
+            "type": "string",
+            "description": "Receipt date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "precoro_receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_precoro_pr",
+      "title": "Approve Precoro Requisition",
+      "description": "Approve a pending Precoro purchase requisition to issue a PO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/purchaserequisitions/{pr_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pr_id": {
+            "type": "string",
+            "description": "Requisition ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "pr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_precoro_budget_bal",
+      "title": "Check Precoro Budget Utilization",
+      "description": "Retrieve committed, spent, and remaining budget figures.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budget_id": {
+            "type": "string",
+            "description": "Budget ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.precoro.com",
+        "required": [
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

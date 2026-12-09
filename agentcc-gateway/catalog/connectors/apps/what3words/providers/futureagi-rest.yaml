@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "what3words"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/what3words/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "what3words API key"
+      help: "API credential from your what3words developer settings."
+      helpUrl: "https://developer.what3words.com/public-api/docs"
+  verify:
+    tool: "list_word_addresses"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.what3words.com/public-api/docs"
+    format: "openapi-3"
+    sha256: "5af7905d26515fb9313cc5544986e8f099d85a40d89ab6f7c270ad16c6537a92"
+    licence: "Vendor API specification at what3words.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.what3words.com/public-api/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

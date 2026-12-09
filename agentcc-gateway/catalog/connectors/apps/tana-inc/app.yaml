@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tana-inc"
+version: "1.0.0"
+name: "Tana"
+description: "Structured outliner workspace built around typed Supertags, nodes, and live searches."
+vendor:
+  name: "Tana"
+  domains:
+    - "tana.inc"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "notes"
+  - "outliner"
+  - "workspace"
+tags:
+  - "tana"
+  - "supertags"
+  - "nodes"
+  - "outliner"
+docsUrl: "https://tana.inc/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tana.inc/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

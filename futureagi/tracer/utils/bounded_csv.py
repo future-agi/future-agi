@@ -67,10 +67,20 @@ def bounded_page_csv_response(
     filename: str,
     metadata: Mapping[str, Any] | None = None,
     fieldnames: Iterable[str] | None = None,
+    project=None,
 ) -> HttpResponse:
-    """Serialize one finite list page and disclose any incomplete export."""
+    """Serialize one finite list page and disclose any incomplete export.
+
+    ``project`` (the Project or its id the rows were read from) resolves
+    offloaded media tokens to data URIs, scoped to that project."""
 
     page_rows = list(rows or ())
+    if project is not None:
+        from tracer.utils.media_offload import ResolveBudget, resolve_media
+
+        # One budget for the whole page: media past it becomes a placeholder.
+        budget = ResolveBudget()
+        page_rows = [resolve_media(row, project, budget=budget) for row in page_rows]
     derived_fieldnames = (key for row in page_rows for key in row)
     fieldnames = list(dict.fromkeys([*(fieldnames or ()), *derived_fieldnames]))
     buffer = io.StringIO()

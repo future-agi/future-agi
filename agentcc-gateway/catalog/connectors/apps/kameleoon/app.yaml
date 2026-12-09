@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kameleoon"
+version: "1.0.0"
+name: "Kameleoon"
+description: "Full-stack web and feature experimentation with AI predictive targeting MCP."
+vendor:
+  name: "Kameleoon"
+  domains:
+    - "kameleoon.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "experimentation"
+  - "ab-testing"
+  - "personalization"
+tags:
+  - "kameleoon"
+  - "ab-testing"
+  - "feature-flags"
+  - "cro"
+docsUrl: "https://developers.kameleoon.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.kameleoon.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

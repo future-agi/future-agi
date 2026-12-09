@@ -1,0 +1,609 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.fedex.com/api/en-us/home.html",
+    "sha256": "496e52826e5af14d109cf6509a424a56094d9867fbb8e3a14eef2b48ca0351cb"
+  },
+  "tools": [
+    {
+      "name": "list_fedex_shipments",
+      "title": "List FedEx fedex shipments",
+      "description": "Retrieve a paginated list of fedex shipments from FedEx.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ship/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fedex shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fedex_shipment",
+      "title": "Get FedEx fedex shipment",
+      "description": "Fetch full details for one FedEx fedex shipment by tracking_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ship/v1/shipments/{tracking_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_number": {
+            "type": "string",
+            "description": "FedEx fedex shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fedex_shipment",
+      "title": "Create FedEx fedex shipment",
+      "description": "Create a new fedex shipment record in FedEx.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ship/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_type": {
+            "type": "string",
+            "description": "FEDEX_GROUND or PRIORITY_OVERNIGHT"
+          },
+          "shipper": {
+            "type": "object",
+            "description": "Origin shipper address"
+          },
+          "recipient": {
+            "type": "object",
+            "description": "Recipient address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "service_type",
+          "shipper",
+          "recipient"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fedex_shipment",
+      "title": "Delete FedEx fedex shipment",
+      "description": "Permanently delete a fedex shipment from FedEx.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/ship/v1/shipments/{tracking_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_number": {
+            "type": "string",
+            "description": "FedEx fedex shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fedex_pickups",
+      "title": "List FedEx fedex pickups",
+      "description": "Retrieve a paginated list of fedex pickups from FedEx.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pickup/v1/pickups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fedex pickups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fedex_pickup",
+      "title": "Get FedEx fedex pickup",
+      "description": "Fetch full details for one FedEx fedex pickup by pickup_conf_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pickup/v1/pickups/{pickup_conf_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_conf_code": {
+            "type": "string",
+            "description": "FedEx fedex pickup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "pickup_conf_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fedex_pickup",
+      "title": "Create FedEx fedex pickup",
+      "description": "Create a new fedex pickup record in FedEx.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pickup/v1/pickups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ready_timestamp": {
+            "type": "string",
+            "description": "ISO dock ready timestamp"
+          },
+          "package_count": {
+            "type": "integer",
+            "description": "Parcel count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "ready_timestamp",
+          "package_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fedex_pickup",
+      "title": "Delete FedEx fedex pickup",
+      "description": "Permanently delete a fedex pickup from FedEx.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/pickup/v1/pickups/{pickup_conf_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_conf_code": {
+            "type": "string",
+            "description": "FedEx fedex pickup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "pickup_conf_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trade_documents",
+      "title": "List FedEx trade documents",
+      "description": "Retrieve a paginated list of trade documents from FedEx.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/documents/v1/etds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trade documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trade_document",
+      "title": "Get FedEx trade document",
+      "description": "Fetch full details for one FedEx trade document by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/documents/v1/etds/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "FedEx trade document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trade_document",
+      "title": "Create FedEx trade document",
+      "description": "Create a new trade document record in FedEx.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/documents/v1/etds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "description": "COMMERCIAL_INVOICE or CERTIFICATE_OF_ORIGIN"
+          },
+          "workflow_name": {
+            "type": "string",
+            "description": "ETDPreshipment or ETDPostshipment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "document_type",
+          "workflow_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hold_locations",
+      "title": "List FedEx hold locations",
+      "description": "Retrieve a paginated list of hold locations from FedEx.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/location/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hold locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hold_location",
+      "title": "Get FedEx hold location",
+      "description": "Fetch full details for one FedEx hold location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/location/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "FedEx hold location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hold_locations",
+      "title": "Search FedEx hold locations",
+      "description": "Search and filter FedEx hold locations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/location/v1/locations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hold locations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_fedex_rates",
+      "title": "Quote FedEx transit & rates",
+      "description": "Retrieve account-negotiated shipping prices and guaranteed delivery dates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/rate/v1/rates/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_zip": {
+            "type": "string",
+            "description": "Shipper postal code"
+          },
+          "dest_zip": {
+            "type": "string",
+            "description": "Recipient postal code"
+          },
+          "weight_lb": {
+            "type": "number",
+            "description": "Package weight in pounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "origin_zip",
+          "dest_zip",
+          "weight_lb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_fedex_parcel",
+      "title": "Track FedEx package scans",
+      "description": "Pull real-time hub scans, delivery signature, and proof-of-delivery photo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/track/v1/trackingnumbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_number": {
+            "type": "string",
+            "description": "FedEx 12- or 15-digit tracking number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_fedex_address",
+      "title": "Validate postal shipping address",
+      "description": "Resolve residential vs commercial classification and standardized ZIP+4.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/address/v1/addresses/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "street_lines": {
+            "type": "array",
+            "description": "Street address lines",
+            "items": {
+              "type": "string"
+            }
+          },
+          "postal_code": {
+            "type": "string",
+            "description": "Postal code"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "2-letter ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.fedex.com",
+        "required": [
+          "street_lines",
+          "postal_code",
+          "country_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,646 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.availity.com/",
+    "sha256": "d74535afeb8a1e8f8278c60f98534e090982b3bd0993e29c65903e45c779b22c"
+  },
+  "tools": [
+    {
+      "name": "list_plan_coverages",
+      "title": "List Availity plan coverages",
+      "description": "Retrieve a paginated list of plan coverages from Availity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/coverages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum plan coverages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_plan_coverage",
+      "title": "Get Availity plan coverage",
+      "description": "Fetch full details for one Availity plan coverage by coverage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/coverages/{coverage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coverage_id": {
+            "type": "string",
+            "description": "Availity plan coverage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "coverage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_plan_coverage",
+      "title": "Create Availity plan coverage",
+      "description": "Create a new plan coverage record in Availity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/availity/v1/coverages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Availity payer code"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Plan member ID"
+          },
+          "as_of_date": {
+            "type": "string",
+            "description": "Coverage check date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "payer_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_plan_coverage",
+      "title": "Delete Availity plan coverage",
+      "description": "Permanently delete a plan coverage from Availity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/availity/v1/coverages/{coverage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coverage_id": {
+            "type": "string",
+            "description": "Availity plan coverage identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "coverage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_service_reviews",
+      "title": "List Availity service reviews",
+      "description": "Retrieve a paginated list of service reviews from Availity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/service-reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum service reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_review",
+      "title": "Get Availity service review",
+      "description": "Fetch full details for one Availity service review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/service-reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Availity service review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_service_review",
+      "title": "Create Availity service review",
+      "description": "Create a new service review record in Availity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/availity/v1/service-reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_type": {
+            "type": "string",
+            "description": "AR admission or HS health service"
+          },
+          "cpt_code": {
+            "type": "string",
+            "description": "Requested service CPT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "request_type",
+          "cpt_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_service_review",
+      "title": "Update Availity service review",
+      "description": "Update fields on an existing Availity service review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/availity/v1/service-reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Availity service review identifier"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "AR admission or HS health service"
+          },
+          "cpt_code": {
+            "type": "string",
+            "description": "Requested service CPT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cost_estimates",
+      "title": "List Availity cost estimates",
+      "description": "Retrieve a paginated list of cost estimates from Availity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/patient-cost-estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cost estimates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cost_estimate",
+      "title": "Get Availity cost estimate",
+      "description": "Fetch full details for one Availity cost estimate by estimate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/patient-cost-estimates/{estimate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Availity cost estimate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "estimate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cost_estimate",
+      "title": "Create Availity cost estimate",
+      "description": "Create a new cost estimate record in Availity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/availity/v1/patient-cost-estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coverage_id": {
+            "type": "string",
+            "description": "Verified Availity coverage ID"
+          },
+          "procedure_codes": {
+            "type": "array",
+            "description": "Planned CPT procedure codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "coverage_id",
+          "procedure_codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_claim_statuses",
+      "title": "List Availity claim statuses",
+      "description": "Retrieve a paginated list of claim statuses from Availity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/claim-statuses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum claim statuses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_claim_status",
+      "title": "Get Availity claim status",
+      "description": "Fetch full details for one Availity claim status by status_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/claim-statuses/{status_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "Availity claim status identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_claim_status",
+      "title": "Create Availity claim status",
+      "description": "Create a new claim status record in Availity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/availity/v1/claim-statuses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Payer code"
+          },
+          "claim_number": {
+            "type": "string",
+            "description": "Submitted claim reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "payer_id",
+          "claim_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_claim_status",
+      "title": "Delete Availity claim status",
+      "description": "Permanently delete a claim status from Availity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/availity/v1/claim-statuses/{status_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "Availity claim status identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_auth_requirement",
+      "title": "Check Availity auth requirement",
+      "description": "Determine whether a payer requires prior authorization for a CPT procedure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/is-auth-required"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Availity payer ID"
+          },
+          "procedure_code": {
+            "type": "string",
+            "description": "CPT code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "payer_id",
+          "procedure_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_availity_configs",
+      "title": "List Availity payer configurations",
+      "description": "Retrieve supported transaction capabilities for a connected health plan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/availity/v1/configurations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Payer ID filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_care_referral",
+      "title": "Submit Availity specialist referral",
+      "description": "Transmit an electronic specialist referral authorization to a managed care plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/availity/v1/referrals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Managed care payer ID"
+          },
+          "referring_npi": {
+            "type": "string",
+            "description": "PCP NPI"
+          },
+          "specialist_npi": {
+            "type": "string",
+            "description": "Receiving specialist NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.availity.com",
+        "required": [
+          "payer_id",
+          "referring_npi",
+          "specialist_npi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

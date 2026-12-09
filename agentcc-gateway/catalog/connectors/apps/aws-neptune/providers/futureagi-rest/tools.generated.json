@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/neptune/latest/userguide/api.html",
+    "sha256": "d7b11a998f34523a45796f5ab1c73aab90abd5808fc2ee6f8e53d9c7ba7769cf"
+  },
+  "tools": [
+    {
+      "name": "list_neptune_clusters",
+      "title": "List Amazon Neptune neptune clusters",
+      "description": "Retrieve a paginated list of neptune clusters from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum neptune clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_neptune_cluster",
+      "title": "Get Amazon Neptune neptune cluster",
+      "description": "Fetch full details for one Amazon Neptune neptune cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_neptune_cluster",
+      "title": "Create Amazon Neptune neptune cluster",
+      "description": "Create a new neptune cluster record in Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/neptune/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Neptune cluster ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "neptune"
+          },
+          "ServerlessV2ScalingConfiguration": {
+            "type": "object",
+            "description": "Min/max NCU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterIdentifier",
+          "Engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_neptune_cluster",
+      "title": "Update Amazon Neptune neptune cluster",
+      "description": "Update fields on an existing Amazon Neptune neptune cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/neptune/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune cluster identifier"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Neptune cluster ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "neptune"
+          },
+          "ServerlessV2ScalingConfiguration": {
+            "type": "object",
+            "description": "Min/max NCU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_neptune_cluster",
+      "title": "Delete Amazon Neptune neptune cluster",
+      "description": "Permanently delete a neptune cluster from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/neptune/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_neptune_instances",
+      "title": "List Amazon Neptune neptune instances",
+      "description": "Retrieve a paginated list of neptune instances from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum neptune instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_neptune_instance",
+      "title": "Get Amazon Neptune neptune instance",
+      "description": "Fetch full details for one Amazon Neptune neptune instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_neptune_instance",
+      "title": "Create Amazon Neptune neptune instance",
+      "description": "Create a new neptune instance record in Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/neptune/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBInstanceIdentifier": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          },
+          "DBInstanceClass": {
+            "type": "string",
+            "description": "db.serverless or db.r6g.large"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBInstanceIdentifier",
+          "DBClusterIdentifier",
+          "DBInstanceClass"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_neptune_instance",
+      "title": "Delete Amazon Neptune neptune instance",
+      "description": "Permanently delete a neptune instance from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/neptune/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_neptune_endpoints",
+      "title": "List Amazon Neptune neptune endpoints",
+      "description": "Retrieve a paginated list of neptune endpoints from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum neptune endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_neptune_endpoint",
+      "title": "Get Amazon Neptune neptune endpoint",
+      "description": "Fetch full details for one Amazon Neptune neptune endpoint by endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_neptune_endpoint",
+      "title": "Create Amazon Neptune neptune endpoint",
+      "description": "Create a new neptune endpoint record in Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/neptune/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterEndpointIdentifier": {
+            "type": "string",
+            "description": "Custom endpoint ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "EndpointType": {
+            "type": "string",
+            "description": "READER or ANY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterEndpointIdentifier",
+          "DBClusterIdentifier",
+          "EndpointType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_neptune_endpoint",
+      "title": "Delete Amazon Neptune neptune endpoint",
+      "description": "Permanently delete a neptune endpoint from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/neptune/endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_neptune_snapshots",
+      "title": "List Amazon Neptune neptune snapshots",
+      "description": "Retrieve a paginated list of neptune snapshots from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum neptune snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_neptune_snapshot",
+      "title": "Get Amazon Neptune neptune snapshot",
+      "description": "Fetch full details for one Amazon Neptune neptune snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/neptune/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_neptune_snapshot",
+      "title": "Create Amazon Neptune neptune snapshot",
+      "description": "Create a new neptune snapshot record in Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/neptune/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterSnapshotIdentifier": {
+            "type": "string",
+            "description": "Snapshot ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Source cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterSnapshotIdentifier",
+          "DBClusterIdentifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_neptune_snapshot",
+      "title": "Delete Amazon Neptune neptune snapshot",
+      "description": "Permanently delete a neptune snapshot from Amazon Neptune.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/neptune/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon Neptune neptune snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_neptune_loader",
+      "title": "Start Neptune S3 bulk load",
+      "description": "Launch a high-throughput bulk load of Gremlin or RDF files from S3.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/loader"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "S3 URI path"
+          },
+          "format": {
+            "type": "string",
+            "description": "csv, opencypher, or nquads"
+          },
+          "iamRoleArn": {
+            "type": "string",
+            "description": "Loader IAM role ARN"
+          },
+          "region": {
+            "type": "string",
+            "description": "AWS region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "source",
+          "format",
+          "iamRoleArn",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_neptune_status",
+      "title": "Fetch Neptune engine status",
+      "description": "Inspect openCypher, Gremlin, and SPARQL engine health on a Neptune cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Neptune cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

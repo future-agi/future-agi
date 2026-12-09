@@ -1,0 +1,70 @@
+rows=105 unknown_error_lines={}
+[first] rows=49
+  39234347: LEAK=49/49 annotated=14
+     by side: models=35 privacy=14
+  74e1a91a5: LEAK=49/49 annotated=14
+     by side: models=35 privacy=14
+  f9cbb8b6: LEAK=49/49 annotated=14
+     by side: models=35 privacy=14
+  6552b189: LEAK=0/49 annotated=0
+  b7c2327c: LEAK=0/49 annotated=0
+  97f1fac9: LEAK=0/49 annotated=0
+  0c7f99bc: LEAK=0/49 annotated=0
+  0c7f99bc-race: LEAK=0/49 annotated=0
+  deviations_from_expected=0
+[rewrite] rows=14
+  39234347: LEAK=14/14 annotated=2
+     by side: models=12 privacy=2
+  74e1a91a5: LEAK=14/14 annotated=2
+     by side: models=12 privacy=2
+  f9cbb8b6: LEAK=0/14 annotated=0
+  6552b189: LEAK=14/14 annotated=2
+     by side: models=12 privacy=2
+  b7c2327c: LEAK=0/14 annotated=0
+  97f1fac9: LEAK=0/14 annotated=0
+  0c7f99bc: LEAK=0/14 annotated=0
+  0c7f99bc-race: LEAK=0/14 annotated=0
+  deviations_from_expected=0
+[short] rows=18
+  39234347: LEAK=14/18 annotated=2
+     by side: models=12 privacy=2
+  74e1a91a5: LEAK=14/18 annotated=2
+     by side: models=12 privacy=2
+  f9cbb8b6: LEAK=0/18 annotated=0
+  6552b189: LEAK=18/18 annotated=2
+     by side: models=12 models-direct=4 privacy=2
+  b7c2327c: LEAK=18/18 annotated=2
+     by side: models=12 models-direct=4 privacy=2
+  97f1fac9: LEAK=0/18 annotated=0
+  0c7f99bc: LEAK=0/18 annotated=0
+  0c7f99bc-race: LEAK=0/18 annotated=0
+  deviations_from_expected=0
+[chained] rows=24
+  39234347: LEAK=18/24 annotated=2
+     by side: models=15 models-direct=1 privacy=2
+  74e1a91a5: LEAK=18/24 annotated=2
+     by side: models=15 models-direct=1 privacy=2
+  f9cbb8b6: LEAK=1/24 annotated=0
+     by side: models-direct=1
+  6552b189: LEAK=22/24 annotated=2
+     by side: models=15 models-direct=5 privacy=2
+  b7c2327c: LEAK=22/24 annotated=2
+     by side: models=15 models-direct=5 privacy=2
+  97f1fac9: LEAK=20/24 annotated=2
+     by side: models=12 models-direct=6 privacy=2
+  0c7f99bc: LEAK=0/24 annotated=0
+  0c7f99bc-race: LEAK=0/24 annotated=0
+  deviations_from_expected=1
+    97f1fac9	models-direct	growth	OK
+columns: 39234347=BASE 74e1a91a5=PREV f9cbb8b6=CODE_TIP_R4 6552b189=FIX1 b7c2327c=FIX2 97f1fac9=FIX3 0c7f99bc=FINAL 0c7f99bc-race=FINAL with -race. RED files for every tree copied from 0c7f99bc.
+notes: LEAK counts include GREW cells (growth/bound row: TestRedactSecretEchoesKeepsOutputGrowthBounded's size-bound check failed; not a leak).
+notes: chained-set expectations applied: 97f1fac9=LEAK (except chained-rewrites/outer-front[/cut,/uncut] control = OK, and growth/bound = GREW), 0c7f99bc=OK. Other trees reported as observed.
+notes: the 1 deviation: models-direct growth (LEAK check of the growth test) is OK at 97f1fac9; that test FAILs at 97f1fac9 through its bound check only (growth/bound=GREW). So 97f1fac9 shows no leak in the growth case, only growth over the bound; 0c7f99bc is OK on both.
+notes: chained at f9cbb8b6: 1/24 LEAK (models-direct chain-of-parts-before/outer-recorded-first); at 39234347/74e1a91a5 that id and all end-to-end chained ids LEAK, the other 4 models-direct chain ids are OK.
+notes: chained at 97f1fac9: 20/24 LEAK = models 12 (4 ids x 3 variants; outer-front control OK x3), models-direct 5 chain ids + growth/bound GREW, privacy 2.
+notes: first/rewrite/short sets match reds3 at every shared tree; 0c7f99bc equals 97f1fac9 on them (all OK).
+notes: annotated cells are privacy rows marked models-LEAK; "privacy and models disagree" count = 0 at every tree; "result differs" count = 0 at every tree.
+notes: every tree built and ran all 12 top-level tests (=== RUN 12 top-level per tree); 0 panic, 0 build errors; exit=1 at base/prev/tipr4/fix1/fix2/fix3, exit=0 at final and final-race. Top-level FAIL: base 10, prev 10, tipr4 4, fix1 8, fix2 6, fix3 4, final 0, final-race 0.
+focused FINAL -race: 12/12 top-level PASS, 0 DATA RACE.
+broad FINAL -race (FixFwd|Fixfwd|R4|SchemeRelative|Echo): models 20 top-level PASS / 0 FAIL, privacy 6 top-level PASS / 0 FAIL, 60 subtests run, 0 FAIL lines, 0 DATA RACE, exit=0 (both packages ok). Per-test list: final-race-broad-toplevel.txt
+sanitization: grep -c of synthetic-literal markers in all *.san / matrix / summary = 0.

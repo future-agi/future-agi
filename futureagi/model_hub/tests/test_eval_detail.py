@@ -112,8 +112,8 @@ class TestEvalTemplateDetailAPI:
         # No versions yet
         response = auth_client.get(self._url(user_template.id))
         assert response.status_code == 200
-        # Should still show at least 1 (default)
-        assert response.data["result"]["version_count"] >= 1
+        assert response.data["result"]["version_count"] == 0
+        assert response.data["result"]["current_version"] == "Unversioned"
 
         # Create a version
         EvalTemplateVersion.objects.create_version(
@@ -337,7 +337,7 @@ class TestEvalTemplateUpdateAPI:
 
     def test_update_nonexistent(self, auth_client):
         response = auth_client.put(
-            f"/model-hub/eval-templates/00000000-0000-0000-0000-000000000000/update/",
+            "/model-hub/eval-templates/00000000-0000-0000-0000-000000000000/update/",
             {"name": "test"},
             format="json",
         )
@@ -459,8 +459,8 @@ class TestEvalTemplateUpdateAPI:
         config["template_format"], so the fixture must already carry that
         key for the write to genuinely no-op.
         """
-        from django.test.utils import CaptureQueriesContext
         from django.db import connection
+        from django.test.utils import CaptureQueriesContext
 
         user_template.config["template_format"] = "mustache"
         user_template.save(update_fields=["config"])
@@ -498,8 +498,8 @@ class TestEvalTemplateUpdateAPI:
         uniqueness checks from EvalTemplate.clean() (user-org + system) +
         1 UPDATE; the pre-PR code fired ~7-8 on the same payload.
         """
-        from django.test.utils import CaptureQueriesContext
         from django.db import connection
+        from django.test.utils import CaptureQueriesContext
 
         user_template.config["template_format"] = "mustache"
         user_template.save(update_fields=["config"])

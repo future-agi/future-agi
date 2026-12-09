@@ -13,6 +13,7 @@ import {
 } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import ModelSelector from "../ModelSelector";
+import { decisionModelsQueryKey } from "src/api/evaluations/decision-models";
 
 const mocks = vi.hoisted(() => ({ jevLocked: false }));
 vi.mock("src/utils/axios", async (original) => ({
@@ -158,18 +159,16 @@ function Editor({
     </>
   );
 }
-const mount = (props) =>
+const createClient = () =>
+  new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+const mount = (props, client = createClient()) =>
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: {
-            queries: { retry: false },
-            mutations: { retry: false },
-          },
-        })
-      }
-    >
+    <QueryClientProvider client={client}>
       <Editor {...props} />
     </QueryClientProvider>,
   );
@@ -514,6 +513,58 @@ describe("Decision-model picker", () => {
     expect(span).toHaveTextContent("Span-01 does not support Score");
   });
 
+  it.each(["", "no-catalog-model-matches"])(
+    "reports a refresh failure with retained catalog data while searching %s",
+    async (search) => {
+      const client = createClient();
+      mount(undefined, client);
+      await openPicker();
+      const cached = client.getQueryData(decisionModelsQueryKey);
+      const implementation = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url, options) =>
+        options?.params?.model_type === "decision"
+          ? Promise.reject(new Error("catalog refresh unavailable"))
+          : implementation(url, options),
+      );
+      if (search) {
+        fireEvent.change(screen.getByPlaceholderText("Search models..."), {
+          target: { value: search },
+        });
+      }
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: decisionModelsQueryKey });
+      });
+      const retry = await screen.findByRole("button", {
+        name: "Retry catalog",
+      });
+      expect(client.getQueryData(decisionModelsQueryKey)).toEqual(cached);
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Couldn’t refresh the catalog, showing previously loaded models. Retry",
+      );
+      expect(screen.getByRole("status")).not.toHaveTextContent("built-in Jev");
+      if (search) {
+        expect(
+          screen.queryByRole("menuitem", { name: /GPT-6 Luna Decisions/ }),
+        ).not.toBeInTheDocument();
+      } else {
+        expect(
+          screen.getByRole("menuitem", { name: /GPT-6 Luna Decisions/ }),
+        ).toBeInTheDocument();
+      }
+      axios.get.mockImplementation(implementation);
+      await userEvent.click(retry);
+      await waitFor(() =>
+        expect(screen.queryByRole("status")).not.toBeInTheDocument(),
+      );
+      fireEvent.change(screen.getByPlaceholderText("Search models..."), {
+        target: { value: "" },
+      });
+      expect(
+        await screen.findByRole("menuitem", { name: /GPT-6 Luna Decisions/ }),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("shows catalog failure without inventing new supported models", async () => {
     const implementation = axios.get.getMockImplementation();
     axios.get.mockImplementation((url, options) =>
@@ -528,6 +579,9 @@ describe("Decision-model picker", () => {
     expect(
       await screen.findByRole("button", { name: "Retry catalog" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Couldn’t load the catalog, showing built-in Jev models. Retry",
+    );
     expect(
       screen.getByRole("menuitem", { name: /Jev latest/ }),
     ).toBeInTheDocument();

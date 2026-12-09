@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "google-ads"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/google-ads/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Google Ads API key"
+      help: "API credential from your Google Ads developer settings."
+      helpUrl: "https://developers.google.com/google-ads/api/docs/start"
+  verify:
+    tool: "list_gads_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.google.com/google-ads/api/docs/start"
+    format: "openapi-3"
+    sha256: "6bed89073964e2fae4b5a1ce0546a4bf6bb84c247ce6744948267dc962034b99"
+    licence: "Vendor API specification at ads.google.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.google.com/google-ads/api/docs/start"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,5 @@
+go version: go version go1.26.10 linux/amd64
+CC: /home/fleet/tc/bin/gcc (gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0)
+node: v22.21.1
+python: Python 3.12.3
+gitleaks: 8.30.1

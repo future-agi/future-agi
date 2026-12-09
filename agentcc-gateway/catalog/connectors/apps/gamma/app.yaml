@@ -1,0 +1,22 @@
+# Cited page, saved 2026-11-21:
+#   https://developers.gamma.app/docs/gamma-mcp-server
+#   sha256 2eab78d236bdf53ec71d383a7e09605e7f4cc2529a4d8b8e0274169458167590  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: gamma
+version: 1.0.0
+name: Gamma
+description: "Create, read, edit and export presentations, documents, webpages and social posts with Gamma."
+vendor:
+  name: Gamma
+  domains: [gamma.app]
+eeCategory: productivity
+group: other
+categories: [presentations, documents]
+tags: [presentations, slides, documents]
+docsUrl: https://developers.gamma.app/docs/gamma-mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.gamma.app/docs/gamma-mcp-server
+    fetchedAt: 2026-11-21

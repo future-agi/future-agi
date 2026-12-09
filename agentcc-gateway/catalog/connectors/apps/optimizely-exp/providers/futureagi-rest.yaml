@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "optimizely-exp"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/optimizely-exp/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Optimizely Experimentation API key"
+      help: "API credential from your Optimizely Experimentation developer settings."
+      helpUrl: "https://docs.developers.optimizely.com"
+  verify:
+    tool: "list_opt_experiments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.developers.optimizely.com"
+    format: "openapi-3"
+    sha256: "01b4347b369b480fee4382046851ee4325a0be13f6ee7b2d2c6701b45e97db73"
+    licence: "Vendor API specification at optimizely.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.developers.optimizely.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

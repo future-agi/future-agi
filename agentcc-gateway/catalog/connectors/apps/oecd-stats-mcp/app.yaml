@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "oecd-stats-mcp"
+version: "1.0.0"
+name: "OECD Data Explorer MCP"
+description: "Retrieve cross-country SDMX macroeconomic, education, and health indicators via OECD MCP."
+vendor:
+  name: "OECD"
+  domains:
+    - "oecd.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "macroeconomics"
+  - "mcp"
+tags:
+  - "oecd"
+  - "sdmx"
+  - "tax-policy"
+  - "mcp"
+docsUrl: "https://www.oecd.org/en/data/insights/data-explainers/2024/09/api.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.oecd.org/en/data/insights/data-explainers/2024/09/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

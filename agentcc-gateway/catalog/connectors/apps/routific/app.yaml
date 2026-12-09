@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "routific"
+version: "1.0.0"
+name: "Routific"
+description: "Optimize multi-stop delivery routes with driver shifts, capacities, and time windows in Routific."
+vendor:
+  name: "Routific"
+  domains:
+    - "routific.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "route-optimization"
+  - "delivery"
+  - "fleet"
+tags:
+  - "routific"
+  - "vrp"
+  - "multi-stop"
+  - "dispatch"
+docsUrl: "https://docs.routific.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.routific.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

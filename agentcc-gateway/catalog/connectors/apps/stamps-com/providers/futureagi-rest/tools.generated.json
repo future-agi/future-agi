@@ -1,0 +1,615 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.stamps.com/",
+    "sha256": "940e887f38a839440429e826c1e643bba8343dc9247b767110dd996edcc6b432"
+  },
+  "tools": [
+    {
+      "name": "list_postage_labels",
+      "title": "List Stamps.com postage labels",
+      "description": "Retrieve a paginated list of postage labels from Stamps.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum postage labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_postage_label",
+      "title": "Get Stamps.com postage label",
+      "description": "Fetch full details for one Stamps.com postage label by label_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Stamps.com postage label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_postage_label",
+      "title": "Create Stamps.com postage label",
+      "description": "Create a new postage label record in Stamps.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_type": {
+            "type": "string",
+            "description": "usps_priority_mail or ups_ground"
+          },
+          "to_address": {
+            "type": "object",
+            "description": "Recipient mailing address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "service_type",
+          "to_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_postage_label",
+      "title": "Delete Stamps.com postage label",
+      "description": "Permanently delete a postage label from Stamps.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Stamps.com postage label identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_postage_batches",
+      "title": "List Stamps.com postage batches",
+      "description": "Retrieve a paginated list of postage batches from Stamps.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum postage batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_postage_batch",
+      "title": "Get Stamps.com postage batch",
+      "description": "Fetch full details for one Stamps.com postage batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Stamps.com postage batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_postage_batch",
+      "title": "Create Stamps.com postage batch",
+      "description": "Create a new postage batch record in Stamps.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_ids": {
+            "type": "array",
+            "description": "Label IDs to bundle",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "label_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_postage_batch",
+      "title": "Delete Stamps.com postage batch",
+      "description": "Permanently delete a postage batch from Stamps.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Stamps.com postage batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scan_forms",
+      "title": "List Stamps.com scan forms",
+      "description": "Retrieve a paginated list of scan forms from Stamps.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/manifests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scan forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scan_form",
+      "title": "Get Stamps.com scan form",
+      "description": "Fetch full details for one Stamps.com scan form by manifest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/manifests/{manifest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manifest_id": {
+            "type": "string",
+            "description": "Stamps.com scan form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "manifest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scan_form",
+      "title": "Create Stamps.com scan form",
+      "description": "Create a new scan form record in Stamps.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/manifests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_ids": {
+            "type": "array",
+            "description": "Outbound label IDs for carrier handoff",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "label_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_saved_presets",
+      "title": "List Stamps.com saved presets",
+      "description": "Retrieve a paginated list of saved presets from Stamps.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved presets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_preset",
+      "title": "Get Stamps.com saved preset",
+      "description": "Fetch full details for one Stamps.com saved preset by preset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Stamps.com saved preset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_preset",
+      "title": "Create Stamps.com saved preset",
+      "description": "Create a new saved preset record in Stamps.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Packaging preset name"
+          },
+          "package_type": {
+            "type": "string",
+            "description": "flat_rate_envelope or package"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "name",
+          "package_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_saved_preset",
+      "title": "Update Stamps.com saved preset",
+      "description": "Update fields on an existing Stamps.com saved preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Stamps.com saved preset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Packaging preset name"
+          },
+          "package_type": {
+            "type": "string",
+            "description": "flat_rate_envelope or package"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_preset",
+      "title": "Delete Stamps.com saved preset",
+      "description": "Permanently delete a saved preset from Stamps.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Stamps.com saved preset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_postage_balance",
+      "title": "Check Stamps.com postage funds",
+      "description": "Retrieve available prepaid postage balance and meter auto-fund threshold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/balance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_postage_funds",
+      "title": "Purchase Stamps.com postage funds",
+      "description": "Top up prepaid postage balance from the configured billing method.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/account/balance/add"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "amount_usd": {
+            "type": "number",
+            "description": "Postage top-up amount in USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stamps.com",
+        "required": [
+          "amount_usd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

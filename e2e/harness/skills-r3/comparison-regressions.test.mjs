@@ -14,7 +14,7 @@ const hash = 'a'.repeat(64);
 const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: 'b'.repeat(40), product_head: 'b'.repeat(40), product_tree: 'b'.repeat(40),
   sdk_commit: 'b'.repeat(40), fixture_hash: hash, runtime_digest: hash, package_hashes: [hash],
-  lockfile_hashes: [hash], dirty: false, environment: 'gcp', project: 'fagi-omega-staging' };
+  lockfile_hashes: [hash], dirty: false, environment: 'gcp', project: process.env.CTXHUB_GCP_PROJECT || 'ctxhub-gcp-staging' };
 const sample = (check) => check.kind === 'manifest' || check.kind === 'matrix' || check.kind === 'exact_set' ? [] : { exact: true };
 function registration(job, overrides = {}) {
   return { schema: 1, job: job.id, cohort: 'configured', evidence_scope: 'customer', customer_input_hash: hash,

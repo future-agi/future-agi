@@ -94,7 +94,7 @@ const UserStatusItem = ({ user, status }) => {
       <ShowComponent condition={status === STATUS_MAP.SUCCESS}>
         <Chip
           size="medium"
-          label={"Email Sent"}
+          label={"Email sent"}
           icon={
             <SvgColor sx={{ width: 16 }} src="/assets/icons/ic_email.svg" />
           }

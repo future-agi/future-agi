@@ -1,0 +1,822 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.everbridge.com/",
+    "sha256": "4d640375cb6a278d6a585c8106dff6070088cced615ad18f8960e080af6dfafc"
+  },
+  "tools": [
+    {
+      "name": "list_eb_contacts",
+      "title": "List Everbridge eb contacts",
+      "description": "Retrieve a paginated list of eb contacts from Everbridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/contacts/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eb contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eb_contact",
+      "title": "Get Everbridge eb contact",
+      "description": "Fetch full details for one Everbridge eb contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/contacts/{org_id}/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Everbridge eb contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_eb_contacts",
+      "title": "Search Everbridge eb contacts",
+      "description": "Search and filter Everbridge eb contacts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/contacts/{org_id}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for eb contacts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eb_contact",
+      "title": "Create Everbridge eb contact",
+      "description": "Create a new eb contact record in Everbridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/contacts/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Employee first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Employee surname"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "HRIS worker ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "first_name",
+          "last_name",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eb_contact",
+      "title": "Update Everbridge eb contact",
+      "description": "Update fields on an existing Everbridge eb contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/contacts/{org_id}/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Everbridge eb contact identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Employee first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Employee surname"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "HRIS worker ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eb_contact",
+      "title": "Delete Everbridge eb contact",
+      "description": "Permanently delete a eb contact from Everbridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/contacts/{org_id}/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Everbridge eb contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crisis_notifs",
+      "title": "List Everbridge crisis notifs",
+      "description": "Retrieve a paginated list of crisis notifs from Everbridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/notifications/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crisis notifs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crisis_notif",
+      "title": "Get Everbridge crisis notif",
+      "description": "Fetch full details for one Everbridge crisis notif by notification_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/notifications/{org_id}/{notification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "notification_id": {
+            "type": "string",
+            "description": "Everbridge crisis notif identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "notification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crisis_notif",
+      "title": "Create Everbridge crisis notif",
+      "description": "Create a new crisis notif record in Everbridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/notifications/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Emergency alert headline"
+          },
+          "body": {
+            "type": "string",
+            "description": "Crisis instructions message"
+          },
+          "priority": {
+            "type": "string",
+            "description": "NonPriority or Priority"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "title",
+          "body",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cem_incidents",
+      "title": "List Everbridge cem incidents",
+      "description": "Retrieve a paginated list of cem incidents from Everbridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/incidents/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cem incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cem_incident",
+      "title": "Get Everbridge cem incident",
+      "description": "Fetch full details for one Everbridge cem incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/incidents/{org_id}/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Everbridge cem incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cem_incident",
+      "title": "Create Everbridge cem incident",
+      "description": "Create a new cem incident record in Everbridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/incidents/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Critical event title"
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Incident scenario template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cem_incident",
+      "title": "Update Everbridge cem incident",
+      "description": "Update fields on an existing Everbridge cem incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/incidents/{org_id}/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Everbridge cem incident identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Critical event title"
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Incident scenario template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_contact_groups",
+      "title": "List Everbridge contact groups",
+      "description": "Retrieve a paginated list of contact groups from Everbridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/groups/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contact groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contact_group",
+      "title": "Get Everbridge contact group",
+      "description": "Fetch full details for one Everbridge contact group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/groups/{org_id}/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Everbridge contact group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contact_group",
+      "title": "Create Everbridge contact group",
+      "description": "Create a new contact group record in Everbridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/groups/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Regional crisis response group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_contact_group",
+      "title": "Update Everbridge contact group",
+      "description": "Update fields on an existing Everbridge contact group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/groups/{org_id}/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Everbridge contact group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Regional crisis response group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_contact_group",
+      "title": "Delete Everbridge contact group",
+      "description": "Permanently delete a contact group from Everbridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/groups/{org_id}/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Everbridge organization ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Everbridge contact group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_safety_poll_results",
+      "title": "Check Everbridge I-am-Safe replies",
+      "description": "Retrieve employee polling responses confirming safety or requesting assistance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/notifications/{org_id}/{notification_id}/results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "notification_id": {
+            "type": "string",
+            "description": "Notification ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "notification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_cem_incident",
+      "title": "Close Everbridge crisis incident",
+      "description": "Transition an active critical event to closed and send all-clear message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/rest/incidents/{org_id}/{incident_id}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.everbridge.net",
+        "required": [
+          "org_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

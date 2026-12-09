@@ -8,6 +8,9 @@ from tfc.utils.base_model import BaseModel
 class AuthTokenType(models.TextChoices):
     ACCESS = "access"
     REFRESH = "refresh"
+    # A mailed password-reset link. Never a session: every bearer path
+    # requires ACCESS, and reset confirmation accepts only this type.
+    PASSWORD_RESET = "password_reset"
 
 
 class AuthTokenOrigin(models.TextChoices):
@@ -42,6 +45,19 @@ class AuthToken(BaseModel):
         related_name="saml_auth_tokens",
     )
     origin_idp_generation = models.IntegerField(null=True, blank=True)
+    # The last time FutureAGI itself checked THIS person's credential interactively
+    # (password, passkey, or a forced SSO re-check) in the session this ACCESS token
+    # is (its id is the `sid`). Only those checks write it, and only with the server
+    # clock: never refresh, minting assertions, silent SSO, remember-me, extension,
+    # a role or workspace switch, or another session. Null: never checked here.
+    interactive_auth_at = models.DateTimeField(null=True, blank=True)
+    # The IdP's `amr` for an SSO step-up, passed through to the host assertion only while
+    # `interactive_auth_at` stands (accounts.services.step_up). Null: none was sent.
+    interactive_amr = models.JSONField(null=True, blank=True)
+    # When this session last STARTED an SSO step-up, recorded before the redirect to the IdP.
+    # The callback stamps only for the start it names and only when the IdP's auth_time is at
+    # or after it; a newer start replaces an older one. Null: none pending.
+    step_up_started_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"
@@ -52,6 +68,8 @@ class AuthToken(BaseModel):
 
 
 AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES = 2 * 24 * 60  # 2 days
+# From created_at; reset_password.html tells the user the link lasts 1 hour.
+PASSWORD_RESET_TOKEN_EXPIRATION_TIME_IN_MINUTES = 60
 REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 # The ``purpose`` a password reset link carries inside its encrypted payload.

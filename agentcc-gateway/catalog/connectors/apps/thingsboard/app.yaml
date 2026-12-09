@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "thingsboard"
+version: "1.0.0"
+name: "ThingsBoard"
+description: "Ingest industrial IoT telemetry, rule chains, alarms, and device twin attributes in ThingsBoard."
+vendor:
+  name: "ThingsBoard"
+  domains:
+    - "thingsboard.io"
+    - "thingsboard.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "iot"
+  - "telemetry"
+  - "industrial-iot"
+tags:
+  - "thingsboard"
+  - "rule-chains"
+  - "scada"
+  - "digital-twins"
+docsUrl: "https://thingsboard.io/docs/reference/rest-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://thingsboard.io/docs/reference/rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

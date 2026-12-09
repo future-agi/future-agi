@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kodif"
+version: "1.0.0"
+name: "Kodif"
+description: "Low-code CX automation platform resolving customer refund, delivery, and billing workflows."
+vendor:
+  name: "Kodif"
+  domains:
+    - "kodif.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cx-automation"
+  - "self-service"
+  - "customer-support"
+tags:
+  - "workflows"
+  - "low-code-cx"
+  - "ai-support"
+  - "triage"
+docsUrl: "https://docs.kodif.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.kodif.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

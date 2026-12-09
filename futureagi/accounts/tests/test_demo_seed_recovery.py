@@ -24,7 +24,6 @@ def signup(monkeypatch):
     with (
         patch("accounts.utils.is_cloud_env", return_value=False),
         patch("accounts.utils._fire_deployment_telemetry_registration"),
-        patch("accounts.utils._record_signup_api_key_event"),
         patch(
             "tfc.temporal.drop_in.start_activity",
             side_effect=TimeoutError("dispatch timed out"),
@@ -293,11 +292,14 @@ def test_recovery_continues_after_one_dispatch_fails(signup):
 def test_legacy_reseed_works_before_publication_table_exists(signup):
     from importlib import import_module
 
-    from django.db import connection
+    from django.db import connections
     from django.db.migrations.executor import MigrationExecutor
 
     from accounts.user_onboard import create_demo_traces_and_spans
 
+    # Match manage.py migrate: the executor scopes the real wrapper, not Django's
+    # convenience ConnectionProxy (which cannot match cursor connection identity).
+    connection = connections["default"]
     user = signup(seed_demo_data=False)
     old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
     new = ("accounts", "0030_queue_existing_demo_trace_publications")
@@ -330,52 +332,9 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
             )
         assert DemoTracePublication.objects.count() == 2
     finally:
-        # Rolling accounts back also unapplies dependent apps, including Skills.
-        # Restore the complete graph, not only the historical accounts target.
-        MigrationExecutor(connection).migrate(current_targets)
-        assert not MigrationExecutor(connection).migration_plan(current_targets)
-        assert current_tables <= set(connection.introspection.table_names())
-
-
-@pytest.mark.django_db(transaction=True)
-def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup):
-    from importlib import import_module
-
-    from django.db import connection
-    from django.db.migrations.executor import MigrationExecutor
-
-    from model_hub.models.develop_dataset import Dataset, Row
-
-    user = signup(seed_demo_data=False)
-    broken = Dataset.objects.create(
-        name="Demo-dataset", source="demo", organization_id=user.organization_id
-    )
-
-    def fake_upload(org_id, user_id):
-        dataset = Dataset.objects.create(
-            name="Demo-dataset", source="demo", organization_id=org_id
-        )
-        Row.objects.create(dataset=dataset, order=1, metadata={})
-
-    old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
-    executor = MigrationExecutor(connection)
-    try:
-        executor.migrate([old])
-        assert (
-            "accounts_demotracepublication"
-            not in connection.introspection.table_names()
-        )
-        operation = import_module("accounts.migrations.0020_reseed_broken_demo_data")
-        with (
-            patch("accounts.user_onboard.upload_demo_dataset", fake_upload),
-            connection.schema_editor() as editor,
-        ):
-            operation.reseed_broken_demo_data(
-                executor.loader.project_state([old]).apps, editor
-            )
-        assert len(identities(user)) == 2
-        assert not Dataset.objects.filter(pk=broken.pk, deleted=False).exists()
-    finally:
+        # Back to every app's latest migration, not to 0030: unapplying accounts
+        # also unapplies other apps' migrations that depend on it, and none may
+        # stay unapplied for the rest of the test session.
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
 

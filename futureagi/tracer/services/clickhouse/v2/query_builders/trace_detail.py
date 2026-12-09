@@ -15,11 +15,14 @@ rewrite and ``_v2_rewrite_exclude`` stays empty.
 
 from __future__ import annotations
 
-import math
-from typing import TYPE_CHECKING, Any, cast
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import structlog
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import (
+    code_sandbox_error_code,
+)
 from tracer.services.clickhouse.query_builders.trace_detail import (
     TraceDetail,
     TraceDetailHandler,
@@ -28,6 +31,7 @@ from tracer.services.clickhouse.query_builders.trace_detail import (
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.services.eval_quality import is_not_assessed
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
@@ -89,6 +93,40 @@ def _span_total_tokens(row: dict[str, Any], span_attrs: dict[str, Any]) -> Any:
     if any(_is_reported_count(span_attrs.get(key)) for key in _TOKEN_USAGE_KEYS):
         return total
     return None
+
+
+def _iso_or_none(value) -> str | None:
+    """An ISO 8601 string for a ClickHouse time (naive values are UTC)."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
+    return str(value)
+
+
+def _judge_model_or_none(config) -> str | None:
+    """Return the configured model only for a model-judged eval."""
+    template = getattr(config, "eval_template", None)
+    if (
+        getattr(template, "eval_type", None) not in ("llm", "agent")
+        or getattr(template, "template_type", None) == "composite"
+    ):
+        return None
+    return (getattr(config, "model", None) or "").strip() or None
+
+
+def _eval_error_fields(row, explanation, *, is_errored: bool) -> dict:
+    """An errored eval's stored error message, and the code of the code
+    sandbox's sentence when the message (or, without one, the explanation)
+    carries one, so the Evals tab names that cause. None for both otherwise."""
+    if not is_errored:
+        return {"error_code": None, "error_message": None}
+    message = row.get("error_message") or None
+    return {
+        "error_code": code_sandbox_error_code(message)
+        or code_sandbox_error_code(explanation),
+        "error_message": message,
+    }
 
 
 def _parse_output_str_list(raw) -> list[str]:
@@ -403,6 +441,7 @@ def retrieve_trace_detail_ch(
                 # sync with the trace list column headers.
                 "name": config.name
                 or (config.eval_template.name if config.eval_template else config_id),
+                "judge_model": _judge_model_or_none(config),
                 "output_type": (
                     derive_output_type(config.eval_template)
                     if config.eval_template
@@ -489,8 +528,10 @@ def retrieve_trace_detail_ch(
             is_errored = (
                 bool(row.get("error")) or output_str == "ERROR" or status == "errored"
             )
+            # A late span's eval is not assessed: never a score, never a zero.
+            not_assessed = is_not_assessed(row)
             is_non_terminal = status in ("pending", "running", "skipped")
-            drop_derived = is_errored or is_non_terminal
+            drop_derived = is_errored or is_non_terminal or not_assessed
             eval_score = None if drop_derived else score
             eval_score_label = None if drop_derived else score_label
             # Choices: per-option list the drawer renders as separate chips.
@@ -513,6 +554,7 @@ def retrieve_trace_detail_ch(
                 {
                     "eval_config_id": cid,
                     "eval_name": info.get("name", cid),
+                    "judge_model": info.get("judge_model"),
                     "output_type": info.get("output_type"),
                     "template_type": info.get("template_type"),
                     "score": eval_score,
@@ -526,9 +568,14 @@ def retrieve_trace_detail_ch(
                     ),
                     "status": status or None,
                     "error": is_errored,
+                    **_eval_error_fields(row, explanation, is_errored=is_errored),
                     "skipped": status == "skipped",
                     "skipped_reason": skipped_reason,
                     "target_type": row.get("target_type"),
+                    "not_assessed": not_assessed,
+                    # When this run was written, from the row already read:
+                    # the drawer shows each run with its time.
+                    "created_at": _iso_or_none(row.get("created_at")),
                 }
             )
     except Exception:
@@ -647,6 +694,11 @@ def retrieve_trace_detail_ch(
     # CH-only trace (no PG row): synthesize the trace metadata from the root
     # span so the response shape matches the PG serializer.
     if trace_data is None:
+        from tracer.services.trace_tags import read_collector_trace_tags
+
+        trace_tags = read_collector_trace_tags(
+            analytics, trace_id=trace_id, project_id=project_id
+        )
         root_obs = (root_spans[0].get("observation_span") if root_spans else {}) or {}
         session_id = None
         if span_rows:
@@ -663,7 +715,9 @@ def retrieve_trace_detail_ch(
             "error": summary["error_count"] > 0,
             "session": session_id,
             "external_id": None,
-            "tags": root_obs.get("tags") or [],
+            "tags": trace_tags
+            if trace_tags is not None
+            else root_obs.get("tags") or [],
         }
 
     result: TraceDetail = {

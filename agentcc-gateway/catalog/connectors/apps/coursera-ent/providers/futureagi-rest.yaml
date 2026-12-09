@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "coursera-ent"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/coursera-ent/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Coursera Enterprise API key"
+      help: "API credential from your Coursera Enterprise developer settings."
+      helpUrl: "https://docs.coursera.org/"
+  verify:
+    tool: "list_ent_programs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.coursera.org/"
+    format: "openapi-3"
+    sha256: "73d26a9390de23f889d4be9fe85346de49610fa8883b5452bd87df48bfbf71da"
+    licence: "Vendor API specification at coursera.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.coursera.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

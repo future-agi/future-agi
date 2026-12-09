@@ -1,0 +1,257 @@
+file	base total/passed/failed	tip total/passed/failed
+src/layouts/dashboard/SkipLink.r9.test.jsx	2/2/0	2/2/0
+src/layouts/dashboard/WorkspaceSwitcher/SelectOrganization.test.jsx	5/5/0	5/5/0
+src/layouts/dashboard/WorkspaceSwitcher/SelectWorkspace.test.jsx	not run	3/3/0
+src/layouts/dashboard/WorkspaceSwitcher/SwitcherSubmenu.gutter.test.jsx	2/2/0	2/2/0
+src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.g24c.test.jsx	2/2/0	2/2/0
+src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.g4b.test.jsx	15/15/0	15/15/0
+src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.org-settings.test.jsx	24/24/0	24/24/0
+src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.r5g4.test.jsx	5/5/0	5/5/0
+src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.r6b.test.jsx	8/8/0	19/19/0
+src/layouts/dashboard/WorkspaceSwitcher/__tests__/menu-accessibility.test.jsx	3/3/0	3/3/0
+src/layouts/dashboard/WorkspaceSwitcher/__tests__/organization-scope.test.jsx	2/2/0	2/2/0
+src/layouts/dashboard/__tests__/RouteSkeleton.test.jsx	4/4/0	not run
+src/layouts/dashboard/__tests__/compact-settings-shell.test.jsx	9/9/0	9/9/0
+src/layouts/dashboard/__tests__/config-navigation.test.jsx	20/20/0	not run
+src/layouts/dashboard/__tests__/dashboard-layout-omega.test.jsx	12/12/0	12/12/0
+src/layouts/dashboard/__tests__/document-title.test.jsx	1/1/0	not run
+src/layouts/dashboard/__tests__/fa-mobile-bar.g4b.test.jsx	4/4/0	4/4/0
+src/layouts/dashboard/__tests__/falcon-launcher-placement.test.jsx	25/24/1	25/24/1
+src/layouts/dashboard/__tests__/falcon-nav-item.test.jsx	40/40/0	40/40/0
+src/layouts/dashboard/__tests__/falcon-selection-action.test.jsx	8/8/0	8/8/0
+src/layouts/dashboard/__tests__/narrow-routes.test.js	2/2/0	not run
+src/layouts/dashboard/__tests__/nav-baseline.test.jsx	4/4/0	4/4/0
+src/layouts/dashboard/__tests__/nav-distinct-icons.test.jsx	3/3/0	not run
+src/layouts/dashboard/__tests__/nav-gateway-catalog.test.jsx	15/15/0	not run
+src/layouts/dashboard/__tests__/nav-gateway-integrations-restore.test.jsx	8/8/0	not run
+src/layouts/dashboard/__tests__/nav-gateway.g4.test.jsx	3/3/0	3/3/0
+src/layouts/dashboard/__tests__/nav-gateway.test.jsx	25/25/0	25/25/0
+src/layouts/dashboard/__tests__/nav-omega-gateway-probe.test.jsx	4/4/0	4/4/0
+src/layouts/dashboard/__tests__/nav-omega-off-current.test.jsx	5/5/0	5/5/0
+src/layouts/dashboard/__tests__/nav-omega.test.jsx	8/8/0	8/6/2
+src/layouts/dashboard/__tests__/nav-settings-early-access.test.jsx	9/9/0	not run
+src/layouts/dashboard/__tests__/phone-drawer-tap-targets.test.jsx	8/8/0	8/8/0
+src/layouts/dashboard/__tests__/responsive-navigation.test.jsx	8/8/0	8/8/0
+src/layouts/dashboard/__tests__/search-commands-button.test.jsx	12/12/0	12/11/1
+src/layouts/dashboard/__tests__/settings-nav-api-keys.test.jsx	16/16/0	not run
+src/layouts/dashboard/__tests__/settings-nav-falcon-connectors.test.jsx	9/9/0	not run
+src/layouts/dashboard/__tests__/settings-nav-hosted-sandboxes.test.jsx	43/43/0	not run
+src/layouts/dashboard/__tests__/settings-nav-integrations.test.jsx	6/6/0	not run
+src/layouts/dashboard/__tests__/settings-nav-sentence-case.test.jsx	8/8/0	not run
+src/layouts/dashboard/__tests__/settings-panel-switcher-overlap.test.jsx	23/23/0	23/23/0
+src/layouts/dashboard/__tests__/shortcut-sheet-command-key.test.jsx	2/2/0	2/1/1
+src/layouts/dashboard/__tests__/simulate-hosted-sandboxes-off.test.jsx	4/4/0	4/4/0
+src/layouts/dashboard/__tests__/workspace-search-keyboard.r7.test.jsx	8/8/0	8/8/0
+src/layouts/dashboard/__tests__/workspace-switch.pending.test.jsx	not run	3/3/0
+src/layouts/dashboard/__tests__/workspace-switcher-keyboard.test.jsx	4/4/0	4/4/0
+src/layouts/dashboard/gateway-mobile.test.jsx	12/12/0	12/12/0
+src/layouts/dashboard/nav-mini.r6b.test.jsx	1/1/0	1/1/0
+src/sections/evals/components/EvalCreatePage.draft-retry.test.jsx	16/16/0	not run
+src/sections/evals/components/EvalCreatePage.name.test.jsx	4/4/0	not run
+src/sections/evals/components/EvalCreatePage.phone-split.test.jsx	2/2/0	not run
+src/sections/evals/components/EvalCreatePage.remote-off.test.jsx	4/4/0	not run
+src/sections/evals/components/EvalCreatePage.typed-name.test.jsx	3/3/0	not run
+src/sections/evals/components/EvalDetailPage.composite-version.test.jsx	4/4/0	not run
+src/sections/evals/components/EvalDetailPage.phone-split.test.jsx	5/5/0	not run
+src/sections/evals/components/EvalFilterPanel.error-state.test.js	1/1/0	not run
+src/sections/evals/components/EvalFilterPanel.labels.test.jsx	3/3/0	not run
+src/sections/evals/components/EvalPages.dev-parity.test.jsx	14/14/0	not run
+src/sections/evals/components/EvalsListView.created-by-filter.test.jsx	6/6/0	not run
+src/sections/evals/components/EvalsListView.created-by-sort.test.jsx	3/3/0	not run
+src/sections/evals/components/EvalsListView.pending.test.jsx	1/1/0	not run
+src/sections/evals/components/EvalsListView.read-failed.test.jsx	2/2/0	not run
+src/sections/evals/components/SimulationTestMode.mapping-row-phone.test.jsx	2/2/0	not run
+src/sections/evals/components/SimulationTestMode.pagination.test.jsx	6/6/0	not run
+src/sections/evals/components/TracingTestMode.exact-attribute.test.jsx	80/80/0	not run
+src/sections/evals/components/TracingTestMode.mapping-row-long-name.test.jsx	17/17/0	17/17/0
+src/sections/evals/components/TracingTestMode.test.jsx	3/3/0	not run
+src/sections/evals/components/__tests__/CodeEvalEditor.ai-writer-limit.test.jsx	1/1/0	not run
+src/sections/evals/components/__tests__/CodeEvalEditor.language-help.test.jsx	2/2/0	not run
+src/sections/evals/components/__tests__/CodeEvalEditor.language-select.test.jsx	16/16/0	not run
+src/sections/evals/components/__tests__/CompositeDetailPanel.bp-copy.test.jsx	3/3/0	not run
+src/sections/evals/components/__tests__/CustomJsonInput.mapping-row-phone.test.jsx	2/2/0	not run
+src/sections/evals/components/__tests__/DatasetTestMode.code.test.jsx	4/4/0	not run
+src/sections/evals/components/__tests__/DatasetTestMode.column-mapping.test.jsx	22/22/0	not run
+src/sections/evals/components/__tests__/EvalDetailPage.testStatus.test.jsx	2/2/0	2/2/0
+src/sections/evals/components/__tests__/TestPlayground.code.test.jsx	9/9/0	9/9/0
+src/sections/evals/components/__tests__/TestPlayground.presentation.test.jsx	8/8/0	8/8/0
+src/sections/evals/components/__tests__/TestPlayground.systemVersions.test.jsx	2/2/0	not run
+src/sections/evals/components/__tests__/TestPlayground.unsaved-definition.test.jsx	5/5/0	not run
+src/sections/evals/components/__tests__/TracingTestMode.mapping-row-phone.test.jsx	8/8/0	not run
+src/sections/evals/components/__tests__/decision-catalog-pages.test.jsx	3/3/0	not run
+src/sections/evals/components/__tests__/w3a-version-deselect-unsaved.test.jsx	13/13/0	not run
+src/sections/gateway/logs/CustomRangeDialog.r9.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/FilterPanel.R7ConsoleB.test.jsx	10/10/0	10/10/0
+src/sections/gateway/logs/FilterPanel.agentBilling.test.jsx	6/6/0	6/6/0
+src/sections/gateway/logs/FilterPanel.category.test.jsx	10/10/0	10/10/0
+src/sections/gateway/logs/FilterPanel.datePicker.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/FilterPanel.designSystem.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/FilterPanel.provider.test.jsx	10/10/0	10/10/0
+src/sections/gateway/logs/FilterPanel.r9.test.jsx	3/3/0	3/3/0
+src/sections/gateway/logs/FilterPanel.test.jsx	12/12/0	12/12/0
+src/sections/gateway/logs/RequestDetailDrawer.controls.g2b.test.jsx	1/1/0	1/1/0
+src/sections/gateway/logs/RequestDetailDrawer.g2b.test.jsx	6/6/0	6/6/0
+src/sections/gateway/logs/RequestDetailDrawer.ids.test.jsx	10/10/0	16/16/0
+src/sections/gateway/logs/RequestDetailDrawer.refetch.test.jsx	not run	2/2/0
+src/sections/gateway/logs/RequestDetailDrawer.test.jsx	8/8/0	8/8/0
+src/sections/gateway/logs/RequestDetailDrawer.timeline.test.jsx	9/9/0	10/10/0
+src/sections/gateway/logs/RequestDetailDrawer.v2.test.jsx	12/12/0	13/13/0
+src/sections/gateway/logs/RequestExplorerSection.R7ConsoleB.test.jsx	7/7/0	7/7/0
+src/sections/gateway/logs/RequestExplorerSection.controls.g2b.test.jsx	7/7/0	7/7/0
+src/sections/gateway/logs/RequestExplorerSection.export.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/RequestExplorerSection.g2.test.jsx	3/3/0	3/3/0
+src/sections/gateway/logs/RequestExplorerSection.g24dLayout.test.jsx	1/1/0	1/1/0
+src/sections/gateway/logs/RequestExplorerSection.managed.test.jsx	5/5/0	5/5/0
+src/sections/gateway/logs/RequestExplorerSection.phone.test.jsx	3/3/0	13/13/0
+src/sections/gateway/logs/RequestExplorerSection.r6b.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/RequestExplorerSection.r8.test.jsx	3/3/0	3/3/0
+src/sections/gateway/logs/RequestExplorerSection.r9.test.jsx	5/5/0	5/5/0
+src/sections/gateway/logs/RequestExplorerSection.test.jsx	42/42/0	44/44/0
+src/sections/gateway/logs/RequestRoutingDetails.billing.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/RequestRoutingDetails.r6b.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/RequestRoutingDetails.test.jsx	13/13/0	13/13/0
+src/sections/gateway/logs/RequestTable.eventTime.test.jsx	6/6/0	6/6/0
+src/sections/gateway/logs/RequestTable.g2.test.jsx	1/1/0	1/1/0
+src/sections/gateway/logs/RequestTable.g4.test.jsx	7/7/0	7/7/0
+src/sections/gateway/logs/RequestTable.g4a.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/RequestTable.gateway.test.jsx	5/5/0 (rc 1 with 0 failed tests)	6/6/0
+src/sections/gateway/logs/RequestTable.r11.test.jsx	not run	13/13/0
+src/sections/gateway/logs/RequestTable.r8.test.jsx	3/3/0	3/3/0
+src/sections/gateway/logs/RequestTable.r9.test.jsx	1/1/0	2/2/0
+src/sections/gateway/logs/RequestTable.test.jsx	15/15/0	16/16/0
+src/sections/gateway/logs/RunLink.label.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/RunLink.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/RunLink.title.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/SessionExplorer.g2b.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/SessionExplorer.test.jsx	1/1/0	1/1/0
+src/sections/gateway/logs/TimeRangeTooltip.g24d.test.jsx	1/1/0	1/1/0
+src/sections/gateway/logs/__tests__/RequestDetailDrawer.category.test.jsx	7/7/0	7/7/0
+src/sections/gateway/logs/__tests__/RequestDetailDrawer.denied.test.jsx	7/7/0	7/7/0
+src/sections/gateway/logs/__tests__/RequestRoutingDetails.managed-off.test.jsx	1/1/0	1/1/0
+src/sections/gateway/logs/__tests__/RequestTable.denied.test.jsx	6/6/0	6/6/0
+src/sections/gateway/logs/__tests__/RequestTable.fit.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/__tests__/RequestTable.narrowPin.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/__tests__/RequestTable.timeFit.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/__tests__/RequestVolumeStrip.test.jsx	12/12/0	12/12/0
+src/sections/gateway/logs/__tests__/answerWithheld.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/__tests__/callEnd.cause.test.jsx	9/9/0	9/9/0
+src/sections/gateway/logs/__tests__/callEnd.test.jsx	8/8/0	8/8/0
+src/sections/gateway/logs/__tests__/dateParams.test.js	7/7/0	7/7/0
+src/sections/gateway/logs/__tests__/errorCode.drawer.test.jsx	2/2/0	2/2/0
+src/sections/gateway/logs/__tests__/errorSource.drawer.test.jsx	6/6/0	6/6/0
+src/sections/gateway/logs/__tests__/logCost.test.jsx	3/3/0	3/3/0
+src/sections/gateway/logs/__tests__/logCost.unit.test.js	1/1/0	1/1/0
+src/sections/gateway/logs/__tests__/logHelpers.test.js	15/15/0	15/15/0
+src/sections/gateway/logs/__tests__/logStatus.denied.test.js	6/6/0	6/6/0
+src/sections/gateway/logs/__tests__/logsTimesAndLinks.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/__tests__/oldestRequest.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/__tests__/priceReconciliation.logs.test.jsx	3/3/0	3/3/0
+src/sections/gateway/logs/__tests__/priceReconciliation.requestDetails.test.jsx	5/5/0	5/5/0
+src/sections/gateway/logs/__tests__/requestLogsContract.test.js	10/10/0	10/10/0
+src/sections/gateway/logs/__tests__/requestVolume.test.js	5/5/0	5/5/0
+src/sections/gateway/logs/__tests__/requestVolumeQuery.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/attempts/AttemptsTimeline.test.jsx	15/15/0	15/15/0
+src/sections/gateway/logs/columns/__tests__/ClippedColumnLabel.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/columns/__tests__/ColumnsPickerPopover.gateway.test.jsx	5/5/0	5/5/0
+src/sections/gateway/logs/columns/__tests__/ColumnsPickerPopover.test.jsx	25/25/0	25/25/0
+src/sections/gateway/logs/columns/__tests__/MetadataCell.test.jsx	10/10/0	10/10/0
+src/sections/gateway/logs/columns/__tests__/columnModel.test.js	40/40/0	40/40/0
+src/sections/gateway/logs/columns/__tests__/columnPrefsStorage.test.js	14/14/0	14/14/0
+src/sections/gateway/logs/columns/__tests__/formatMetadataValue.test.js	26/26/0	26/26/0
+src/sections/gateway/logs/columns/__tests__/gatewayColumns.test.js	14/14/0	14/14/0
+src/sections/gateway/logs/columns/__tests__/retiredColumns.test.jsx	5/5/0	5/5/0
+src/sections/gateway/logs/columns/__tests__/useRequestColumns.gateway.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/columns/__tests__/useRequestColumns.refetch.test.jsx	3/3/0	3/3/0
+src/sections/gateway/logs/columns/__tests__/useRequestColumns.test.jsx	21/21/0	21/21/0
+src/sections/gateway/logs/enforcement.test.js	25/25/0	25/25/0
+src/sections/gateway/logs/enforcementCategories.test.js	2/2/0	2/2/0
+src/sections/gateway/logs/explorerFilters.test.jsx	7/7/0	7/7/0
+src/sections/gateway/logs/filterChips.denied.test.jsx	7/7/0	7/7/0
+src/sections/gateway/logs/filterChips.g24cWords.test.js	1/1/0	1/1/0
+src/sections/gateway/logs/filterChips.ids.test.js	2/2/0	2/2/0
+src/sections/gateway/logs/filterChips.r6b.test.js	4/4/0	4/4/0
+src/sections/gateway/logs/filterPanelAdapter.test.js	7/7/0	7/7/0
+src/sections/gateway/logs/hooks/useRequestLogs.test.js	1/1/0	1/1/0
+src/sections/gateway/logs/logCost.noise.test.js	3/3/0	3/3/0
+src/sections/gateway/logs/logsErrorStates.test.jsx	4/4/0	4/4/0
+src/sections/gateway/logs/savedViews.test.js	2/2/0	2/2/0
+src/sections/gateway/logs/timeline/__tests__/buildTimeline.prev2.test.jsx	6/6/0	6/6/0
+src/sections/gateway/logs/timeline/__tests__/buildTimeline.test.js	14/14/0	14/14/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.actionPreview.test.jsx	37/37/0	37/37/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.approveGate.test.jsx	22/22/0	22/22/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.completeness.test.jsx	3/3/0	3/3/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.d4.test.jsx	6/6/0	6/6/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.decision.test.jsx	not run	12/12/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.details.test.jsx	2/2/0	2/2/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.explorerLink.test.jsx	11/11/0	11/11/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.fieldsView.test.jsx	7/7/0	7/7/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.finisher.test.jsx	16/16/0	16/16/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.g2.test.jsx	1/1/0	1/1/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.g24cWords.test.jsx	3/3/0	5/5/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.graphql.test.jsx	3/3/0	3/3/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.layout1024.test.jsx	1/1/0	1/1/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.linked.test.jsx	5/5/0	5/5/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.marks.test.jsx	4/4/0	4/4/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.r11.test.jsx	not run	25/25/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.r6b.test.jsx	3/3/0	3/3/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.r8.test.jsx	3/3/0	3/3/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.redis.test.jsx	9/9/0	9/9/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.reviewCopy.test.jsx	4/4/0	4/4/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.state-wording.test.jsx	9/9/0	9/9/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.states-r6.test.jsx	10/10/0	10/10/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.summary.test.jsx	12/12/0	12/12/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.test.jsx	10/10/0	10/10/0
+src/sections/gateway/mcp/approvals/ApprovalsTab.verbatim.test.jsx	5/5/0	5/5/0
+src/sections/gateway/mcp/approvals/approvalBindings.test.jsx	3/3/0	5/5/0
+src/sections/gateway/mcp/approvals/approvalRecovery.test.jsx	2/2/0	2/2/0
+src/sections/gateway/mcp/approvals/approvalRoutes.integration.test.js	1/1/0	1/1/0
+src/sections/gateway/mcp/approvals/useApprovals.decision.test.jsx	6/6/0	6/6/0
+src/sections/gateway/mcp/approvals/useApprovals.refetch.test.js	2/2/0	2/2/0
+src/sections/gateway/providers/AddProviderDialog.discoveryOff.test.jsx	26/26/0	26/26/0
+src/sections/gateway/providers/AddProviderDialog.g24d.test.jsx	2/2/0	2/2/0
+src/sections/gateway/providers/AddProviderDialog.heldBack.discoveryOn.test.jsx	1/1/0	1/1/0
+src/sections/gateway/providers/AddProviderDialog.heldBack.test.jsx	3/3/0	4/4/0
+src/sections/gateway/providers/AddProviderDialog.httpSafety.test.jsx	2/2/0	2/1/1
+src/sections/gateway/providers/AddProviderDialog.modelSafety.test.jsx	8/8/0	8/8/0
+src/sections/gateway/providers/AddProviderDialog.providerEdit.test.jsx	11/11/0	11/11/0
+src/sections/gateway/providers/AddProviderDialog.r10.test.jsx	not run	2/2/0
+src/sections/gateway/providers/AddProviderDialog.r5.test.jsx	1/1/0	1/1/0
+src/sections/gateway/providers/AddProviderDialog.r6b.test.jsx	2/2/0	2/2/0
+src/sections/gateway/providers/AddProviderDialog.r8.test.jsx	5/5/0	5/5/0
+src/sections/gateway/providers/AddProviderDialog.r9.test.jsx	8/8/0	8/8/0
+src/sections/gateway/providers/AddProviderDialog.test.jsx	123/123/0	123/123/0
+src/sections/gateway/providers/CacheStatusView.R7i.test.jsx	3/3/0	3/3/0
+src/sections/gateway/providers/CacheStatusView.r8.test.jsx	2/2/0	2/2/0
+src/sections/gateway/providers/CacheStatusView.test.jsx	13/13/0	13/13/0
+src/sections/gateway/providers/ProviderConfigView.test.jsx	4/4/0	4/4/0
+src/sections/gateway/providers/RoutingConfigView.layout.test.jsx	1/1/0	1/1/0
+src/sections/gateway/providers/RoutingConfigView.r5.test.jsx	1/1/0	1/1/0
+src/sections/gateway/providers/RoutingConfigView.test.jsx	12/12/0	12/12/0
+src/sections/gateway/providers/__tests__/CacheStatusView.money31.test.jsx	25/25/0	25/25/0
+src/sections/gateway/providers/__tests__/ProviderAdminGating.test.jsx	10/10/0	10/10/0
+src/sections/gateway/providers/__tests__/ProviderCopy.managed-off.test.jsx	3/3/0	3/3/0
+src/sections/gateway/providers/__tests__/ProviderDetailDrawer.heldBack.test.jsx	4/4/0	4/4/0
+src/sections/gateway/providers/__tests__/ProviderDuplicates.test.jsx	4/4/0	4/4/0
+src/sections/gateway/providers/__tests__/ProviderEmptyAction.g2.test.jsx	4/4/0	4/4/0
+src/sections/gateway/providers/__tests__/ProviderList.g24c.test.jsx	5/5/0	5/5/0
+src/sections/gateway/providers/__tests__/ProviderList.g24cWords.test.jsx	1/1/0	1/1/0
+src/sections/gateway/providers/__tests__/ProviderList.g24d.test.jsx	4/4/0	4/4/0
+src/sections/gateway/providers/__tests__/ProviderList.g24dLayout.test.jsx	2/2/0	2/2/0
+src/sections/gateway/providers/__tests__/ProviderList.longName.test.jsx	1/1/0	1/1/0
+src/sections/gateway/providers/__tests__/ProviderList.r6b.test.jsx	1/1/0	1/1/0
+src/sections/gateway/providers/__tests__/ProviderManagementSection.r10.test.jsx	not run	6/6/0
+src/sections/gateway/providers/__tests__/ProviderManagementSection.test.jsx	31/31/0	31/31/0
+src/sections/gateway/providers/__tests__/ProviderRecentFailures.test.jsx	5/5/0	5/5/0
+src/sections/gateway/providers/__tests__/ProviderStatus.test.jsx	8/8/0	8/8/0
+src/sections/gateway/providers/byok-presets.test.js	8/8/0	8/8/0
+src/sections/gateway/providers/hooks/useGatewayConfig.R7ConsoleB.test.jsx	34/34/0	34/34/0
+src/sections/gateway/providers/hooks/useGatewayConfig.callers-budgets.R7ConsoleB.test.jsx	2/2/0	2/2/0
+src/sections/gateway/providers/hooks/useGatewayConfig.callers-monitoring.R7ConsoleB.test.jsx	4/4/0	4/4/0
+src/sections/gateway/providers/hooks/useGatewayConfig.callers-providers.R7ConsoleB.test.jsx	5/5/0	5/5/0
+src/sections/gateway/providers/hooks/useGatewayConfig.test.jsx	16/16/0	16/16/0
+src/sections/gateway/providers/hooks/useOrgConfig.admission.test.js	25/25/0	25/25/0
+src/sections/gateway/providers/hooks/useOrgConfig.test.jsx	10/10/0	10/10/0
+src/sections/gateway/providers/modelCompatibility.test.js	17/17/0	17/17/0
+src/sections/gateway/providers/provider-rows.r5.test.js	1/1/0	1/1/0
+src/sections/gateway/providers/r7RoutingConfigView.test.jsx	9/9/0	9/9/0
+src/sections/gateway/providers/ui/__tests__/CreditBalanceChip.test.jsx	1/1/0	1/1/0

@@ -1,0 +1,18 @@
+\echo Exact row counts of every ordinary table and partitioned table outside PostgreSQL system schemas
+SELECT format('SELECT %L AS table_name, count(*) AS row_count FROM %I.%I;',
+              n.nspname || '.' || c.relname, n.nspname, c.relname)
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND n.nspname !~ '^pg_(temp_|toast)'
+ORDER BY n.nspname, c.relname
+\gexec
+
+\echo ID-ordered canonical JSONB row MD5 (excluding registered_at or created_at respectively)
+SELECT 'public.agentcc_mcp_upstream_client',
+       md5(COALESCE(string_agg((to_jsonb(c) - 'registered_at')::text, E'\n' ORDER BY c.id), ''))
+FROM public.agentcc_mcp_upstream_client c;
+SELECT 'public.accounts_organization',
+       md5(COALESCE(string_agg((to_jsonb(o) - 'created_at')::text, E'\n' ORDER BY o.id), ''))
+FROM public.accounts_organization o;

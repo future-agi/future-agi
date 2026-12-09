@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "papertrail"
+version: "1.0.0"
+name: "SolarWinds Papertrail"
+description: "Search SolarWinds Papertrail aggregated syslog streams, host systems, groups, and log archives."
+vendor:
+  name: "SolarWinds"
+  domains:
+    - "papertrailapp.com"
+    - "papertrail.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "syslog"
+  - "observability"
+tags:
+  - "papertrail"
+  - "syslog"
+  - "logs"
+  - "archives"
+docsUrl: "https://www.papertrail.com/help/http-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.papertrail.com/help/http-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

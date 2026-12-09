@@ -4,6 +4,13 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import ValidationStep from "../ValidationStep";
 import { LAUNCH_MODE } from "../constants";
 
+// The API origin the app is built against, shown as FI_BASE_URL. vi.mock is
+// hoisted above the imports, so the literal is repeated in the factory.
+vi.mock("src/config-global", async (importOriginal) => ({
+  ...(await importOriginal()),
+  HOST_API: "https://fa.example.test",
+}));
+
 const mockRefetch = vi.fn();
 let mockData = null;
 
@@ -223,13 +230,24 @@ describe("ValidationStep", () => {
     expect(
       screen.getByText(/Create your account on the next screen/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Open Keys in the sidebar/)).toBeInTheDocument();
     expect(
-      screen.getByText("FI_BASE_URL=http://localhost:8100"),
+      screen.getByText(/Open API keys in the sidebar\./),
     ).toBeInTheDocument();
     expect(
       screen.getByText("FI_TRACES_URL=http://localhost:4318"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText("FI_BASE_URL=https://fa.example.test"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Older traceAI reads only FI_BASE_URL: set it to the FI_TRACES_URL address\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("pip install -U fi-instrumentation-otel"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("FI_BASE_URL=http://localhost:4318")).toBeNull();
     expect(screen.getByRole("link", { name: "Tracing guide" })).toHaveAttribute(
       "href",
       "https://docs.futureagi.com/docs/observe",
@@ -249,8 +267,9 @@ describe("ValidationStep", () => {
       await screen.findByText("FI_TRACES_URL=http://localhost:4320"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("FI_BASE_URL=http://localhost:8100"),
+      screen.getByText("FI_BASE_URL=https://fa.example.test"),
     ).toBeInTheDocument();
+    expect(screen.queryByText("FI_BASE_URL=http://localhost:4320")).toBeNull();
     expect(screen.queryByText(/localhost:4318/)).toBeNull();
   });
 

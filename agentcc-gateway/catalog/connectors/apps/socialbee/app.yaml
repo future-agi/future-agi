@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "socialbee"
+version: "1.0.0"
+name: "SocialBee"
+description: "Category-based social media scheduler for evergreen queues, RSS feeds, and posting schedules."
+vendor:
+  name: "SocialBee"
+  domains:
+    - "socialbee.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-scheduling"
+  - "evergreen-content"
+  - "publishing"
+tags:
+  - "content-categories"
+  - "evergreen"
+  - "rss-import"
+  - "social"
+docsUrl: "https://developers.socialbee.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.socialbee.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

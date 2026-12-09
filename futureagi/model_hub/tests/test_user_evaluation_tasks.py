@@ -402,48 +402,15 @@ class TestErrorLocalizerTask:
     """Tests for error_localizer_task Temporal activity."""
 
     @patch("model_hub.tasks.user_evaluation.process_single_error_localization")
-    @patch("model_hub.tasks.user_evaluation.ErrorLocalizerTask")
-    def test_processes_pending_tasks(self, mock_error_task, mock_process):
-        """Test that pending error localization tasks are processed."""
+    def test_processes_pending_tasks(self, mock_process):
+        from model_hub.models.error_localizer_model import ErrorLocalizerTask
         from model_hub.tasks.user_evaluation import error_localizer_task
 
-        task_id = "550e8400-e29b-41d4-a716-446655440003"
-        mock_task = MagicMock()
-        mock_task.id = task_id
-
-        # Create mock querysets for different filter calls
-        # First call: filter(status=PENDING).values_list("id", flat=True)[:50]
-        mock_qs_for_ids = MagicMock()
-        mock_values_list = MagicMock()
-        mock_values_list.__getitem__ = MagicMock(return_value=[task_id])
-        mock_qs_for_ids.values_list.return_value = mock_values_list
-
-        # Second call: filter(id__in=...).update(...)
-        mock_qs_for_update = MagicMock()
-        mock_qs_for_update.update.return_value = 1
-
-        # Third call: filter(id__in=...) - needs to be iterable
-        mock_qs_for_tasks = MagicMock()
-        mock_qs_for_tasks.__iter__ = MagicMock(return_value=iter([mock_task]))
-
-        # Track filter calls and return appropriate mock
-        call_count = [0]
-
-        def filter_side_effect(**kwargs):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return mock_qs_for_ids
-            elif call_count[0] == 2:
-                return mock_qs_for_update
-            else:
-                return mock_qs_for_tasks
-
-        mock_error_task.objects.filter.side_effect = filter_side_effect
-
-        error_localizer_task()
-
-        mock_task.mark_as_running.assert_called_once()
-        mock_process.apply_async.assert_called_once_with(args=(task_id,))
+        task = ErrorLocalizerTask.objects.create(source="dataset", status="pending")
+        error_localizer_task._original_func()
+        task.refresh_from_db()
+        assert task.status == "running"
+        mock_process.apply_async.assert_called_once_with(args=(task.id,))
 
     @patch("model_hub.tasks.user_evaluation.ErrorLocalizerTask")
     def test_handles_no_pending_tasks(self, mock_error_task):

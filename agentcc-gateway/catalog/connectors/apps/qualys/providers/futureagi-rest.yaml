@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "qualys"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/qualys/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Qualys VMDR API key"
+      help: "API credential from your Qualys VMDR developer settings."
+      helpUrl: "https://docs.qualys.com/en/vm/api/"
+  verify:
+    tool: "list_qualys_vm_scans"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.qualys.com/en/vm/api/"
+    format: "openapi-3"
+    sha256: "d85424f873901029e91c77b509bd258b1b69ff8d48a5b1f6563a1916187148e6"
+    licence: "Vendor API specification at qualys.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.qualys.com/en/vm/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "confluence"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/confluence/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Confluence OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://auth.atlassian.com/authorize"
+    tokenUrl: "https://auth.atlassian.com/oauth/token"
+    scopes:
+      - "read:confluence-content.all"
+      - "write:confluence-content"
+      - "read:confluence-space.summary"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "list_spaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    format: "openapi-3"
+    sha256: "60988701e9bf65218eb25333fb2e6a87b07ed2d17090cdfe2e4f86858e9d58d7"
+    licence: "Vendor API specification at atlassian.net"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

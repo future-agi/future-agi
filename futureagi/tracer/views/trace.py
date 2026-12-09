@@ -3,6 +3,8 @@ import concurrent.futures
 import json
 import math
 import re
+import time
+import uuid
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -11,7 +13,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import DatabaseError, InterfaceError, models
+from django.db import models, transaction
 from django.db.models import (
     Avg,
     BooleanField,
@@ -68,6 +70,7 @@ from tracer.selectors.trace_filter_reads import (
     numbered_page_depth_exceeded,
 )
 from tracer.serializers.filters import (
+    ObserveGraphDataErrorResponseSerializer,
     ObserveGraphDataQuerySerializer,
     ObserveGraphDataResponseSerializer,
     PageDepthExceededErrorSerializer,
@@ -75,6 +78,9 @@ from tracer.serializers.filters import (
 from tracer.serializers.trace import (
     TraceAgentGraphQuerySerializer,
     TraceAgentGraphResponseSerializer,
+    TraceBookmarkQuerySerializer,
+    TraceBookmarkResponseSerializer,
+    TraceBookmarkUpdateSerializer,
     TraceDetailQuerySerializer,
     TraceDetailResponseSerializer,
     TraceExportQuerySerializer,
@@ -130,7 +136,7 @@ from tracer.services.clickhouse.list_cursor import (
 from tracer.services.clickhouse.list_page_contract import list_page_exactness
 from tracer.services.clickhouse.list_request_deadline import bounded_list_request
 from tracer.services.clickhouse.page_dedup import paginate_deduped
-from tracer.services.clickhouse.query_builders.base import NIL_UUID
+from tracer.services.clickhouse.query_builders.base import NIL_UUID, BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     TRACE_SIMULATION_EXCLUSION_FILTER,
     TRACE_SIMULATION_ONLY_FILTER,
@@ -182,6 +188,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.eval_quality import pg_scored_q
 from tracer.services.observability_providers import ObservabilityService
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
@@ -207,12 +214,14 @@ from tracer.utils.helper import (
     get_annotation_labels_for_project,
     get_default_trace_config,
     get_project_eval_configs,
+    unvalidated_relation_keys,
     update_column_config_based_on_eval_config,
     update_span_column_config_based_on_annotations,
 )
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
-from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
+from tracer.utils.trace_ids import stored_trace_id
+from tracer.views.observation_span import get_observation_spans
 
 logger = structlog.get_logger(__name__)
 
@@ -226,6 +235,9 @@ ERROR_RESPONSES = {
 # remaining time; concurrent finite page hydration therefore cannot extend the
 # endpoint beyond that wall deadline.
 TRACE_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+# Upper bound on the bookmarked-trace id set bound into the list's IN/NOT IN
+# predicate (most recently bookmarked first).
+TRACE_BOOKMARK_FILTER_MAX_IDS = 5000
 TRACE_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 TRACE_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # A cursor page of the observe trace list stops acquiring rows here and
@@ -482,8 +494,198 @@ class TraceNavigationReadUnavailable(RuntimeError):
         super().__init__(code)
 
 
+def _trace_bookmark_filter_scope(bookmarked, project_ids, *, reused_id_probe=None):
+    """Synthetic ``trace_id`` IN/NOT IN filter for the three-state flag.
+
+    Mirrors ``TraceSessionView._build_bookmark_filter``: ``None`` -> no filter;
+    ``True`` -> only the project's bookmarked ids (``[NIL_UUID]`` when there
+    are none, so the predicate matches nothing); ``False`` -> NOT IN those
+    ids. The id set is scoped to the request's projects and bounded.
+
+    Returns ``(filter, truncated)``; ``truncated`` is True when more than
+    ``TRACE_BOOKMARK_FILTER_MAX_IDS`` bookmarks were in scope and the id set
+    was cut, so the caller can tell the client the result is partial.
+
+    Across several projects (org scope) the NOT IN id list cannot carry the
+    project, so an id bookmarked in project A that also exists, unbookmarked,
+    in project B must stay out of it or B's copy would be hidden.
+    ``reused_id_probe(candidates)`` receives ``{trace_id: bookmarked project
+    ids}`` for ids not bookmarked in every scoped project and returns the ids
+    that exist in another scoped project; those are left out of NOT IN and
+    the caller re-filters page rows by ``(project_id, trace_id)``. Without a
+    probe, or when it fails, every bookmarked id is excluded (previous
+    behaviour).
+    """
+    if bookmarked is None:
+        return None, False
+    from tracer.models.trace import TraceOverlay
+
+    proj_list = [str(p) for p in (project_ids or []) if p]
+    pairs = list(
+        TraceOverlay.objects.filter(
+            project_id__in=proj_list, bookmarked=True, deleted=False
+        )
+        .order_by("-updated_at")
+        .values_list("project_id", "trace_id")[: TRACE_BOOKMARK_FILTER_MAX_IDS + 1]
+    )
+    truncated = len(pairs) > TRACE_BOOKMARK_FILTER_MAX_IDS
+    if truncated:
+        logger.warning(
+            "trace_bookmark_filter_truncated", limit=TRACE_BOOKMARK_FILTER_MAX_IDS
+        )
+        pairs = pairs[:TRACE_BOOKMARK_FILTER_MAX_IDS]
+    projects_by_id = {}
+    for bookmark_project_id, trace_id in pairs:
+        projects_by_id.setdefault(str(trace_id), set()).add(str(bookmark_project_id))
+    if bookmarked:
+        ids = list(projects_by_id)
+    else:
+        scope = set(proj_list)
+        candidates = {
+            trace_id: bookmark_projects
+            for trace_id, bookmark_projects in projects_by_id.items()
+            if not scope <= bookmark_projects
+        }
+        reused = set()
+        if candidates and reused_id_probe is not None:
+            try:
+                reused = set(reused_id_probe(candidates))
+            except Exception:
+                logger.warning("trace_bookmark_reused_id_probe_failed", exc_info=True)
+                reused = set()
+        ids = [trace_id for trace_id in projects_by_id if trace_id not in reused]
+        if pairs and not ids:
+            # Every bookmarked id also lives unbookmarked in another scoped
+            # project, so SQL excludes nothing; the page re-filter drops the
+            # bookmarked pairs.
+            return None, truncated
+    if not bookmarked and not ids:
+        # Nothing is bookmarked, so every trace is "not bookmarked". An empty
+        # NOT IN is also refused by the bounded trace-list compiler.
+        return None, truncated
+    return {
+        "column_id": "trace_id",
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "text",
+            "filter_op": "in" if bookmarked else "not_in",
+            "filter_value": (ids or [NIL_UUID]) if bookmarked else ids,
+        },
+    }, truncated
+
+
+def _trace_bookmark_filter(bookmarked, project_ids):
+    return _trace_bookmark_filter_scope(bookmarked, project_ids)[0]
+
+
+def _bookmark_reused_id_probe(analytics, project_ids, filters, *, timeout_ms):
+    """Probe for bookmarked trace ids that also exist in another scoped project.
+
+    Returns a callable for ``_trace_bookmark_filter_scope``: given
+    ``{trace_id: bookmarked project ids}`` it reads the distinct
+    ``(project_id, trace_id)`` pairs present in ClickHouse for those ids,
+    within the request's time window when there is one, and returns the ids
+    seen in a project where they are not bookmarked.
+    """
+    scope = tuple(str(p) for p in project_ids if p)
+
+    def probe(candidates):
+        start_date, end_date = BaseQueryBuilder.parse_time_range(filters)
+        params = {
+            "bookmark_probe_project_ids": scope,
+            "bookmark_probe_trace_ids": tuple(candidates),
+        }
+        where = [
+            "project_id IN %(bookmark_probe_project_ids)s",
+            "trace_id IN %(bookmark_probe_trace_ids)s",
+        ]
+        if start_date is not None and end_date is not None:
+            params["bookmark_probe_start"] = start_date
+            params["bookmark_probe_end"] = end_date
+            where.append(
+                "start_time >= %(bookmark_probe_start)s "
+                "AND start_time < %(bookmark_probe_end)s"
+            )
+        query = (
+            "SELECT DISTINCT toString(project_id) AS project_id, "
+            "toString(trace_id) AS trace_id FROM spans WHERE " + " AND ".join(where)
+        )
+        result = analytics.execute_ch_query(query, params, timeout_ms=timeout_ms)
+        return {
+            str(row.get("trace_id"))
+            for row in (result.data or [])
+            if str(row.get("project_id"))
+            not in candidates.get(str(row.get("trace_id")), ())
+        }
+
+    return probe
+
+
+def _bookmarked_trace_keys(pairs):
+    """Return the bookmarked ``(project_id, trace_id)`` subset of ``pairs``."""
+    from tracer.models.trace import TraceOverlay
+
+    pairs = {(str(p), str(t)) for p, t in pairs if _is_uuid(p) and _is_uuid(t)}
+    if not pairs:
+        return set()
+    rows = TraceOverlay.objects.filter(
+        project_id__in={p for p, _ in pairs},
+        trace_id__in={t for _, t in pairs},
+        bookmarked=True,
+        deleted=False,
+    ).values_list("project_id", "trace_id")
+    return {(str(p), str(t)) for p, t in rows} & pairs
+
+
 class TraceTagsUpdateSerializer(serializers.Serializer):
-    tags = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    tags = serializers.ListField(allow_empty=True)
+
+    class Meta:
+        # The UI sends objects; legacy strings remain accepted by validate_tags.
+        swagger_schema_fields = {
+            "properties": {
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["name"],
+                        "properties": {
+                            "name": {"type": "string", "minLength": 1},
+                            "color": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        }
+
+    def validate_tags(self, tags):
+        normalized = []
+        seen = set()
+        for index, tag in enumerate(tags):
+            name = tag.get("name") if isinstance(tag, dict) else tag
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or (
+                    isinstance(tag, dict)
+                    and (
+                        set(tag) - {"name", "color"}
+                        or ("color" in tag and not isinstance(tag["color"], str))
+                    )
+                )
+            ):
+                raise serializers.ValidationError(
+                    f"Tag at index {index} must be a non-empty string or an object "
+                    "with a non-empty string name and optional string color."
+                )
+            name = name.strip()
+            if name not in seen:
+                seen.add(name)
+                # Preserve rich tags in PG's JSON field; first name wins.
+                normalized.append(
+                    {**tag, "name": name} if isinstance(tag, dict) else name
+                )
+        return normalized
 
 
 def _sanitize_nonfinite_floats(value):
@@ -1189,6 +1391,85 @@ def _trace_session_queryset_for_request(request):
     )
 
 
+_DELETION_MIRROR_BATCH = 500
+DELETION_MIRROR_ATTEMPTS = 3
+_DELETION_MIRROR_BACKOFF_S = 0.5
+
+
+def _mirror_with_retry(step, what):
+    """Run one ClickHouse copy up to ``DELETION_MIRROR_ATTEMPTS`` times.
+
+    A step succeeds unless it raises or returns ``False`` (the writers report
+    a failed copy that way). Backoff doubles between attempts, so a ClickHouse
+    blip does not leave Postgres deleted and ClickHouse live. After the last
+    attempt the failure is logged without content and ``ch25_doctor --fix``
+    remains the reconciler.
+    """
+    for attempt in range(1, DELETION_MIRROR_ATTEMPTS + 1):
+        try:
+            if step() is not False:
+                return True
+        except Exception:
+            logger.warning("trace_deletion_mirror_attempt_failed", step=what)
+        if attempt < DELETION_MIRROR_ATTEMPTS:
+            time.sleep(_DELETION_MIRROR_BACKOFF_S * 2 ** (attempt - 1))
+    logger.error("trace_deletion_mirror_gave_up", step=what)
+    return False
+
+
+def _mirror_trace_tree_deletion(sessions):
+    """Copy soft-deleted traces and their spans to ClickHouse as tombstones.
+
+    Observe reads (trace list, public query API) come from ClickHouse. Where
+    the legacy CDC chain is dropped, the ingest mirrors are the only path
+    there, so a delete must go through them too. Both writers decide on their
+    own whether dual-write is on and never raise; each copy is retried a
+    bounded number of times with backoff.
+    """
+    import os
+
+    from tracer.services.clickhouse.v2 import span_writer, trace_writer
+
+    try:
+        _mirror_with_retry(
+            lambda: trace_writer.mirror_traces_to_clickhouse(list(sessions)),
+            "traces",
+        )
+        # Same switch span_writer uses; skip the PG read when spans go by CDC.
+        explicit = os.getenv("CH25_SPAN_DUAL_WRITE")
+        if not trace_writer._truthy(
+            explicit
+            if explicit is not None
+            else os.getenv("CH25_DROP_LEGACY_CDC_CHAIN")
+        ):
+            return
+        spans = ObservationSpan.all_objects.filter(
+            trace_id__in=list(sessions), deleted=True
+        ).order_by("pk")
+        batch = []
+        for span in spans.iterator(chunk_size=_DELETION_MIRROR_BATCH):
+            batch.append(span_writer.span_to_pg_row(span, sessions.get(span.trace_id)))
+            if len(batch) >= _DELETION_MIRROR_BATCH:
+                if not _mirror_with_retry(
+                    lambda rows=batch: span_writer.mirror_spans_to_clickhouse(rows),
+                    "spans",
+                ):
+                    # ClickHouse is not taking writes: do not spend the
+                    # backoff again on every remaining batch.
+                    logger.error("trace_deletion_mirror_stopped", step="spans")
+                    return
+                batch = []
+        if batch:
+            _mirror_with_retry(
+                lambda rows=batch: span_writer.mirror_spans_to_clickhouse(rows),
+                "spans",
+            )
+    except Exception:
+        # The delete has committed in PG, and ch25_doctor --fix reconciles
+        # ClickHouse. The log carries no content.
+        logger.exception("trace_deletion_mirror_failed", n_traces=len(sessions))
+
+
 def _soft_delete_trace_tree(traces):
     now = timezone.now()
     traces = [trace for trace in traces if trace]
@@ -1196,8 +1477,15 @@ def _soft_delete_trace_tree(traces):
     if not trace_ids:
         return []
 
+    # updated_at moves forward so the ClickHouse mirror (versioned by it)
+    # replaces the live rows with these tombstones.
+    span_ids = list(
+        ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).values_list(
+            "id", flat=True
+        )
+    )
     ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
-        deleted=True, deleted_at=now
+        deleted=True, deleted_at=now, updated_at=now
     )
     soft_delete_eval_results(
         EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
@@ -1211,9 +1499,20 @@ def _soft_delete_trace_tree(traces):
     except Exception:
         logger.warning("trace_annotation_soft_delete_failed", trace_ids=trace_ids)
 
+    from model_hub.models.score import Score
+
+    # A score kept on a span leaves its trace empty: it follows the span. Its
+    # updated_at moves so the public scores listing by update time sees it go.
+    Score.no_workspace_objects.filter(
+        Q(trace_id__in=trace_ids) | Q(observation_span_id__in=span_ids),
+        deleted=False,
+    ).update(deleted=True, deleted_at=now, updated_at=now)
+
     Trace.no_workspace_objects.filter(id__in=trace_ids).update(
-        deleted=True, deleted_at=now
+        deleted=True, deleted_at=now, updated_at=now
     )
+    sessions = {trace.id: trace.session_id for trace in traces}
+    transaction.on_commit(lambda: _mirror_trace_tree_deletion(sessions))
     from tracer.services.analysis_retention import retire_analysis_sources
 
     for project_id in sorted({trace.project_id for trace in traces}):
@@ -1638,7 +1937,7 @@ def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_
             )
             entry["_sum"] += score_val
             entry["_count"] += 1
-            entry["score"] = int(entry["_sum"] / entry["_count"])
+            entry["score"] = entry["_sum"] / entry["_count"]
             if uid:
                 anno = entry["annotators"].setdefault(
                     uid,
@@ -1892,7 +2191,7 @@ def _build_annotation_map_from_scores_pg(
             )
             entry["_sum"] += score_val
             entry["_count"] += 1
-            entry["score"] = int(entry["_sum"] / entry["_count"])
+            entry["score"] = entry["_sum"] / entry["_count"]
             if uid:
                 anno = entry["annotators"].setdefault(
                     uid,
@@ -2132,7 +2431,28 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         return query_Set
 
     def perform_destroy(self, instance):
-        _soft_delete_trace_tree([instance])
+        from tracer.services.trace_delete import retire_trace_comments
+
+        with transaction.atomic():
+            deleted = _soft_delete_trace_tree([instance])
+            retire_trace_comments(instance.project, deleted)
+
+    # Size limits of the bounded trace-detail read (trace_detail_reads). A
+    # stored trace over one always fails the same way, so it is not reported
+    # as a temporary outage that a retry could fix.
+    _TRACE_TOO_LARGE_MESSAGES = {
+        "span_limit_exceeded": (
+            "This trace has more than 1,000 spans, more than the trace view can open."
+        ),
+        "eval_limit_exceeded": (
+            "This trace has more than 5,000 eval results, more than the trace "
+            "view can open."
+        ),
+        "annotation_limit_exceeded": (
+            "This trace has more than 5,000 annotations, more than the trace "
+            "view can open."
+        ),
+    }
 
     def get_renderers(self):
         renderers = super().get_renderers()
@@ -2150,12 +2470,16 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         responses={
             200: TraceDetailResponseSerializer,
             **ERROR_RESPONSES,
+            404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         },
     )
     def retrieve(self, request, *args, **kwargs):
         """
         Retrieve a trace by its ID.
+
+        Valid IDs absent from the caller's scope return 404; malformed IDs
+        retain the existing 400 response when not found.
 
         Query params:
         - project_id (optional) — the project the trace was opened from.
@@ -2169,7 +2493,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         query = getattr(request, "validated_query_data", {})
         try:
-            trace_id = kwargs.get("pk")
+            # Results, trajectories, eval steps and reviews link a trace by
+            # the OpenTelemetry id its run recorded (32 hex digits); the span
+            # store keeps it as a dashed UUID string.
+            trace_id = stored_trace_id(kwargs.get("pk"))
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
@@ -2184,20 +2511,16 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 call_execution_id=query.get("call_execution_id"),
             )
             return self._gm.success_response(handler.fetch())
-        except Trace.DoesNotExist as exc:
-            hint = exc.args[0] if exc.args else None
-            logger.info(
-                "trace_detail_not_found",
-                trace_id=str(kwargs.get("pk") or ""),
-                outcome="not_found",
-                scope=(
-                    hint if hint in ("scope_empty", "scope_searched") else "unspecified"
-                ),
-                project_pinned=bool(query.get("project_id")),
-                run_scoped=bool(
-                    query.get("test_execution_id") or query.get("call_execution_id")
-                ),
-            )
+        except Trace.DoesNotExist:
+            if isinstance(trace_id, UUID) or (
+                isinstance(trace_id, str)
+                and re.fullmatch(
+                    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+                    r"[0-9a-f]{4}-[0-9a-f]{12}",
+                    trace_id,
+                )
+            ):
+                return self._gm.not_found("Trace not found")
             return self._gm.bad_request(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
@@ -2208,6 +2531,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 outcome="unavailable",
                 error_code=exc.code,
             )
+            too_large_message = self._TRACE_TOO_LARGE_MESSAGES.get(exc.code)
+            if too_large_message is not None:
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    too_large_message,
+                    code="trace_too_large",
+                )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Trace details are temporarily unavailable. Please retry.",
@@ -2306,6 +2636,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             trace_ids_for_lookup = [t.id for t in qs]
             for log in (
                 EvalLogger.objects.filter(
+                    pg_scored_q("observation_span__"),
                     trace_id__in=trace_ids_for_lookup,
                     custom_eval_config_id__in=[c.id for c in _str_lookup_configs],
                     deleted=False,
@@ -2524,6 +2855,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         for config in eval_configs:
             metric_subquery = (
                 EvalLogger.objects.filter(
+                    pg_scored_q("observation_span__"),
                     trace_id=OuterRef("id"),
                     custom_eval_config_id=config.id,
                     error=False,
@@ -2547,6 +2879,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
 
             str_list_subquery = EvalLogger.objects.filter(
+                pg_scored_q("observation_span__"),
                 trace_id=OuterRef("id"),
                 custom_eval_config_id=config.id,
                 output_str_list__isnull=False,
@@ -2559,6 +2892,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         When(
                             Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     output_float__isnull=False,
@@ -2571,6 +2905,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         When(
                             Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     output_bool__isnull=False,
@@ -2583,6 +2918,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         When(
                             Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     output_str_list__isnull=False,
@@ -2597,6 +2933,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         When(
                             Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     output_float__isnull=False,
@@ -2607,6 +2944,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         When(
                             Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     output_bool__isnull=False,
@@ -2617,6 +2955,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         When(
                             Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     output_str_list__isnull=False,
@@ -2634,6 +2973,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         When(
                             ~Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     error=False,
@@ -2641,6 +2981,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                             )
                             & Exists(
                                 EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id=OuterRef("id"),
                                     custom_eval_config_id=config.id,
                                     error=True,
@@ -2658,19 +2999,106 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
     @validated_request(request_serializer=TraceTagsUpdateSerializer)
     @action(detail=True, methods=["patch"], url_path="tags")
     def update_tags(self, request, *args, **kwargs):
-        """Update tags for a trace."""
+        """Update tags for a PostgreSQL-backed or collector-only trace."""
+        from tracer.services.trace_tags import (
+            TraceTagsNotFound,
+            update_collector_trace_tags,
+        )
+
         try:
             trace_id = kwargs.get("pk")
-            trace = self.get_queryset().using("default").get(id=trace_id)
             tags = request.validated_data["tags"]
+            project_id = request.query_params.get("project_id")
+            # Primary: the row loaded here is saved back, and a tag edit can
+            # follow the trace's creation within the replica's lag.
+            traces = self.get_queryset().using("default")
+            if project_id:
+                traces = traces.filter(project_id=project_id)
+            try:
+                trace = traces.get(id=trace_id)
+            except Trace.DoesNotExist:
+                projects = _project_queryset_for_request(request)
+                if project_id:
+                    projects = projects.filter(id=project_id)
+                result = update_collector_trace_tags(
+                    trace_id=trace_id,
+                    project_ids=list(projects.values_list("id", flat=True)[:4097]),
+                    tags=tags,
+                )
+                # Echo the validated tags (the UI's {name, color} shape) like the
+                # PostgreSQL branch; the collector row itself stores tag names.
+                return self._gm.success_response({"id": result["id"], "tags": tags})
             trace.tags = tags
             trace.save(update_fields=["tags", "updated_at"])
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
-        except Trace.DoesNotExist:
+        except (Trace.DoesNotExist, TraceTagsNotFound):
             return self._gm.bad_request("Trace not found")
         except Exception as e:
             logger.exception(f"Error updating trace tags: {e}")
             return self._gm.bad_request("Error updating tags")
+
+    @validated_request(
+        query_serializer=TraceBookmarkQuerySerializer,
+        request_serializer=TraceBookmarkUpdateSerializer,
+        responses={
+            200: TraceBookmarkResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["patch"], url_path="bookmark")
+    def bookmark(self, request, *args, **kwargs):
+        """Star or unstar a trace for the whole project (PG overlay only)."""
+        from django.db import transaction
+
+        from tracer.models.trace import TraceOverlay
+        from tracer.services.trace_tags import _read_trace_rows
+
+        try:
+            trace_id = str(uuid.UUID(str(kwargs.get("pk"))))
+        except (TypeError, ValueError):
+            return self._gm.not_found("Trace not found")
+        project_id = str(request.validated_query_data["project_id"])
+        bookmarked = request.validated_data["bookmarked"]
+        if not _project_queryset_for_request(request).filter(id=project_id).exists():
+            return self._gm.not_found("Trace not found")
+        exists = self.get_queryset().filter(id=trace_id, project_id=project_id).exists()
+        if not exists:
+            try:
+                exists = bool(
+                    _read_trace_rows(
+                        V2AnalyticsQueryService(),
+                        trace_id=trace_id,
+                        project_ids=[project_id],
+                        projection="project_id",
+                    )
+                )
+            except Exception as exc:
+                if not is_clickhouse_api_read_unavailable_error(exc):
+                    raise
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Trace data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+        if not exists:
+            return self._gm.not_found("Trace not found")
+        with transaction.atomic():
+            overlay, _ = TraceOverlay._base_manager.select_for_update().get_or_create(
+                project_id=project_id,
+                trace_id=trace_id,
+                defaults={"bookmarked": bookmarked},
+            )
+            overlay.bookmarked = bookmarked
+            overlay.deleted = False
+            overlay.deleted_at = None
+            overlay.save(
+                update_fields=["bookmarked", "deleted", "deleted_at", "updated_at"]
+            )
+        return self._gm.success_response(
+            {"id": trace_id, "project_id": project_id, "bookmarked": bookmarked}
+        )
 
     @validated_request(responses={200: TracePropertiesResponseSerializer})
     @action(detail=False, methods=["get"], pagination_class=None)
@@ -2883,7 +3311,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             200: ObserveGraphDataResponseSerializer,
             400: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
-            503: ApiErrorResponseSerializer,
+            503: ObserveGraphDataErrorResponseSerializer,
         },
     )
     @action(detail=False, methods=["post"])
@@ -3075,10 +3503,24 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     graph,
                     allow_sampled=False,
                 ):
+                    logger.warning(
+                        "trace_graph_degraded",
+                        query_error_code=graph.get("query_error_code"),
+                        project_id=project_id,
+                        eval_config_id=metric_id if metric_type == "EVAL" else None,
+                    )
+                    graph = {
+                        **graph,
+                        "data": [],
+                        "query_complete": False,
+                        "query_status": "degraded",
+                        "query_sampled": False,
+                        "message": "Graph data is temporarily unavailable. Please retry.",
+                    }
                     return finish(
                         self._gm.custom_error_response(
                             status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Graph data is temporarily unavailable. Please retry.",
+                            graph,
                             code="service_unavailable",
                         )
                     )
@@ -3150,6 +3592,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         try:
             traces_data = self.request.data.get("traces", [])
             for trace in traces_data:
+                if unvalidated_relation_keys(
+                    Trace, trace, {"project", "project_version", "session"}
+                ):
+                    raise ValueError("Unsupported trace fields")
                 project = (
                     _project_queryset_for_request(request)
                     .filter(id=trace.get("project"))
@@ -3303,9 +3749,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # Get eval metrics in a single query
             eval_metrics = (
                 EvalLogger.objects.filter(
+                    pg_scored_q("observation_span__"),
                     trace_id__in=Trace.objects.filter(
                         project_version_id__in=project_version_ids
-                    ).values("id")
+                    ).values("id"),
                 )
                 .values(
                     "trace_id",
@@ -3348,6 +3795,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                             for value in {
                                 element
                                 for sublist in EvalLogger.objects.filter(
+                                    pg_scored_q("observation_span__"),
                                     trace_id__in=Trace.objects.filter(
                                         project_version_id__in=project_version_ids
                                     ).values("id"),
@@ -3595,7 +4043,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
                 metric_subquery = (
                     EvalLogger.objects.filter(
-                        trace_id=OuterRef("id"), custom_eval_config_id=config.id
+                        pg_scored_q("observation_span__"),
+                        trace_id=OuterRef("id"),
+                        custom_eval_config_id=config.id,
                     )
                     .exclude(Q(output_str="ERROR") | Q(error=True))
                     .values("custom_eval_config_id")
@@ -3644,6 +4094,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace_id=OuterRef("id"),
                                         custom_eval_config_id=config.id,
                                         output_float__isnull=False,
@@ -3658,6 +4109,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace_id=OuterRef("id"),
                                         custom_eval_config_id=config.id,
                                         output_bool__isnull=False,
@@ -3670,6 +4122,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace_id=OuterRef("id"),
                                         custom_eval_config_id=config.id,
                                         output_str_list__isnull=False,
@@ -3689,7 +4142,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 project_version.project.id
             )
             base_query = self._build_annotation_subqueries(
-                base_query, annotation_labels, request.user.organization
+                base_query, annotation_labels, _get_request_organization(request)
             )
 
             # Apply filters from request
@@ -4010,6 +4463,15 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             raise
         except Project.DoesNotExist:
             return self._gm.bad_request("Project not found")
+        except UnsupportedFilterShapeError as exc:
+            # A filter the bounded compiler cannot plan is the caller's error,
+            # not a server fault. The reason names no internal detail.
+            logger.info(
+                "voice_call_list_filter_invalid",
+                project_id=str(project_id),
+                error_type=type(exc).__name__,
+            )
+            return self._gm.bad_request("Voice call filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
         except Exception as exc:
@@ -4714,6 +5176,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     },
                     fieldnames=fieldnames,
                     filename=f"{project.name or 'project'}_voice_calls.csv",
+                    project=project,
                 )
 
             page_response = self.list_traces_of_session(
@@ -4736,6 +5199,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 metadata=result.get("metadata"),
                 fieldnames=fieldnames,
                 filename=f"{project.name or 'project'}_traces.csv",
+                project=project,
             )
 
         except Exception as exc:
@@ -4876,6 +5340,24 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             if validated_data.get("session_id")
             else None
         )
+        bookmark_filter, bookmark_filter_truncated = _trace_bookmark_filter_scope(
+            validated_data.get("bookmarked"),
+            scope_project_ids,
+            reused_id_probe=(
+                _bookmark_reused_id_probe(
+                    analytics,
+                    scope_project_ids,
+                    filters,
+                    timeout_ms=read_deadline.remaining_ms(
+                        TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+                    ),
+                )
+                if org_scope
+                else None
+            ),
+        )
+        if bookmark_filter is not None:
+            filters.append(bookmark_filter)
         if session_id:
             filters.append(
                 {
@@ -5938,8 +6420,25 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         # from arbitrary attributes/eval columns, which may use the same names.
         trace_capture_coverage = {}
         table_data = []
+        bookmarked_keys = _bookmarked_trace_keys(
+            (str(row.get("project_id") or project_id or ""), str(row.get("trace_id")))
+            for row in result.data
+        )
+        bookmarked_param = validated_data.get("bookmarked")
+        bookmark_rows_dropped = 0
         for row in result.data:
             trace_id = str(row.get("trace_id", ""))
+            if (
+                bookmarked_param is not None
+                and org_scope
+                and ((str(row.get("project_id") or ""), trace_id) in bookmarked_keys)
+                is not bool(bookmarked_param)
+            ):
+                # The IN / NOT IN id lists cannot carry the project, so a trace
+                # id reused in another project would otherwise be listed under
+                # the wrong state; re-check the (project, trace) pair.
+                bookmark_rows_dropped += 1
+                continue
             raw_cost = row.get("cost", 0)
             entry = {
                 "trace_id": trace_id,
@@ -5971,6 +6470,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "model": row.get("model"),
                 "provider": row.get("provider"),
                 "tags": row.get("trace_tags") or [],
+                "bookmarked": (
+                    str(row.get("project_id") or project_id or ""),
+                    trace_id,
+                )
+                in bookmarked_keys,
                 "user_id": user_id_map.get(
                     (str(row.get("project_id") or project_id or ""), trace_id)
                 ),
@@ -6043,11 +6547,17 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
 
         next_cursor = None
+        # Count only the rows published so far: rows the (project, trace)
+        # bookmark re-filter dropped on any page are never in the total.
         cursor_seen_rows = (
-            cursor_state.seen_rows
-            if cursor_state is not None
-            else page_number * page_size
-        ) + len(result.data)
+            (
+                cursor_state.seen_rows
+                if cursor_state is not None
+                else page_number * page_size
+            )
+            + len(result.data)
+            - bookmark_rows_dropped
+        )
         cursor_has_more = False
         if (
             cursor_enabled
@@ -6114,6 +6624,12 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # Once the frozen cursor window is exhausted, the exact global
             # total is the previously published prefix plus this final page.
             metadata_total_rows = cursor_seen_rows
+        elif bookmark_rows_dropped and metadata_total_rows is not None:
+            # Rows this page's (project, trace) re-filter dropped were counted
+            # by the read. Rows a later page drops are not known yet, so on a
+            # non-final page the total is still an upper bound; the final
+            # cursor page above is exact. An unknown total stays unknown.
+            metadata_total_rows = max(metadata_total_rows - bookmark_rows_dropped, 0)
 
         metadata = {"total_rows": metadata_total_rows}
         # Only spend the remaining wall on the optional project-wide scan once
@@ -6257,6 +6773,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
             if filter_evidence["query_applied_filter_count"]:
                 metadata.update(filter_evidence)
+        if validated_data.get("bookmarked") is not None:
+            metadata["bookmark_filter_truncated"] = bookmark_filter_truncated
         response = {
             "metadata": metadata,
             "table": _sanitize_nonfinite_floats(table_data),
@@ -7787,7 +8305,7 @@ class UsersView(APIView):
                 )
             }
             manager = UsersListManager(
-                organization_id=str(request.user.organization.id),
+                organization_id=str(_get_request_organization(request).id),
                 allowed_project_ids=list(allowed_projects),
                 project_names=allowed_projects,
                 project_id=query_data.get("project_id") or None,
@@ -7926,13 +8444,17 @@ class GetUserCodeExampleView(APIView):
         responses={200: UserCodeExampleResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request, *args, **kwargs):
-        project_name = "New Project"
+        # Without a project (the top-level Users page) the snippet shows a
+        # placeholder name and asks the user to replace it.
+        project_name = "my-project"
+        project_name_note = "  # Replace with your project name"
         project_id = request.GET.get("project_id")
         if project_id:
             project = get_object_or_404(
                 _project_queryset_for_request(request), id=project_id
             )
             project_name = project.name
+            project_name_note = ""
             project_type = project.trace_type
             if project_type != "observe":
                 return self._gm.bad_request("Project type must be 'observe'.")
@@ -7952,7 +8474,7 @@ from traceai_openai import OpenAIInstrumentor
 
 trace_provider = register(
     project_type=ProjectType.OBSERVE,
-    project_name={project_name_literal},
+    project_name={project_name_literal},{project_name_note}
 )
 
 tracer = FITracer(trace_provider.get_tracer(__name__))

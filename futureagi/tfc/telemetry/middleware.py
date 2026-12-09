@@ -36,8 +36,8 @@ from typing import Any
 import structlog
 from django.http import HttpRequest, HttpResponse
 
-from tfc.utils.client_ip import get_client_ip as resolve_client_ip
-from tfc.utils.client_ip import trusted_proxies_configured
+from tfc.logging.checkout import scrub_checkout_payload
+from tfc.logging.share_paths import redact_share_path, redact_share_payload
 
 from .context import set_request_context, set_user_context
 
@@ -62,8 +62,13 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness-image-worlds/",
     # Signed over its raw bytes and may carry committer emails; never read early.
     "/simulate/api/harness/github/webhook/",
-    # A transcript import carries the raw transcript, before redaction.
-    "/simulate/api/harness-environments/*/evidence-imports/",
+    # Monitor writes carry delivery credentials (two webhook URLs and a
+    # PagerDuty routing key), at the root and inside a duplicate definition.
+    "/tracer/user-alerts/",
+    "/tracer/alerts/",
+    # Run notices carry the customer's webhook URL and context, are size-capped by the
+    # route itself after the deployment is checked, and must not be buffered earlier.
+    "/tracer/omega/deployments/",
     # A builder chat's guest calls carry chat text and tool results.
     "/simulate/api/harness/conversations/",
     # The fix engine's model calls and callbacks carry the agent's source and transcripts.
@@ -134,6 +139,20 @@ def _parse_json_body(body: bytes, max_size: int = DEFAULT_MAX_BODY_SIZE) -> dict
         return None
 
 
+def _exported(text: Any) -> Any:
+    """text with a trace share bearer and a checkout session redacted."""
+    return scrub_checkout_payload(redact_share_path(text))
+
+
+def _redact_span_share_paths(span) -> None:
+    """Rewrite span URL attributes (the instrumentor's included) naming a share
+    bearer; every other attribute is left as it is."""
+    for key, value in dict(getattr(span, "attributes", None) or {}).items():
+        safe = redact_share_path(value)
+        if safe is not value:
+            span.set_attribute(key, safe)
+
+
 def _mask_sensitive(data: dict, depth: int = 0) -> dict:
     """Recursively mask sensitive fields in a dictionary."""
     if depth > 3:
@@ -149,7 +168,10 @@ def _mask_sensitive(data: dict, depth: int = 0) -> dict:
         "api_key",
         "apikey",
         "authorization",
-        "_values",
+        "environment_values",
+        "credential_values",
+        "webhook",
+        "routing_key",
     }
     masked = {}
 
@@ -234,7 +256,7 @@ class OTelContextMiddleware:
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=request.path,
+            http_path=_exported(request.path),
             client_ip=self._get_client_ip(request),
         )
 
@@ -273,19 +295,21 @@ class OTelContextMiddleware:
     def _capture_request(self, span, request: HttpRequest) -> None:
         """Capture request details in span."""
         try:
-            # Route/path
-            span.set_attribute("http.route", request.path)
-            # Without the query: it can hold a signed link token (unsubscribe
-            # links). The masked parameters are recorded just below.
-            span.set_attribute("http.url", request.build_absolute_uri(request.path))
+            # Route/path, with a checkout session or share bearer redacted
+            # (others unchanged), and the instrumentor's URL attributes too.
+            _redact_span_share_paths(span)
+            span.set_attribute("http.route", _exported(request.path))
+            span.set_attribute("http.url", _exported(request.build_absolute_uri()))
 
             # Query parameters (masked)
             if request.GET:
                 params = _mask_sensitive(dict(request.GET.items()))
-                span.set_attribute("http.query_params", _safe_json(params))
+                span.set_attribute(
+                    "http.query_params", _safe_json(redact_share_payload(params))
+                )
 
-            # Headers (safe ones)
-            headers = self._extract_headers(request)
+            # Headers (safe ones; a share page Referer loses its bearer)
+            headers = redact_share_payload(self._extract_headers(request))
             if headers:
                 span.set_attribute("http.request.headers", _safe_json(headers))
 
@@ -337,6 +361,7 @@ class OTelContextMiddleware:
     ) -> None:
         """Capture response details in span."""
         try:
+            _redact_span_share_paths(span)
             span.set_attribute("http.status_code", response.status_code)
             span.set_attribute("http.duration_ms", round(duration_ms, 2))
 

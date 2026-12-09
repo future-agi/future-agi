@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bird-messagebird"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bird-messagebird/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "AccessKey "
+      secret: true
+      label: "Bird (MessageBird) API key"
+      help: "API credential from your Bird (MessageBird) developer settings."
+      helpUrl: "https://docs.bird.com/api"
+  verify:
+    tool: "list_bird_messages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.bird.com/api"
+    format: "openapi-3"
+    sha256: "caf891caa1ccd3112e7317a8ed58396224c0bf620d5dcf0c354d2b030d8f7b90"
+    licence: "Vendor API specification at bird.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.bird.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

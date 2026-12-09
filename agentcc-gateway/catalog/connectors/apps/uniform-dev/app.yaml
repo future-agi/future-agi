@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uniform-dev"
+version: "1.0.0"
+name: "Uniform"
+description: "Visual digital experience composition platform orchestrating headless CMS and commerce sources."
+vendor:
+  name: "Uniform"
+  domains:
+    - "uniform.dev"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "composable-dxp"
+  - "visual-cms"
+  - "publishing"
+tags:
+  - "dxp"
+  - "composition"
+  - "edge-personalization"
+  - "cms"
+docsUrl: "https://docs.uniform.dev/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.uniform.dev/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

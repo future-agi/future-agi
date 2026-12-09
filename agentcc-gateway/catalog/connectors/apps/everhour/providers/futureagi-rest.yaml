@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "everhour"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/everhour/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Api-Key"
+      secret: true
+      label: "Everhour API key"
+      help: "API credential from your Everhour developer settings."
+      helpUrl: "https://everhour.docs.apiary.io"
+  verify:
+    tool: "list_eh_time_records"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://everhour.docs.apiary.io"
+    format: "openapi-3"
+    sha256: "366a4aca53692a1b1ee27c5ae3f26469c62767dccfbf91dd6c3f241a710c8e0a"
+    licence: "Vendor API specification at everhour.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://everhour.docs.apiary.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.synthesia.io/reference/introduction",
+    "sha256": "71d430088ce648e6a919c813a2b55b66e08f64f954fceec08f446d51b3235528"
+  },
+  "tools": [
+    {
+      "name": "list_avatar_videos",
+      "title": "List Synthesia avatar videos",
+      "description": "Retrieve a paginated list of avatar videos from Synthesia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum avatar videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avatar_video",
+      "title": "Get Synthesia avatar video",
+      "description": "Fetch full details for one Synthesia avatar video by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Synthesia avatar video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_avatar_video",
+      "title": "Create Synthesia avatar video",
+      "description": "Create a new avatar video record in Synthesia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Synthesia video title"
+          },
+          "input_scenes": {
+            "type": "array",
+            "description": "Scene script and avatar blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "title",
+          "input_scenes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_avatar_video",
+      "title": "Update Synthesia avatar video",
+      "description": "Update fields on an existing Synthesia avatar video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Synthesia avatar video identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Synthesia video title"
+          },
+          "input_scenes": {
+            "type": "array",
+            "description": "Scene script and avatar blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_avatar_video",
+      "title": "Delete Synthesia avatar video",
+      "description": "Permanently delete a avatar video from Synthesia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Synthesia avatar video identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_templates",
+      "title": "List Synthesia video templates",
+      "description": "Retrieve a paginated list of video templates from Synthesia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_template",
+      "title": "Get Synthesia video template",
+      "description": "Fetch full details for one Synthesia video template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Synthesia video template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_video_templates",
+      "title": "Search Synthesia video templates",
+      "description": "Search and filter Synthesia video templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for video templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_studio_avatars",
+      "title": "List Synthesia studio avatars",
+      "description": "Retrieve a paginated list of studio avatars from Synthesia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/avatars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum studio avatars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_studio_avatar",
+      "title": "Get Synthesia studio avatar",
+      "description": "Fetch full details for one Synthesia studio avatar by avatar_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/avatars/{avatar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "avatar_id": {
+            "type": "string",
+            "description": "Synthesia studio avatar identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "avatar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_studio_avatar",
+      "title": "Create Synthesia studio avatar",
+      "description": "Create a new studio avatar record in Synthesia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/avatars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom avatar identifier"
+          },
+          "footage_url": {
+            "type": "string",
+            "description": "Green-screen training video URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "name",
+          "footage_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_studio_avatar",
+      "title": "Delete Synthesia studio avatar",
+      "description": "Permanently delete a studio avatar from Synthesia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/avatars/{avatar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "avatar_id": {
+            "type": "string",
+            "description": "Synthesia studio avatar identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "avatar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dub_localizations",
+      "title": "List Synthesia dub localizations",
+      "description": "Retrieve a paginated list of dub localizations from Synthesia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos/{video_id}/translations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Source Synthesia video ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dub localizations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dub_localization",
+      "title": "Get Synthesia dub localization",
+      "description": "Fetch full details for one Synthesia dub localization by translation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos/{video_id}/translations/{translation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Source Synthesia video ID"
+          },
+          "translation_id": {
+            "type": "string",
+            "description": "Synthesia dub localization identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id",
+          "translation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dub_localization",
+      "title": "Create Synthesia dub localization",
+      "description": "Create a new dub localization record in Synthesia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/videos/{video_id}/translations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Source Synthesia video ID"
+          },
+          "target_language": {
+            "type": "string",
+            "description": "Target BCP-47 language code"
+          },
+          "lip_sync": {
+            "type": "boolean",
+            "description": "Enable visual lip synchronization"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id",
+          "target_language"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dub_localization",
+      "title": "Delete Synthesia dub localization",
+      "description": "Permanently delete a dub localization from Synthesia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/videos/{video_id}/translations/{translation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Source Synthesia video ID"
+          },
+          "translation_id": {
+            "type": "string",
+            "description": "Synthesia dub localization identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id",
+          "translation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "render_from_template",
+      "title": "Render Synthesia template video",
+      "description": "Populate variables into a Synthesia template and queue MP4 rendering.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/videos/fromTemplate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template UUID"
+          },
+          "template_data": {
+            "type": "object",
+            "description": "Key-value template variable overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "template_id",
+          "template_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_synthesia_subtitles",
+      "title": "Fetch Synthesia video subtitles",
+      "description": "Retrieve VTT/SRT closed captions generated for a rendered video.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos/{video_id}/captions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Synthesia video ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.synthesia.io",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

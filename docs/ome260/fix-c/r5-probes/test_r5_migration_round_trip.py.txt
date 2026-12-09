@@ -1,0 +1,90 @@
+import uuid
+
+import pytest
+from django.core.management import call_command
+from django.db import connection
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+T = "\"model_hub_importimageslotclaim\""
+TN = "model_hub_importimageslotclaim"
+
+
+def _cols():
+    with connection.cursor() as c:
+        c.execute(
+            "select column_name from information_schema.columns where table_name=%s",
+            [TN],
+        )
+        return {r[0] for r in c.fetchall()}
+
+
+def _count():
+    with connection.cursor() as c:
+        c.execute(f"select count(*) from {T}")
+        return c.fetchone()[0]
+
+
+def _migrate(target):
+    call_command("migrate", "model_hub", target, verbosity=0)
+
+
+def test_r5_migration_round_trip_empty_and_seeded(organization, workspace):
+    from model_hub.models.develop_dataset import Dataset
+
+    dataset = Dataset.all_objects.create(
+        name="Synthetic", organization=organization, workspace=workspace
+    )
+    _migrate("0183")
+    assert "organization_id" not in _cols() and _count() == 0
+    _migrate("0184")
+    assert {"organization_id", "lease_granted_until"} <= _cols()
+    _migrate("0183")
+    _migrate("0184")
+    _migrate("0183")
+    from django.db.migrations.executor import MigrationExecutor
+
+    old = MigrationExecutor(connection).loader.project_state(
+        ("model_hub", "0183_import_image_slot_attempt_keys")
+    ).apps.get_model("model_hub", "ImportImageSlotClaim")
+    from django.utils import timezone
+
+    seeded = []
+    for i in range(500):
+        ds = dataset.id if i % 2 == 0 else uuid.uuid4()
+        seeded.append(
+            old(
+                dataset_id=ds,
+                row_id=uuid.uuid4(),
+                column_id=uuid.uuid4(),
+                slot=0,
+                event_id=uuid.uuid4(),
+                object_prefix=f"images/{ds}/{uuid.uuid4()}/",
+                lease_expires_at=(
+                    timezone.now() + timezone.timedelta(hours=1) if i % 3 == 0 else None
+                ),
+            )
+        )
+    old.objects.bulk_create(seeded)
+    assert _count() == 500
+    _migrate("0184")
+    assert _count() == 500
+    with connection.cursor() as c:
+        c.execute(
+            f"select count(*) from {T} where organization_id = %s", [organization.id]
+        )
+        assert c.fetchone()[0] == 250
+        c.execute(f"select count(*) from {T} where organization_id is null")
+        assert c.fetchone()[0] == 250
+        c.execute(f"select count(*) from {T} where lease_granted_until is null")
+        assert c.fetchone()[0] == 0
+        c.execute(
+            f"select count(*) from {T} where lease_expires_at is not null"
+            " and lease_granted_until < lease_expires_at"
+        )
+        assert c.fetchone()[0] == 0
+    _migrate("0183")
+    assert _count() == 500 and "organization_id" not in _cols()
+    _migrate("0184")
+    assert _count() == 500
+    old.objects.all().delete()

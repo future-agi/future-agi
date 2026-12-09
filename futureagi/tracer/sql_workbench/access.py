@@ -41,7 +41,7 @@ def authorize(actor: Actor, project_id: UUID | None, *, write: bool = False) -> 
         ).first()
         if membership is None:
             raise AccessDenied("Project not available.")
-        workspace_level = membership.level_or_legacy
+        workspace_level = membership.effective_level
     required = Level.MEMBER if write else Level.VIEWER
     # An organization viewer cannot gain write access from a stale workspace role.
     if min(org.level_or_legacy, workspace_level) < required:
@@ -72,6 +72,7 @@ def authorization_fingerprint(actor: Actor):
             return None
         return [
             str(row.id),
+            row.role,
             row.level,
             row.level_or_legacy,
             bool(row.is_active),

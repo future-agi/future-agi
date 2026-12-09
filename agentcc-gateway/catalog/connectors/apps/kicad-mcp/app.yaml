@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kicad-mcp"
+version: "1.0.0"
+name: "KiCad EDA PCB Local MCP"
+description: "Inspect KiCad schematics, run PCB DRC checks, and generate BOM and Gerber outputs locally."
+vendor:
+  name: "KiCad Project"
+  domains:
+    - "kicad.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "hardware-eda"
+  - "pcb"
+  - "mcp-local"
+tags:
+  - "kicad"
+  - "gerber"
+  - "bom"
+  - "stdio"
+docsUrl: "https://docs.kicad.org/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.kicad.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

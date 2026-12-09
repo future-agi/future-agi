@@ -14,6 +14,7 @@ from model_hub.models.choices import (
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.models.run_prompt import RunPrompter
 
 
 def response_rows(response):
@@ -39,6 +40,39 @@ def create_dataset_with_column(organization, workspace, user, name=None):
         dataset=dataset,
         data_type=DataTypeChoices.TEXT.value,
         source=SourceChoices.OTHERS.value,
+    )
+    dataset.column_order = [str(column.id)]
+    dataset.save()
+    return dataset, column
+
+
+def create_dataset_with_run_prompt_column(organization, workspace, user):
+    # With model_config {} the optimizer takes its generation settings from
+    # the run prompt behind the target column, so that prompt needs a
+    # temperature and max_tokens.
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"Optimization Dataset {uuid.uuid4()}",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    run_prompter = RunPrompter.no_workspace_objects.create(
+        name="Prompt Output",
+        model="gpt-4o-mini",
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        messages=[{"role": "user", "content": "Answer the question"}],
+        temperature=0.2,
+        max_tokens=256,
+        status=StatusType.COMPLETED.value,
+    )
+    column = Column.no_workspace_objects.create(
+        name="Prompt Output",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.RUN_PROMPT.value,
+        source_id=run_prompter.id,
     )
     dataset.column_order = [str(column.id)]
     dataset.save()
@@ -324,3 +358,290 @@ def test_optimisation_update_rejects_unknown_request_fields(auth_client):
     )
 
     assert_unknown_field(response, "datasetId")
+
+
+@pytest.mark.django_db
+def test_optimisation_create_accepts_ts_sdk_0_3_field_names(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    dataset, column = create_dataset_with_run_prompt_column(
+        organization, workspace, user
+    )
+    monkeypatch.setattr(
+        "model_hub.views.develop_optimisation.DevelopOptimizer.create_column",
+        lambda self: None,
+    )
+
+    response = auth_client.post(
+        "/model-hub/optimisation/create/",
+        {
+            "dataset_id": str(dataset.id),
+            "optimization_name": "Legacy TS Optimization",
+            "prompt_column_name": "Prompt Output",
+            "optimize_type": "PROMPT_TEMPLATE",
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    optimization = OptimizationDataset.no_workspace_objects.get(
+        name="Legacy TS Optimization",
+        dataset=dataset,
+        deleted=False,
+    )
+    assert optimization.name == "Legacy TS Optimization"
+    assert optimization.column_id == column.id
+    assert optimization.prompt_name == "Prompt Output"
+    assert optimization.model_config == {}
+
+
+@pytest.mark.django_db
+def test_optimisation_create_ts_sdk_0_3_with_model_config(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    dataset, column = create_dataset_with_run_prompt_column(
+        organization, workspace, user
+    )
+    monkeypatch.setattr(
+        "model_hub.views.develop_optimisation.DevelopOptimizer.create_column",
+        lambda self: None,
+    )
+    model_config = {"model_name": "gpt-4o-mini", "temperature": 0}
+
+    response = auth_client.post(
+        "/model-hub/optimisation/create/",
+        {
+            "dataset_id": str(dataset.id),
+            "optimization_name": "Legacy TS Optimization",
+            "prompt_column_name": "Prompt Output",
+            "optimize_type": "PROMPT_TEMPLATE",
+            "model_config": model_config,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    optimization = OptimizationDataset.no_workspace_objects.get(
+        name="Legacy TS Optimization",
+        dataset=dataset,
+        deleted=False,
+    )
+    assert optimization.name == "Legacy TS Optimization"
+    assert optimization.column_id == column.id
+    assert optimization.prompt_name == "Prompt Output"
+    assert optimization.model_config == model_config
+
+
+@pytest.mark.django_db
+def test_optimisation_create_new_names_win_over_legacy_aliases(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    dataset, column = create_dataset_with_run_prompt_column(
+        organization, workspace, user
+    )
+    monkeypatch.setattr(
+        "model_hub.views.develop_optimisation.DevelopOptimizer.create_column",
+        lambda self: None,
+    )
+
+    response = auth_client.post(
+        "/model-hub/optimisation/create/",
+        {
+            "name": "New Name",
+            "optimization_name": "Old Name",
+            "column_id": str(column.id),
+            "prompt_column_name": "No Such Column",
+            "prompt_name": "Prompt",
+            "dataset_id": str(dataset.id),
+            "model_config": {},
+            "optimize_type": "PROMPT_TEMPLATE",
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    optimization = OptimizationDataset.no_workspace_objects.get(
+        name="New Name",
+        dataset=dataset,
+        deleted=False,
+    )
+    assert optimization.name == "New Name"
+    assert optimization.column_id == column.id
+    assert optimization.prompt_name == "Prompt"
+
+
+@pytest.mark.django_db
+def test_optimisation_create_legacy_prompt_column_name_must_be_in_dataset(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    dataset, _ = create_dataset_with_column(organization, workspace, user)
+    other_dataset = Dataset.no_workspace_objects.create(
+        name=f"Other Optimization Dataset {uuid.uuid4()}",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    other_column = Column.no_workspace_objects.create(
+        name="Other Output",
+        dataset=other_dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    other_dataset.column_order = [str(other_column.id)]
+    other_dataset.save()
+    monkeypatch.setattr(
+        "model_hub.views.develop_optimisation.DevelopOptimizer.create_column",
+        lambda self: None,
+    )
+
+    response = auth_client.post(
+        "/model-hub/optimisation/create/",
+        {
+            "dataset_id": str(dataset.id),
+            "optimization_name": "Cross Dataset Legacy Optimization",
+            "prompt_column_name": "Other Output",
+            "optimize_type": "PROMPT_TEMPLATE",
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["details"]["prompt_column_name"] == [
+        "Column not found in this dataset."
+    ]
+    assert not OptimizationDataset.no_workspace_objects.filter(
+        name="Cross Dataset Legacy Optimization",
+        deleted=False,
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_optimisation_create_current_sdk_payload_still_accepted(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    dataset, column = create_dataset_with_run_prompt_column(
+        organization, workspace, user
+    )
+    metric = create_eval_metric(organization, workspace, dataset)
+    monkeypatch.setattr(
+        "model_hub.views.develop_optimisation.DevelopOptimizer.create_column",
+        lambda self: None,
+    )
+    metric_id = str(metric.id)
+
+    response = auth_client.post(
+        "/model-hub/optimisation/create/",
+        {
+            "name": "Current SDK Optimization",
+            "prompt_name": "Prompt Output",
+            "column_id": str(column.id),
+            "optimize_type": "PROMPT_TEMPLATE",
+            "user_eval_template_ids": [metric_id],
+            "dataset_id": str(dataset.id),
+            "model_config": {},
+            "messages": [],
+            "user_eval_template_mapping": {metric_id: metric_id},
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    optimization = OptimizationDataset.no_workspace_objects.get(
+        name="Current SDK Optimization",
+        dataset=dataset,
+        deleted=False,
+    )
+    assert optimization.column_id == column.id
+    assert optimization.prompt_name == "Prompt Output"
+    assert optimization.model_config == {}
+    assert optimization.messages == []
+    assert optimization.user_eval_template_mapping == {metric_id: metric_id}
+    assert list(optimization.user_eval_template_ids.values_list("id", flat=True)) == [
+        metric.id
+    ]
+
+
+@pytest.mark.django_db
+def test_optimisation_create_legacy_aliases_with_unknown_field_rejected(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    dataset, _ = create_dataset_with_run_prompt_column(organization, workspace, user)
+    monkeypatch.setattr(
+        "model_hub.views.develop_optimisation.DevelopOptimizer.create_column",
+        lambda self: None,
+    )
+
+    response = auth_client.post(
+        "/model-hub/optimisation/create/",
+        {
+            "dataset_id": str(dataset.id),
+            "optimization_name": "Legacy Optimization With Extra Key",
+            "prompt_column_name": "Prompt Output",
+            "optimize_type": "PROMPT_TEMPLATE",
+            "foo": 1,
+        },
+        format="json",
+    )
+
+    assert_unknown_field(response, "foo")
+    details = response.json()["details"]
+    assert "optimization_name" not in details
+    assert "prompt_column_name" not in details
+    assert not OptimizationDataset.no_workspace_objects.filter(
+        name="Legacy Optimization With Extra Key",
+        deleted=False,
+    ).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "legacy_field, value",
+    [
+        ("optimization_name", "Renamed Through Legacy Alias"),
+        ("prompt_column_name", "Prompt Output"),
+    ],
+)
+def test_optimisation_update_rejects_legacy_create_aliases(
+    auth_client, organization, workspace, user, legacy_field, value
+):
+    dataset, column = create_dataset_with_run_prompt_column(
+        organization, workspace, user
+    )
+    metric = create_eval_metric(organization, workspace, dataset)
+    existing = create_optimization(dataset, column, metric, name="Stored Name")
+
+    response = auth_client.put(
+        f"/model-hub/optimisation/update/{existing.id}/",
+        {legacy_field: value},
+        format="json",
+    )
+
+    assert_unknown_field(response, legacy_field)
+    existing.refresh_from_db()
+    assert existing.name == "Stored Name"
+    assert existing.prompt_name == "Prompt"
+
+
+@pytest.mark.django_db
+def test_optimisation_create_legacy_aliases_in_form_body_rejected(
+    auth_client, organization, workspace, user
+):
+    dataset, _ = create_dataset_with_run_prompt_column(organization, workspace, user)
+
+    response = auth_client.post(
+        "/model-hub/optimisation/create/",
+        {
+            "dataset_id": str(dataset.id),
+            "optimization_name": "Legacy Form Optimization",
+            "prompt_column_name": "Prompt Output",
+            "optimize_type": "PROMPT_TEMPLATE",
+        },
+        format="multipart",
+    )
+
+    assert_unknown_field(response, "optimization_name")
+    assert_unknown_field(response, "prompt_column_name")
+    assert not OptimizationDataset.no_workspace_objects.filter(
+        name="Legacy Form Optimization",
+        deleted=False,
+    ).exists()

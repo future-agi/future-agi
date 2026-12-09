@@ -1,0 +1,11 @@
+CREATE TABLE public.synthetic_cascade_observations (clients_visible bigint);
+CREATE FUNCTION public.synthetic_observe_cascade() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.synthetic_cascade_observations (clients_visible)
+    SELECT count(*) FROM public.agentcc_mcp_upstream_client WHERE app_organization_id=OLD.id;
+  RETURN OLD;
+END
+$$;
+CREATE TRIGGER :"observer" AFTER DELETE ON public.accounts_organization
+  FOR EACH ROW EXECUTE FUNCTION public.synthetic_observe_cascade();

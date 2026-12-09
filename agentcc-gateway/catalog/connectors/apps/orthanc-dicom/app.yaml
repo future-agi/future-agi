@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "orthanc-dicom"
+version: "1.0.0"
+name: "Orthanc DICOM"
+description: "Query, anonymize, route, and render CT/MRI DICOM studies and PACS archives via Orthanc Server."
+vendor:
+  name: "Orthanc Team"
+  domains:
+    - "orthanc-server.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "medical-imaging"
+  - "radiology"
+  - "pacs"
+tags:
+  - "dicom"
+  - "orthanc"
+  - "dicomweb"
+  - "radiology"
+docsUrl: "https://api.orthanc-server.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.orthanc-server.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

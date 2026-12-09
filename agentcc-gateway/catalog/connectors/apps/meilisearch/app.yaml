@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "meilisearch"
+version: "1.0.0"
+name: "Meilisearch"
+description: "Typo-tolerant instant and hybrid vector search engine with faceted filtering."
+vendor:
+  name: "Meilisearch"
+  domains:
+    - "meilisearch.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "search-engine"
+  - "hybrid-search"
+  - "vector-search"
+tags:
+  - "meilisearch"
+  - "instant-search"
+  - "hybrid"
+  - "indexes"
+docsUrl: "https://www.meilisearch.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.meilisearch.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

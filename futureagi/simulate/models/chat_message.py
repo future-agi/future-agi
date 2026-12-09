@@ -71,6 +71,9 @@ class ChatMessageModel(BaseModel):
         help_text="List of tool calls used for the message",
     )
 
+    # Prompt SDK turns settle separately from the workflow dispatch journal.
+    has_sdk_prompt_receipt = models.BooleanField(default=False, db_default=False)
+
     # Message-level metrics (individual columns for better query performance)
     tokens = models.IntegerField(
         null=True,

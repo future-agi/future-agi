@@ -1,0 +1,831 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://amplifyv01.docs.apiary.io/",
+    "sha256": "e5ae382d53b0243287151ffde4430fd618211d70fe4bcdc7461d66c3906e820a"
+  },
+  "tools": [
+    {
+      "name": "list_ob_budgets",
+      "title": "List Outbrain ob budgets",
+      "description": "Retrieve a paginated list of ob budgets from Outbrain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ob budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ob_budget",
+      "title": "Get Outbrain ob budget",
+      "description": "Fetch full details for one Outbrain ob budget by budget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "Outbrain ob budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ob_budget",
+      "title": "Create Outbrain ob budget",
+      "description": "Create a new ob budget record in Outbrain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Amplify budget name"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Budget amount"
+          },
+          "type": {
+            "type": "string",
+            "description": "DAILY or MONTHLY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "name",
+          "amount",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ob_budget",
+      "title": "Update Outbrain ob budget",
+      "description": "Update fields on an existing Outbrain ob budget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "Outbrain ob budget identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Amplify budget name"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Budget amount"
+          },
+          "type": {
+            "type": "string",
+            "description": "DAILY or MONTHLY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ob_budget",
+      "title": "Delete Outbrain ob budget",
+      "description": "Permanently delete a ob budget from Outbrain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "Outbrain ob budget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ob_campaigns",
+      "title": "List Outbrain ob campaigns",
+      "description": "Retrieve a paginated list of ob campaigns from Outbrain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ob campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ob_campaign",
+      "title": "Get Outbrain ob campaign",
+      "description": "Fetch full details for one Outbrain ob campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Outbrain ob campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ob_campaign",
+      "title": "Create Outbrain ob campaign",
+      "description": "Create a new ob campaign record in Outbrain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/amplify/v0.1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Amplify campaign title"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "Budget ID"
+          },
+          "cpc": {
+            "type": "number",
+            "description": "CPC bid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "name",
+          "budget_id",
+          "cpc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ob_campaign",
+      "title": "Update Outbrain ob campaign",
+      "description": "Update fields on an existing Outbrain ob campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Outbrain ob campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Amplify campaign title"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "Budget ID"
+          },
+          "cpc": {
+            "type": "number",
+            "description": "CPC bid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_promoted_links",
+      "title": "List Outbrain promoted links",
+      "description": "Retrieve a paginated list of promoted links from Outbrain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}/promotedLinks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Outbrain campaign id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum promoted links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_promoted_link",
+      "title": "Get Outbrain promoted link",
+      "description": "Fetch full details for one Outbrain promoted link by link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}/promotedLinks/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Outbrain campaign id parameter"
+          },
+          "link_id": {
+            "type": "string",
+            "description": "Outbrain promoted link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id",
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_promoted_link",
+      "title": "Create Outbrain promoted link",
+      "description": "Create a new promoted link record in Outbrain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}/promotedLinks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Outbrain campaign id parameter"
+          },
+          "text": {
+            "type": "string",
+            "description": "Discovery headline"
+          },
+          "url": {
+            "type": "string",
+            "description": "Article or offer URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id",
+          "text",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_promoted_link",
+      "title": "Update Outbrain promoted link",
+      "description": "Update fields on an existing Outbrain promoted link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}/promotedLinks/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Outbrain campaign id parameter"
+          },
+          "link_id": {
+            "type": "string",
+            "description": "Outbrain promoted link identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Discovery headline"
+          },
+          "url": {
+            "type": "string",
+            "description": "Article or offer URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id",
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_promoted_link",
+      "title": "Delete Outbrain promoted link",
+      "description": "Permanently delete a promoted link from Outbrain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}/promotedLinks/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Outbrain campaign id parameter"
+          },
+          "link_id": {
+            "type": "string",
+            "description": "Outbrain promoted link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id",
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ob_segments",
+      "title": "List Outbrain ob segments",
+      "description": "Retrieve a paginated list of ob segments from Outbrain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ob segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ob_segment",
+      "title": "Get Outbrain ob segment",
+      "description": "Fetch full details for one Outbrain ob segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Outbrain ob segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ob_segment",
+      "title": "Create Outbrain ob segment",
+      "description": "Create a new ob segment record in Outbrain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retargeting audience segment"
+          },
+          "segment_type": {
+            "type": "string",
+            "description": "CUSTOM or PIXEL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "name",
+          "segment_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ob_segment",
+      "title": "Update Outbrain ob segment",
+      "description": "Update fields on an existing Outbrain ob segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/amplify/v0.1/marketers/{marketer_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Outbrain marketer id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Outbrain ob segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retargeting audience segment"
+          },
+          "segment_type": {
+            "type": "string",
+            "description": "CUSTOM or PIXEL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_outbrain_performance",
+      "title": "Get Outbrain campaign performance",
+      "description": "Retrieve impressions, clicks, spend, CTR, and conversions by campaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/amplify/v0.1/reports/marketers/{marketer_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "marketer_id": {
+            "type": "string",
+            "description": "Marketer ID"
+          },
+          "from": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "to": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "marketer_id",
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_outbrain_section_bid",
+      "title": "Adjust Outbrain publisher bid",
+      "description": "Set a CPC bid modifier for a specific publisher section on a campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/amplify/v0.1/campaigns/{campaign_id}/bidsBySection"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "Publisher section ID"
+          },
+          "cpc_adjustment": {
+            "type": "number",
+            "description": "Adjustment ratio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outbrain.com",
+        "required": [
+          "campaign_id",
+          "section_id",
+          "cpc_adjustment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

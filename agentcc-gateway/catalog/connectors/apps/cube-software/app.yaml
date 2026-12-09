@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cube-software"
+version: "1.0.0"
+name: "Cube FP&A"
+description: "Spreadsheet-native FP&A storing multidimensional financial cubes synced with Excel/Sheets."
+vendor:
+  name: "Cube Software"
+  domains:
+    - "cubesoftware.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "planning"
+  - "finance"
+tags:
+  - "cube"
+  - "spreadsheets"
+  - "dimensions"
+  - "consolidation"
+docsUrl: "https://docs.cubesoftware.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cubesoftware.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

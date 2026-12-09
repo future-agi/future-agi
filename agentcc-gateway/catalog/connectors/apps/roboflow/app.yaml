@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "roboflow"
+version: "1.0.0"
+name: "Roboflow"
+description: "Computer vision platform for datasets, versioned models, and inference workflows."
+vendor:
+  name: "Roboflow"
+  domains:
+    - "roboflow.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "computer-vision"
+  - "object-detection"
+  - "ai-workflows"
+tags:
+  - "roboflow"
+  - "vision"
+  - "yolo"
+  - "datasets"
+docsUrl: "https://docs.roboflow.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.roboflow.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

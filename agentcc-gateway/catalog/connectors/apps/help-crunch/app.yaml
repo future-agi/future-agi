@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "help-crunch"
+version: "1.0.0"
+name: "HelpCrunch"
+description: "Customer communication suite combining live chat, shared inbox, and self-service knowledge base."
+vendor:
+  name: "HelpCrunch"
+  domains:
+    - "helpcrunch.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "live-chat"
+  - "helpdesk"
+  - "knowledge-base"
+tags:
+  - "live-chat"
+  - "shared-inbox"
+  - "kb"
+  - "popups"
+docsUrl: "https://docs.helpcrunch.com/en/rest-api-v1/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.helpcrunch.com/en/rest-api-v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

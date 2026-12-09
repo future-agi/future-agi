@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import * as projection from "../saml-telemetry-urls";
+// The hooks also run the embed scrubber after the projection, so the executed
+// initialization needs those functions too.
+import * as embedGuard from "src/sections/omega/embed/telemetry/guard";
+import * as embedSdkGuards from "src/sections/omega/embed/telemetry/sdk-guards";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -18,6 +22,8 @@ function sentryOptions() {
     .slice(start, end)
     .replace("import.meta.env.VITE_APP_VERSION", "undefined");
   runInNewContext(source, {
+    ...embedGuard,
+    ...embedSdkGuards,
     ...projection,
     Sentry: {
       init(value) {
@@ -128,6 +134,64 @@ describe("Sentry callback URL configuration", () => {
     hook(envelope);
     expect(envelope[0]).toEqual({
       trace: { transaction: clean, sampled: "true" },
+    });
+  });
+});
+
+// A sign-in redirect's one-time code has the handoff exchange's shape: 43
+// URL-safe base64 characters. Synthetic, never issued.
+const handoffCode = `FAKE${"0".repeat(39)}`;
+
+describe("Sentry one-time sign-in code configuration", () => {
+  const opened = `https://app.invalid/dashboard/develop?code=${handoffCode}&kind=sso&is_new_user=false&keep=1`;
+  const scrubbed =
+    "https://app.invalid/dashboard/develop?code=auth-secret-redacted&kind=sso&is_new_user=false&keep=1";
+
+  it("removes the code from error URLs, breadcrumbs and transactions", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSend({
+        message: opened,
+        request: { url: opened },
+        extra: { counter: 2 },
+      }),
+    ).toEqual({
+      message: scrubbed,
+      request: { url: scrubbed },
+      extra: { counter: 2 },
+    });
+    expect(
+      options.beforeBreadcrumb({ data: { from: opened, to: "/ordinary" } }),
+    ).toEqual({ data: { from: scrubbed, to: "/ordinary" } });
+    const sent = JSON.stringify(
+      options.beforeSendTransaction({
+        type: "transaction",
+        transaction: "/dashboard/develop",
+        spans: [{ description: opened, data: { "url.full": opened } }],
+      }),
+    );
+    expect(sent).not.toContain(handoffCode);
+    expect(
+      options.beforeSendSpan({ attributes: { "url.full": opened } }),
+    ).toEqual({ attributes: { "url.full": scrubbed } });
+  });
+
+  it("removes a code carried inside an encoded return address", () => {
+    const encoded = `https://app.invalid/auth/jwt/login?returnTo=${encodeURIComponent(
+      `/dashboard/develop?code=${handoffCode}&kind=sso`,
+    )}`;
+    const sent = sentryOptions().beforeSend({ request: { url: encoded } });
+    expect(sent.request.url).not.toContain(handoffCode);
+    expect(sent.request.url).toContain("kind%3Dsso");
+  });
+
+  it.each([
+    "https://app.invalid/dashboard/develop?code=python&state=open",
+    `https://app.invalid/dashboard/develop?code=${handoffCode}0&kind=sso`,
+    "https://app.invalid/callback?code=4%2F0Aprovider-code&state=kept",
+  ])("keeps an ordinary code= value in %s", (url) => {
+    expect(sentryOptions().beforeSend({ request: { url } })).toEqual({
+      request: { url },
     });
   });
 });

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "lever"
+version: "1.0.0"
+name: "Lever ATS"
+description: "Manage recruiting opportunities, job postings, and candidate notes via the Lever Data REST API v1."
+vendor:
+  name: "Lever ATS"
+  domains:
+    - "lever.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hr"
+  - "recruiting"
+tags:
+  - "hr"
+  - "hr-security"
+  - "recruiting"
+docsUrl: "https://hire.lever.co/developer/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://hire.lever.co/developer/documentation"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://hire.lever.co/developer/documentation"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

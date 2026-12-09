@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.cognitoforms.com/support/api",
+    "sha256": "19d8aff641c08400b6079131d955f10aed953171f390543740a4c08004c5c547"
+  },
+  "tools": [
+    {
+      "name": "list_cf_forms",
+      "title": "List Cognito Forms cf forms",
+      "description": "Retrieve a paginated list of cf forms from Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_form",
+      "title": "Get Cognito Forms cf form",
+      "description": "Fetch full details for one Cognito Forms cf form by cf_form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{cf_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cf_form_id": {
+            "type": "string",
+            "description": "Cognito Forms cf form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "cf_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cf_forms",
+      "title": "Search Cognito Forms cf forms",
+      "description": "Search and filter Cognito Forms cf forms by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cf forms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_entries",
+      "title": "List Cognito Forms cf entries",
+      "description": "Retrieve a paginated list of cf entries from Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form internal ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_entry",
+      "title": "Get Cognito Forms cf entry",
+      "description": "Fetch full details for one Cognito Forms cf entry by cf_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/entries/{cf_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form internal ID"
+          },
+          "cf_entry_id": {
+            "type": "string",
+            "description": "Cognito Forms cf entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "cf_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_entry",
+      "title": "Create Cognito Forms cf entry",
+      "description": "Create a new cf entry record in Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/forms/{form_id}/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form internal ID"
+          },
+          "entry_data": {
+            "type": "object",
+            "description": "Form field values JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "entry_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_entry",
+      "title": "Update Cognito Forms cf entry",
+      "description": "Update fields on an existing Cognito Forms cf entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/forms/{form_id}/entries/{cf_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form internal ID"
+          },
+          "cf_entry_id": {
+            "type": "string",
+            "description": "Cognito Forms cf entry identifier"
+          },
+          "entry_data": {
+            "type": "object",
+            "description": "Form field values JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "cf_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_entry",
+      "title": "Delete Cognito Forms cf entry",
+      "description": "Permanently delete a cf entry from Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/forms/{form_id}/entries/{cf_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form internal ID"
+          },
+          "cf_entry_id": {
+            "type": "string",
+            "description": "Cognito Forms cf entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "cf_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_documents",
+      "title": "List Cognito Forms cf documents",
+      "description": "Retrieve a paginated list of cf documents from Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/entries/{entry_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "entry_id": {
+            "type": "integer",
+            "description": "Entry number"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_document",
+      "title": "Get Cognito Forms cf document",
+      "description": "Fetch full details for one Cognito Forms cf document by cf_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/entries/{entry_id}/documents/{cf_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "entry_id": {
+            "type": "integer",
+            "description": "Entry number"
+          },
+          "cf_document_id": {
+            "type": "string",
+            "description": "Cognito Forms cf document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "entry_id",
+          "cf_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cf_documents",
+      "title": "Search Cognito Forms cf documents",
+      "description": "Search and filter Cognito Forms cf documents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/entries/{entry_id}/documents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "entry_id": {
+            "type": "integer",
+            "description": "Entry number"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cf documents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "entry_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_webhooks",
+      "title": "List Cognito Forms cf webhooks",
+      "description": "Retrieve a paginated list of cf webhooks from Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_webhook",
+      "title": "Get Cognito Forms cf webhook",
+      "description": "Fetch full details for one Cognito Forms cf webhook by cf_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/webhooks/{cf_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "cf_webhook_id": {
+            "type": "string",
+            "description": "Cognito Forms cf webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "cf_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_webhook",
+      "title": "Create Cognito Forms cf webhook",
+      "description": "Create a new cf webhook record in Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/forms/{form_id}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "url": {
+            "type": "string",
+            "description": "Webhook URL"
+          },
+          "event": {
+            "type": "string",
+            "description": "EntrySubmitted or EntryUpdated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "url",
+          "event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_webhook",
+      "title": "Update Cognito Forms cf webhook",
+      "description": "Update fields on an existing Cognito Forms cf webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/forms/{form_id}/webhooks/{cf_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "cf_webhook_id": {
+            "type": "string",
+            "description": "Cognito Forms cf webhook identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Webhook URL"
+          },
+          "event": {
+            "type": "string",
+            "description": "EntrySubmitted or EntryUpdated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "cf_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_webhook",
+      "title": "Delete Cognito Forms cf webhook",
+      "description": "Permanently delete a cf webhook from Cognito Forms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/forms/{form_id}/webhooks/{cf_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "cf_webhook_id": {
+            "type": "string",
+            "description": "Cognito Forms cf webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "cf_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_form_schema",
+      "title": "Get Cognito Forms JSON schema",
+      "description": "Retrieve full JSON Schema describing all fields and repeating sections.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/forms/{form_id}/schema"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transition_cf_entry",
+      "title": "Transition Cognito entry status",
+      "description": "Trigger a workflow action button on a submitted Cognito Forms entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/forms/{form_id}/entries/{entry_id}/actions/{action_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "entry_id": {
+            "type": "integer",
+            "description": "Entry ID"
+          },
+          "action_name": {
+            "type": "string",
+            "description": "Workflow action name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.cognitoforms.com",
+        "required": [
+          "form_id",
+          "entry_id",
+          "action_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

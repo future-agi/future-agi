@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lepton-ai"
+version: "1.0.0"
+name: "Lepton AI"
+description: "Cloud-native AI model deployment using lightweight Photon serverless runtimes."
+vendor:
+  name: "Lepton AI"
+  domains:
+    - "lepton.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "ai-compute"
+  - "model-serving"
+tags:
+  - "lepton"
+  - "photons"
+  - "gpu-inference"
+  - "ai"
+docsUrl: "https://www.lepton.ai/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.lepton.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

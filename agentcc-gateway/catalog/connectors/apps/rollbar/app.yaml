@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rollbar"
+version: "1.0.0"
+name: "Rollbar"
+description: "Track Rollbar exception items, occurrences, deployment markers, and RQL error analytics jobs."
+vendor:
+  name: "Rollbar"
+  domains:
+    - "rollbar.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "error-tracking"
+  - "observability"
+  - "devops"
+tags:
+  - "rollbar"
+  - "exceptions"
+  - "deploys"
+  - "rql"
+docsUrl: "https://docs.rollbar.com/reference/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rollbar.com/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

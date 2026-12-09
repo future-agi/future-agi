@@ -1,7 +1,6 @@
 import io
 import uuid
 
-import structlog
 from django.db.models import Count, Max
 from drf_yasg import openapi
 from drf_yasg.utils import no_body, swagger_auto_schema
@@ -41,24 +40,6 @@ FALCON_FILE_UPLOAD_PARAMETERS = [
 ]
 
 _gm = GeneralMethods()
-logger = structlog.get_logger(__name__)
-
-
-def _storage_configuration_error(setting, error):
-    """A server-side storage misconfiguration, not a problem with the upload.
-
-    Settings may contain credentials: log only the setting's name and the
-    parser's fixed reason, never the configured value or a traceback.
-    """
-    logger.error(
-        "falcon_upload_storage_configuration_error", setting=setting, reason=str(error)
-    )
-    return _gm.custom_error_response(
-        status.HTTP_503_SERVICE_UNAVAILABLE,
-        "File upload failed because the server storage endpoint is not "
-        "configured correctly. Contact your administrator.",
-        code="storage_configuration_error",
-    )
 
 
 def _storage_unavailable(error):
@@ -384,7 +365,6 @@ class FileUploadView(APIView):
             201: FileUploadResponseSerializer,
             400: FalconErrorResponseSerializer,
             403: FalconErrorResponseSerializer,
-            503: FalconErrorResponseSerializer,
         },
     )
     def post(self, request):
@@ -403,6 +383,7 @@ class FileUploadView(APIView):
 
         import os
         import re
+        from urllib.parse import urlparse
 
         from tfc.settings.settings import MINIO_URL, UPLOAD_BUCKET_NAME
 
@@ -431,7 +412,8 @@ class FileUploadView(APIView):
                 ".gif": "image/gif",
                 ".webp": "image/webp",
                 ".xlsx": (
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    "application/vnd.openxmlformats-officedocument"
+                    ".spreadsheetml.sheet"
                 ),
                 ".docx": (
                     "application/vnd.openxmlformats-officedocument"
@@ -464,40 +446,52 @@ class FileUploadView(APIView):
         from minio.error import MinioException
         from urllib3.exceptions import HTTPError as StorageTransportError
 
-        from tfc.utils import storage_client
+        from tfc.utils.storage_client import storage_http_client
 
-        # The app's shared storage client: STORAGE_BACKEND picks S3, GCS (HMAC
-        # keys) or a self-hosted MinIO, with the proxy-aware transport.
-        try:
-            client = storage_client.get_storage_client()
-        except ValueError as error:
-            return _storage_configuration_error(
-                "S3_ENDPOINT" if os.getenv("S3_ENDPOINT") else "S3_ENDPOINT_URL",
-                error,
-            )
-        # Build the URL before writing any object or row, so a bad MINIO_URL
-        # fails the upload first.
-        if storage_client.STORAGE_BACKEND == "minio":
-            # Self-hosted keeps Falcon's URL form: MINIO_URL, path prefix kept.
-            try:
-                storage_base_url = storage_client.public_base_url(MINIO_URL)
-            except ValueError as error:
-                return _storage_configuration_error("MINIO_URL", error)
-            storage_url = f"{storage_base_url}/{UPLOAD_BUCKET_NAME}/{object_key}"
+        minio_endpoint = os.getenv("MINIO_ENDPOINT") or os.getenv(
+            "S3_ENDPOINT_URL", "minio:9000"
+        )
+        parsed_endpoint = urlparse(minio_endpoint)
+        if parsed_endpoint.scheme:
+            minio_endpoint = parsed_endpoint.netloc
+            secure = parsed_endpoint.scheme == "https"
         else:
-            storage_url = storage_client.get_object_url(UPLOAD_BUCKET_NAME, object_key)
+            secure = "amazonaws" in minio_endpoint
 
-        try:
-            storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
-            client.put_object(
-                UPLOAD_BUCKET_NAME,
-                object_key,
-                io.BytesIO(file_bytes),
-                len(file_bytes),
-                content_type=content_type,
-            )
-        except (MinioException, StorageTransportError) as error:
-            return _storage_unavailable(error)
+        access_key = (
+            os.getenv("MINIO_ROOT_USER")
+            or os.getenv("S3_ACCESS_KEY")
+            or os.getenv("AWS_ACCESS_KEY_ID", "")
+        )
+        secret_key = (
+            os.getenv("MINIO_ROOT_PASSWORD")
+            or os.getenv("S3_SECRET_KEY")
+            or os.getenv("AWS_SECRET_ACCESS_KEY", "")
+        )
+
+        minio_client = Minio(
+            minio_endpoint,
+            access_key=access_key,
+            secret_key=secret_key,
+            secure=secure,
+            # The app storage's transport, so uploads honour HTTP(S)_PROXY
+            # and NO_PROXY as well.
+            http_client=storage_http_client(),
+        )
+
+        # Ensure bucket exists
+        if not minio_client.bucket_exists(UPLOAD_BUCKET_NAME):
+            minio_client.make_bucket(UPLOAD_BUCKET_NAME)
+
+        minio_client.put_object(
+            UPLOAD_BUCKET_NAME,
+            object_key,
+            io.BytesIO(file_bytes),
+            len(file_bytes),
+            content_type=content_type,
+        )
+
+        storage_url = f"{MINIO_URL}/{UPLOAD_BUCKET_NAME}/{object_key}"
 
         # Extract text content for LLM context
         text_content = ""

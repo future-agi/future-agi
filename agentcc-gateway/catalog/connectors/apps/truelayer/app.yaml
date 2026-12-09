@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "truelayer"
+version: "1.0.0"
+name: "TrueLayer"
+description: "European open banking payments and financial data network supporting Faster Payments, SEPA, and VRP."
+vendor:
+  name: "TrueLayer"
+  domains:
+    - "truelayer.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "open-banking"
+  - "payments"
+  - "europe"
+tags:
+  - "truelayer"
+  - "psd2"
+  - "vrp"
+  - "sepa"
+  - "faster-payments"
+docsUrl: "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

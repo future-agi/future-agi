@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "jazzhr"
+version: "1.0.0"
+name: "JazzHR"
+description: "SMB applicant tracking platform for job openings, applicants, and hiring notes."
+vendor:
+  name: "Employ"
+  domains:
+    - "jazzhr.com"
+    - "resumatorapi.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ats"
+  - "smb-recruiting"
+  - "hiring"
+tags:
+  - "jazzhr"
+  - "applicants"
+  - "jobs"
+  - "ats"
+docsUrl: "https://www.jazzhr.com/api-documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.jazzhr.com/api-documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

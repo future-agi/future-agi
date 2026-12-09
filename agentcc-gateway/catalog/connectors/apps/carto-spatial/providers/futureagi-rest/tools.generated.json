@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.carto.com/",
+    "sha256": "d19016ae26e843e4b769e1f32cd7e8f369aea06b3747ec8f70068532a4bdcca2"
+  },
+  "tools": [
+    {
+      "name": "list_carto_connections",
+      "title": "List CARTO carto connections",
+      "description": "Retrieve a paginated list of carto connections from CARTO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum carto connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_carto_connection",
+      "title": "Get CARTO carto connection",
+      "description": "Fetch full details for one CARTO carto connection by connection_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/connections/{connection_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_name": {
+            "type": "string",
+            "description": "CARTO carto connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "connection_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_carto_connection",
+      "title": "Create CARTO carto connection",
+      "description": "Create a new carto connection record in CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Warehouse spatial connection slug"
+          },
+          "provider": {
+            "type": "string",
+            "description": "bigquery, snowflake, or postgres"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "name",
+          "provider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_carto_connection",
+      "title": "Delete CARTO carto connection",
+      "description": "Permanently delete a carto connection from CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/connections/{connection_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_name": {
+            "type": "string",
+            "description": "CARTO carto connection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "connection_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vector_tilesets",
+      "title": "List CARTO vector tilesets",
+      "description": "Retrieve a paginated list of vector tilesets from CARTO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/maps/{connection_name}/tileset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_name": {
+            "type": "string",
+            "description": "CARTO connection slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vector tilesets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "connection_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vector_tileset",
+      "title": "Get CARTO vector tileset",
+      "description": "Fetch full details for one CARTO vector tileset by tileset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/maps/{connection_name}/tileset/{tileset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_name": {
+            "type": "string",
+            "description": "CARTO connection slug"
+          },
+          "tileset_id": {
+            "type": "string",
+            "description": "CARTO vector tileset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "connection_name",
+          "tileset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vector_tileset",
+      "title": "Create CARTO vector tileset",
+      "description": "Create a new vector tileset record in CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/maps/{connection_name}/tileset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_name": {
+            "type": "string",
+            "description": "CARTO connection slug"
+          },
+          "source_table": {
+            "type": "string",
+            "description": "Fully qualified spatial table"
+          },
+          "target_tileset": {
+            "type": "string",
+            "description": "Output tileset name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "connection_name",
+          "source_table",
+          "target_tileset"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vector_tileset",
+      "title": "Delete CARTO vector tileset",
+      "description": "Permanently delete a vector tileset from CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/maps/{connection_name}/tileset/{tileset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_name": {
+            "type": "string",
+            "description": "CARTO connection slug"
+          },
+          "tileset_id": {
+            "type": "string",
+            "description": "CARTO vector tileset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "connection_name",
+          "tileset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_carto_workflows",
+      "title": "List CARTO carto workflows",
+      "description": "Retrieve a paginated list of carto workflows from CARTO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum carto workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_carto_workflow",
+      "title": "Get CARTO carto workflow",
+      "description": "Fetch full details for one CARTO carto workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "CARTO carto workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_carto_workflow",
+      "title": "Create CARTO carto workflow",
+      "description": "Create a new carto workflow record in CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Spatial ETL workflow title"
+          },
+          "connection": {
+            "type": "string",
+            "description": "Execution warehouse connection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "title",
+          "connection"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_carto_workflow",
+      "title": "Update CARTO carto workflow",
+      "description": "Update fields on an existing CARTO carto workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "CARTO carto workflow identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Spatial ETL workflow title"
+          },
+          "connection": {
+            "type": "string",
+            "description": "Execution warehouse connection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_carto_workflow",
+      "title": "Delete CARTO carto workflow",
+      "description": "Permanently delete a carto workflow from CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "CARTO carto workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_builder_maps",
+      "title": "List CARTO builder maps",
+      "description": "Retrieve a paginated list of builder maps from CARTO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum builder maps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_builder_map",
+      "title": "Get CARTO builder map",
+      "description": "Fetch full details for one CARTO builder map by map_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/maps/{map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "CARTO builder map identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_builder_map",
+      "title": "Create CARTO builder map",
+      "description": "Create a new builder map record in CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Interactive CARTO Builder map title"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "PRIVATE, LINK, or PUBLIC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_builder_map",
+      "title": "Update CARTO builder map",
+      "description": "Update fields on an existing CARTO builder map.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/maps/{map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "CARTO builder map identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Interactive CARTO Builder map title"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "PRIVATE, LINK, or PUBLIC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_builder_map",
+      "title": "Delete CARTO builder map",
+      "description": "Permanently delete a builder map from CARTO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/maps/{map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "map_id": {
+            "type": "string",
+            "description": "CARTO builder map identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_spatial_sql",
+      "title": "Execute CARTO spatial SQL query",
+      "description": "Run a read-only spatial query (H3, Quadbin, ST_Intersects) via CARTO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/sql/{connection_name}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_name": {
+            "type": "string",
+            "description": "CARTO connection slug"
+          },
+          "q": {
+            "type": "string",
+            "description": "Spatial SQL SELECT statement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "connection_name",
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_lds_isochrone",
+      "title": "Generate CARTO drive-time polygon",
+      "description": "Compute a trade-area drive or walk isochrone GeoJSON around a retail site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/lds/isolines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Site latitude"
+          },
+          "lng": {
+            "type": "number",
+            "description": "Site longitude"
+          },
+          "range": {
+            "type": "integer",
+            "description": "Travel time seconds"
+          },
+          "mode": {
+            "type": "string",
+            "description": "car or walk"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gcp-us-east1.api.carto.com",
+        "required": [
+          "lat",
+          "lng",
+          "range",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "hunters-soc"
+version: "1.0.0"
+name: "Hunters SOC Platform"
+description: "Autonomous SOC platform correlating multi-source security telemetry into prioritized attack stories."
+vendor:
+  name: "Hunters"
+  domains:
+    - "hunters.security"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "soc"
+  - "xdr"
+  - "siem"
+tags:
+  - "hunters"
+  - "threat-hunting"
+  - "attack-stories"
+docsUrl: "https://docs.hunters.security/docs/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hunters.security/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

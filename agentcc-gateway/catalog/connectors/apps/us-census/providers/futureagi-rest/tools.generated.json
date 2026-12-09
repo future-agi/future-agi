@@ -1,0 +1,540 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.census.gov/data/developers/guidance.html",
+    "sha256": "b1e2f0743267711f0a592d6599381d935ca6d719334955dc5a1daedcfc002411"
+  },
+  "tools": [
+    {
+      "name": "list_acs5_tables",
+      "title": "List U.S. Census Bureau acs5 tables",
+      "description": "Retrieve a paginated list of acs5 tables from U.S. Census Bureau.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2023/acs/acs5"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acs5 tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acs5_table",
+      "title": "Get U.S. Census Bureau acs5 table",
+      "description": "Fetch full details for one U.S. Census Bureau acs5 table by table_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2023/acs/acs5/{table_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_code": {
+            "type": "string",
+            "description": "U.S. Census Bureau acs5 table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "table_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_acs5_tables",
+      "title": "Search U.S. Census Bureau acs5 tables",
+      "description": "Search and filter U.S. Census Bureau acs5 tables by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2023/acs/acs5/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for acs5 tables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cbp_industries",
+      "title": "List U.S. Census Bureau cbp industries",
+      "description": "Retrieve a paginated list of cbp industries from U.S. Census Bureau.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2022/cbp"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cbp industries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cbp_industry",
+      "title": "Get U.S. Census Bureau cbp industry",
+      "description": "Fetch full details for one U.S. Census Bureau cbp industry by naics_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2022/cbp/{naics_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "naics_code": {
+            "type": "string",
+            "description": "U.S. Census Bureau cbp industry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "naics_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cbp_industries",
+      "title": "Search U.S. Census Bureau cbp industries",
+      "description": "Search and filter U.S. Census Bureau cbp industries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2022/cbp/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cbp industries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_population_ests",
+      "title": "List U.S. Census Bureau population ests",
+      "description": "Retrieve a paginated list of population ests from U.S. Census Bureau.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2023/pep/population"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum population ests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_population_est",
+      "title": "Get U.S. Census Bureau population est",
+      "description": "Fetch full details for one U.S. Census Bureau population est by geo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2023/pep/population/{geo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geo_id": {
+            "type": "string",
+            "description": "U.S. Census Bureau population est identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "geo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_population_ests",
+      "title": "Search U.S. Census Bureau population ests",
+      "description": "Search and filter U.S. Census Bureau population ests by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2023/pep/population/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for population ests"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_census_datasets",
+      "title": "List U.S. Census Bureau census datasets",
+      "description": "Retrieve a paginated list of census datasets from U.S. Census Bureau.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum census datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_census_dataset",
+      "title": "Get U.S. Census Bureau census dataset",
+      "description": "Fetch full details for one U.S. Census Bureau census dataset by dataset_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/datasets/{dataset_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_slug": {
+            "type": "string",
+            "description": "U.S. Census Bureau census dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "dataset_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_census_datasets",
+      "title": "Search U.S. Census Bureau census datasets",
+      "description": "Search and filter U.S. Census Bureau census datasets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/datasets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for census datasets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "geocode_census_tract",
+      "title": "Resolve address to Census Tract",
+      "description": "Map a US street address to exact state/county FIPS, tract, and block group.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/geocoder/geographies/onelineaddress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Full US street address"
+          },
+          "benchmark": {
+            "type": "string",
+            "description": "Public_AR_Current"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "address",
+          "benchmark"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_intl_trade_hs",
+      "title": "Query U.S. Census HS trade flows",
+      "description": "Fetch monthly US export and import dollar values by 6-digit HS commodity code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/timeseries/intltrade/exports/hs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "E_COMMODITY": {
+            "type": "string",
+            "description": "HS commodity code"
+          },
+          "time": {
+            "type": "string",
+            "description": "YYYY-MM period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "E_COMMODITY",
+          "time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_acs_variables",
+      "title": "List ACS survey variable dictionary",
+      "description": "Look up human-readable labels and concept groups for ACS variable codes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2023/acs/acs5/variables.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_sahie_insurance",
+      "title": "Query Census health insurance stats",
+      "description": "Retrieve Small Area Health Insurance Estimates by county and income band.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/timeseries/healthins/sahie"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string",
+            "description": "4-digit year"
+          },
+          "for_geo": {
+            "type": "string",
+            "description": "state:* or county:*"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.census.gov",
+        "required": [
+          "time",
+          "for_geo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

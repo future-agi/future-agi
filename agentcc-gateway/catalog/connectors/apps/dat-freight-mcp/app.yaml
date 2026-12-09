@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dat-freight-mcp"
+version: "1.0.0"
+name: "DAT Freight & Analytics MCP"
+description: "Benchmark contract and spot truckload lanes and post loads using DAT RateView MCP."
+vendor:
+  name: "DAT Freight & Analytics"
+  domains:
+    - "dat.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "freight"
+  - "load-board"
+  - "pricing"
+tags:
+  - "dat"
+  - "rateview"
+  - "truckload"
+  - "mcp"
+docsUrl: "https://developer.dat.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dat.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

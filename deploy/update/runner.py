@@ -54,6 +54,8 @@ class TickResult:
     preflight_decision: Optional[AutomaticUpdateDecision] = field(default=None, repr=False)
     restore_result: str = 'not_needed'
     effective_version: Optional[str] = None
+    post_apply_stop: Optional[str] = field(default=None, repr=False)  # Fixed text for host CLI and scheduler log.
+    post_apply_remedy: Optional[str] = field(default=None, repr=False)  # Fixed 0108 line, continue or stop.
 
 
 def selected_release(binding):
@@ -167,6 +169,14 @@ class HostRunner:
                 result = self.automatic.resume(installation, self.engine_state, recovery_settings,
                                                supervisor=supervisor)
             except (Exception, Interrupted, KeyboardInterrupt):
+                if getattr(self.automatic, 'remedy_interrupted', False) is True:
+                    # Metadata is complete; the remedy re-check was interrupted.
+                    from . import remedy_0108
+                    line = remedy_0108.operator_line(remedy_0108.RUNNER_FAILED)
+                    return TickResult(130, 'failed', (ReasonCode.OPERATION_INTERRUPTED,),
+                        target_version=self.automatic.target.version, transaction_started=True,
+                        rollout_started=True, forward_result='succeeded', post_apply_stop=line,
+                        post_apply_remedy=line)
                 if getattr(self.automatic, 'success_decided', False) is True:
                     # This is metadata/availability reconciliation, NOT forward
                     # failure and never permission to restore the accepted target.
@@ -193,15 +203,31 @@ class HostRunner:
         receipt, version = result
         require(self.store.read_state().active_attempt_id is None and isinstance(receipt, Path)
                 and type(version) is str and is_version(version), ReasonCode.RECOVERY_REQUIRED)
+        # Recovery re-checked the 0108 remedy once. A lifecycle that did not
+        # report a word did not run it: that result is unknown, never success.
+        from . import remedy_0108
+        word = getattr(self.automatic, 'remedy_word', None)
+        if word not in remedy_0108.CONTINUE_WORDS | remedy_0108.STOPPED_WORDS | {remedy_0108.SQL_MISSING}:
+            word = remedy_0108.RUNNER_FAILED
+        line = remedy_0108.operator_line(word)
+        stopped = word not in remedy_0108.CONTINUE_WORDS
         try:
             self._project_recovered_success(receipt, version)
+            if stopped:
+                self.safety.update(operator_action='inspect_host', guidance_id='inspect_host')
         except (Exception, Interrupted, KeyboardInterrupt):
             # Receipt/head completion is already durable; reporting cannot
             # turn it into a failed forward attempt or authorize restoration.
             self.warnings.append(ReasonCode.STATUS_REPORTING_UNAVAILABLE)
+        if stopped:
+            # The accepted rollout stays; this run failed, and the next tick checks again.
+            return TickResult(2, 'failed', (ReasonCode.PROCESS_FAILED,), target_version=version,
+                              transaction_started=True, rollout_started=True, forward_result='succeeded',
+                              receipt=receipt, effective_version=version, post_apply_stop=line,
+                              post_apply_remedy=line)
         return TickResult(disposition='applied', target_version=version, transaction_started=True,
                           rollout_started=True, forward_result='succeeded', receipt=receipt,
-                          effective_version=version)
+                          effective_version=version, post_apply_remedy=line)
 
     def _project_recovered_success(self, receipt, version):
         """Project the exact committed transaction, not stale pre-recovery status.
@@ -599,6 +625,8 @@ class HostRunner:
         disposition = {'succeeded': 'applied', 'interrupted': 'interrupted'}.get(result.forward_result, 'failed')
         if ReasonCode.RECOVERY_REQUIRED in result.reason_codes:
             disposition = 'recovery_required'
+        elif result.post_apply_stop:
+            disposition = 'failed'  # The run failed, not the accepted rollout.
         # No post-success reporting or reinspection failure can change this result.
         try:
             self.observation = observe_status(installation, self.engine_state, now=self._now())
@@ -623,13 +651,16 @@ class HostRunner:
                 target_version=release.version, transaction_started=result.transaction_started,
                 rollout_started=result.rollout_started, forward_result=result.forward_result, receipt=result.receipt,
                 restore_result=result.restore_result, effective_version=result.effective_version)
+        readiness_passed = ((result.code == 0 or result.post_apply_stop is not None)
+                            and result.forward_result == 'succeeded' or result.fallback_result == 'succeeded')
+        review_recovery = (disposition == 'recovery_required'
+                           or (result.transaction_started and result.post_apply_stop is None))
         self.safety = {'backup_required': True,
                        'backup_state': 'reported_complete' if guard.proof is not None else 'not_evaluated',
-                       'readiness': 'passed' if result.code == 0 and result.forward_result == 'succeeded'
-                       or result.fallback_result == 'succeeded' else 'failed' if result.rollout_started else 'unknown',
+                       'readiness': 'passed' if readiness_passed else 'failed' if result.rollout_started else 'unknown',
                        'automatic_rollback': 'ineligible' if self.policy.automatic_rollback else 'disabled',
                        'operator_action': 'none' if result.code == 0 else 'review_recovery'
-                       if result.transaction_started or ReasonCode.RECOVERY_REQUIRED in result.reason_codes else 'inspect_host'}
+                       if review_recovery else 'inspect_host'}
         outcome = ('succeeded' if result.forward_result == 'succeeded' else
                    ('interrupted_' if result.forward_result == 'interrupted' else 'failed_') +
                    ('during_rollout' if result.rollout_started else 'before_rollout'))
@@ -639,14 +670,16 @@ class HostRunner:
         if self.automatic is not None:
             self.safety.update(fallback_strategy='restore_backup', restore_state=result.restore_result,
                 backup_state='sealed' if guard.proof is not None else 'pending', automatic_rollback='ineligible',
-                guidance_id='review_recovery' if disposition == 'recovery_required' else 'none')
+                guidance_id='review_recovery' if disposition == 'recovery_required' else
+                'inspect_host' if result.post_apply_stop else 'none')
             self.last_run.update(forward_result=result.forward_result, restore_result=result.restore_result,
                 effective_version=result.effective_version,
                 failed_target_version=release.version if result.forward_result != 'succeeded' else None)
         return TickResult(result.code, disposition, result.reason_codes, target_version=release.version,
                           transaction_started=result.transaction_started, rollout_started=result.rollout_started,
                           forward_result=result.forward_result, fallback_result=result.fallback_result, receipt=result.receipt,
-                          restore_result=result.restore_result, effective_version=result.effective_version)
+                          restore_result=result.restore_result, effective_version=result.effective_version,
+                          post_apply_stop=result.post_apply_stop, post_apply_remedy=result.post_apply_remedy)
 
     def _progress(self, boundary, *, proof_complete=False, phase=None):
         states = {'before_backup': ('backing_up', 'backup'), 'after_backup': ('verifying', 'image_verification'),
@@ -752,9 +785,11 @@ class HostRunner:
                 event = OperationEvent(state_name, kind, self.operation.get('stage'), now, self.token,
                                        result.reason_codes, phase=self.operation.get('phase'))
                 events = self.store.read_events()
+                remedy = result.post_apply_remedy if kind == 'apply' else None
                 if not events or (events[-1].target, events[-1].event.state, events[-1].event.kind,
-                                  events[-1].event.reason_codes) != (self.target, state_name, kind, result.reason_codes):
-                    self.store.append_event(event, self.target)
+                                  events[-1].event.reason_codes, events[-1].post_apply_remedy) != (
+                        self.target, state_name, kind, result.reason_codes, remedy):
+                    self.store.append_event(event, self.target, post_apply_remedy=remedy)
             observations = {o.kind: o for o in state.last_good_observations}
             if self.discovered is not None and self.discovered.complete and self.target is not None:
                 observations['discovery'] = Observation('discovery', self.discovered.checked_at, self.target.manifest_hash)

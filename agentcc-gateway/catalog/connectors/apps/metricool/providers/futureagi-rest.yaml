@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "metricool"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/metricool/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Mc-Auth"
+      secret: true
+      label: "Metricool API key"
+      help: "API credential from your Metricool developer settings."
+      helpUrl: "https://app.metricool.com/resources/apidocs/"
+  verify:
+    tool: "list_mc_brands"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://app.metricool.com/resources/apidocs/"
+    format: "openapi-3"
+    sha256: "14941d44dc31635e3ea23ebb4025b51ee6b2c96b4b17bbac55afa2d40e47145b"
+    licence: "Vendor API specification at metricool.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://app.metricool.com/resources/apidocs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

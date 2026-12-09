@@ -1,9 +1,11 @@
+from tracer.serializers.eval_task_conditions import RunConditionSerializer, validate_run_condition
 from datetime import timedelta
 
 from django.conf import settings
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JsonValueField
+from tfc.utils.tenant_scope import scope_to_caller, set_related_queryset
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import (
     EvalTask,
@@ -14,12 +16,18 @@ from tracer.models.eval_task import (
 )
 from tracer.models.project import Project
 from tracer.serializers.eval_sampling import SamplingPolicySerializer
+from tracer.serializers.eval_task_webhook import (
+    WebhookConditionSerializer,
+    WebhookURLField,
+    validate_task_webhook,
+)
 from tracer.serializers.filters import (
     SortParamListQueryParamField,
     StrictInputSerializer,
     eval_task_filters_field,
     filter_list_query_param_field,
 )
+from tracer.serializers.relation_scope import scope_relations
 from tracer.services.eval_tasks.configuration import update_task_configuration
 from tracer.services.eval_tasks.sampling.policy import (
     ATTRIBUTE_SEMANTICS,
@@ -190,6 +198,10 @@ class EvalTaskUsageLogDetailSerializer(serializers.Serializer):
     results_explanation = JsonValueField(allow_null=True)
     error_message = serializers.CharField(allow_null=True, allow_blank=True)
     input_variables = JsonValueField()
+    # Sent only while EVAL_RAN_ON_LABEL_ENABLED is on.
+    ran_on_label = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class EvalTaskUsageLogSerializer(serializers.Serializer):
@@ -298,11 +310,38 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
     spans_limit = serializers.IntegerField(allow_null=True)
     sampling_rate = serializers.FloatField(allow_null=True)
     sampling_policy = EvalTaskDetailsSamplingPolicySerializer(allow_null=True)
+    run_condition = RunConditionSerializer(required=False, allow_null=True)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18, decimal_places=6, min_value=0, required=False, allow_null=True,
+        help_text=(
+            "Soft weekly spend limit in USD: new evaluation runs stop once recorded "
+            "spend reaches this limit. Runs already in progress finish and can take "
+            "spend past it. Null means no limit. Resets Monday 00:00 UTC."
+        ),
+    )
+    weekly_spend_limit_reached = serializers.BooleanField(required=False)
+    weekly_spend_limit_reason = serializers.ChoiceField(
+        choices=["limit_reached", "spend_unknown"], required=False, allow_null=True
+    )
+    # The URL can embed a delivery token, so reads report only whether one is set.
+    webhook_configured = serializers.BooleanField()
+    webhook_condition = WebhookConditionSerializer(allow_null=True)
     last_run = serializers.DateTimeField(allow_null=True)
     run_type = serializers.ChoiceField(
         choices=[*RunType.choices, ("", "")], allow_null=True, allow_blank=True
     )
     row_type = serializers.ChoiceField(choices=RowType.choices)
+    source_type = serializers.ChoiceField(
+        choices=[("trace", "trace"), ("dataset", "dataset")],
+        required=False,
+        default="trace",
+    )
+    dataset_source = serializers.DictField(
+        child=JsonValueField(), required=False, allow_null=True
+    )
+    dataset_progress = serializers.DictField(
+        child=JsonValueField(), required=False, allow_null=True
+    )
 
 
 class EvalTaskDetailsResponseSerializer(serializers.Serializer):
@@ -381,18 +420,45 @@ class EvalTaskUpdateResponseSerializer(serializers.Serializer):
     result = EvalTaskUpdateResultSerializer()
 
 
-class EvalTaskSerializer(serializers.ModelSerializer):
-    project = serializers.PrimaryKeyRelatedField(
-        queryset=Project.objects.all(), many=False
+def caller_custom_eval_configs(request=None):
+    """The caller's eval configs: those of its live projects, in its workspace."""
+    return scope_to_caller(
+        CustomEvalConfig.no_workspace_objects.filter(project__deleted=False),
+        request,
+        organization_field="project__organization",
+        workspace_field="project__workspace",
     )
-    # Primary: a task is usually created right after its eval configs, and
-    # a replica that has not applied them yet would reject their ids.
+
+
+class EvalTaskSerializer(serializers.ModelSerializer):
+    # The querysets below only name the models: __init__ replaces them with
+    # the caller's own rows on every instance.
+    project = serializers.PrimaryKeyRelatedField(
+        queryset=Project.no_workspace_objects.none(), many=False
+    )
     evals = serializers.PrimaryKeyRelatedField(
-        queryset=CustomEvalConfig.objects.using("default"), many=True
+        queryset=CustomEvalConfig.no_workspace_objects.none(), many=True
     )
     name = serializers.CharField(min_length=1, max_length=255)
     sampling_rate = serializers.FloatField(min_value=1.0, max_value=100.0)
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
+    run_condition = RunConditionSerializer(required=False, allow_null=True)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18, decimal_places=6, min_value=0, required=False, allow_null=True,
+        help_text=(
+            "Soft weekly spend limit in USD: new evaluation runs stop once recorded "
+            "spend reaches this limit. Runs already in progress finish and can take "
+            "spend past it. Null means no limit. Resets Monday 00:00 UTC."
+        ),
+    )
+    # Write-only: Slack, Discord and Teams URLs carry their token in the path
+    # and generic receivers in the query. Reads expose presence only; an update
+    # that omits the field keeps the stored URL and an empty string clears it.
+    webhook_url = WebhookURLField(
+        required=False, allow_blank=True, max_length=2048, write_only=True
+    )
+    webhook_configured = serializers.SerializerMethodField()
+    webhook_condition = WebhookConditionSerializer(required=False, allow_null=True)
     spans_limit = serializers.IntegerField(
         min_value=1, max_value=1000000, required=False, allow_null=True
     )
@@ -408,6 +474,22 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # indefinitely and don't have a meaningful "expected" total.
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        scope_relations(
+            self,
+            {
+                "project": ("organization", "workspace"),
+                "evals": ("project__organization", "project__workspace"),
+            },
+        )
+        # Primary: a task is usually created right after its eval configs, and
+        # a replica that has not applied them yet would reject their ids.
+        evals_field = self.fields["evals"]
+        set_related_queryset(
+            evals_field, evals_field.child_relation.queryset.using("default")
+        )
 
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""
@@ -427,6 +509,11 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "filters",
             "sampling_rate",
             "sampling_policy",
+            "run_condition",
+            "weekly_spend_limit_usd",
+            "webhook_url",
+            "webhook_configured",
+            "webhook_condition",
             "last_run",
             "spans_limit",
             "run_type",
@@ -455,6 +542,9 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         return update_task_configuration(instance, validated_data)
 
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(obj.webhook_url)
+
     def get_progress(self, obj):
         if obj.run_type != RunType.HISTORICAL:
             return None
@@ -468,44 +558,42 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         # ``progress_block`` for why skipped is counted apart.
         return progress_block(count_by_status(obj))
 
+    def save(self, **kwargs):
+        from tracer.serializers.eval_task_conditions import lock_task_graph
+
+        attrs = {**self.validated_data, **kwargs}
+        with lock_task_graph(self.instance, attrs.get("project")):
+            validate_run_condition(attrs, self.instance)
+            return super().save(**kwargs)
+
     def validate_evals(self, value):
         if not value:
             raise serializers.ValidationError("At least one eval config is required.")
         return value
 
     def validate(self, attrs):
-        try:
-            if self.context.get("sampling_edit_preflight"):
-                # The contract decorator validates without the stored instance.
-                # Check the union of valid wire policies here; the scoped
-                # instance serializer below is authoritative before any save.
-                policy = attrs.get("sampling_policy")
-                if policy is not None:
-                    row_type = attrs.get("row_type", RowType.SPANS)
-                    contact = getattr(
-                        attrs.get("project"), "sampling_contact_attribute", ""
-                    )
-                    try:
-                        attrs["sampling_policy"] = validate_policy(
-                            policy,
-                            row_type=row_type,
-                            contact_attribute=contact,
-                        )
-                    except InvalidSamplingPolicy:
-                        if ATTRIBUTE_SEMANTICS in policy or not policy.get(
-                            "cell_quotas"
-                        ):
-                            raise
-                        # A quota copied from a marked task may contain [1,null].
-                        attrs["sampling_policy"] = validate_policy(
-                            {**policy, ATTRIBUTE_SEMANTICS: OVERFLOW_V1},
-                            row_type=row_type,
-                            contact_attribute=contact,
-                        )
-            else:
-                resolve_policy_update(self.instance, attrs)
-        except InvalidSamplingPolicy as exc:
-            raise serializers.ValidationError({"sampling_policy": str(exc)}) from exc
+        validate_run_condition(attrs, self.instance)
+        validate_task_webhook(attrs, self.instance)
+        existing_policy = getattr(self.instance, "sampling_policy", None)
+        if "sampling_policy" in attrs or (
+            existing_policy is not None
+            and any(key in attrs for key in ("row_type", "project"))
+        ):
+            project = attrs.get("project") or getattr(self.instance, "project", None)
+            try:
+                attrs["sampling_policy"] = validate_policy(
+                    attrs.get("sampling_policy", existing_policy),
+                    row_type=attrs.get(
+                        "row_type", getattr(self.instance, "row_type", RowType.SPANS)
+                    ),
+                    contact_attribute=getattr(
+                        project, "sampling_contact_attribute", ""
+                    ),
+                )
+            except InvalidSamplingPolicy as exc:
+                raise serializers.ValidationError(
+                    {"sampling_policy": str(exc)}
+                ) from exc
         run_type = attrs.get("run_type")
         spans_limit = attrs.get("spans_limit")
         has_policy = attrs.get(
@@ -572,8 +660,14 @@ class EvalTaskSerializer(serializers.ModelSerializer):
 
 class EvalTaskLoggerSerializer(serializers.ModelSerializer):
     eval_task = serializers.PrimaryKeyRelatedField(
-        queryset=EvalTask.objects.all(), many=False
+        queryset=EvalTask.no_workspace_objects.none(), many=False
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        scope_relations(
+            self, {"eval_task": ("project__organization", "project__workspace")}
+        )
 
     class Meta:
         model = EvalTaskLogger
@@ -582,6 +676,17 @@ class EvalTaskLoggerSerializer(serializers.ModelSerializer):
 
 class EditEvalTaskSerializer(serializers.Serializer):
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
+    run_condition = RunConditionSerializer(required=False, allow_null=True)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18, decimal_places=6, min_value=0, required=False, allow_null=True,
+        help_text=(
+            "Soft weekly spend limit in USD: new evaluation runs stop once recorded "
+            "spend reaches this limit. Runs already in progress finish and can take "
+            "spend past it. Null means no limit. Resets Monday 00:00 UTC."
+        ),
+    )
+    webhook_url = WebhookURLField(required=False, allow_blank=True, max_length=2048)
+    webhook_condition = WebhookConditionSerializer(required=False, allow_null=True)
     name = serializers.CharField(
         required=False, allow_blank=False, min_length=1, max_length=255
     )
@@ -612,29 +717,40 @@ class EditEvalTaskSerializer(serializers.Serializer):
     def validate_evals(self, value):
         if not value:
             raise serializers.ValidationError("At least one eval config is required.")
-        try:
-            eval_objects = list(
-                CustomEvalConfig.objects.using("default").filter(
+        # Only the caller's eval configs count; another organization's id
+        # is reported like an id that does not exist. Unexpected DB failures
+        # must reach the action's generic handler, not become validation text.
+        # Read from the primary so configs created just before this edit count.
+        eval_objects = list(
+            scope_to_caller(
+                CustomEvalConfig.no_workspace_objects.using("default").filter(
                     id__in=value, deleted=False
-                )
+                ),
+                self.context.get("request"),
+                organization_field="project__organization",
+                workspace_field="project__workspace",
             )
+        )
 
-            if len(eval_objects) != len(value):
-                found_ids = [str(obj.id) for obj in eval_objects]
-                missing_ids = [
-                    str(uuid) for uuid in value if str(uuid) not in found_ids
-                ]
-                if missing_ids:
-                    raise serializers.ValidationError(
-                        f"Could not find eval configs with IDs: {', '.join(missing_ids)}"
-                    )
+        if len(eval_objects) != len(value):
+            found_ids = [str(obj.id) for obj in eval_objects]
+            missing_ids = [str(uuid) for uuid in value if str(uuid) not in found_ids]
+            if missing_ids:
+                # Preserve the existing client validation text without ever
+                # interpolating an exception (these are validated input UUIDs).
+                raise serializers.ValidationError(
+                    "Invalid eval config IDs: ['Could not find eval configs with IDs: "
+                    f"{', '.join(missing_ids)}']"
+                )
 
-            return value
-        except Exception as e:
-            raise serializers.ValidationError(
-                f"Invalid eval config IDs: {str(e)}"
-            ) from e
+        return value
 
 
 class EvalTaskUpdateRequestSerializer(EditEvalTaskSerializer):
     eval_task_id = serializers.UUIDField(required=True)
+
+    def validate_evals(self, value):
+        # The decorator validates the wire shape before entering the action.
+        # Leave the scoped DB read to EditEvalTaskSerializer inside the action,
+        # where unexpected failures are logged and receive its fixed response.
+        return value

@@ -30,13 +30,18 @@ class UpdateWorkspaceTool(BaseTool):
     def execute(self, params: UpdateWorkspaceInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError
 
-        from accounts.models.workspace import Workspace
-        from accounts.services.organization_access import is_organization_admin
+        from accounts.models.workspace import OrganizationRoles, Workspace
+        from accounts.utils import resolve_org_role
 
         org = context.organization
         actor = context.user
 
-        if not is_organization_admin(actor, org):
+        # Permission check: the live membership in this organization decides,
+        # not the account's organization_role.
+        if resolve_org_role(actor, org) not in [
+            OrganizationRoles.OWNER,
+            OrganizationRoles.ADMIN,
+        ]:
             return ToolResult.error(
                 "You do not have permission to update workspaces. "
                 "Only Owner or Admin roles can update workspaces.",

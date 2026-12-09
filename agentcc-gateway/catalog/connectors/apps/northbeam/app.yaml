@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "northbeam"
+version: "1.0.0"
+name: "Northbeam"
+description: "Multi-touch marketing attribution, media mix modeling, and channel ROAS API."
+vendor:
+  name: "Northbeam"
+  domains:
+    - "northbeam.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "marketing-attribution"
+  - "mmm"
+  - "ecommerce-analytics"
+tags:
+  - "northbeam"
+  - "attribution"
+  - "mer"
+  - "roas"
+docsUrl: "https://docs.northbeam.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.northbeam.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

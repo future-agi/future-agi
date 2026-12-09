@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "oracle-autonomous-db"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/oracle-autonomous-db/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Oracle Autonomous Database API key"
+      help: "API credential from your Oracle Autonomous Database developer settings."
+      helpUrl: "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm"
+  verify:
+    tool: "list_adb_databases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm"
+    format: "openapi-3"
+    sha256: "acc1e9a9f20d9d123d0dfbe6e0f6ea85713352655d22565317aca919e5b5dd83"
+    licence: "Vendor API specification at oracle.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

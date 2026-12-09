@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.deputy.com",
+    "sha256": "0964e9a602f3d27c436cc730586169d380e9df3b4784b3a2e8869f695510f1d1"
+  },
+  "tools": [
+    {
+      "name": "list_deputy_rosters",
+      "title": "List Deputy deputy rosters",
+      "description": "Retrieve a paginated list of deputy rosters from Deputy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Roster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deputy rosters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deputy_roster",
+      "title": "Get Deputy deputy roster",
+      "description": "Fetch full details for one Deputy deputy roster by deputy_roster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Roster/{deputy_roster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_roster_id": {
+            "type": "string",
+            "description": "Deputy deputy roster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_roster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deputy_roster",
+      "title": "Create Deputy deputy roster",
+      "description": "Create a new deputy roster record in Deputy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/resource/Roster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "operational_unit": {
+            "type": "integer",
+            "description": "Area ID"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Unix start time"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "Unix end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "employee",
+          "operational_unit",
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deputy_roster",
+      "title": "Update Deputy deputy roster",
+      "description": "Update fields on an existing Deputy deputy roster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/resource/Roster/{deputy_roster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_roster_id": {
+            "type": "string",
+            "description": "Deputy deputy roster identifier"
+          },
+          "employee": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "operational_unit": {
+            "type": "integer",
+            "description": "Area ID"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Unix start time"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "Unix end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_roster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_deputy_roster",
+      "title": "Delete Deputy deputy roster",
+      "description": "Permanently delete a deputy roster from Deputy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/resource/Roster/{deputy_roster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_roster_id": {
+            "type": "string",
+            "description": "Deputy deputy roster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_roster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deputy_timesheets",
+      "title": "List Deputy deputy timesheets",
+      "description": "Retrieve a paginated list of deputy timesheets from Deputy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Timesheet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deputy timesheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deputy_timesheet",
+      "title": "Get Deputy deputy timesheet",
+      "description": "Fetch full details for one Deputy deputy timesheet by deputy_timesheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Timesheet/{deputy_timesheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_timesheet_id": {
+            "type": "string",
+            "description": "Deputy deputy timesheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_timesheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deputy_timesheet",
+      "title": "Create Deputy deputy timesheet",
+      "description": "Create a new deputy timesheet record in Deputy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/resource/Timesheet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Clock-in unix time"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "Clock-out unix time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "employee",
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deputy_timesheet",
+      "title": "Update Deputy deputy timesheet",
+      "description": "Update fields on an existing Deputy deputy timesheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/resource/Timesheet/{deputy_timesheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_timesheet_id": {
+            "type": "string",
+            "description": "Deputy deputy timesheet identifier"
+          },
+          "employee": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Clock-in unix time"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "Clock-out unix time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_timesheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deputy_employees",
+      "title": "List Deputy deputy employees",
+      "description": "Retrieve a paginated list of deputy employees from Deputy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Employee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deputy employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deputy_employee",
+      "title": "Get Deputy deputy employee",
+      "description": "Fetch full details for one Deputy deputy employee by deputy_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Employee/{deputy_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_employee_id": {
+            "type": "string",
+            "description": "Deputy deputy employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deputy_employee",
+      "title": "Create Deputy deputy employee",
+      "description": "Create a new deputy employee record in Deputy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/resource/Employee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "company": {
+            "type": "integer",
+            "description": "Location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "company"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deputy_employee",
+      "title": "Update Deputy deputy employee",
+      "description": "Update fields on an existing Deputy deputy employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/resource/Employee/{deputy_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_employee_id": {
+            "type": "string",
+            "description": "Deputy deputy employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "company": {
+            "type": "integer",
+            "description": "Location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deputy_leaves",
+      "title": "List Deputy deputy leaves",
+      "description": "Retrieve a paginated list of deputy leaves from Deputy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Leave"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deputy leaves per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deputy_leave",
+      "title": "Get Deputy deputy leave",
+      "description": "Fetch full details for one Deputy deputy leave by deputy_leave_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/resource/Leave/{deputy_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deputy_leave_id": {
+            "type": "string",
+            "description": "Deputy deputy leave identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "deputy_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deputy_leave",
+      "title": "Create Deputy deputy leave",
+      "description": "Create a new deputy leave record in Deputy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/resource/Leave"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee": {
+            "type": "integer",
+            "description": "Employee ID"
+          },
+          "date_start": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "date_end": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "employee",
+          "date_start",
+          "date_end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_deputy_roster",
+      "title": "Publish Deputy shift roster",
+      "description": "Publish draft weekly shift schedules and notify assigned staff.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/supervise/roster/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "int_roster_array": {
+            "type": "array",
+            "description": "Roster shift IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "int_mode": {
+            "type": "integer",
+            "description": "Notification mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "int_roster_array",
+          "int_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_deputy_timesheet",
+      "title": "Approve Deputy timesheet",
+      "description": "Approve an hourly shift timesheet for payroll export.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/supervise/timesheet/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "int_timesheet_id": {
+            "type": "integer",
+            "description": "Timesheet ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deputy.com",
+        "required": [
+          "int_timesheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -11,6 +11,12 @@ from accounts.models import Organization
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services.log_ingestion import ingest_request_logs
+from agentcc.tests.test_webhook_encrypted_fixtures import (
+    make_webhook,
+)
+from agentcc.tests.test_webhook_encrypted_fixtures import (
+    webhook_encryption_key as webhook_encryption_key,
+)
 
 
 def _entry(request_id, key_id=None, **fields):
@@ -73,7 +79,8 @@ class TestMixedOrgBatch:
         self, mock_deliver_webhook_events, organization, other_org
     ):
         webhooks = {
-            org.id: AgentccWebhook.objects.create(
+            org.id: make_webhook(
+                manager=AgentccWebhook.objects,
                 organization=org,
                 name="req-complete",
                 url="https://example.com/webhook",
@@ -158,3 +165,28 @@ class TestMixedOrgBatch:
             "owner-1": organization.id,
             "owner-2": organization.id,
         }
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("org_keys")
+@patch("agentcc.services.webhook_delivery.deliver_webhook_events")
+def test_ingest_does_not_deliver_webhooks_inline(
+    mock_deliver_webhook_events, organization
+):
+    webhook = make_webhook(
+        manager=AgentccWebhook.objects,
+        organization=organization,
+        name="req-complete",
+        url="https://example.com/webhook",
+        events=["request.completed"],
+        is_active=True,
+    )
+
+    ingest_request_logs([_entry("owner-1", "key-owner")])
+
+    mock_deliver_webhook_events.assert_not_called()
+    events = AgentccWebhookEvent.no_workspace_objects.filter(webhook=webhook)
+    assert events.count() == 1
+    event = events.get()
+    assert event.status == AgentccWebhookEvent.PENDING
+    assert event.next_retry_at is None

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: ahrefs
+version: 1.0.0
+name: Ahrefs
+description: "SEO data from Ahrefs: backlinks, organic keywords, site audits and rank tracking."
+vendor:
+  name: Ahrefs
+  domains: [ahrefs.com]
+eeCategory: research
+group: other
+categories: [research, seo]
+tags: [seo, backlinks]
+docsUrl: https://docs.ahrefs.com/en/mcp/docs/introduction
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.ahrefs.com/en/mcp/docs/introduction
+    fetchedAt: 2026-11-20

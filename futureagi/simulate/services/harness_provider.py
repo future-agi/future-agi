@@ -39,6 +39,7 @@ from simulate.models import (
     HostedHarnessScenario,
     HostedHarnessStageOutput,
     RunTest,
+    SandboxHarnessJob,
     TestExecution,
 )
 from simulate.selectors.agent_environments import in_scope, listed_environment_jobs
@@ -999,6 +1000,7 @@ def serialize_job(
     from simulate.services.harness_designs import design_phase
     from simulate.services.harness_usage import harness_consumption
     from simulate.services.harness_versioning.read import versioning_flags
+    from simulate.services.harness_versioning.upgrade_state import backfill_state
 
     attempt = job.attempts.order_by("-attempt_number").first()
     events: list[dict[str, Any]] = []
@@ -1218,7 +1220,10 @@ def serialize_job(
             if conversation is not None
             else None
         ),
-        "versioning": versioning_flags(job),
+        "versioning": {
+            **versioning_flags(environment=job),
+            "backfill": backfill_state(job),
+        },
     }
 
 
@@ -1452,18 +1457,76 @@ def _validate_required_credential_files(
     return analysis
 
 
+# On hosted the preflight says LiveKit is not verified, never
+# that it is, and the run proceeds; problems surface when the run connects.
+_LIVEKIT_NOT_VERIFIED = (
+    "not verified on Future AGI Cloud: preflight does not contact customer LiveKit "
+    "URLs; connection problems will show when the run connects."
+)
+
+
+def _refused_livekit_probes(values, connector, mode, agent_name) -> list[dict]:
+    """The LiveKit probes Future AGI Cloud declines to send, each reported as not
+    verified on hosted.
+
+    Both LiveKit probes POST from this backend to the customer's own URL, which on
+    a hosted deployment reaches private ranges, cloud metadata and redirect
+    targets. ``skipped`` keeps them out of pass/fail (see ``_probe_check``) and
+    tells the UI to show "not verified on hosted" rather than "verified"; ``ok``
+    stays true so the keys are not reported rejected and the run is not blocked.
+    Only probes that would have run are listed.
+    """
+    from simulate.services.harness_credential_probes import (
+        LIVEKIT_ALIASES,
+        PROVIDER_PROBES,
+    )
+
+    if not PROVIDER_PROBES["livekit"].applies(values):
+        return []
+    refused = [
+        {
+            "provider": "livekit",
+            "label": "LiveKit",
+            "aliases": list(LIVEKIT_ALIASES),
+            "ok": True,
+            "skipped": True,
+            "message": "LiveKit " + _LIVEKIT_NOT_VERIFIED,
+        }
+    ]
+    agent_name = str(agent_name or "").strip()
+    if connector == "livekit" and mode == "connect_only" and agent_name:
+        refused.append(
+            {
+                "provider": "livekit_target",
+                "label": "LiveKit agent",
+                "aliases": list(LIVEKIT_ALIASES),
+                "ok": True,
+                "skipped": True,
+                "message": f"LiveKit agent '{agent_name}' " + _LIVEKIT_NOT_VERIFIED,
+            }
+        )
+    return refused
+
+
 def _preflight_credential_probe(secret_payload) -> list[dict[str, Any]]:
     """Exercise every credential the form submitted against its provider, live.
 
     Values arrive only through the write-only ``credential_values`` preflight field; a
     LiveKit URL entered as public config counts toward that family. Nothing is stored.
+
+    On Future AGI Cloud (``CLOUD_DEPLOYMENT`` US, EU or DEV) the LiveKit probes are
+    not sent: their URL is the customer's, so the backend would be making requests
+    to wherever it points. They are reported skipped instead. A self-hosted install
+    (any other ``CLOUD_DEPLOYMENT``) still probes its own LiveKit server.
+    ``.env.example`` sets ``CLOUD_DEPLOYMENT=DEV``, so a local stack built from it
+    skips them too.
     """
     from simulate.services.harness_credential_probes import (
         probe_all,
         probe_livekit_phone_routing,
         probe_provider_target,
     )
-    from simulate.services.phone_telephony import platform_phone_telephony
+    from tfc.ee_loader import is_cloud_env
 
     if secret_payload["source"]["kind"] == "remote":
         return []
@@ -1476,10 +1539,17 @@ def _preflight_credential_probe(secret_payload) -> list[dict[str, Any]]:
     livekit_url = config.get("livekit_url") or config.get("LIVEKIT_URL")
     if livekit_url and not secret_values.get("LIVEKIT_URL"):
         secret_values["LIVEKIT_URL"] = str(livekit_url)
-    results = list(probe_all(secret_values))
     agent = secret_payload["agent"]
     connector = str(agent.get("connector") or "").strip().lower()
     mode = str(agent.get("mode") or "").strip().lower()
+    refused = []
+    if is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        refused = _refused_livekit_probes(
+            secret_values, connector, mode, config.get("agent_name")
+        )
+        # Without a URL neither LiveKit probe applies, so nothing reaches it.
+        secret_values.pop("LIVEKIT_URL", None)
+    results = list(probe_all(secret_values))
     if connector in {"vapi", "retell", "retell_chat"} and mode in {
         "connect_only",
         "provider_import",
@@ -1498,15 +1568,7 @@ def _preflight_credential_probe(secret_payload) -> list[dict[str, Any]]:
         )
         if target is not None:
             results.append(target)
-    if connector == "phone" and mode == "connect_only":
-        routing = probe_livekit_phone_routing(
-            str(config.get("phone_number") or ""),
-            secret_values,
-            platform_phone_telephony().get("SIP_OUTBOUND_FROM_NUMBER", ""),
-        )
-        if routing is not None:
-            results.append(routing)
-    return [result.as_dict() for result in results]
+    return [result.as_dict() for result in results] + refused
 
 
 _SOURCE_FIX_HINTS = {
@@ -1553,11 +1615,15 @@ def _check(check_id, label, status, detail, *, missing=(), fix=None, reason_code
 
 
 def _probe_check(check_id, label, results, skipped_detail, fix_template):
+    # A probe the deployment declined to send neither passes nor fails; its
+    # message says why it was skipped.
+    notes = [str(item.get("message") or "") for item in results if item.get("skipped")]
+    results = [item for item in results if not item.get("skipped")]
     if not results:
-        return _check(check_id, label, "skipped", skipped_detail)
+        return _check(check_id, label, "skipped", "; ".join(notes) or skipped_detail)
     failed = [item for item in results if not item.get("ok")]
     if not failed:
-        detail = "; ".join(str(item.get("message") or "") for item in results)
+        detail = "; ".join([str(item.get("message") or "") for item in results] + notes)
         return _check(check_id, label, "passed", detail)
     aliases = sorted({alias for item in failed for alias in item.get("aliases") or []})
     # A key the provider could not tell from a bad one is not missing; the report names it as unverified.
@@ -5636,6 +5702,29 @@ class HostedHarnessProvider:
         return _scoped_job(request, pk)
 
 
+def _refuse_platform_github_installation() -> None:
+    """Refuse an installation id the sandbox server would reach with the platform App.
+
+    The sandbox server mints the installation token and clones on its own, beyond
+    the hosted mint's refusal, so the same refusal is made here before the id is
+    forwarded. The organization query only runs when a source names an installation.
+    """
+    from simulate.services.github_app_tenancy import (
+        PRIVATE_GITHUB_UNAVAILABLE_MESSAGE,
+        platform_github_app_refused,
+    )
+
+    if platform_github_app_refused():
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        raise HostedHarnessError(
+            "github_private_unavailable",
+            PRIVATE_GITHUB_UNAVAILABLE_MESSAGE,
+            status_code=422,
+            retryable=False,
+        )
+
+
 class SandboxHarnessProvider:
     """Thin HTTP proxy to an out-of-process ALK sandbox server.
 
@@ -5644,6 +5733,62 @@ class SandboxHarnessProvider:
     """
 
     name = "sandbox"
+
+    @staticmethod
+    def _owned_jobs(request):
+        """Only server-written sandbox bindings authorize installation transport."""
+        organization = request_organization(request)
+        if organization is None:
+            return SandboxHarnessJob.objects.none()
+        return scope_jobs(
+            SandboxHarnessJob.objects.filter(organization=organization, deleted=False),
+            request,
+        )
+
+    def _owns_job(self, request, pk):
+        # Opaque provider IDs (including job-1) are not hosted execution UUIDs.
+        return self._owned_jobs(request).filter(job_id=str(pk)).exists()
+
+    @staticmethod
+    def _record_job(result, *, organization, workspace):
+        from simulate.services.harness_sandbox import HarnessSandboxUnavailable
+
+        job = result.get("job") if isinstance(result, dict) else None
+        job_id = job.get("job_id") if isinstance(job, dict) else None
+        if not isinstance(job_id, str) or not job_id.strip():
+            raise HarnessSandboxUnavailable("Sandbox returned no job identifier")
+        if organization is None or (
+            workspace is not None and workspace.organization_id != organization.pk
+        ):
+            raise HarnessSandboxUnavailable(
+                "Sandbox job ownership could not be recorded"
+            )
+        # Global save receivers fill NULL workspace even on plain models.
+        # Insert without save signals: NULL is an exact authorized scope, not a
+        # request to inherit the ambient/default workspace. ON CONFLICT DO NOTHING
+        # lets the primary key serialize concurrent registrations without ever
+        # changing an existing owner (including a deleted binding).
+        SandboxHarnessJob.objects.bulk_create(
+            [
+                SandboxHarnessJob(
+                    job_id=job_id, organization=organization, workspace=workspace
+                )
+            ],
+            ignore_conflicts=True,
+        )
+        binding = SandboxHarnessJob.objects.get(job_id=job_id)
+        if (
+            binding.organization_id != organization.pk
+            or binding.workspace_id != (workspace.pk if workspace is not None else None)
+            or binding.deleted
+        ):
+            raise HarnessSandboxUnavailable(
+                "Sandbox job ownership could not be recorded"
+            )
+
+    @staticmethod
+    def _job_not_found():
+        return Response({"detail": "Job not found"}, status=status.HTTP_404_NOT_FOUND)
 
     def _client(self):
         from simulate.services.harness_sandbox import HarnessSandboxClient
@@ -5704,7 +5849,18 @@ class SandboxHarnessProvider:
         environment_values: dict[str, str],
     ) -> dict[str, Any]:
         from simulate.services.harness_credentials import credentials_for_rerun
+        from simulate.services.harness_sandbox import HarnessSandboxRejected
 
+        if (
+            organization is None
+            or not SandboxHarnessJob.objects.filter(
+                job_id=str(job_id),
+                organization=organization,
+                workspace=workspace,
+                deleted=False,
+            ).exists()
+        ):
+            raise HarnessSandboxRejected(404, "Job not found")
         client = self._client()
         saved_environment, secret_refs = credentials_for_rerun(
             job_id,
@@ -5712,7 +5868,7 @@ class SandboxHarnessProvider:
             client=client,
             environment_overrides=environment_values,
         )
-        return client.rerun(
+        result = client.rerun(
             job_id,
             {
                 "environment_values": saved_environment,
@@ -5720,6 +5876,8 @@ class SandboxHarnessProvider:
                 "only": [],
             },
         )
+        self._record_job(result, organization=organization, workspace=workspace)
+        return result
 
     def run(self, request, pk) -> Response:
         return Response(
@@ -5804,6 +5962,7 @@ class SandboxHarnessProvider:
                 flat["metadata"] = {**flat["metadata"], "generic_harness_v1": True}
             flat["github_visibility"] = source.get("visibility", "public")
             if source.get("installation_id"):
+                _refuse_platform_github_installation()
                 flat["github_installation_id"] = source["installation_id"]
         elif kind == "archive":
             flat["source_id"] = str(source["archive_artifact_id"])
@@ -5822,48 +5981,23 @@ class SandboxHarnessProvider:
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
-        organization, workspace = request_scope(request)
+        organization = request_organization(request)
         if organization is None:
             return Response(
-                build_error_envelope("an organization is required"),
-                status=status.HTTP_400_BAD_REQUEST,
+                {"detail": "Organization not found"}, status=status.HTTP_404_NOT_FOUND
             )
+        workspace = request_workspace(request)
         refused = _mint_sandbox_values(request)
         if refused is not None:
             return refused
         try:
             payload = self._flatten_source(request.validated_data)
             result = self._client().submit(payload)
-            job_id = self._job_id(result)
-            if job_id:
-                try:
-                    save_environment_credentials(
-                        job_id,
-                        environment_values={},
-                        secret_refs=payload.get("secret_refs") or {},
-                        organization=organization,
-                        workspace=workspace,
-                    )
-                except Exception:
-                    # A job nobody can see is no use: stop it and say so plainly.
-                    logger.exception(
-                        "sandbox_harness_job_unrecorded", extra={"job_id": job_id}
-                    )
-                    try:
-                        self._client().cancel(job_id)
-                    except Exception:
-                        logger.exception(
-                            "sandbox_harness_job_cancel_failed",
-                            extra={"job_id": job_id},
-                        )
-                    return Response(
-                        build_error_envelope(
-                            "the job could not be recorded; it was cancelled",
-                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        ),
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
+            self._record_job(result, organization=organization, workspace=workspace)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except HarnessSandboxRejected as exc:
@@ -5880,9 +6014,18 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
-        owned = set(self._tenant_rows(request).values_list("harness_job_id", flat=True))
+        # Resolve the allowlist before even constructing the installation client.
+        owned_ids = set(self._owned_jobs(request).values_list("job_id", flat=True))
+        if not owned_ids:
+            return Response([])
         try:
-            jobs = self._client().list_jobs()
+            return Response(
+                [
+                    item
+                    for item in self._client().list_jobs()
+                    if str((item.get("job") or {}).get("job_id")) in owned_ids
+                ]
+            )
         except HarnessSandboxRejected as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
         except HarnessSandboxUnavailable as exc:
@@ -5896,6 +6039,7 @@ class SandboxHarnessProvider:
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         # The check reads the submitted values through refs the sandbox server can
         # resolve; they are for this check only, so the rows go once it answers.
@@ -5910,6 +6054,8 @@ class SandboxHarnessProvider:
         try:
             payload = self._flatten_source(request.validated_data)
             report = self._client().preflight(payload)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except HarnessSandboxRejected as exc:
@@ -5939,8 +6085,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
-        if not self._owns(request, pk):
-            return self._not_found()
+        if not self._owns_job(request, pk):
+            return self._job_not_found()
         try:
             return Response(self._client().get(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -5956,8 +6102,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
-        if not self._owns(request, pk):
-            return self._not_found()
+        if not self._owns_job(request, pk):
+            return self._job_not_found()
         try:
             return Response(self._client().cancel(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -5973,8 +6119,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
-        if not self._owns(request, pk):
-            return self._not_found()
+        if not self._owns_job(request, pk):
+            return self._job_not_found()
         try:
             return Response(self._client().adjust(str(pk), request.validated_data))
         except HarnessSandboxRejected as exc:

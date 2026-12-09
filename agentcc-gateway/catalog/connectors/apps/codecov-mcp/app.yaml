@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "codecov-mcp"
+version: "1.0.0"
+name: "Codecov Coverage MCP"
+description: "Remote MCP server for auditing repository test coverage gaps, patch diffs, and flag reports."
+vendor:
+  name: "Sentry"
+  domains:
+    - "codecov.io"
+    - "codecov.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-coverage"
+  - "qa-testing"
+  - "mcp"
+tags:
+  - "codecov"
+  - "coverage"
+  - "diffs"
+  - "mcp"
+docsUrl: "https://docs.codecov.com/reference/overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.codecov.com/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,624 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.photoroom.com/",
+    "sha256": "f2ddff423e862618108557843c4dbf265455cbd795dc663b9ab43483eb0a05c9"
+  },
+  "tools": [
+    {
+      "name": "list_studio_edits",
+      "title": "List Photoroom studio edits",
+      "description": "Retrieve a paginated list of studio edits from Photoroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/edit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum studio edits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_studio_edit",
+      "title": "Get Photoroom studio edit",
+      "description": "Fetch full details for one Photoroom studio edit by edit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/edit/{edit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "edit_id": {
+            "type": "string",
+            "description": "Photoroom studio edit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "edit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_studio_edit",
+      "title": "Create Photoroom studio edit",
+      "description": "Create a new studio edit record in Photoroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/edit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Raw product photo URL"
+          },
+          "background_prompt": {
+            "type": "string",
+            "description": "AI studio scene prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_photo_templates",
+      "title": "List Photoroom photo templates",
+      "description": "Retrieve a paginated list of photo templates from Photoroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum photo templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_photo_template",
+      "title": "Get Photoroom photo template",
+      "description": "Fetch full details for one Photoroom photo template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Photoroom photo template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_photo_template",
+      "title": "Create Photoroom photo template",
+      "description": "Create a new photo template record in Photoroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product listing layout template"
+          },
+          "canvas_size": {
+            "type": "string",
+            "description": "Output WxH dimensions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "name",
+          "canvas_size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_photo_template",
+      "title": "Update Photoroom photo template",
+      "description": "Update fields on an existing Photoroom photo template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Photoroom photo template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product listing layout template"
+          },
+          "canvas_size": {
+            "type": "string",
+            "description": "Output WxH dimensions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_photo_template",
+      "title": "Delete Photoroom photo template",
+      "description": "Permanently delete a photo template from Photoroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Photoroom photo template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batch_shoots",
+      "title": "List Photoroom batch shoots",
+      "description": "Retrieve a paginated list of batch shoots from Photoroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch shoots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_shoot",
+      "title": "Get Photoroom batch shoot",
+      "description": "Fetch full details for one Photoroom batch shoot by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Photoroom batch shoot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_batch_shoot",
+      "title": "Create Photoroom batch shoot",
+      "description": "Create a new batch shoot record in Photoroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Photoroom template ID"
+          },
+          "image_urls": {
+            "type": "array",
+            "description": "Catalog SKU image URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "template_id",
+          "image_urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_batch_shoot",
+      "title": "Delete Photoroom batch shoot",
+      "description": "Permanently delete a batch shoot from Photoroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Photoroom batch shoot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shadow_presets",
+      "title": "List Photoroom shadow presets",
+      "description": "Retrieve a paginated list of shadow presets from Photoroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shadows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shadow presets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shadow_preset",
+      "title": "Get Photoroom shadow preset",
+      "description": "Fetch full details for one Photoroom shadow preset by shadow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shadows/{shadow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shadow_id": {
+            "type": "string",
+            "description": "Photoroom shadow preset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "shadow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shadow_preset",
+      "title": "Create Photoroom shadow preset",
+      "description": "Create a new shadow preset record in Photoroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/shadows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "description": "ai.soft or ai.hard shadow style"
+          },
+          "angle": {
+            "type": "integer",
+            "description": "Light direction in degrees"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shadow_preset",
+      "title": "Delete Photoroom shadow preset",
+      "description": "Permanently delete a shadow preset from Photoroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/shadows/{shadow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shadow_id": {
+            "type": "string",
+            "description": "Photoroom shadow preset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "shadow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cutout_product_subject",
+      "title": "Cut out product via Photoroom",
+      "description": "Segment foreground subject with crisp alpha matting for marketplaces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/segment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Input product image URL"
+          },
+          "crop": {
+            "type": "boolean",
+            "description": "Auto-crop tight bounding box"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_photoroom_account",
+      "title": "Get Photoroom API usage",
+      "description": "Inspect remaining monthly image edits and plan rate limits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://image-api.photoroom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

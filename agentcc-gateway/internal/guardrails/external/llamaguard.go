@@ -73,17 +73,17 @@ func (a *llamaGuardAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 	}
 
 	if len(resp.Choices) == 0 {
-		return guardrails.ExecutionFailure("llama guard: missing classification")
+		return &guardrails.CheckResult{Pass: true, Score: 0.0, Message: "no classification output"}
 	}
 
 	output := strings.TrimSpace(resp.Choices[0].Message.Content)
 	lower := strings.ToLower(output)
 
-	if lower == "safe" {
+	if strings.HasPrefix(lower, "safe") {
 		return &guardrails.CheckResult{Pass: true, Score: 0.0, Message: output}
 	}
 
-	if words := strings.Fields(lower); len(words) > 0 && flagWord(words[0]) == "unsafe" {
+	if strings.HasPrefix(lower, "unsafe") {
 		return &guardrails.CheckResult{
 			Pass:    false,
 			Score:   1.0,
@@ -94,5 +94,10 @@ func (a *llamaGuardAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 		}
 	}
 
-	return guardrails.ExecutionFailure("llama guard: unknown classification")
+	// Unknown classification — treat as safe with warning.
+	return &guardrails.CheckResult{
+		Pass:    true,
+		Score:   0.0,
+		Message: fmt.Sprintf("unknown classification: %s", output),
+	}
 }

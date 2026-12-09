@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "onfido"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/onfido/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token token="
+      secret: true
+      label: "Entrust Onfido API key"
+      help: "API credential from your Entrust Onfido developer settings."
+      helpUrl: "https://documentation.onfido.com/api/latest/"
+  verify:
+    tool: "list_onfido_applicants"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://documentation.onfido.com/api/latest/"
+    format: "openapi-3"
+    sha256: "37925c82472334bec4d6f168538660cf1ad86fabb8303fd949492faf5b183a73"
+    licence: "Vendor API specification at onfido.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://documentation.onfido.com/api/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

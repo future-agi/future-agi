@@ -33,6 +33,17 @@ class GuardRefused(Blocked):
         super().__init__(self.reason_code.value)
 
 
+class NotCovered(GuardRefused):
+    """unsupported_installation for services automatic updates do not cover yet.
+
+    Carries only service names from the fixed layout file (automatic_unsupported), never
+    exception text, paths or env values, so setup can say why and which manual updates work.
+    """
+    def __init__(self, services):
+        super().__init__(ReasonCode.UNSUPPORTED_INSTALLATION)
+        self.not_covered = tuple(sorted(services))
+
+
 def require(ok, reason=ReasonCode.CONFIGURATION_CHANGED):
     if not ok:
         raise GuardRefused(reason)
@@ -535,6 +546,9 @@ class EngineResult:
     restore_result: str = 'not_needed'
     effective_version: Optional[str] = None
     phase: Optional[str] = None
+    post_apply_stop: Optional[str] = None
+    # The 0108 remedy's fixed operator line (continue or stop), never raw output.
+    post_apply_remedy: Optional[str] = None
 
 
 class SupervisedReadiness:
@@ -613,19 +627,25 @@ def _execute_guarded(engine, guard) -> EngineResult:
     Only the legacy non-generated adapter still finalizes its own reservation.
     Reporting is outside this function and cannot reverse a success decision.
     """
-    from .apply import Interrupted, InterruptedRun
+    from .apply import Interrupted, InterruptedRun, PostApplyRemedyStopped
     from .receipt import StateBusy
     from .processes import ProcessError
     require(engine.automation_guard is guard, ReasonCode.CONTROL_INVALID)
     path, fallback = None, 'none'
     forward_rollout_started = False
     code, reasons, forward = 0, (), 'succeeded'
+    post_apply_stop = None
     try:
         path = engine.apply(lambda history: guard.make_plan(engine.installation, history), guard.prepared.manifest)
         if path is None:
             forward = 'current'
     except StateBusy:
         return EngineResult(0, (), False, False, 'busy')
+    except PostApplyRemedyStopped as exc:
+        # The typed stop is raised only after the successful receipt is durable.
+        # Fail this invocation without reclassifying the accepted rollout.
+        code, reasons = exc.exit_code, (ReasonCode.PROCESS_FAILED,)
+        path, forward_rollout_started, post_apply_stop = exc.receipt, True, str(exc)
     except (Exception, Interrupted, KeyboardInterrupt) as exc:
         code = 130 if isinstance(exc, (Interrupted, KeyboardInterrupt, InterruptedRun)) else getattr(exc, 'exit_code', 2)
         forward_rollout_started = (engine.active_record or {}).get('stage') == 'rollout'
@@ -665,8 +685,17 @@ def _execute_guarded(engine, guard) -> EngineResult:
                 True, rollout_started, forward, 'none', receipt, 'verified',
                 guard.automatic.head.release.version, phase)
         if outcome == 'succeeded':
-            return EngineResult(0, (), True, True, 'succeeded', 'none', receipt, 'not_needed',
-                guard.prepared.manifest['version'], phase)
+            remedy_line = getattr(engine, 'post_apply_remedy', None)
+            if code != 0 and post_apply_stop is None:
+                # Interrupted or failed after the accepted rollout, during the 0108
+                # remedy or before its completion was recorded: the remedy's result is
+                # unknown and the next tick checks it again. Never report success.
+                from . import remedy_0108
+                post_apply_stop = remedy_line = remedy_0108.operator_line(remedy_0108.RUNNER_FAILED)
+            return EngineResult(code if post_apply_stop else 0, reasons if post_apply_stop else (),
+                True, True, 'succeeded', 'none', receipt, 'not_needed',
+                guard.prepared.manifest['version'], phase, post_apply_stop=post_apply_stop,
+                post_apply_remedy=remedy_line)
         if outcome == 'failed_available':
             require(ledger is not None and ledger.phase == 'failed_available'
                     and ledger.backup_seal is None and ledger.snapshot['pending'] is None
@@ -682,7 +711,7 @@ def _execute_guarded(engine, guard) -> EngineResult:
                 'not_needed' if accepted else 'recovery_required', None, phase)
         return EngineResult(code, reasons, transaction_started, rollout_started, forward, receipt=receipt)
     if guard.attempt is not None and not (getattr(guard, 'automatic', None) is not None and code == 0):
-        terminal = 'succeeded' if code == 0 else 'interrupted' if code == 130 else 'failed'
+        terminal = 'succeeded' if code == 0 or post_apply_stop else 'interrupted' if code == 130 else 'failed'
         try:
             guard.store.finish_attempt(replace(guard.attempt, outcome=terminal, finished_at=guard.clock(),
                 backup_proof_identity=guard.proof.sha256 if guard.proof else None,
@@ -691,5 +720,7 @@ def _execute_guarded(engine, guard) -> EngineResult:
             # Keep the reserved attempt as recovery evidence, don't invent a
             # terminal success or retry after state persistence failed.
             return EngineResult(2, (ReasonCode.RECOVERY_REQUIRED,), transaction_started, rollout_started,
-                                forward, fallback, path)
-    return EngineResult(code, reasons, transaction_started, rollout_started, forward, fallback, path)
+                                forward, fallback, path, post_apply_stop=post_apply_stop,
+                                post_apply_remedy=getattr(engine, 'post_apply_remedy', None))
+    return EngineResult(code, reasons, transaction_started, rollout_started, forward, fallback, path,
+                        post_apply_stop=post_apply_stop, post_apply_remedy=getattr(engine, 'post_apply_remedy', None))

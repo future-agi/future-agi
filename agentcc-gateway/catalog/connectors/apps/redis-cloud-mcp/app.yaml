@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "redis-cloud-mcp"
+version: "1.0.0"
+name: "Redis Cloud MCP Server"
+description: "Official Redis remote MCP server for inspecting hashes, streams, JSON docs, and Redis Cloud DBs."
+vendor:
+  name: "Redis"
+  domains:
+    - "redis.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "in-memory"
+  - "cache"
+  - "mcp"
+tags:
+  - "redis"
+  - "caching"
+  - "streams"
+  - "mcp"
+docsUrl: "https://redis.io/docs/latest/integrate/redis-mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://redis.io/docs/latest/integrate/redis-mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

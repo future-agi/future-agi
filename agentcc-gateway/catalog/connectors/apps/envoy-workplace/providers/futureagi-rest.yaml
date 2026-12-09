@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "envoy-workplace"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/envoy-workplace/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Envoy Workplace API key"
+      help: "API credential from your Envoy Workplace developer settings."
+      helpUrl: "https://developers.envoy.com/"
+  verify:
+    tool: "list_visitor_entries"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.envoy.com/"
+    format: "openapi-3"
+    sha256: "7efd2c9357d6f20883f763e6b556fb30b1436a75d0233df2906b942da9b55849"
+    licence: "Vendor API specification at envoy.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.envoy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

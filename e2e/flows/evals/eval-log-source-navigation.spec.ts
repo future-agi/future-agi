@@ -219,7 +219,7 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
       expect((await (await recheck).json() as LogBody).result.source_navigation)
         .toEqual(readySource(grandchildSpanId));
       await expect(drawer).toHaveCount(1, { timeout: UI_READY });
-      await expect(drawer.getByText('Trace ID :', { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(drawer.getByText('Trace ID:', { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(drawer.getByText(seeded.traceId, { exact: true })).toBeVisible();
       // The span pane prints the selected span's id: the grandchild, not the root the
       // drawer would select by default, nor its parent.

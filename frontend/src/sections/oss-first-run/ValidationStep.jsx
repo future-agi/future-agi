@@ -22,6 +22,7 @@ import CustomTooltip from "src/components/tooltip";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { statusColors } from "src/utils/runStatus";
+import { FI_BASE_URL } from "src/sections/common/commands/requestSnippets";
 import { useSetupChecks } from "src/api/ossSetup/oss-setup";
 import { HOST_API } from "src/config-global";
 import {
@@ -148,10 +149,8 @@ export default function ValidationStep({
       nextSteps({
         authenticated,
         accountExists,
-        // VITE_HOST_API, else http://localhost:<BACKEND_PORT>: the order the
-        // server's SDK snippet (FI_API_PUBLIC_URL) follows after BASE_URL.
-        apiUrl: HOST_API,
         collectorUrl,
+        apiUrl: FI_BASE_URL,
       }),
     [authenticated, accountExists, collectorUrl],
   );

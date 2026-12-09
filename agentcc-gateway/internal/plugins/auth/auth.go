@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
@@ -11,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 )
 
 // Plugin implements API key authentication as a pipeline plugin.
@@ -37,11 +39,31 @@ func (p *Plugin) IsAccessGate() bool { return true }
 
 // ProcessRequest validates the API key from the Authorization header.
 func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	if !p.enabled {
+	if middleware.ApplyInternalServiceIdentity(ctx, rc) {
+		// Defense in depth: routing must have chosen managed billing before
+		// any later plugin can reserve or dispatch. Never a BYOK fallback.
+		if rc.Metadata["billing_mode"] != models.BillingModeManaged {
+			return pipeline.ResultError(&models.APIError{Status: http.StatusForbidden,
+				Type: models.ErrTypePermission, Code: "billing_mode_restricted", Message: "Internal service request refused"})
+		}
 		return pipeline.ResultContinue()
 	}
 
-	if middleware.IsLicenseAuthorized(ctx) {
+	apiKey := authpkg.DelegatedPrincipal(ctx)
+	batchPrincipal := false
+	if apiKey == nil && p.keyStore != nil {
+		if bkID, bkOrg, ok := authpkg.BatchKeyPrincipal(ctx); ok {
+			batchPrincipal = true
+			if k := p.keyStore.Get(bkID); k != nil && k.IsActive() && p.keyStore.Identity(k).OrgID == bkOrg {
+				apiKey = p.keyStore.Snapshot(k)
+			}
+		}
+	}
+	if !p.enabled && apiKey == nil && !batchPrincipal {
+		return pipeline.ResultContinue()
+	}
+
+	if apiKey == nil && !batchPrincipal && middleware.IsLicenseAuthorized(ctx) {
 		rc.Metadata["key_type"] = "internal"
 		rc.Metadata["key_access_groups"] = "internal"
 		if claims := middleware.GetLicenseClaims(ctx); claims != nil {
@@ -53,35 +75,32 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 
-	// Extract Bearer token from Authorization header.
-	// The header is stored in request context metadata by the handler.
-	authHeader := rc.Metadata["authorization"]
-	if authHeader == "" {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"Invalid or missing API key",
-		))
+	// Only an in-process delegated context replaces the network key lookup.
+	// A key that authenticates nothing gets KeyAuth's answer
+	// (middleware.ErrUnauthorizedKey): what its format shows, never whether
+	// a gateway key exists, so a revoked key is answered as an unknown one.
+	rawKey := ""
+	if apiKey == nil && !batchPrincipal && p.keyStore != nil {
+		rawKey = extractBearerToken(rc.Metadata["authorization"])
+		if rawKey != "" {
+			// Config seeds cannot bypass the first persistent conflict check.
+			if p.keyStore.ConfigKeyPending(rawKey) {
+				return pipeline.ResultError(&models.APIError{Status: 503,
+					Type: models.ErrTypeServer, Code: "key_list_not_loaded", Message: "Waiting for the first control-plane key list"})
+			}
+			if p.keyStore.KeySyncPending(rawKey) {
+				return pipeline.ResultError(middleware.ErrGatewayStarting())
+			}
+			apiKey = p.keyStore.Snapshot(p.keyStore.Authenticate(rawKey))
+		}
 	}
-
-	rawKey := extractBearerToken(authHeader)
-	if rawKey == "" {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"Invalid or missing API key",
-		))
-	}
-
-	// Authenticate the key.
-	apiKey := p.keyStore.Authenticate(rawKey)
 	if apiKey == nil {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"Invalid or missing API key",
-		))
+		return pipeline.ResultError(middleware.ErrUnauthorizedKey(rawKey))
 	}
 
 	// Check key status.
 	if apiKey.Status == "revoked" {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"API key has been revoked",
-		))
+		return pipeline.ResultError(middleware.ErrUnauthorizedKey(rawKey))
 	}
 
 	if apiKey.IsExpired() {
@@ -96,39 +115,35 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		))
 	}
 
-	// Check model access.
-	if rc.Model != "" && !apiKey.CanAccessModel(rc.Model) {
-		return pipeline.ResultError(models.ErrForbidden(
-			"API key does not have access to model: " + rc.Model,
-		))
-	}
-
-	// Per-key IP restriction.
-	if len(apiKey.AllowedIPs) > 0 {
-		clientIP := net.ParseIP(rc.Metadata["client_ip"])
-		if clientIP == nil || !ipacl.CheckIP(clientIP, apiKey.AllowedIPs) {
-			return pipeline.ResultError(models.ErrForbidden(
-				"API key is not authorized from this IP address",
-			))
-		}
-	}
-
-	// Inspection authority comes from this authenticated key, not request or
-	// stored creator metadata. Direct/internal handlers also pass this seam;
-	// router dispatch alone would leave those calls without a canonical binding.
-	if rc.Inspection == nil {
-		rc.Inspection = models.InspectionFromContext(ctx)
-	}
-	if rc.Inspection != nil {
-		orgID := apiKey.Metadata["org_id"]
-		_, boundKey := rc.Inspection.Principal()
-		// Keys without an organization have no selected tenant policies. Keep
-		// their existing behavior, but never let them replace a bound principal.
-		if orgID != "" || boundKey != "" {
-			if !rc.Inspection.BindPrincipal(orgID, apiKey.ID) {
-				return pipeline.ResultError(models.ErrForbidden("Inspection principal does not match authenticated caller"))
+	// Check model access: the model named and, when a routing override sent
+	// the request to another model, that model too (OME-1005), so an alias
+	// never widens the key's allowed_models.
+	if rc.Model != "" {
+		for _, model := range rc.PolicyModels() {
+			if apiKey.CanAccessModel(model) {
+				continue
 			}
+			// Non-chat endpoints can reach this check without resolveRoute's
+			// eligibility verdict. Give them the same key-ACL answer.
+			code, reason := eligibility.CheckKeyACL(&eligibility.Input{
+				Model: model, Key: eligibility.KeyACL{AllowedModels: strings.Join(apiKey.AllowedModels, ",")},
+			})
+			if model != rc.Model {
+				// Name the model the caller asked for, not the routed one.
+				reason = "API key does not have access to model: " + rc.Model + " (it is routed to a model the key may not use)"
+			}
+			return pipeline.ResultError(&models.APIError{
+				Status: http.StatusForbidden, Type: models.ErrTypePermission,
+				Code: "model_not_permitted", Message: reason,
+				Metadata: map[string]string{"reason": code},
+			})
 		}
+	}
+
+	// Per-key IP restriction. KeyAuth applies the same rule on every key-gated
+	// path, including the routes that never run this pipeline.
+	if err := ipacl.CheckKeyIP(net.ParseIP(rc.Metadata["client_ip"]), apiKey.AllowedIPs); err != nil {
+		return pipeline.ResultError(err)
 	}
 
 	// Note: provider ACL (CanAccessProvider) is not checked here because
@@ -148,28 +163,27 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		rc.Metadata["auth_denied_tools"] = strings.Join(apiKey.DeniedTools, ",")
 	}
 
-	// Populate RequestContext with key info.
-	rc.Metadata["auth_key_id"] = apiKey.ID
-	rc.Metadata["auth_key_name"] = apiKey.Name
-	rc.Metadata["auth_key_owner"] = apiKey.Owner
-
-	// Copy key metadata to request context.
+	// Copy the key's metadata labels to the request context, then write the
+	// key's identity and authority after them.
 	slog.Debug("auth plugin: key metadata",
 		"key_id", apiKey.ID,
 		"key_name", apiKey.Name,
 		"metadata_len", len(apiKey.Metadata),
 	)
-	for k, v := range apiKey.Metadata {
-		// The key's own type is authoritative: a stored metadata entry named
-		// "type" must never become key_type, which decides the providers a
-		// key may use, failover, fallback, mirroring and credits.
-		if k == "type" {
+	// The locked snapshot keeps the labels, authority and ACLs from the
+	// same update; delegated principals are immutable.
+	metadata := apiKey.Metadata
+	for k, v := range metadata {
+		// A reserved name is never a label: "type" would replace key_type, so
+		// "byok" or "internal" would skip a managed key's credit check and
+		// "internal" its request log; id, name and owner would read as the
+		// key's identity. Authority entries are written below.
+		if authpkg.IsReservedMetadataKey(k) {
 			continue
 		}
 		rc.Metadata["key_"+k] = v
 	}
-	// Written after the metadata copy so no stored entry can replace it.
-	rc.Metadata["key_type"] = apiKey.KeyType
+	writeKeyAuthority(rc, apiKey, metadata)
 
 	// Set user ID from key owner if not already set.
 	if rc.UserID == "" {
@@ -177,6 +191,34 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// authorityMetadataKeys are the reserved key metadata entries the gateway
+// reads as authority (org_id, user_id, access_groups, role, team, allow_policy_override, workspace_id).
+var authorityMetadataKeys = authpkg.AuthorityMetadataKeys()
+
+// writeKeyAuthority writes what the request knows about its key from the key
+// itself, after the metadata labels, so no label can stand in for it. Each
+// authority entry is the key's own value, or absent when the key has none:
+// nothing written earlier for another key survives.
+func writeKeyAuthority(rc *models.RequestContext, apiKey *authpkg.APIKey, metadata map[string]string) {
+	rc.Metadata["auth_key_id"] = apiKey.ID
+	rc.Metadata["auth_key_name"] = apiKey.Name
+	rc.Metadata["auth_key_owner"] = apiKey.Owner
+	rc.Metadata["key_type"] = apiKey.KeyType
+	for _, name := range authorityMetadataKeys {
+		if v, ok := metadata[name]; ok {
+			rc.Metadata["key_"+name] = v
+		} else {
+			delete(rc.Metadata, "key_"+name)
+		}
+	}
+	// A key's platform-set billing; only a value this build applies is written.
+	if metadata["billing"] == models.BillingPlatformFunded {
+		rc.Metadata[models.MetadataKeyBilling] = models.BillingPlatformFunded
+	} else {
+		delete(rc.Metadata, models.MetadataKeyBilling)
+	}
 }
 
 // ProcessResponse is a no-op for auth.

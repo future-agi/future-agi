@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from model_hub.models.choices import StatusType
 from model_hub.models.run_prompt import RunPrompter
+from model_hub.utils.run_prompt_cell_status import fail_running_run_prompt_cells
 from model_hub.views.run_prompt import RunPrompts
 from tfc.temporal import temporal_activity
 from tfc.utils.distributed_locks import distributed_lock_manager
@@ -25,7 +26,6 @@ run_prompt_tracker.key_prefix = "running_prompt:"
 def process_not_started_prompt(run_prompt_id):
     """Process a newly created run prompt with distributed tracking."""
     close_old_connections()
-    tracking_key = f"prompt_{run_prompt_id}"
 
     logger.info(
         "process_not_started_prompt_starting",
@@ -118,7 +118,7 @@ def process_not_started_prompt(run_prompt_id):
         close_old_connections()
 
 
-def process_editing_prompt(run_prompt_id):
+def process_editing_prompt(run_prompt_id, row_ids=None):
     """Process an edited/re-run prompt with distributed tracking."""
     close_old_connections()
 
@@ -172,7 +172,10 @@ def process_editing_prompt(run_prompt_id):
                     run_prompt_id=str(run_prompt_id),
                 )
                 runner = RunPrompts(run_prompt_id=run_prompt_id)
-                runner.run_prompt(edit_mode=True)
+                if row_ids is None:
+                    runner.run_prompt(edit_mode=True)
+                else:
+                    runner.run_prompt(edit_mode=True, row_ids=row_ids)
                 logger.info(
                     "process_editing_prompt_completed",
                     run_prompt_id=str(run_prompt_id),
@@ -263,7 +266,10 @@ def process_prompts_single(prompt):
         if prompt_type == "not_started":
             process_not_started_prompt(prompt_id)
         elif prompt_type == "editing":
-            process_editing_prompt(prompt_id)
+            if "row_ids" in prompt:
+                process_editing_prompt(prompt_id, row_ids=prompt["row_ids"])
+            else:
+                process_editing_prompt(prompt_id)
         else:
             logger.error(
                 "process_prompts_single_unknown_type",
@@ -332,14 +338,19 @@ def recover_stuck_run_prompts():
 
             # Mark stuck prompts as FAILED
             # They've been running for > threshold hours without update, likely dead
-            RunPrompter.objects.filter(id__in=stuck_prompts).update(
-                status=StatusType.FAILED.value
-            )
+            RunPrompter.objects.filter(
+                id__in=stuck_prompts, status=StatusType.RUNNING.value
+            ).update(status=StatusType.FAILED.value)
 
             # Clean up distributed tracker entries for stuck prompts
             for prompt_id in stuck_prompts:
                 run_prompt_tracker.mark_completed(prompt_id)
                 run_prompt_tracker.clear_cancel_flag(prompt_id)
+
+            # Their cells would otherwise stay "running" under a Failed column
+            fail_running_run_prompt_cells(
+                stuck_prompts, reason="Run timed out. Please rerun this prompt."
+            )
 
             logger.info(
                 "recover_stuck_run_prompts_marked_failed",

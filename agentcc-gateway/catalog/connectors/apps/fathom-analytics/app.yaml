@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fathom-analytics"
+version: "1.0.0"
+name: "Fathom Analytics"
+description: "Cookie-free GDPR-compliant website analytics with custom events and aggregations."
+vendor:
+  name: "Conva Ventures"
+  domains:
+    - "usefathom.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "web-analytics"
+  - "privacy-analytics"
+  - "traffic"
+tags:
+  - "fathom-analytics"
+  - "gdpr"
+  - "web-traffic"
+  - "events"
+docsUrl: "https://usefathom.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://usefathom.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

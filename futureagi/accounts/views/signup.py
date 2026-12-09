@@ -1,7 +1,9 @@
 import binascii
 import ipaddress
 import os
+import uuid
 from datetime import timedelta
+from typing import Any
 
 import requests
 import structlog
@@ -10,7 +12,6 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import (
     PasswordResetTokenGenerator,
-    default_token_generator,
 )
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -20,26 +21,29 @@ from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import (
-    _CACHE_UNAVAILABLE_ERRORS,
-    _cache_transport_category,
-    _cache_unavailable_metadata,
+    allows_no_organization,
+    allows_no_workspace,
     decrypt_message,
     generate_encrypted_message,
-    login_service_unavailable_result,
 )
-from accounts.models import OrgApiKey, User
+from accounts.invitation_authentication import InvitationAuthentication
+from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
-    PASSWORD_RESET_ORIGIN,
-    PASSWORD_RESET_PURPOSE,
+    PASSWORD_RESET_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     AuthToken,
+    AuthTokenOrigin,
     AuthTokenType,
 )
 from accounts.models.organization import Organization
@@ -64,6 +68,20 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services.auth_cache import (
+    cache_access_token,
+    revoke_cached_access_token,
+)
+from accounts.services.hard_erase_lifecycle import identity_keys, lifecycle_lock
+from accounts.services.identity_issuance import _exists, issue_membership
+from accounts.services.invitation_links import (
+    invitation_matches,
+    is_legacy_invitation_token,
+    make_invitation_token,
+    pending_invitation,
+    read_invitation_token,
+)
+from accounts.services.offboarding import actor_outranks, offboard_organization_member
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -74,10 +92,6 @@ from accounts.utils import (
     build_password_reset_link,
     first_signup,
     refresh_pending_invite_expiration,
-)
-from accounts.views.workspace_management import (
-    clear_user_redis_cache,
-    is_last_active_owner,
 )
 from analytics.utils import (
     MixpanelEvents,
@@ -97,6 +111,7 @@ from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
+from tfc.utils.tenant_scope import counts_as_member
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -115,16 +130,40 @@ _THROTTLED_ERROR_RESPONSES = {
 
 
 def oss_reset_unavailable_message() -> str:
-    """What a self-hosted install without email delivery answers a reset
-    request with: the recovery command for the setup it runs in."""
-    command = manage_py_command("reset_password --email <address>")
+    """What a self-hosted install without email delivery tells the person who
+    asked for a reset. They are signed out and usually cannot reach the host,
+    so they only learn who can help; the recovery steps go to the server log
+    (``log_oss_reset_unavailable``)."""
     return (
-        "Email delivery is not configured on this deployment, so the reset link "
-        "cannot be sent. An administrator can set a new password from the host "
-        f"with `{command}`, or configure email (MAILGUN_API_KEY). Setting "
-        "OSS_RETURN_PASSWORD_RESET_LINK=true returns reset links in the browser "
-        "instead — only on a network where every caller is already trusted, "
-        "since the link takes over the account it names."
+        "This site can't send email, so we couldn't send a reset link. "
+        "Ask your administrator to reset your password."
+    )
+
+
+def log_oss_reset_unavailable() -> None:
+    """Give the host's administrator the recovery steps for the setup this
+    install runs in. Names no account and carries no token: the same entry is
+    logged whether or not the address has an account here."""
+    logger.warning(
+        "password_reset_email_unavailable",
+        recovery_command=manage_py_command("reset_password --email <address>"),
+        email_setting="MAILGUN_API_KEY",
+        link_in_response_setting="OSS_RETURN_PASSWORD_RESET_LINK",
+        hint=(
+            "A password reset was requested but this deployment cannot send "
+            "email. Set a new password from the host with the command in "
+            "recovery_command, or configure email (MAILGUN_API_KEY). "
+            "OSS_RETURN_PASSWORD_RESET_LINK=true returns reset links in the "
+            "browser instead; use it only on a network where every caller is "
+            "already trusted, since the link takes over the account it names."
+        ),
+    )
+
+
+def _oss_reset_unavailable_response():
+    log_oss_reset_unavailable()
+    return _gm.success_response(
+        {"message": oss_reset_unavailable_message(), "email_unavailable": True}
     )
 
 
@@ -154,6 +193,52 @@ class AccountActivationTokenGenerator(PasswordResetTokenGenerator):
 
 
 account_activation_token = AccountActivationTokenGenerator()
+
+INVALID_ACTIVATION_LINK_MESSAGE = "Activation link is invalid or has expired."
+
+
+def _invalid_activation_link():
+    # One answer for every refused link (unreadable, naming an account that
+    # is not here or someone else's, already used, expired) so the endpoint
+    # tells no one which it saw.
+    return _gm.bad_request(INVALID_ACTIVATION_LINK_MESSAGE)
+
+
+def _link_account_id(uidb64):
+    """The account id the uid half of an emailed link names, or None when it
+    cannot be read. No account is looked up here."""
+    try:
+        return uuid.UUID(force_str(urlsafe_base64_decode(uidb64)))
+    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError):
+        return None
+
+
+class _LinkedAccount:
+    """What an activation token is signed over: an account id and whether
+    the account was active, so a token can be checked before any read."""
+
+    def __init__(self, pk, is_active):
+        self.pk = pk
+        self.is_active = is_active
+
+
+def _activation_link_user_id(uidb64, token):
+    """The account id an activation link names once its token checks out for
+    that id, or None.
+
+    No account is looked up here: whether the uid names an account stays out
+    of the answer, so an unknown uid is refused like any bad token. The caller
+    checks the token again on the stored account.
+    """
+    user_id = _link_account_id(uidb64)
+    if user_id is None or not token:
+        return None
+    for state in (False, True):
+        # The generator reads only pk and is_active from what it is given.
+        account: Any = _LinkedAccount(user_id, state)
+        if account_activation_token.check_token(account, str(token)):
+            return user_id
+    return None
 
 
 def _recaptcha_refused(reason, level="warning", **fields):
@@ -453,6 +538,7 @@ def _login_payload(user):
     request_body=SignupRequestSerializer,
     responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
 )
+@allows_no_organization
 @api_view(["POST"])
 @validated_api_request(
     request_serializer=SignupRequestSerializer,
@@ -601,6 +687,7 @@ def user_signup(request):
     request_body=LogoutRequestSerializer,
     responses={200: AccountsMessageResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
 )
+@allows_no_organization
 @api_view(["POST"])
 @validated_api_request(
     request_serializer=LogoutRequestSerializer,
@@ -628,39 +715,14 @@ def user_logout(request):
 
         auth_token_obj.is_active = False
         auth_token_obj.save()
-        cache.delete(f"access_token_{token_id}")
-
-        # The session's refresh credential, when the client sends it, ends with
-        # it. Only a refresh row of this same account is retired, so other
-        # sessions keep working; anything unreadable is ignored.
-        encrypted_refresh = request.validated_data.get("refresh")
-        if encrypted_refresh:
-            try:
-                refresh_id = decrypt_message(encrypted_refresh).get("id")
-                if refresh_id and AuthToken.objects.filter(
-                    id=refresh_id,
-                    auth_type=AuthTokenType.REFRESH.value,
-                    user_id=auth_token_obj.user_id,
-                    is_active=True,
-                ).update(is_active=False):
-                    cache.delete(f"refresh_token_{refresh_id}")
-            except (
-                AuthenticationFailed,
-                AttributeError,
-                TypeError,
-                ValueError,
-                ValidationError,
-            ) as e:
-                # Not a refresh token of ours (undecryptable, or an id that is
-                # not a UUID): nothing to retire.
-                logger.warning("logout_refresh_not_retired", error=type(e).__name__)
-
+        revoke_cached_access_token(token_id, cache_backend=cache)
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
         logger.exception("Error in user logout")
         return _gm.bad_request("Error in user logout.")
 
 
+@allows_no_organization
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def activate_account(request, uidb64, token):
@@ -684,42 +746,29 @@ def activate_account(request, uidb64, token):
         cache.set(rate_key, attempts + 1, timeout=60)
 
     try:
-        # Malformed base64, UTF-8 or UUID identifiers are an invalid link.
-        try:
-            uid = force_str(urlsafe_base64_decode(uidb64))
-            user = User.objects.get(pk=uid)
-        except (
-            binascii.Error,
-            TypeError,
-            UnicodeDecodeError,
-            ValueError,
-            ValidationError,
-        ):
-            return _gm.bad_request("Activation link is invalid or has expired.")
+        # Malformed, unknown and foreign uids are refused like a bad token.
+        user_id = _activation_link_user_id(uidb64, token)
+        if user_id is None:
+            return _invalid_activation_link()
 
-        # Check if the token is valid
-        if account_activation_token.check_token(user, token):
-            # Use transaction to ensure atomicity of account activation
-            with transaction.atomic():
-                # Only an account that has never been active is activated here.
-                # Re-read it under a lock so a concurrent activation is seen; a
-                # deactivated account stays inactive and gets the same answer
-                # as an invalid link. Nothing has been written yet.
-                user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-                if user.is_active or user.ever_activated:
-                    return _gm.bad_request("Activation link is invalid or has expired.")
+        # The account is read only once a valid link for it is in hand. The
+        # token is checked again on the stored account, so a link that was
+        # already used (the account is active now) is refused the same way.
+        user = User.objects.filter(pk=user_id).first()
 
+        if user is not None and account_activation_token.check_token(user, token):
+            # Allocate the new identity before acquiring the complete entry set.
+            organization = Organization(
+                name=user.email.split("@")[0] + " Org", region=settings.REGION
+            )
+            with lifecycle_lock(
+                keys=identity_keys(organizations=[organization.pk], people=[user.pk])
+            ):
+                _exists(User, user.pk, "default")
                 # Activate the user and save the new status
                 user.is_active = True
 
-                # Extract initials from the email
-                username, domain = user.email.split("@")
-                initials = username + " Org"
-
-                # Create a new organization with the initials
-                organization = Organization.objects.create(
-                    name=initials, region=settings.REGION
-                )
+                organization.save(force_insert=True)
 
                 user.organization = organization
                 user.organization_role = OrganizationRoles.OWNER.value
@@ -731,7 +780,9 @@ def activate_account(request, uidb64, token):
                 )
                 from tfc.constants.levels import Level
 
-                OrganizationMembership.objects.get_or_create(
+                issue_membership(
+                    OrganizationMembership.objects,
+                    "get_or_create",
                     user=user,
                     organization=organization,
                     defaults={
@@ -744,23 +795,14 @@ def activate_account(request, uidb64, token):
                 # create organization subscription (skipped when ee is absent)
                 if create_organization_subscription_if_not_exists is not None:
                     create_organization_subscription_if_not_exists(organization)
-                # Use .exists() for efficiency instead of len()
-                if not OrgApiKey.no_workspace_objects.filter(
-                    organization=organization, type="system", enabled=True
-                ).exists():
-                    OrgApiKey.no_workspace_objects.create(
-                        organization=organization, type="system"
-                    )
 
             return Response(
                 {"message": "Account successfully activated."},
                 status=status.HTTP_200_OK,
             )
         else:
-            return _gm.bad_request("Activation link is invalid or has expired.")
+            return _invalid_activation_link()
 
-    except User.DoesNotExist:
-        return _gm.bad_request("User does not exist.")
     except Exception:
         logger.exception("Error during account activation")
         return _gm.internal_server_error_response(
@@ -788,6 +830,7 @@ def _signs_in_with_sso(user) -> bool:
         **_THROTTLED_ERROR_RESPONSES,
     },
 )
+@allows_no_organization
 @api_view(["POST"])
 @validated_api_request(
     request_serializer=PasswordResetInitiateRequestSerializer,
@@ -826,25 +869,19 @@ def initiate_password_reset(request):
                     and not oss_reset_link_in_response()
                     and not email_delivery_configured()
                 ):
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
+                    return _oss_reset_unavailable_response()
 
-                # Send reset password email
-                # Generate a token
-                access_token = AuthToken.objects.create(
+                # A reset link is its own token type: no bearer path accepts
+                # it, and reset confirmation accepts nothing else.
+                reset_token = AuthToken.objects.create(
                     user=user,
-                    auth_type=AuthTokenType.ACCESS.value,
+                    auth_type=AuthTokenType.PASSWORD_RESET.value,
                     is_active=True,
                     last_used_at=timezone.now(),
                     auth_origin=PASSWORD_RESET_ORIGIN,
                 )
                 token = generate_encrypted_message(
-                    {
-                        "user_id": str(user.id),
-                        "id": str(access_token.id),
-                        "purpose": PASSWORD_RESET_PURPOSE,
-                    }
+                    {"user_id": str(user.id), "id": str(reset_token.id)}
                 )
 
                 # Generate uidb64
@@ -893,9 +930,7 @@ def initiate_password_reset(request):
                 if oss_reset_link_in_response():
                     return _gm.bad_request(f"No account found for {email}.")
                 if not email_delivery_configured():
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
+                    return _oss_reset_unavailable_response()
             # Don't disclose that the user doesn't exist ,we just send a sucess response
             return _gm.success_response(
                 {
@@ -906,11 +941,48 @@ def initiate_password_reset(request):
     return _gm.bad_request("An error occurred, please try again.")
 
 
+INVALID_RESET_LINK_MESSAGE = (
+    "This password reset link is invalid or has expired. Please request a new one."
+)
+
+
+def _invalid_reset_link():
+    # One answer for every refused link (unknown, a login or refresh token,
+    # used, expired, someone else's, or naming an account that is not here)
+    # so the endpoint tells no one which it saw.
+    return _gm.forbidden_response(INVALID_RESET_LINK_MESSAGE)
+
+
+def _reset_link_ids(uidb64, token):
+    """The account id and token row id a reset link names, or None.
+
+    None for a link that cannot be read or whose two halves name different
+    accounts. No account is looked up here: whether the uid names an account
+    stays out of the answer, so an unknown uid is refused like any bad link.
+    """
+    user_id = _link_account_id(uidb64)
+    if user_id is None:
+        return None
+    try:
+        claims = decrypt_message(str(token))
+    except AuthenticationFailed:
+        return None
+    try:
+        token_id = uuid.UUID(str(claims.get("id")))
+        claimed_user_id = uuid.UUID(str(claims.get("user_id")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if claimed_user_id != user_id:
+        return None
+    return user_id, token_id
+
+
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetConfirmRequestSerializer,
     responses={200: AccountsMessageResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
 )
+@allows_no_organization
 @api_view(["POST"])
 @validated_api_request(
     request_serializer=PasswordResetConfirmRequestSerializer,
@@ -923,61 +995,38 @@ def reset_password_confirm(request, uidb64, token):
     repeat_password = request.validated_data.get("repeat_password")
 
     try:
-        # Malformed base64, UTF-8 or UUID identifiers are an invalid link.
-        try:
-            uid = force_str(urlsafe_base64_decode(uidb64))
-            user = User.objects.get(pk=uid)
-        except (
-            binascii.Error,
-            TypeError,
-            UnicodeDecodeError,
-            ValueError,
-            ValidationError,
-        ):
-            return _gm.bad_request("Invalid reset link.")
+        # Malformed, unknown and foreign uids are refused like a bad token.
+        link_ids = _reset_link_ids(uidb64, token)
+        if link_ids is None:
+            return _invalid_reset_link()
+        user_id, token_id = link_ids
 
-        # A token that does not decrypt (e.g. the literal "None") is an
-        # invalid link, answered like the other malformed-token cases.
-        try:
-            decrypted_token_obj = decrypt_message(str(token))
-        except AuthenticationFailed:
-            return _gm.bad_request("Invalid token.")
-        user_id = decrypted_token_obj.get("user_id")
-        token_id = decrypted_token_obj.get("id")
-
-        # Only a token minted for a reset link sets a password here. A sign-in
-        # access or refresh token, or a link minted before links carried a
-        # purpose, gets the same answer as a token that does not decrypt.
-        if decrypted_token_obj.get("purpose") != PASSWORD_RESET_PURPOSE:
-            return _gm.bad_request("Invalid token.")
-
-        if not user_id or not token_id:
-            return _gm.bad_request("Invalid token.")
-
-        try:
-            auth_token_obj = AuthToken.objects.get(
-                id=token_id, auth_type=AuthTokenType.ACCESS.value
+        # Only a live reset link issued to this very user: the row's type,
+        # owner and age decide, not just what the payload says.
+        reset_token = (
+            AuthToken.objects.filter(
+                id=token_id,
+                user_id=user_id,
+                auth_type=AuthTokenType.PASSWORD_RESET.value,
+                is_active=True,
+                created_at__gte=timezone.now()
+                - timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_TIME_IN_MINUTES),
             )
-        except AuthToken.DoesNotExist:
-            return _gm.forbidden_response("Invalid token id.")
+            .exclude(auth_origin=AuthTokenOrigin.SAML)
+            .first()
+        )
+        if reset_token is None:
+            return _invalid_reset_link()
 
-        if auth_token_obj.auth_origin == "saml":
-            return _gm.forbidden_response("Invalid token.")
+        # The account is read only once a live link for it is in hand.
+        user = User.objects.filter(pk=user_id).first()
+        if user is None:
+            return _invalid_reset_link()
 
+        # The user can correct these, so they leave the link usable.
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
-        if (
-            not auth_token_obj.is_active
-            or auth_token_obj.last_used_at
-            < timezone.now() - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES)
-        ):
-            return _gm.forbidden_response("Token has expired.")
-
-        if str(user_id) != str(user.id):
-            return _gm.forbidden_response("Invalid token.")
-
-        # Set the new password and save the user object
         try:
             validate_password(new_password)
         except ValidationError as e:
@@ -1029,60 +1078,82 @@ def reset_password_confirm(request, uidb64, token):
             )
             AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
 
-            # Read after the refresh rows are retired, so this also covers an
-            # access row a concurrent refresh created meanwhile.
-            access_ids = list(
+        with transaction.atomic():
+            # Spend the link before the password changes: of two requests
+            # racing with one link only one updates the row. A failure below
+            # rolls this back, so the link survives a reset that did not happen.
+            if (
                 AuthToken.objects.filter(
-                    user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
+                    id=reset_token.id,
+                    auth_type=AuthTokenType.PASSWORD_RESET.value,
+                    is_active=True,
+                ).update(is_active=False)
+                != 1
+            ):
+                return _invalid_reset_link()
+
+            user.password = make_password(new_password)
+            user.is_active = True
+            user.save()
+
+            # Any other reset link still out for this user dies with this one.
+            AuthToken.objects.filter(
+                user=user,
+                is_active=True,
+                auth_type=AuthTokenType.PASSWORD_RESET.value,
+            ).update(is_active=False)
+
+            # Revoke both session credentials so remembered browsers cannot
+            # exchange a pre-reset refresh token for a new access token.
+            token_ids = list(
+                AuthToken.objects.filter(
+                    user=user,
+                    is_active=True,
+                    auth_type__in=[
+                        AuthTokenType.ACCESS.value,
+                        AuthTokenType.REFRESH.value,
+                    ],
                 ).values_list("id", flat=True)
             )
-            AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
-        for refresh_id in refresh_ids:
-            cache.delete(f"refresh_token_{refresh_id}")
-        for access_id in access_ids:
-            cache.delete(f"access_token_{access_id}")
-        # Verification attempts counted before the reset no longer count
-        # against the account's second-factor limits.
-        clear_account_limits(user)
-        # A sign-in that passed the old password and still waits for its
-        # second factor cannot finish now (marked again, after the commit).
-        invalidate_challenges(user)
+            for token_id in token_ids:
+                revoke_cached_access_token(str(token_id), cache_backend=cache)
+                cache.delete(f"refresh_token_{str(token_id)}")
+
+            AuthToken.objects.filter(id__in=token_ids).update(is_active=False)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
         )
 
-    except User.DoesNotExist:
-        return _gm.bad_request("User does not exist.")
     except (ValueError, TypeError):
         # Invalid UUID format or type error
-        return _gm.bad_request("Invalid reset link.")
+        return _invalid_reset_link()
     except Exception as e:
         # Check if it's a base64 decoding error
         if "binascii" in str(type(e).__module__) or "Incorrect padding" in str(e):
-            return _gm.bad_request("Invalid reset link.")
+            return _invalid_reset_link()
         logger.exception("Error during password reset confirmation")
         return _gm.internal_server_error_response("An unexpected error occurred.")
 
 
-def _activate_memberships(user):
-    """Activate org & workspace memberships for *user* (fallback when invite is
-    missing or expired)."""
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
+# One answer for every invitation link that cannot be read, whatever the
+# reason, so the answer never says which check failed. It tells the person
+# what to do next.
+INVITATION_LINK_REFUSAL = (
+    "This invitation link is invalid or has expired. "
+    "Ask the person who invited you to send it again from Settings > Members."
+)
 
-    OrganizationMembership.all_objects.filter(
-        user=user,
-        organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
-
-    WorkspaceMembership.no_workspace_objects.filter(
-        user=user,
-        workspace__organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
+# A link mailed before invitations were bound to one invite carries a token of
+# another shape. It gets its own sentence, chosen from the token alone before
+# the account id is read, so the answer is the same whether or not the account
+# or an invitation exists.
+INVITATION_LINK_OUTDATED = (
+    "This invitation link is from before an update. "
+    "Ask the person who invited you to send it again."
+)
+INVITATION_LINK_OUTDATED_CODE = "invitation_link_outdated"
 
 
 @swagger_auto_schema(
@@ -1097,7 +1168,9 @@ def _activate_memberships(user):
     request_body=AcceptInvitationRequestSerializer,
     responses={200: AccountsTokenPairResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
 )
+@allows_no_organization
 @api_view(["GET", "POST"])
+@authentication_classes([InvitationAuthentication])
 @validated_api_request(
     request_serializer=AcceptInvitationRequestSerializer,
     responses={200: AccountsTokenPairResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -1110,38 +1183,66 @@ def accept_invitation_mail(request, uidb64, token):
 
     GET  — validate the token without consuming it. Returns org info so the
            frontend can render a "Set Password" page.
-    POST — set the user's password, activate the account, accept the invite,
+    POST — accept the invite, set the user's password, activate the account,
            and return JWT tokens for auto-login.
     """
     try:
-        uid = force_str(urlsafe_base64_decode(uidb64))
-        user = User.objects.select_related("organization").get(pk=uid)
+        return _accept_invitation_mail(request, uidb64, token)
+    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError, ValidationError):
+        return _gm.bad_request(INVITATION_LINK_REFUSAL)
+    except User.DoesNotExist:
+        return _gm.bad_request(INVITATION_LINK_REFUSAL)
+    except Exception:
+        logger.exception("Error processing invitation acceptance")
+        return _gm.internal_server_error_response(
+            "An error occurred while processing the invitation."
+        )
 
-        if not default_token_generator.check_token(user, token):
-            return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        # A deactivated account stays inactive. Its link gets the same answer
-        # as an invalid one, so the response does not tell the two apart.
-        if user.is_deactivated:
-            return _gm.bad_request("Invitation link is invalid or has expired.")
+def _accept_invitation_mail(request, uidb64, token):
+    if is_legacy_invitation_token(token):
+        return _gm.custom_error_response(
+            status.HTTP_400_BAD_REQUEST,
+            INVITATION_LINK_OUTDATED,
+            code=INVITATION_LINK_OUTDATED_CODE,
+        )
+    # Catch failures OUTSIDE this transaction so accept() cannot partially
+    # activate memberships or consume the password-reset token on refusal.
+    uid = force_str(urlsafe_base64_decode(uidb64))
+    snapshot = User.objects.get(pk=uid)
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
-        # ------------------------------------------------------------------
-        # Check if invite was cancelled - OrganizationInvite must be pending
-        # ------------------------------------------------------------------
-        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    try:
+        payload = read_invitation_token(token, uid)
+    except ValueError:
+        return _gm.bad_request(INVITATION_LINK_REFUSAL)
+    snapshot_invite = OrganizationInvite.objects.filter(
+        pk=payload.get("invite"),
+        organization_id=payload.get("organization"),
+        target_email__iexact=snapshot.email,
+        status=InviteStatus.PENDING,
+    ).first()
+    if not invitation_matches(payload, snapshot_invite, snapshot):
+        return _gm.bad_request("This invitation has been cancelled or expired.")
+    from accounts.services.hard_erase import _refuse
+    from accounts.services.hard_erase_issuance_entry import issuance_entry
 
-        org = user.organization
-        if not org:
-            return _gm.bad_request("Invitation link is invalid or has expired.")
-
-        invite_exists = OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            organization=org,
-            status=InviteStatus.PENDING,
-        ).exists()
-
-        if not invite_exists:
+    with issuance_entry(
+        organizations=[snapshot_invite.organization_id],
+        people=[uid, snapshot_invite.invited_by_id],
+    ):
+        users = User.objects.select_related("organization")
+        invites = OrganizationInvite.objects.select_related("organization")
+        if request.method == "POST":
+            users = users.select_for_update(of=("self",))
+            invites = invites.select_for_update(of=("self",))
+        user = users.get(pk=uid)
+        invite = invites.filter(pk=snapshot_invite.pk).first()
+        if invite is not None and invite.invited_by_id != snapshot_invite.invited_by_id:
+            _refuse("invitation identities changed; retry the whole transaction")
+        if not invitation_matches(payload, invite, user):
             return _gm.bad_request("This invitation has been cancelled or expired.")
+        org = invite.organization
 
         # ------------------------------------------------------------------
         # Security check: If another user is logged in, reject the request.
@@ -1163,7 +1264,11 @@ def accept_invitation_mail(request, uidb64, token):
                 # Token decryption failed - ignore and continue (treat as unauthenticated)
                 pass
 
-        org = user.organization
+        recipient_authenticated = (
+            getattr(request.user, "is_authenticated", False)
+            and getattr(request.user, "pk", None) == user.pk
+            and auth_header.startswith("Bearer ")
+        )
         org_name = org.display_name if org.display_name else org.name
 
         # ------------------------------------------------------------------
@@ -1176,6 +1281,8 @@ def accept_invitation_mail(request, uidb64, token):
                     "valid": True,
                     "email": user.email,
                     "org_name": org_name,
+                    "requires_password": not user.is_active,
+                    "requires_login": user.is_active and not recipient_authenticated,
                 },
                 status=status.HTTP_200_OK,
             )
@@ -1183,53 +1290,32 @@ def accept_invitation_mail(request, uidb64, token):
         # ------------------------------------------------------------------
         # POST — set password, activate, accept invite, return JWT tokens.
         # ------------------------------------------------------------------
-        new_password = request.validated_data.get("new_password")
-        repeat_password = request.validated_data.get("repeat_password")
+        if user.is_active:
+            # A formerly inactive account may have accepted a different invite.
+            # Invitation links must not bypass an active account's login/2FA.
+            if not recipient_authenticated:
+                return _gm.custom_error_response(
+                    status.HTTP_403_FORBIDDEN,
+                    "Sign in as the invited recipient to continue.",
+                    code="invitation_login_required",
+                )
+        else:
+            new_password = request.validated_data.get("new_password")
+            repeat_password = request.validated_data.get("repeat_password")
+            if not new_password or not repeat_password:
+                return _gm.bad_request("Both password fields are required.")
+            if new_password != repeat_password:
+                return _gm.bad_request("Passwords do not match.")
+            try:
+                validate_password(new_password)
+            except ValidationError as e:
+                return _gm.bad_request("\n".join(e.messages))
 
-        if not new_password or not repeat_password:
-            return _gm.bad_request("Both password fields are required.")
-
-        if new_password != repeat_password:
-            return _gm.bad_request("Passwords do not match.")
-
-        try:
-            validate_password(new_password)
-        except ValidationError as e:
-            return _gm.bad_request("\n".join(e.messages))
-
-        with transaction.atomic():
-            # Re-read the account under a lock so a deactivation, or another
-            # accept of this link, since the checks above is seen here. Every
-            # refusal comes before anything is written.
-            user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-            link_still_valid = default_token_generator.check_token(user, token)
-            if user.is_deactivated or not link_still_valid:
-                return _gm.bad_request("Invitation link is invalid or has expired.")
-
+        invite.accept(user)
+        if not user.is_active:
             user.password = make_password(new_password)
             user.is_active = True
-            user.save()  # this consumes the token
-
-            # Accept the invite — activates OrganizationMembership and
-            # WorkspaceMembership records created during dual-write.
-            invite = OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=org,
-                status=InviteStatus.PENDING,
-            ).first()
-            if invite:
-                try:
-                    invite.accept(user)
-                except ValueError:
-                    # accept() re-reads the invite under its lock. Only one
-                    # still pending has expired; a cancel or another accept
-                    # committed meanwhile keeps its status and grants nothing.
-                    if invite.status == InviteStatus.PENDING:
-                        invite.status = InviteStatus.EXPIRED
-                        invite.save(update_fields=["status"])
-                        _activate_memberships(user)
-            else:
-                _activate_memberships(user)
+            user.save(update_fields=["password", "is_active"])
 
         # Set selected org so the auth layer picks it up on first request.
         user.update_config(
@@ -1266,10 +1352,12 @@ def accept_invitation_mail(request, uidb64, token):
         access_encrypted = generate_encrypted_message(
             {"user_id": str(user.id), "id": str(access_obj.id)}
         )
-        cache.set(
-            f"access_token_{access_obj.id}",
-            {"token": access_encrypted, "user": user},
+        cache_access_token(
+            access_obj.id,
+            access_encrypted,
+            user,
             timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            cache_backend=cache,
         )
 
         # Determine if user has completed onboarding (role questionnaire).
@@ -1286,18 +1374,6 @@ def accept_invitation_mail(request, uidb64, token):
                 "is_first_login": not onboarding_completed,
             },
             status=status.HTTP_200_OK,
-        )
-
-    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError, ValidationError):
-        return _gm.bad_request("Invitation link is invalid or has expired.")
-    except User.DoesNotExist:
-        return _gm.bad_request(
-            "An Error Occured! Please ask your Administrator to Resend Invitation Link"
-        )
-    except Exception:
-        logger.exception("Error processing invitation acceptance")
-        return _gm.internal_server_error_response(
-            "An error occurred while processing the invitation."
         )
 
 
@@ -1333,6 +1409,11 @@ def resend_invitation_emails(request):
             user = User.objects.select_related("organization").get(
                 pk=user_id, organization=organization
             )
+            # A member removed from the organization answers as an unknown id,
+            # before any token or email is made; a pending invitation still
+            # counts.
+            if not counts_as_member(user, organization):
+                raise User.DoesNotExist
 
             if user and user.is_deactivated:
                 # A deactivated account gets no new link: it comes back only
@@ -1350,7 +1431,9 @@ def resend_invitation_emails(request):
                 refresh_pending_invite_expiration(organization, user.email)
 
                 # Generate a token
-                token = default_token_generator.make_token(user)
+                token = make_invitation_token(
+                    user, pending_invitation(user, organization)
+                )
 
                 # Generate uidb64
                 uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
@@ -1407,8 +1490,6 @@ def resend_invitation_emails(request):
     reject_unknown_fields=True,
 )
 def delete_users(request):
-    from accounts.models.organization_membership import OrganizationMembership
-    from tfc.constants.levels import Level
     from tfc.permissions.utils import get_org_membership
 
     user_ids = [str(user_id) for user_id in request.validated_data.get("user_ids", [])]
@@ -1421,24 +1502,23 @@ def delete_users(request):
 
     organization = getattr(request, "organization", None) or request.user.organization
     actor_membership = get_org_membership(request.user)
-    actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    actor_role = Level.to_org_string(
+        actor_membership.level_or_legacy if actor_membership else 0
+    )
 
     for user_id in user_ids:
         try:
-            # Only allow deleting users from the same organization
+            # Only allow deleting users from the same organization: the
+            # legacy organization field alone is not membership, so a member
+            # removed from it answers like an id that does not exist; a
+            # pending invitation still counts.
             user = User.objects.get(pk=user_id, organization=organization)
+            if not counts_as_member(user, organization):
+                raise User.DoesNotExist
 
-            # Level check: actor must be strictly above target's level
-            # (Owners can delete other Owners)
-            try:
-                target_membership = OrganizationMembership.objects.get(
-                    user=user, organization=organization, is_active=True
-                )
-                target_level = target_membership.level_or_legacy
-            except OrganizationMembership.DoesNotExist:
-                target_level = 0  # no membership — actor can manage
-
-            if actor_level < Level.OWNER and actor_level <= target_level:
+            # Level check: actor must be strictly above the target's live,
+            # stored or legacy rank (Owners can delete other Owners)
+            if not actor_outranks(actor_role, user, organization):
                 responses.append(
                     {
                         "user_id": user_id,
@@ -1447,10 +1527,7 @@ def delete_users(request):
                 )
                 continue
 
-            # Clear Redis cache for immediate logout before deleting user
-            clear_user_redis_cache(user_id)
-
-            user.delete()
+            offboard_organization_member(user, organization, actor=request.user)
             responses.append(
                 {"user_id": user_id, "message": "User deleted successfully."}
             )
@@ -1486,12 +1563,13 @@ def update_user(request):
     _gm = GeneralMethods()
     data = request.validated_data
 
+    organization = getattr(request, "organization", None) or request.user.organization
     try:
-        user = User.objects.get(
-            pk=data["user_id"],
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-        )
+        user = User.objects.get(pk=data["user_id"], organization=organization)
+        # The legacy organization field alone is not membership: a member
+        # removed from the organization answers as an unknown id.
+        if not counts_as_member(user, organization):
+            raise User.DoesNotExist
     except User.DoesNotExist:
         return _gm.bad_request("User does not exist.")
 
@@ -1510,25 +1588,38 @@ def update_user(request):
         update_fields.append("name")
 
     if "organization_role" in data:
-        # Check if the REQUEST USER is an owner in the current org
-        current_org = (
-            getattr(request, "organization", None) or request.user.organization
-        )
-        _membership = None
-        if current_org:
-            from accounts.models.organization_membership import OrganizationMembership
+        from accounts.services.member_role_service import write_org_level
+        from accounts.services.offboarding import organization_level
+        from accounts.services.team_members import active_owner_count
+        from accounts.utils import resolve_org_role
 
-            _membership = OrganizationMembership.no_workspace_objects.filter(
-                user=request.user, organization=current_org, is_active=True
-            ).first()
-        _org_role = _membership.role if _membership else request.user.organization_role
-        if _org_role != OrganizationRoles.OWNER:
+        # Only an Owner changes roles here, ranked by the live membership in
+        # this organization, never by the account's organization_role or by
+        # role text an older write left on the membership row.
+        if resolve_org_role(request.user, organization) != OrganizationRoles.OWNER:
             return _gm.bad_request("Only owners can change roles in organization")
 
-        # ``user`` is looked up in this organization above, so
-        # User.organization_role here describes this organization.
-        user.organization_role = data["organization_role"]
-        update_fields.append("organization_role")
+        # Organization roles only; a workspace role is not one.
+        if data["organization_role"] not in Level.LEVEL_TO_ORG_STRING.values():
+            return _gm.bad_request("Unknown organization role.")
+        new_level = Level.STRING_TO_LEVEL[data["organization_role"]]
+
+        with transaction.atomic():
+            # Serialize the owner census with the other role routes.
+            type(organization).objects.select_for_update().get(pk=organization.pk)
+            if (
+                new_level < Level.OWNER
+                and organization_level(user, organization) >= Level.OWNER
+                and active_owner_count(organization) <= 1
+            ):
+                return _gm.bad_request("Cannot demote the last owner.")
+            if update_fields:
+                user.save(update_fields=update_fields)
+            # The level, the row's role text and the account field move together.
+            write_org_level(
+                organization=organization, target_user=user, new_level=new_level
+            )
+        return _gm.success_response("User updated successfully.")
 
     with transaction.atomic():
         # Prevent demoting the last owner, read from the database under the
@@ -1541,22 +1632,6 @@ def update_user(request):
         ):
             return _gm.bad_request("Cannot demote the last owner.")
 
-        if update_fields:
-            user.save(update_fields=update_fields)
-
-        if "organization_role" in data:
-            from accounts.models.organization_membership import OrganizationMembership
-
-            # Organization-scope mapping, and the role moves with the level, so
-            # a workspace role string never sets organization Admin here.
-            new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
-            if new_level is not None:
-                OrganizationMembership.objects.filter(
-                    user=user,
-                    organization=user.organization,
-                    is_active=True,
-                ).update(level=new_level, role=Level.to_org_string(new_level))
-
     return _gm.success_response("User updated successfully.")
 
 
@@ -1568,6 +1643,7 @@ def update_user(request):
         **ACCOUNTS_ERROR_RESPONSES,
     },
 )
+@allows_no_workspace("POST")
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 @validated_api_request(

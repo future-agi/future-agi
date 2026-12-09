@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.iterable.com/api/docs",
+    "sha256": "56f3f1a230137013c645c7677102de1c0c5f4117c4a61d370b236ac5e4ee7194"
+  },
+  "tools": [
+    {
+      "name": "list_iterable_users",
+      "title": "List Iterable iterable users",
+      "description": "Retrieve a paginated list of iterable users from Iterable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iterable users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iterable_user",
+      "title": "Get Iterable iterable user",
+      "description": "Fetch full details for one Iterable iterable user by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/users/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Iterable iterable user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iterable_user",
+      "title": "Create Iterable iterable user",
+      "description": "Create a new iterable user record in Iterable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "External user ID"
+          },
+          "data_fields": {
+            "type": "object",
+            "description": "Profile attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_iterable_user",
+      "title": "Update Iterable iterable user",
+      "description": "Update fields on an existing Iterable iterable user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/users/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "External user ID"
+          },
+          "data_fields": {
+            "type": "object",
+            "description": "Profile attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_iterable_user",
+      "title": "Delete Iterable iterable user",
+      "description": "Permanently delete a iterable user from Iterable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/users/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Iterable iterable user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_iterable_campaigns",
+      "title": "List Iterable iterable campaigns",
+      "description": "Retrieve a paginated list of iterable campaigns from Iterable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iterable campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iterable_campaign",
+      "title": "Get Iterable iterable campaign",
+      "description": "Fetch full details for one Iterable iterable campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Iterable iterable campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iterable_campaign",
+      "title": "Create Iterable iterable campaign",
+      "description": "Create a new iterable campaign record in Iterable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Campaign title"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Recipient list IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "name",
+          "list_ids",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_iterable_campaign",
+      "title": "Update Iterable iterable campaign",
+      "description": "Update fields on an existing Iterable iterable campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Iterable iterable campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign title"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Recipient list IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_iterable_lists",
+      "title": "List Iterable iterable lists",
+      "description": "Retrieve a paginated list of iterable lists from Iterable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iterable lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iterable_list",
+      "title": "Get Iterable iterable list",
+      "description": "Fetch full details for one Iterable iterable list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Iterable iterable list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iterable_list",
+      "title": "Create Iterable iterable list",
+      "description": "Create a new iterable list record in Iterable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Audience list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_iterable_list",
+      "title": "Delete Iterable iterable list",
+      "description": "Permanently delete a iterable list from Iterable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Iterable iterable list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_iterable_catalogs",
+      "title": "List Iterable iterable catalogs",
+      "description": "Retrieve a paginated list of iterable catalogs from Iterable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iterable catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iterable_catalog",
+      "title": "Get Iterable iterable catalog",
+      "description": "Fetch full details for one Iterable iterable catalog by catalog_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalogs/{catalog_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_name": {
+            "type": "string",
+            "description": "Iterable iterable catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "catalog_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iterable_catalog",
+      "title": "Create Iterable iterable catalog",
+      "description": "Create a new iterable catalog record in Iterable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Personalization catalog name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_iterable_catalog",
+      "title": "Update Iterable iterable catalog",
+      "description": "Update fields on an existing Iterable iterable catalog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/catalogs/{catalog_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_name": {
+            "type": "string",
+            "description": "Iterable iterable catalog identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Personalization catalog name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "catalog_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_iterable_journey",
+      "title": "Trigger Iterable workflow journey",
+      "description": "Enroll a user into a multi-step Iterable lifecycle workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/workflows/triggerWorkflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "integer",
+            "description": "Journey workflow ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "data_fields": {
+            "type": "object",
+            "description": "Trigger context payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "workflow_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iterable_campaign_metrics",
+      "title": "Get Iterable campaign metrics",
+      "description": "Retrieve sends, unique opens, clicks, and revenue attributed to campaigns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/campaigns/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.iterable.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

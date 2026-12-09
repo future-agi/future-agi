@@ -1,0 +1,5 @@
+github.com/futureagi/agentcc-gateway/internal/models	pkg=pass	pass=554	fail=0	skip=0
+github.com/futureagi/agentcc-gateway/internal/privacy	pkg=pass	pass=74	fail=0	skip=0
+github.com/futureagi/agentcc-gateway/internal/server	pkg=pass	pass=1953	fail=0	skip=1
+TOTAL	{'pass': 2581, 'skip': 1}
+TestVideoContentRangeAndPrivacy SKIP reason: TEST_REDIS_ADDR unset (no redis-server binary locally)

@@ -1,0 +1,47 @@
+=== RUN   TestRedactSecretEchoesWorkGateFailsARescanningMutant
+    redact_echo_work_test.go:181: replacer chain at 2048 bytes: work 22254 (steps 5780, probes 105, probe bytes 16474), OK
+    redact_echo_work_test.go:181: replacer chain at 8192 bytes: work 86414 (steps 22196, probes 233, probe bytes 64218), OK
+    redact_echo_work_test.go:199: replacer chain: work ratio 3.8831 (limit 4.2)
+    redact_echo_work_test.go:181: replacer prefixes at 2048 bytes: work 20395 (steps 15863, probes 52, probe bytes 4532), OK
+    redact_echo_work_test.go:181: replacer prefixes at 8192 bytes: work 71467 (steps 54647, probes 52, probe bytes 16820), OK
+    redact_echo_work_test.go:199: replacer prefixes: work ratio 3.5041 (limit 4.2)
+    redact_echo_work_test.go:181: replacer leftward at 2048 bytes: work 12464 (steps 8258, probes 14, probe bytes 4206), OK
+    redact_echo_work_test.go:181: replacer leftward at 8192 bytes: work 49520 (steps 33026, probes 14, probe bytes 16494), OK
+    redact_echo_work_test.go:199: replacer leftward: work ratio 3.9730 (limit 4.2)
+    redact_echo_work_test.go:181: replacer periodic at 2048 bytes: work 61510 (steps 28838, probes 48, probe bytes 32672), OK
+    redact_echo_work_test.go:181: replacer periodic at 8192 bytes: work 246310 (steps 115334, probes 48, probe bytes 130976), OK
+    redact_echo_work_test.go:199: replacer periodic: work ratio 4.0044 (limit 4.2)
+    redact_echo_work_test.go:181: replacer fan-left at 2048 bytes: work 62424 (steps 49687, probes 46, probe bytes 12737), OK
+    redact_echo_work_test.go:181: replacer fan-left at 8192 bytes: work 248856 (steps 199255, probes 46, probe bytes 49601), OK
+    redact_echo_work_test.go:199: replacer fan-left: work ratio 3.9865 (limit 4.2)
+    redact_echo_work_test.go:181: replacer fan-right at 2048 bytes: work 62553 (steps 49817, probes 47, probe bytes 12736), OK
+    redact_echo_work_test.go:181: replacer fan-right at 8192 bytes: work 248985 (steps 199385, probes 47, probe bytes 49600), OK
+    redact_echo_work_test.go:199: replacer fan-right: work ratio 3.9804 (limit 4.2)
+    redact_echo_work_test.go:181: rescan mutant chain at 2048 bytes: work 22727 (steps 5909, probes 148, probe bytes 16818), OK
+    redact_echo_work_test.go:181: rescan mutant chain at 8192 bytes: work 88295 (steps 22709, probes 404, probe bytes 65586), OK
+    redact_echo_work_test.go:199: rescan mutant chain: work ratio 3.8850 (limit 4.2)
+    redact_echo_work_test.go:181: rescan mutant prefixes at 2048 bytes: work 112200 (steps 107668, probes 52, probe bytes 4532), OK
+    redact_echo_work_test.go:181: rescan mutant prefixes at 8192 bytes: work 439752 (steps 422932, probes 52, probe bytes 16820), OK
+    redact_echo_work_test.go:199: rescan mutant prefixes: work ratio 3.9194 (limit 4.2)
+    redact_echo_work_test.go:181: rescan mutant leftward at 2048 bytes: work 12475 (steps 8262, probes 16, probe bytes 4213), OK
+    redact_echo_work_test.go:181: rescan mutant leftward at 8192 bytes: work 49531 (steps 33030, probes 16, probe bytes 16501), OK
+    redact_echo_work_test.go:199: rescan mutant leftward: work ratio 3.9704 (limit 4.2)
+    redact_echo_work_test.go:181: rescan mutant periodic at 2048 bytes: work 4259538 (steps 4222734, probes 4180, probe bytes 36804), OK
+    redact_echo_work_test.go:181: rescan mutant periodic at 8192 bytes: work 67371186 (steps 67223790, probes 16468, probe bytes 147396), OK
+    redact_echo_work_test.go:199: rescan mutant periodic: work ratio 15.8165 (limit 4.2)
+    redact_echo_work_test.go:181: rescan mutant fan-left at 2048 bytes: work 62435 (steps 49691, probes 48, probe bytes 12744), OK
+    redact_echo_work_test.go:181: rescan mutant fan-left at 8192 bytes: work 248867 (steps 199259, probes 48, probe bytes 49608), OK
+    redact_echo_work_test.go:199: rescan mutant fan-left: work ratio 3.9860 (limit 4.2)
+    redact_echo_work_test.go:181: rescan mutant fan-right at 2048 bytes: work 62564 (steps 49820, probes 48, probe bytes 12744), OK
+    redact_echo_work_test.go:181: rescan mutant fan-right at 8192 bytes: work 248996 (steps 199388, probes 48, probe bytes 49608), OK
+    redact_echo_work_test.go:199: rescan mutant fan-right: work ratio 3.9799 (limit 4.2)
+    redact_echo_work_test.go:262: RED as expected: rescan mutant periodic: work 67371186 at 8192 bytes is 15.82x the 4259538 at 2048 bytes (limit 4.2x)
+    redact_echo_work_test.go:262: RED as expected: rescan mutant periodic: steps 67223790 at 8192 bytes is 15.92x the 4222734 at 2048 bytes (limit 4.2x)
+--- PASS: TestRedactSecretEchoesWorkGateFailsARescanningMutant (0.16s)
+=== RUN   TestEchoWorkCopyIsCurrent
+--- PASS: TestEchoWorkCopyIsCurrent (0.94s)
+=== RUN   TestEchoWorkSourceFailsOnUncountedWork
+--- PASS: TestEchoWorkSourceFailsOnUncountedWork (1.37s)
+PASS
+ok  	github.com/futureagi/agentcc-gateway/internal/models	2.489s
+exit 0

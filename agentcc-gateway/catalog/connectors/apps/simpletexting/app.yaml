@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "simpletexting"
+version: "1.0.0"
+name: "SimpleTexting"
+description: "Business two-way SMS and mass text messaging platform for customer notifications and inbox chat."
+vendor:
+  name: "Sinch"
+  domains:
+    - "simpletexting.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "business-sms"
+  - "two-way-texting"
+  - "communications"
+tags:
+  - "sms"
+  - "inbox"
+  - "keywords"
+  - "campaigns"
+docsUrl: "https://api-doc.simpletexting.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-doc.simpletexting.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "freeagent"
+version: "1.0.0"
+name: "FreeAgent"
+description: "UK cloud accounting API for invoices, bank explanations, expenses, and HMRC Self Assessment."
+vendor:
+  name: "NatWest"
+  domains:
+    - "freeagent.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "uk-accounting"
+  - "smb"
+tags:
+  - "freeagent"
+  - "hmrc"
+  - "vat"
+  - "bookkeeping"
+docsUrl: "https://dev.freeagent.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.freeagent.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

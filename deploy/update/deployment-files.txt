@@ -12,11 +12,16 @@
 docker-compose.yml
 docker-compose.distributed.yml
 deploy/docker-compose.production.yml
+deploy/docker-compose.production.hub.yml
 deploy/docker-compose.host-status.standalone.yml
 deploy/docker-compose.host-status.distributed.yml
 .env.example
 deploy/.env.production.example
 agentcc-gateway/config.example.yaml
+# The code executor's seccomp profile: compose reads it at container create.
+deploy/seccomp/fa-code-executor.json
+# The executor image pin bin/update accepts as the compose default (deploy/update/plan.py).
+deploy/code-executor-image.json
 deploy/clickhouse/users.d/zz-default-password.xml
 deploy/standalone/clickhouse/config.d/zz-small-host.xml
 deploy/standalone/clickhouse/users.d/zz-small-host.xml

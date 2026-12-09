@@ -1,0 +1,73 @@
+▲ [WARNING] Duplicate key "lint:ds" in object literal [duplicate-object-key]
+
+    package.json:20:4:
+      20 │     "lint:ds": "eslint --no-eslintrc -c .eslintrc.ds.cjs \"src/**/...
+         ╵     ~~~~~~~~~
+
+  The original key "lint:ds" is here:
+
+    package.json:17:4:
+      17 │     "lint:ds": "node scripts/lint-ds-report.mjs",
+         ╵     ~~~~~~~~~
+
+
+ RUN  v3.2.3 /srv/fleet/work/w1-fe/frontend
+
+ ❯ src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx (2 tests | 2 failed) 1199ms
+   × replacing a Mailgun key > clears the field refusal when the key is edited, before resubmission 891ms
+     → [2mexpect([22m[31melement[39m[2m).toHaveAttribute([22m[32m[32m"aria-invalid"[32m[39m[2m, [22m[32m[32m"false"[32m[39m[2m) // element.getAttribute("aria-invalid") === "false"[22m
+
+Expected the element to have attribute:
+[32m  aria-invalid="false"[39m
+Received:
+[31m  aria-invalid="true"[39m
+   × replacing a Mailgun key > asks the user to retry the replacement and keeps the region hint 305ms
+     → [2mexpect([22m[31melement[39m[2m).toHaveTextContent()[22m
+
+Expected element to have text content:
+[32m  /replac|try another key/i[39m
+Received:
+[31m  Mailgun did not accept this API key. Check the key, or switch Region if your account is in the other one, and connect again. Switch to EU (mailgun-eu.example.test)[39m
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx > replacing a Mailgun key > clears the field refusal when the key is edited, before resubmission
+Error: [2mexpect([22m[31melement[39m[2m).toHaveAttribute([22m[32m[32m"aria-invalid"[32m[39m[2m, [22m[32m[32m"false"[32m[39m[2m) // element.getAttribute("aria-invalid") === "false"[22m
+
+Expected the element to have attribute:
+[32m  aria-invalid="false"[39m
+Received:
+[31m  aria-invalid="true"[39m
+ ❯ src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx:80:17
+     78|     await user.type(key, "accepted-canary");
+     79| 
+     80|     expect(key).toHaveAttribute("aria-invalid", "false");
+       |                 ^
+     81|     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+     82|     expect(screen.getByRole("button", { name: "Replace key" })).toBeEn…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx > replacing a Mailgun key > asks the user to retry the replacement and keeps the region hint
+Error: [2mexpect([22m[31melement[39m[2m).toHaveTextContent()[22m
+
+Expected element to have text content:
+[32m  /replac|try another key/i[39m
+Received:
+[31m  Mailgun did not accept this API key. Check the key, or switch Region if your account is in the other one, and connect again. Switch to EU (mailgun-eu.example.test)[39m
+ ❯ src/sections/gateway/connectors/components/ConnectForm.fix5.test.jsx:93:21
+     91|       screen.getByRole("button", { name: /^Switch to EU/ }),
+     92|     ).toBeInTheDocument();
+     93|     expect(refusal).toHaveTextContent(/replac|try another key/i);
+       |                     ^
+     94|     expect(refusal).not.toHaveTextContent("connect again");
+     95|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  16:33:08
+   Duration  5.83s (transform 790ms, setup 457ms, collect 2.55s, tests 1.20s, environment 793ms, prepare 154ms)
+

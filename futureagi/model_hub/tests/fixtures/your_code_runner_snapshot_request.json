@@ -1,0 +1,32 @@
+{
+  "note": "The snapshot version run_and_upload.py saves when its row is missing from the dataset's latest version (that version holds row 1; the run picks row 2 with --rows). Written by frontend/src/sections/common/RunSources/__tests__/runnerUpload.execution.test.js with UPDATE_RUNNER_FIXTURE=1.",
+  "ids": {
+    "dataset_id": "d0000000-0000-4000-8000-000000000101",
+    "version_id": "f0000000-0000-4000-8000-000000000104",
+    "rows": [
+      "10000000-0000-4000-8000-000000000001",
+      "10000000-0000-4000-8000-000000000002"
+    ]
+  },
+  "request": {
+    "method": "POST",
+    "path": "/model-hub/datasets/d0000000-0000-4000-8000-000000000101/versions/",
+    "params": null,
+    "json": {
+      "items": [
+        {
+          "input": {
+            "question": "Capital of France?"
+          },
+          "legacy_row_id": "10000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "parent_version_id": "f0000000-0000-4000-8000-000000000104",
+      "description": "run_and_upload.py snapshot",
+      "metadata": {
+        "capture": "external-runner-v1",
+        "column_order": ["question"]
+      }
+    }
+  }
+}

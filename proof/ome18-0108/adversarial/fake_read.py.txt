@@ -1,0 +1,15 @@
+import django
+
+django.setup()
+
+from django.db import ProgrammingError
+from agentcc.models.mcp_upstream_oauth import AgentccMCPUpstreamClient
+
+try:
+    list(AgentccMCPUpstreamClient.objects.values('app_organization_id', 'metadata_digest')[:1])
+except ProgrammingError as error:
+    print('Upstream client ORM read failed:', type(error.__cause__).__name__,
+          getattr(error.__cause__, 'sqlstate', None))
+    assert getattr(error.__cause__, 'sqlstate', None) == '42703'
+else:
+    raise AssertionError('Expected missing columns after 0108 --fake')

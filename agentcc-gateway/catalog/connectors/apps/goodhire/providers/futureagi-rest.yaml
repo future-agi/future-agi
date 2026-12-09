@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "goodhire"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/goodhire/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "GoodHire API key"
+      help: "API credential from your GoodHire developer settings."
+      helpUrl: "https://developer.goodhire.com/"
+  verify:
+    tool: "list_gh_reports"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.goodhire.com/"
+    format: "openapi-3"
+    sha256: "f4125bcd38814dabe5b5d43a36d1d69e448462c4177d43e90b04ad3a45bbc71d"
+    licence: "Vendor API specification at goodhire.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.goodhire.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

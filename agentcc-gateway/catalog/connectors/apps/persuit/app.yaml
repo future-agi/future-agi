@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "persuit"
+version: "1.0.0"
+name: "PERSUIT Legal RFP"
+description: "Outside counsel engagement platform automating legal RFPs, AFA bidding, and panel selection."
+vendor:
+  name: "PERSUIT"
+  domains:
+    - "persuit.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-ops"
+  - "outside-counsel"
+  - "legal-billing"
+tags:
+  - "persuit"
+  - "rfp"
+  - "afa"
+  - "law-firms"
+docsUrl: "https://persuit.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://persuit.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

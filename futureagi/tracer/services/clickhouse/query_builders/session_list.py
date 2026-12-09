@@ -61,6 +61,10 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     resolved_id_expr,
     survivor_map_subquery,
 )
+from tracer.services.eval_quality import (
+    ch_eval_late_skip_expr,
+    ch_eval_not_assessed_expr,
+)
 
 _SESSION_FILTER_ANCHOR_SENTINEL = 64
 _SESSION_FILTER_ANCHOR_TIMEOUT_MS = 900
@@ -258,13 +262,19 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "last_message": "last_message",
     }
 
+    # Count microseconds before converting to seconds: whole-second dateDiff
+    # counts boundaries and can reverse the ordering of subsecond sessions.
+    _DURATION_AGGREGATE = (
+        "dateDiff('microsecond', min(start_time), max(end_time)) / 1000000.0"
+    )
+
     # Aggregate projections shared by build() and build_id_query() so a HAVING on
     # any of these aliases resolves in both (build_id_query returns only session_id
     # but still applies the same HAVING).
     _AGGREGATE_SELECT = (
         "min(start_time) AS session_start, "
         "max(end_time) AS session_end, "
-        "dateDiff('second', min(start_time), max(end_time)) AS duration, "
+        f"{_DURATION_AGGREGATE} AS duration, "
         "max(session_usage_cost) AS total_cost, "
         "max(session_usage_tokens) AS total_tokens, "
         "uniqExact(trace_id) AS traces_count"
@@ -858,6 +868,34 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             if scope_to_request_window
             else ""
         )
+        # Presence counts scored evals only: a late (not assessed) eval does not
+        # make a root trace "have an eval". The late-span lookup is bounded by
+        # the same candidate-scoped eval rows, never a whole-project scan.
+        window_sql = (
+            "SELECT toString(eval_scan.trace_id), "
+            "ifNull(eval_scan.observation_span_id, '') "
+            f"FROM {eval_table} AS eval_scan "
+            "PREWHERE eval_scan.trace_id IN ("
+            "SELECT trace_id FROM candidate_eval_trace_ids)"
+            f"{eval_project_scope}{eval_date_scope}"
+        )
+        if self.project_id:
+            not_assessed_sql, not_assessed_params = ch_eval_not_assessed_expr(
+                "latest_eval", window_sql, project_param="project_id"
+            )
+        else:
+            not_assessed_sql, not_assessed_params = ch_eval_late_skip_expr(
+                "latest_eval"
+            )
+        eval_params.update(not_assessed_params)
+        eval_lifecycle = (
+            "eval_scan.target_type AS target_type, '' AS skipped_reason, "
+            "'' AS status"
+            if eval_table.endswith("_v2")
+            else "eval_scan.target_type AS target_type, "
+            "eval_scan.skipped_reason AS skipped_reason, "
+            "eval_scan.status AS status"
+        )
         ctes = f""",
         candidate_eval_trace_ids AS (
             SELECT DISTINCT trace_id
@@ -868,6 +906,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             SELECT
                 eval_scan.id,
                 eval_scan.trace_id,
+                eval_scan.observation_span_id,
+                {eval_lifecycle},
                 {live_projection}
             FROM {eval_table} AS eval_scan
             PREWHERE eval_scan.trace_id IN (
@@ -880,6 +920,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             SELECT DISTINCT toString(latest_eval.trace_id) AS trace_id
             FROM latest_candidate_evals AS latest_eval
             WHERE {eval_live_predicate}
+              AND NOT {not_assessed_sql}
               AND isNotNull(latest_eval.trace_id)
         )"""
         predicates = tuple(
@@ -1830,7 +1871,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             session_metric_columns.extend(
                 [
                     "max(end_time) AS session_end",
-                    "dateDiff('second', min(start_time), max(end_time)) AS duration",
+                    f"{self._DURATION_AGGREGATE} AS duration",
                 ]
             )
         if needs_cost:
@@ -3559,7 +3600,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 session_id,
                 min(start_time) AS session_start,
                 max(end_time) AS session_end,
-                dateDiff('second', min(start_time), max(end_time)) AS duration,
+                {self._DURATION_AGGREGATE} AS duration,
                 {self._COST_AGGREGATE} AS root_total_cost,
                 sum(total_tokens) AS root_total_tokens,
                 uniqExact(trace_id) AS traces_count,
@@ -3950,7 +3991,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         SELECT count() AS total FROM (
             SELECT
                 trace_session_id,
-                dateDiff('second', min(start_time), max(end_time)) AS duration,
+                {self._DURATION_AGGREGATE} AS duration,
                 max(session_usage_cost) AS total_cost,
                 max(session_usage_tokens) AS total_tokens,
                 uniqExact(trace_id) AS traces_count

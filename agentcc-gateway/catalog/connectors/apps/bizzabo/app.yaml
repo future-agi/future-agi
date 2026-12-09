@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bizzabo"
+version: "1.0.0"
+name: "Bizzabo"
+description: "Enterprise Event Experience OS powering B2B conferences, registrations, agendas, and lead capture."
+vendor:
+  name: "Bizzabo"
+  domains:
+    - "bizzabo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "event-marketing"
+  - "b2b-events"
+  - "demand-gen"
+tags:
+  - "conferences"
+  - "registrations"
+  - "smartbadge"
+  - "events"
+docsUrl: "https://developers.bizzabo.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.bizzabo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

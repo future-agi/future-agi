@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "travis-ci"
+version: "1.0.0"
+name: "Travis CI"
+description: "Manage Travis CI repository builds, job logs, scheduled cron builds, and encrypted env variables."
+vendor:
+  name: "Travis CI"
+  domains:
+    - "travis-ci.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "testing"
+  - "devtools"
+tags:
+  - "travis-ci"
+  - "builds"
+  - "crons"
+  - "env-vars"
+docsUrl: "https://docs.travis-ci.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.travis-ci.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

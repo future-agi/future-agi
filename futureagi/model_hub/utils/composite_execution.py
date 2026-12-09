@@ -10,12 +10,13 @@ so aggregation semantics stay consistent across surfaces.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from evaluations.engine.instance import resolve_pass_threshold
+from evaluations.usage_step import UsageStep, log_unreadable_step
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from model_hub.types import CompositeChildResult
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -24,60 +25,9 @@ from model_hub.utils.composite_aggregation import (
     aggregate_scores,
     aggregate_summaries,
 )
-from evaluations.engine.instance import resolve_pass_threshold
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
 
 logger = logging.getLogger(__name__)
-
-PER_CHILD_ERROR_LOCALIZER_ENABLED = False
-_UNSET = object()
-
-
-def _live_pinned_version(link: CompositeEvalChild):
-    from evaluations.engine.version_switch import build_from_version_enabled
-
-    pinned = getattr(link, "pinned_version", None)
-    if pinned is None:
-        return None
-    if not build_from_version_enabled():
-        return pinned
-    if not getattr(pinned, "deleted", False):
-        return pinned
-    return None
-
-
-def prepare_composite_child(
-    link: CompositeEvalChild,
-    *,
-    org=None,
-) -> tuple[EvalTemplate, Any]:
-    """Return ``(effective_child_template, resolved_version)`` for one child.
-
-    When building from saved versions is disabled, makes no version lookup of
-    its own and returns ``(link.child, live_pin)``. When enabled, resolves the
-    version once (a live pin wins; otherwise the child's default version) and
-    returns a read-only ``template_as_of_version`` copy alongside that version.
-    """
-    from evaluations.engine import instance as eval_instance_module
-    from evaluations.engine.version_switch import build_from_version_enabled
-    from model_hub.services.eval_template_as_of import (
-        template_as_of_version,
-        validate_pinned_version_template,
-    )
-
-    live_pin = _live_pinned_version(link)
-    if not build_from_version_enabled():
-        return link.child, live_pin
-
-    if live_pin is not None:
-        validate_pinned_version_template(live_pin, getattr(link.child, "pk", None))
-        resolved_version = live_pin
-    else:
-        resolved_version = eval_instance_module.resolve_version(
-            link.child, organization=org
-        )
-    effective_child = template_as_of_version(link.child, resolved_version)
-    return effective_child, resolved_version
 
 
 @dataclass
@@ -90,6 +40,7 @@ class CompositeRunOutcome:
     summary: str | None
     error_localizer_results: dict | None
     log_id: str | None = field(default=None)
+    jury_report: dict | None = field(default=None)
 
 
 def resolve_child_weights(
@@ -111,9 +62,23 @@ def resolve_child_weights(
     return resolved
 
 
+def _link_config(link: CompositeEvalChild) -> dict[str, Any]:
+    """The link's own config; a link that carries none has an empty one."""
+    return getattr(link, "config", None) or {}
+
+
 def _link_run_config(link: CompositeEvalChild) -> dict[str, Any]:
-    run_config = (link.config or {}).get("run_config") or {}
+    run_config = _link_config(link).get("run_config") or {}
     return run_config if isinstance(run_config, dict) else {}
+
+
+def live_pinned_version(link: CompositeEvalChild):
+    """The link's pinned version, or None when it pins nothing or the
+    pinned version was deleted (a deleted pin runs the live template)."""
+    version = link.pinned_version
+    if version is None or getattr(version, "deleted", False):
+        return None
+    return version
 
 
 def resolve_child_binding(
@@ -133,17 +98,17 @@ def resolve_child_binding(
 
     runtime_config = dict(config) if config else {}
 
-    # Version pinning: if this child has a live pin, its snapshot overrides the
-    # template's live config/criteria/model for this run only. A soft-deleted
-    # pin counts as no pin anywhere in the loop.
-    live_pin = _live_pinned_version(link)
-    if live_pin is not None:
-        if live_pin.config_snapshot:
-            runtime_config.update(live_pin.config_snapshot)
-        if live_pin.criteria:
-            runtime_config["criteria"] = live_pin.criteria
-        if live_pin.model:
-            runtime_config["model"] = live_pin.model
+    # Version pinning: if this child is pinned, snapshot overrides the
+    # template's live config/criteria/model for this run only. A pin whose
+    # version was deleted is no pin: the live template runs.
+    version = live_pinned_version(link)
+    if version is not None:
+        if version.config_snapshot:
+            runtime_config.update(version.config_snapshot)
+        if version.criteria:
+            runtime_config["criteria"] = version.criteria
+        if version.model:
+            runtime_config["model"] = version.model
 
     link_config = link.config or {}
     if link_config:
@@ -156,15 +121,7 @@ def resolve_child_binding(
                 **link_params,
             }
 
-    target_child = child_template if child_template is not None else link.child
-    if is_template_version_copy(target_child):
-        child_model = (getattr(target_child, "config", None) or {}).get(
-            "model"
-        ) or getattr(target_child, "model", None)
-    else:
-        child_model = getattr(target_child, "model", None)
-
-    pinned_model = live_pin.model if live_pin is not None else None
+    pinned_model = version.model if version is not None else None
     effective_model = (
         _link_run_config(link).get("model")
         or link_config.get("model")
@@ -174,6 +131,24 @@ def resolve_child_binding(
         or None
     )
     return runtime_config, effective_model
+
+
+def _child_usage_step(
+    usage_step: UsageStep | None, link: CompositeEvalChild
+) -> UsageStep | None:
+    """The step one child of a composite evaluates, as its usage events are
+    keyed: the composite's step, evaluated by the child. None when the
+    composite's step or the child is not known or cannot be read."""
+    try:
+        child_id = getattr(link, "child_id", None)
+        if not usage_step or child_id is None:
+            return None
+        evaluator = usage_step.get("evaluator")
+        parts = evaluator if isinstance(evaluator, tuple | list) else (evaluator,)
+        return {**usage_step, "evaluator": (*parts, str(child_id))}
+    except Exception:
+        log_unreadable_step()
+        return None
 
 
 def _execute_child(
@@ -194,25 +169,29 @@ def _execute_child(
     call_context: dict | None,
     error_localizer: bool,
     source: str,
-    resolved_version: Any = _UNSET,
+    usage_step: UsageStep | None = None,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
 
     Any per-child failure is caught and returned as a `failed` result so
     the composite as a whole keeps running across the remaining children.
+    `usage_step` is the step this child evaluates; its usage events are keyed
+    to it, so a child a worker runs again is billed once.
     """
     from model_hub.views.utils.evals import run_eval_func
 
     try:
-        runtime_config, effective_model = resolve_child_binding(
-            link, config, model, child_template=child_template
+        runtime_config, effective_model = resolve_child_binding(link, config, model)
+        pinned = live_pinned_version(link)
+        pinned_number = pinned.version_number if pinned is not None else None
+        # A link (or jury seat) that names its own model keeps it.
+        link_chose_model = bool(
+            _link_run_config(link).get("model") or _link_config(link).get("model")
         )
+        # The composite's flag, or the child's own setting on its link. Each
+        # localization is keyed to this child's usage step, like any other.
         effective_error_localizer = bool(
-            error_localizer
-            or (
-                PER_CHILD_ERROR_LOCALIZER_ENABLED
-                and _link_run_config(link).get("error_localizer_enabled")
-            )
+            error_localizer or _link_run_config(link).get("error_localizer_enabled")
         )
         effective_resolved_version = (
             _live_pinned_version(link)
@@ -235,7 +214,16 @@ def _execute_child(
             trace_context=trace_context,
             session_context=session_context,
             call_context=call_context,
-            resolved_version=effective_resolved_version,
+            # A pinned child ran the snapshot above, so its usage log must be
+            # stamped with the pinned version — not the template default that
+            # run_eval_func would otherwise resolve.
+            resolved_version=pinned,
+            # The engine runs the pinned version's prompt and criteria. A
+            # link's own model stays, so a jury seat keeps its judge;
+            # otherwise the pinned version's model runs.
+            version_number=pinned_number,
+            keep_selected_model=pinned_number is not None and link_chose_model,
+            usage_step=usage_step,
         )
 
         # None: unscoreable children fall through to the exclusion branch below.
@@ -421,7 +409,7 @@ def execute_composite_children_sync(
     error_localizer: bool = False,
     source: str = "composite_eval",
     weight_overrides: dict[str, float] | None = None,
-    prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
+    usage_step: UsageStep | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
 
@@ -432,14 +420,18 @@ def execute_composite_children_sync(
       version → child template → `model`. A composite has no model of its
       own, so `model` is a fallback for model-less children (system evals),
       not an override.
-    - Enable the error localizer for a child from the composite-level
-      `error_localizer` only. The child's own
-      `run_config.error_localizer_enabled` is captured on the link but not
-      honoured — see `PER_CHILD_ERROR_LOCALIZER_ENABLED`.
+    - Enable the error localizer for a child when the composite-level
+      `error_localizer` is on, or when the child's own
+      `run_config.error_localizer_enabled` on its link is on.
     - Aggregate only when `parent.aggregation_enabled`; otherwise return
       raw child results with a null aggregate. The per-child summary is
       built either way.
     - Defer pass/fail until a numeric aggregate is actually available.
+    - Key each child's usage events to `usage_step`, the step the composite
+      evaluates (``evaluated``, ``run`` and ``evaluator``), and the child, so a
+      composite a worker runs again bills each child once. A jury keys each
+      seat's run of a child to the seat and its step as well. Without a step,
+      every child run is its own event.
 
     The caller is responsible for:
     - Filtering / validating children against `composite_child_axis` if the
@@ -447,7 +439,30 @@ def execute_composite_children_sync(
     - Providing resolved (non-template) mapping values. For dataset-row
       callers that means inputs already pulled from cells.
     """
-    from model_hub.services.eval_template_as_of import is_template_version_copy
+    if (parent.config or {}).get("jury"):
+        from model_hub.services.composite_jury import execute_jury
+
+        # A jury runs a seat's child once per step, and seats can share a
+        # child, so each run is keyed to its seat and step: every run is its
+        # own usage event, and a retried jury bills each run once.
+        return execute_jury(
+            parent=parent,
+            child_links=child_links,
+            mapping=mapping,
+            org=org,
+            workspace=workspace,
+            config=config or {},
+            model=model,
+            input_data_types=input_data_types or {},
+            row_context=row_context,
+            span_context=span_context,
+            trace_context=trace_context,
+            session_context=session_context,
+            call_context=call_context,
+            error_localizer=error_localizer,
+            source=source,
+            usage_step=usage_step,
+        )
 
     _start_time = time.time()
     weights = resolve_child_weights(child_links, weight_overrides)
@@ -484,6 +499,7 @@ def execute_composite_children_sync(
                 call_context=call_context,
                 error_localizer=error_localizer,
                 source=source,
+                usage_step=_child_usage_step(usage_step, link),
             )
         )
 
@@ -499,11 +515,7 @@ def execute_composite_children_sync(
             threshold_map[child_key] = resolve_pass_threshold(
                 eval_template=effective_child,
                 runtime_config=link.config or {},
-                resolved_version=(
-                    None
-                    if is_template_version_copy(effective_child)
-                    else resolved_version
-                ),
+                resolved_version=live_pinned_version(link),
             )
         scores_and_weights: list[tuple[float, float]] = []
         child_thresholds: list[float] = []

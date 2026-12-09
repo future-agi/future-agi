@@ -8,8 +8,7 @@ Old endpoints remain untouched until Phase 4 cutover.
 import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models.functions import Lower
-from django.utils import timezone
+from django.db.models import Q
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -37,14 +36,8 @@ from accounts.serializers.rbac import (
     WorkspaceMemberRoleUpdateSerializer,
 )
 from accounts.services import member_role_service
-from accounts.services.invite_grants import (
-    INVITE_CANCEL,
-    INVITE_RESEND,
-    InviteGrantRefused,
-    check_pending_invite_grant,
-    invite_workspace_levels,
-)
-from accounts.services.member_role_service import _revocable_workspace_ids
+from accounts.services.hard_erase_issuance_entry import request_issuance_entry
+from accounts.services.identity_issuance import issue_membership
 from accounts.services.workspace_members import list_workspace_members
 from accounts.utils import (
     build_invite_links,
@@ -159,6 +152,24 @@ def _actor_manages_invite_workspaces(actor, invite):
     return True
 
 
+def _actor_outranks_invitee(actor_level, invite, organization):
+    """Member removal's rank rule for a pending invite: an Owner acts on any
+    invite, anyone else only on one strictly below them, and only when the
+    not-yet-active account it names is ranked below them too."""
+    from accounts.services.offboarding import actor_outranks
+
+    if actor_level >= Level.OWNER:
+        return True
+    if actor_level <= (invite.level or 0):
+        return False
+    invitee = User.objects.filter(
+        email__iexact=invite.target_email, is_active=False
+    ).first()
+    return invitee is None or actor_outranks(
+        Level.to_org_string(actor_level), invitee, organization
+    )
+
+
 # =====================================================================
 # Invite endpoints
 # =====================================================================
@@ -179,6 +190,7 @@ class InviteCreateAPIView(APIView):
         responses={200: InviteCreateResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
+    @request_issuance_entry
     def post(self, request):
         gm = GeneralMethods()
 
@@ -232,43 +244,18 @@ class InviteCreateAPIView(APIView):
             if email == user.email.lower():
                 return gm.bad_request(get_error_message("CANNOT_INVITE_SELF"))
 
-        # A deactivated account gets no invite, membership or link: it comes
-        # back only through Reactivate. The whole request is refused before
-        # any write, with an answer that does not say why.
-        inactive_accounts = User.objects.annotate(email_lower=Lower("email")).filter(
-            email_lower__in=emails, is_active=False
-        )
-        for inactive_account in inactive_accounts:
-            if inactive_account.is_deactivated:
-                logger.info(
-                    "invite_refused_deactivated_account",
-                    user_id=str(inactive_account.id),
-                )
-                return gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
-
-        # The upsert below replaces a pending invite's workspace access. Below
-        # org Admin, the actor may only do that when every workspace already on
-        # the invite is one they administer; otherwise nothing is written.
-        if actor_level < Level.ADMIN:
-            managed_ids = _revocable_workspace_ids(organization, user) or set()
-            managed = {str(ws_id) for ws_id in managed_ids}
-            pending_invites = OrganizationInvite.objects.annotate(
-                email_lower=Lower("target_email")
-            ).filter(
-                organization=organization,
-                email_lower__in=emails,
-                status=InviteStatus.PENDING,
+        # Before any write: inviting someone already known here may restore or
+        # rewrite their access only when the actor outranks them.
+        for email in emails:
+            refusal = self._reinvite_refusal(
+                email, organization, user, actor_level, workspace_access
             )
-            for pending in pending_invites:
-                for ws_entry in pending.workspace_access or []:
-                    ws_id = ws_entry.get("workspace_id")
-                    if ws_id and str(ws_id) not in managed:
-                        return gm.forbidden_response(
-                            get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
-                        )
+            if refusal:
+                return gm.forbidden_response(get_error_message(refusal))
 
         created_invites = []
         already_members = []
+        delivery_failed = []
 
         for email in emails:
             try:
@@ -297,7 +284,8 @@ class InviteCreateAPIView(APIView):
                                 workspace_access,
                             )
                         if access_will_change:
-                            send_invite_email(email, organization, user)
+                            if send_invite_email(email, organization, user) is False:
+                                delivery_failed.append(email)
                         already_members.append(email)
                         continue
 
@@ -359,7 +347,8 @@ class InviteCreateAPIView(APIView):
                         invite.accepted_by = existing
                         invite.save(update_fields=["status", "accepted_by"])
 
-                    send_invite_email(email, organization, user)
+                    if send_invite_email(email, organization, user) is False:
+                        delivery_failed.append(email)
 
                     log_audit(
                         organization=organization,
@@ -381,11 +370,13 @@ class InviteCreateAPIView(APIView):
                 logger.exception("invite_unexpected_error", email=email)
 
         result = {"invited": created_invites}
+        if delivery_failed:
+            result["delivery_failed"] = delivery_failed
         if already_members:
             result["already_members"] = already_members
         # Saves the admin a round trip to the members list, which is the only
         # other place the link is exposed.
-        links = build_invite_links(created_invites)
+        links = build_invite_links(created_invites, organization=organization)
         if links:
             result["invites"] = [
                 {"email": email, "invite_link": links[email.lower()]}
@@ -393,6 +384,56 @@ class InviteCreateAPIView(APIView):
                 if email.lower() in links
             ]
         return gm.success_response(result)
+
+    @staticmethod
+    def _reinvite_refusal(email, organization, actor, actor_level, workspace_access):
+        """The refusal code for re-inviting ``email``, or None.
+
+        A removed or deactivated member comes back only under
+        MemberReactivateAPIView's rule, and an existing or removed workspace
+        seat is restored or changes level only under
+        WorkspaceMemberRoleUpdateAPIView's.
+        """
+        from accounts.services.offboarding import (
+            actor_outranks,
+            actor_outranks_in_workspace,
+        )
+
+        existing_user = User.objects.filter(email=email).first()
+        if existing_user is None:
+            return None
+        actor_role = Level.to_org_string(actor_level)
+        membership = OrganizationMembership.all_objects.filter(
+            user=existing_user, organization=organization
+        ).first()
+        if (
+            membership is not None
+            and not (membership.is_active and not membership.deleted)
+            and not actor_outranks(actor_role, existing_user, organization)
+        ):
+            return "REACTIVATE_LEVEL_FORBIDDEN"
+        for ws_entry in workspace_access:
+            seat = (
+                WorkspaceMembership._base_manager.filter(
+                    workspace_id=ws_entry.get("workspace_id"),
+                    user=existing_user,
+                )
+                .select_related("workspace__organization")
+                .first()
+            )
+            if (
+                seat is not None
+                and (
+                    seat.deleted
+                    or seat.effective_level
+                    != ws_entry.get("level", Level.WORKSPACE_VIEWER)
+                )
+                and not actor_outranks_in_workspace(
+                    actor_role, actor, existing_user, seat.workspace
+                )
+            ):
+                return "WS_ROLE_MODIFY_FORBIDDEN"
+        return None
 
     def _dual_write_legacy(
         self,
@@ -438,6 +479,7 @@ class InviteCreateAPIView(APIView):
                     "invited_by": inviter,
                     "deleted": False,
                     "deleted_at": None,
+                    "removed_at": None,
                 }
                 if org_level > existing_membership.level_or_legacy:
                     update_fields["role"] = org_role_string
@@ -446,21 +488,17 @@ class InviteCreateAPIView(APIView):
                     pk=existing_membership.pk
                 ).update(**update_fields)
             else:
-                # A user who has never had a membership here stays inactive,
-                # even if their account is active in another org. Their
-                # membership becomes active when they accept the invite.
-                membership_active = existing_membership is not None
-                if existing_user.is_active:
-                    # For an account that is active elsewhere, only a member
-                    # who was removed from this org comes back at once. A
-                    # membership still waiting on an earlier invite, or one
-                    # whose invite was cancelled, waits for the user to accept.
-                    membership_active = (
-                        existing_membership is not None
-                        and not existing_membership.deleted
-                        and not awaiting_accept
-                    )
-                OrganizationMembership.all_objects.update_or_create(
+                # Existing inactive membership (deactivated or cancelled) →
+                # always reactivate so the user can log in instead of being
+                # stuck with requires_org_setup=True.
+                # Brand-new membership for an inactive user → keep False so
+                # they go through the invite-accept flow first.
+                membership_active = (
+                    True if existing_membership is not None else existing_user.is_active
+                )
+                issue_membership(
+                    OrganizationMembership.all_objects,
+                    "update_or_create",
                     user=existing_user,
                     organization=organization,
                     defaults={
@@ -470,6 +508,7 @@ class InviteCreateAPIView(APIView):
                         "is_active": membership_active,
                         "deleted": False,
                         "deleted_at": None,
+                        "removed_at": None,
                     },
                 )
 
@@ -484,8 +523,10 @@ class InviteCreateAPIView(APIView):
                 is_active=False,
                 organization=organization,
             )
-            target_user.invited_organizations.add(organization)
-            OrganizationMembership.all_objects.update_or_create(
+            # The through-row below is the invited_organizations membership.
+            issue_membership(
+                OrganizationMembership.all_objects,
+                "update_or_create",
                 user=target_user,
                 organization=organization,
                 defaults={
@@ -495,6 +536,7 @@ class InviteCreateAPIView(APIView):
                     "is_active": False,  # Stays False until invite is accepted
                     "deleted": False,
                     "deleted_at": None,
+                    "removed_at": None,
                 },
             )
 
@@ -548,67 +590,65 @@ class InviteResendAPIView(APIView):
         responses={200: RBACMessageResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
+    @transaction.atomic
+    @request_issuance_entry
     def post(self, request):
         gm = GeneralMethods()
-
         organization = resolve_org(request)
+        data = request.validated_data
         try:
-            invite = OrganizationInvite.objects.get(
-                id=request.validated_data["invite_id"],
-                organization=organization,
-                status=InviteStatus.PENDING,
+            invite = OrganizationInvite.objects.select_for_update().get(
+                id=data["invite_id"], organization=organization, status=InviteStatus.PENDING,
             )
         except OrganizationInvite.DoesNotExist:
             return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
-
-        # R2: WS Admins can only resend invites for workspaces they manage
         actor_membership = get_org_membership(request.user)
-        if actor_membership and actor_membership.level_or_legacy < Level.ADMIN:
-            if not _actor_manages_invite_workspaces(request.user, invite):
-                return gm.forbidden_response(
-                    get_error_message("INVITE_RESEND_WS_FORBIDDEN")
-                )
-
-        # Before any write, the expiry included: the level the invite will
-        # offer, and its workspaces, must be ones this actor may offer.
-        new_org_level = request.validated_data.get("org_level")
-        try:
-            check_pending_invite_grant(
-                request.user,
-                organization,
-                operation=INVITE_RESEND,
-                org_level=invite.level if new_org_level is None else new_org_level,
-                workspace_levels=invite_workspace_levels(invite),
-                existing_invite=invite,
-            )
-        except InviteGrantRefused as exc:
-            return gm.forbidden_response(exc.message)
-
-        # Optionally update org level if provided — with escalation guard
-        if new_org_level is not None:
-            actor_membership = get_org_membership(request.user)
-            if not actor_membership:
-                return gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
-            actor_level = actor_membership.level_or_legacy
-            if not can_invite_at_level(actor_level, new_org_level):
-                return gm.forbidden_response(
-                    get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
-                )
-            invite.level = new_org_level
-            invite.save(update_fields=["level"])
-
+        if not actor_membership:
+            return gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
+        actor_level = actor_membership.level_or_legacy
+        if actor_level < Level.ADMIN and not _actor_manages_invite_workspaces(request.user, invite):
+            return gm.forbidden_response(get_error_message("INVITE_RESEND_WS_FORBIDDEN"))
+        if not _actor_outranks_invitee(actor_level, invite, organization):
+            return gm.forbidden_response(CanManageTargetUser.message)
+        new_level = data.get("org_level")
+        new_level = invite.level if new_level is None else new_level
+        if data.get("org_level") is not None and not can_invite_at_level(actor_level, new_level):
+            return gm.forbidden_response(get_error_message("INVITE_LEVEL_SET_FORBIDDEN"))
+        grants = data.get("workspace_access", invite.workspace_access)
+        if invite.level >= Level.ADMIN and new_level < Level.ADMIN and not grants:
+            return gm.bad_request("Select at least one active workspace for this role.")
+        # Retain ordinary resend semantics; validate newly supplied grants and
+        # every Admin/Owner-to-Member/Viewer transition before any mutation.
+        validate_grants = "workspace_access" in data or (invite.level >= Level.ADMIN and new_level < Level.ADMIN)
+        for grant in grants if validate_grants else []:
+            ws_id = grant["workspace_id"]
+            if not Workspace.objects.filter(id=ws_id, organization=organization, is_active=True).exists():
+                return gm.bad_request(get_error_message("WS_NOT_IN_ORG"))
+            if actor_level < Level.ADMIN:
+                actor_ws_level = get_effective_workspace_level(request.user, ws_id)
+                if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
+                    return gm.forbidden_response(get_error_message("INVITE_WS_ACCESS_FORBIDDEN"))
+        send_email = data.get("send_email", True)
+        if not send_email:
+            from tfc.ee_gating import is_oss
+            if not is_oss():
+                return gm.bad_request("Link-only renewal is available on self-hosted deployments.")
+            recipient = User.objects.filter(email__iexact=invite.target_email).first()
+            if recipient is None or (not recipient.is_active and recipient.organization_id != organization.id):
+                return gm.bad_request("This recipient requires email delivery or sign-in; a shared activation link is unavailable.")
+        invite.level = new_level
+        invite.workspace_access = grants
+        invite.save(update_fields=["level", "workspace_access"])
         invite.refresh_expiration()
-
-        send_invite_email(invite.target_email, organization, request.user)
-
+        if send_email and send_invite_email(invite.target_email, organization, request.user) is False:
+            return gm.bad_request("Invitation saved, but the email could not be sent. Retry delivery from Members.")
         log_audit(
-            organization=organization,
-            action="invite.resent",
-            scope="organization",
-            target_id=invite.id,
+            organization=organization, action="invite.resent" if send_email else "invite.renewed",
+            scope="organization", target_id=invite.id,
         )
-
-        return gm.success_response({"message": "Invite resent successfully."})
+        return gm.success_response({
+            "message": "Invite resent successfully." if send_email else "Invitation renewed. Copy the new link from Members.",
+        })
 
 
 class InviteCancelAPIView(APIView):
@@ -644,6 +684,9 @@ class InviteCancelAPIView(APIView):
                 return gm.forbidden_response(
                     get_error_message("INVITE_CANCEL_WS_FORBIDDEN")
                 )
+        actor_level = actor_membership.level_or_legacy if actor_membership else 0
+        if not _actor_outranks_invitee(actor_level, invite, organization):
+            return gm.forbidden_response(CanManageTargetUser.message)
 
         # Before any write: only an invite the actor may offer, and outranks
         # when an org Admin, is theirs to cancel.
@@ -673,29 +716,10 @@ class InviteCancelAPIView(APIView):
         # membership here was still waiting on this invite and goes with it.
         try:
             user = User.objects.get(email__iexact=invite.target_email)
-            if not user.is_active and not user.ever_activated:
-                now = timezone.now()
-                # Use _base_manager to bypass soft-delete and workspace filtering
-                OrganizationMembership._base_manager.filter(
-                    user=user,
-                    organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-                WorkspaceMembership._base_manager.filter(
-                    user=user,
-                    workspace__organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-            elif user.is_active:
-                # An account active in another org that never accepted this
-                # invite: its waiting membership goes too, so a later invite
-                # asks again instead of restoring it.
-                OrganizationMembership._base_manager.filter(
-                    user=user,
-                    organization=organization,
-                    is_active=False,
-                    deleted=False,
-                ).update(deleted=True, deleted_at=timezone.now())
-            elif user.deactivation_source != str(organization.id):
-                _drop_waiting_membership(user, organization)
+            if not user.is_active:
+                from accounts.services.offboarding import offboard_organization_member
+
+                offboard_organization_member(user, organization, actor=request.user)
         except User.DoesNotExist:
             pass
 
@@ -845,12 +869,22 @@ class MemberListAPIView(APIView):
             exclude_emails: set of emails to skip (e.g. those with pending invites
                             created by dual-write, to avoid duplicate rows).
         """
-        memberships = OrganizationMembership.objects.filter(
-            organization=organization,
-        ).select_related("user")
+        memberships = (
+            OrganizationMembership.all_objects.filter(organization=organization)
+            .filter(Q(deleted=False) | Q(removed_at__isnull=False))
+            .select_related("user")
+            .order_by("user_id", "deleted", "-created_at", "-pk")
+        )
 
         if exclude_emails:
             memberships = memberships.exclude(user__email__in=exclude_emails)
+
+        # Historical tombstones can coexist with a live membership. Prefer
+        # that live row, otherwise the newest retained removal, once per user.
+        members_by_user = {}
+        for membership in memberships:
+            members_by_user.setdefault(membership.user_id, membership)
+        memberships = list(members_by_user.values())
 
         # Prefetch workspace memberships to avoid N+1 queries
         user_ids = [m.user_id for m in memberships]
@@ -870,8 +904,12 @@ class MemberListAPIView(APIView):
         for mem in memberships:
             user = mem.user
 
-            # Derive status from membership active flag
-            member_status = "Deactivated" if not mem.is_active else "Active"
+            # A retained removal is never an active grant.
+            member_status = (
+                "Deactivated"
+                if mem.removed_at is not None or not mem.is_active
+                else "Active"
+            )
 
             row = {
                 "id": str(user.id),
@@ -885,7 +923,7 @@ class MemberListAPIView(APIView):
             }
 
             # Deactivated members get no workspace role
-            if not mem.is_active:
+            if member_status == "Deactivated":
                 row["ws_level"] = None
                 row["ws_role"] = None
                 row["workspaces"] = []
@@ -975,7 +1013,7 @@ class MemberListAPIView(APIView):
             )
         }
 
-        invite_links = build_invite_links([inv.target_email for inv in invites])
+        invite_links = build_invite_links([inv.target_email for inv in invites], organization=organization)
 
         results = []
         for inv in invites:
@@ -1101,13 +1139,13 @@ class MemberRemoveAPIView(APIView):
     """
     DELETE /accounts/organization/members/remove/
 
-    Soft-deactivates OrganizationMembership and cascades to workspace
-    memberships.  Signals handle Redis clear + audit log.
+    Soft-deactivates this organization's grants. The shared offboarding
+    service handles scoped credentials, session cache eviction and audit.
     """
 
     permission_classes = [
         IsAuthenticated,
-        IsOrganizationAdminOrWorkspaceAdmin,
+        IsOrganizationAdmin,
         CanManageTargetUser,
     ]
 
@@ -1144,85 +1182,23 @@ class MemberRemoveAPIView(APIView):
             )
 
         with transaction.atomic():
-            # Last owner guard: the target's account and the legacy Owner
-            # accounts, then the Owner membership rows, locked; whether the
-            # target is an Owner is read under those locks.
-            from accounts.views.workspace_management import is_last_active_owner
+            from accounts.services.offboarding import offboard_organization_member
+            from accounts.services.team_members import active_owner_count
 
-            target_account = User.objects.filter(id=user_id).first()
-            if target_account is not None and is_last_active_owner(
-                target_account, organization
-            ):
-                return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
+            # Lock an actual row: SELECT COUNT does not acquire row locks.
+            # This also serializes with the sibling deactivation route.
+            type(organization).objects.select_for_update().get(pk=organization.pk)
+            target_membership.refresh_from_db()
+            if target_membership.level_or_legacy >= Level.OWNER:
+                if active_owner_count(organization) <= 1:
+                    return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
 
-            was_active = target_membership.is_active
-            target_user = User.objects.filter(id=user_id).first()
-            pending_invites = (
-                OrganizationInvite.objects.filter(
-                    organization=organization,
-                    target_email__iexact=target_user.email,
-                    status=InviteStatus.PENDING,
-                )
-                if target_user
-                else OrganizationInvite.objects.none()
+            offboard_organization_member(
+                target_membership.user,
+                organization,
+                actor=request.user,
+                mark_removed=True,
             )
-
-            if not was_active and pending_invites.exists():
-                # This person has not joined yet, so removing them cancels
-                # the invite, as InviteCancelAPIView does: the invite is
-                # cancelled and the waiting org and workspace memberships are
-                # soft-deleted. A later invite waits for the user to accept.
-                pending_invites.update(status=InviteStatus.CANCELLED)
-                now = timezone.now()
-                OrganizationMembership._base_manager.filter(
-                    pk=target_membership.pk
-                ).update(is_active=False, deleted=True, deleted_at=now)
-                WorkspaceMembership._base_manager.filter(
-                    user=target_user,
-                    workspace__organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-            else:
-                # Soft-deactivate org membership (row preserved for audit trail
-                # and future re-invite via update_or_create).
-                target_membership.is_active = False
-                target_membership.save(update_fields=["is_active"])
-
-                # Soft-deactivate workspace memberships linked via org_membership FK
-                WorkspaceMembership.objects.filter(
-                    organization_membership=target_membership,
-                    is_active=True,
-                ).update(is_active=False)
-
-                # Also deactivate ws memberships not linked via org_membership FK
-                # (covers legacy rows where organization_membership was never set)
-                if target_user:
-                    WorkspaceMembership.objects.filter(
-                        user=target_user,
-                        workspace__organization=organization,
-                        is_active=True,
-                    ).update(is_active=False)
-
-                # Removal ends any invite still open for this person here, so
-                # a later invite starts fresh and brings a removed member back.
-                pending_invites.update(status=InviteStatus.CANCELLED)
-
-            if target_user:
-                # Invalidate session cache
-                from accounts.views.workspace_management import clear_user_redis_cache
-
-                clear_user_redis_cache(target_user.id)
-
-        # Audit log (inline, since delete signals won't fire for soft-deactivate)
-        log_audit(
-            organization=organization,
-            action="member.removed",
-            scope="organization",
-            target_id=user_id,
-            changes={
-                "role": target_membership.role,
-                "level": target_membership.level,
-            },
-        )
 
         return gm.success_response(
             {
@@ -1384,102 +1360,10 @@ class MemberReactivateAPIView(APIView):
                 get_error_message("REACTIVATE_LEVEL_FORBIDDEN")
             )
 
-        # D1: Wrap DB operations in transaction.atomic()
-        with transaction.atomic():
-            # Decide on the account under a lock, so a deactivation or
-            # reactivation running alongside is seen.
-            locked_users = User.objects.select_for_update(no_key=True)
-            target_user = locked_users.filter(id=user_id).first()
-            restores_account = False
-            if target_user:
-                pending_invites = OrganizationInvite.objects.filter(
-                    organization=organization,
-                    target_email__iexact=target_user.email,
-                    status=InviteStatus.PENDING,
-                )
-                # A membership still waiting on an invite becomes active only
-                # when the user accepts it.
-                may_still_accept = (
-                    target_user.is_active or not target_user.ever_activated
-                )
-                if may_still_accept and pending_invites.exists():
-                    return gm.bad_request(
-                        "This user has not accepted their invite yet. "
-                        "They join when they accept it."
-                    )
-                if not target_user.is_active:
-                    # A deactivated account cannot accept an invite, so one
-                    # still pending for it is cancelled either way.
-                    cancelled = _cancel_pending_invites(pending_invites, user_id)
-                    # Only the organization that turned the account off may
-                    # turn it back on, or, for an account with no recorded
-                    # source, the one holding its only membership when
-                    # ACCOUNT_REACTIVATE_UNSOURCED is on. Otherwise the
-                    # membership stays as it is, unless it was still waiting
-                    # on the invite just cancelled: then it goes too, as
-                    # InviteCancelAPIView does. The account's own
-                    # organization keeps it.
-                    if not _may_turn_account_back_on(target_user, organization):
-                        if cancelled:
-                            _drop_waiting_membership(target_user, organization)
-                        return gm.bad_request(
-                            get_error_message("NO_DEACTIVATED_MEMBERSHIP")
-                        )
-                    restores_account = True
+        from accounts.services.offboarding import reactivate_organization_member
 
-            # Re-activate org membership
-            target_membership.is_active = True
-            target_membership.save(update_fields=["is_active"])
-
-            # Re-activate workspace memberships that were soft-deactivated during removal.
-            ws_restored = WorkspaceMembership._base_manager.filter(
-                user_id=user_id,
-                workspace__organization=organization,
-                is_active=False,
-            ).update(is_active=True)
-
-            if ws_restored == 0:
-                default_ws = Workspace.objects.filter(
-                    organization=organization, is_default=True
-                ).first()
-                if default_ws:
-                    ws_level = Level.get_default_ws_level(
-                        target_membership.level_or_legacy
-                    )
-                    WorkspaceMembership._base_manager.update_or_create(
-                        workspace=default_ws,
-                        user_id=user_id,
-                        defaults={
-                            "role": Level.to_ws_role(ws_level),
-                            "level": ws_level,
-                            "organization_membership": target_membership,
-                            "is_active": True,
-                            "deleted": False,
-                            "deleted_at": None,
-                        },
-                    )
-
-            # Turn the account back on if this organization may.
-            if target_user:
-                if restores_account:
-                    target_user.is_active = True
-                    target_user.deactivation_source = None
-                    target_user.save(update_fields=["is_active", "deactivation_source"])
-
-                # Invalidate session cache
-                from accounts.views.workspace_management import clear_user_redis_cache
-
-                clear_user_redis_cache(target_user.id)
-
-        log_audit(
-            organization=organization,
-            action="member.reactivated",
-            scope="organization",
-            target_id=user_id,
-            changes={
-                "role": target_membership.role,
-                "level": target_membership.level,
-            },
+        reactivate_organization_member(
+            target_membership.user, organization, actor=request.user
         )
 
         return gm.success_response(
@@ -1681,7 +1565,7 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
         # B2 fix: Verify actor's workspace level is strictly above target's
-        target_ws_level = ws_membership.level_or_legacy
+        target_ws_level = ws_membership.effective_level
         if org_level < Level.ADMIN:
             actor_ws_level = get_effective_workspace_level(request.user, workspace_id)
             if actor_ws_level is None or actor_ws_level <= target_ws_level:
@@ -1782,10 +1666,11 @@ class WorkspaceMemberRemoveAPIView(APIView):
         except WorkspaceMembership.DoesNotExist:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # Below org Admin, another Workspace Admin of this workspace stays.
-        if (
-            org_level < Level.ADMIN
-            and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+        # The member-removal rank rule, applied to this workspace's seats.
+        from accounts.services.offboarding import actor_outranks_in_workspace
+
+        if not actor_outranks_in_workspace(
+            Level.to_org_string(org_level), request.user, ws_membership.user, workspace
         ):
             return gm.forbidden_response(get_error_message("WS_ROLE_MODIFY_FORBIDDEN"))
 

@@ -1,0 +1,730 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://engineering.toggl.com/docs",
+    "sha256": "124bd33866a547c3adfb1432de38e9a4f8dadb057bfd962a9efc6c7fba101412"
+  },
+  "tools": [
+    {
+      "name": "list_toggl_time_entries",
+      "title": "List Toggl Track toggl time entries",
+      "description": "Retrieve a paginated list of toggl time entries from Toggl Track.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/time_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum toggl time entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toggl_time_entry",
+      "title": "Get Toggl Track toggl time entry",
+      "description": "Fetch full details for one Toggl Track toggl time entry by toggl_time_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/time_entries/{toggl_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_time_entry_id": {
+            "type": "string",
+            "description": "Toggl Track toggl time entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_toggl_time_entry",
+      "title": "Create Toggl Track toggl time entry",
+      "description": "Create a new toggl time entry record in Toggl Track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v9/workspaces/{workspace_id}/time_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Time entry description"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start ISO-8601 timestamp"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration seconds (-1 for running)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "description",
+          "start",
+          "duration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_toggl_time_entry",
+      "title": "Update Toggl Track toggl time entry",
+      "description": "Update fields on an existing Toggl Track toggl time entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v9/workspaces/{workspace_id}/time_entries/{toggl_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_time_entry_id": {
+            "type": "string",
+            "description": "Toggl Track toggl time entry identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Time entry description"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start ISO-8601 timestamp"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration seconds (-1 for running)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_toggl_time_entry",
+      "title": "Delete Toggl Track toggl time entry",
+      "description": "Permanently delete a toggl time entry from Toggl Track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v9/workspaces/{workspace_id}/time_entries/{toggl_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_time_entry_id": {
+            "type": "string",
+            "description": "Toggl Track toggl time entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_toggl_projects",
+      "title": "List Toggl Track toggl projects",
+      "description": "Retrieve a paginated list of toggl projects from Toggl Track.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum toggl projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toggl_project",
+      "title": "Get Toggl Track toggl project",
+      "description": "Fetch full details for one Toggl Track toggl project by toggl_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/projects/{toggl_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_project_id": {
+            "type": "string",
+            "description": "Toggl Track toggl project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_toggl_project",
+      "title": "Create Toggl Track toggl project",
+      "description": "Create a new toggl project record in Toggl Track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v9/workspaces/{workspace_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "Billable flag"
+          },
+          "color": {
+            "type": "string",
+            "description": "Color hex"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_toggl_project",
+      "title": "Update Toggl Track toggl project",
+      "description": "Update fields on an existing Toggl Track toggl project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v9/workspaces/{workspace_id}/projects/{toggl_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_project_id": {
+            "type": "string",
+            "description": "Toggl Track toggl project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "Billable flag"
+          },
+          "color": {
+            "type": "string",
+            "description": "Color hex"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_toggl_clients",
+      "title": "List Toggl Track toggl clients",
+      "description": "Retrieve a paginated list of toggl clients from Toggl Track.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum toggl clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toggl_client",
+      "title": "Get Toggl Track toggl client",
+      "description": "Fetch full details for one Toggl Track toggl client by toggl_client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/clients/{toggl_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_client_id": {
+            "type": "string",
+            "description": "Toggl Track toggl client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_toggl_client",
+      "title": "Create Toggl Track toggl client",
+      "description": "Create a new toggl client record in Toggl Track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v9/workspaces/{workspace_id}/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_toggl_client",
+      "title": "Update Toggl Track toggl client",
+      "description": "Update fields on an existing Toggl Track toggl client.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v9/workspaces/{workspace_id}/clients/{toggl_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_client_id": {
+            "type": "string",
+            "description": "Toggl Track toggl client identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_toggl_tags",
+      "title": "List Toggl Track toggl tags",
+      "description": "Retrieve a paginated list of toggl tags from Toggl Track.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum toggl tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toggl_tag",
+      "title": "Get Toggl Track toggl tag",
+      "description": "Fetch full details for one Toggl Track toggl tag by toggl_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/workspaces/{workspace_id}/tags/{toggl_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "toggl_tag_id": {
+            "type": "string",
+            "description": "Toggl Track toggl tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "toggl_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_toggl_tag",
+      "title": "Create Toggl Track toggl tag",
+      "description": "Create a new toggl tag record in Toggl Track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v9/workspaces/{workspace_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_toggl_timer",
+      "title": "Stop active Toggl timer",
+      "description": "Stop the currently running time entry in a Toggl workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v9/workspaces/{workspace_id}/time_entries/{entry_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "entry_id": {
+            "type": "integer",
+            "description": "Time entry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com",
+        "required": [
+          "workspace_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_current_toggl_entry",
+      "title": "Get current running Toggl timer",
+      "description": "Check the authenticated user's currently active timer if any.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v9/me/time_entries/current"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.track.toggl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,1110 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import PropTypes from "prop-types";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Collapse,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  MenuItem,
+  Slider,
+  Switch,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { alpha } from "@mui/material/styles";
+
+import { ClosableDialog } from "src/components/custom-dialog";
+import { GATEWAY_MONO } from "../../utils/fonts";
+import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand";
+
+const SAMPLE_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "get_weather",
+      description: "Get current weather and forecast for a city.",
+      parameters: {
+        type: "object",
+        properties: {
+          city: { type: "string", description: "City name, e.g. San Francisco" },
+          unit: { type: "string", enum: ["celsius", "fahrenheit"] },
+        },
+        required: ["city"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "calculate_metrics",
+      description: "Calculate latency percentile or cost estimate for a workload.",
+      parameters: {
+        type: "object",
+        properties: {
+          expression: { type: "string", description: "Math expression to evaluate" },
+        },
+        required: ["expression"],
+      },
+    },
+  },
+];
+
+const STARTER_PROMPTS = [
+  {
+    id: "optimize-code",
+    label: "⚡ Explain & Optimize Code",
+    tools: false,
+    prompt:
+      "Optimize this Python function to O(n) and explain why in 3 concise bullet points:\n\ndef has_dup(nums):\n    for i in range(len(nums)):\n        for j in range(i + 1, len(nums)):\n            if nums[i] == nums[j]: return True\n    return False",
+  },
+  {
+    id: "tool-call",
+    label: "🔧 Live JSON Tool Call",
+    tools: true,
+    prompt:
+      "What is the current weather in Tokyo in celsius? Call the get_weather tool with the right JSON arguments.",
+  },
+  {
+    id: "reasoning",
+    label: "🧠 Multi-Step Reasoning",
+    tools: false,
+    prompt:
+      "A distributed cache has 3 shards with 99.9% uptime each. A read needs 1 shard; a write needs a quorum of 2. Compare read vs write availability step-by-step.",
+  },
+  {
+    id: "json-extract",
+    label: "📄 Structured JSON Extract",
+    tools: false,
+    prompt:
+      'Extract clean JSON with keys {customer, plan, mrr_usd, risk_level, next_action} from: "Acme Robotics (Enterprise Annual, $18,500/mo) flagged 502 latency spikes in us-central1 and wants an SRE review by Friday." Return JSON only.',
+  },
+];
+
+const DEFAULT_COMPARE_MODELS = [
+  { id: "openai/gpt-4o-mini", name: "GPT-4o Mini", vendor: "openai", inputPerM: 0.15, outputPerM: 0.6 },
+  { id: "openai/gpt-5", name: "GPT-5", vendor: "openai", inputPerM: 1.25, outputPerM: 10.0 },
+  { id: "anthropic/claude-haiku-4.5", name: "Claude Haiku 4.5", vendor: "anthropic", inputPerM: 1.0, outputPerM: 5.0 },
+  { id: "anthropic/claude-sonnet-4-5", name: "Claude Sonnet 4.5", vendor: "anthropic", inputPerM: 3.0, outputPerM: 15.0 },
+  { id: "x-ai/grok-4.6", name: "Grok 4.6", vendor: "x-ai", inputPerM: 2.0, outputPerM: 10.0 },
+  { id: "deepseek/deepseek-r1", name: "DeepSeek R1", vendor: "deepseek", inputPerM: 0.55, outputPerM: 2.19 },
+];
+
+export const createTryState = () => ({
+  prompt: "",
+  system: "You are a concise, expert AI engineering assistant.",
+  temperature: 0.7,
+  maxTokens: 1024,
+  toolsEnabled: false,
+  compareEnabled: false,
+  compareModelId: "openai/gpt-4o-mini",
+  showControls: false,
+  runs: {},
+});
+
+function estimateCost(inTok, outTok, inputPerM = 1.0, outputPerM = 5.0) {
+  const cost = (inTok / 1e6) * inputPerM + (outTok / 1e6) * outputPerM;
+  if (!Number.isFinite(cost) || cost <= 0) return "$0.0000";
+  return cost < 0.0001 ? "<$0.0001" : `$${cost.toFixed(4)}`;
+}
+
+async function streamModelResponse({
+  modelId,
+  prompt,
+  system,
+  temperature,
+  maxTokens,
+  toolsEnabled,
+  signal,
+  onUpdate,
+}) {
+  const startedAt = performance.now();
+  let firstTokenAt = null;
+  let content = "";
+  let actualModel = modelId;
+  let usage = null;
+  const toolCallsMap = new Map();
+
+  const token =
+    typeof window !== "undefined" ? window.localStorage?.getItem("accessToken") : null;
+  const headers = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const messages = [
+    ...(system?.trim() ? [{ role: "system", content: system.trim() }] : []),
+    { role: "user", content: prompt.trim() },
+  ];
+
+  const body = {
+    model: modelId,
+    prompt: prompt.trim(),
+    system: system?.trim() || undefined,
+    messages,
+    temperature,
+    max_tokens: maxTokens,
+    stream: true,
+    ...(toolsEnabled ? { tools: SAMPLE_TOOLS, tool_choice: "auto" } : {}),
+  };
+
+  const emit = (streaming, extra = {}) => {
+    const now = performance.now();
+    const elapsedSec = Math.max(0.05, (now - (firstTokenAt ?? startedAt)) / 1000);
+    const estIn = usage?.prompt_tokens ?? Math.max(8, Math.ceil((prompt.length + (system?.length || 0)) / 4));
+    const estOut =
+      usage?.completion_tokens ??
+      Math.max(content ? 1 : 0, Math.ceil((content.length + JSON.stringify([...toolCallsMap.values()]).length) / 4));
+    const tokPerSec = firstTokenAt ? estOut / elapsedSec : 0;
+    onUpdate({
+      streaming,
+      model: actualModel,
+      content,
+      toolCalls: [...toolCallsMap.values()],
+      ttftMs: firstTokenAt ? Math.round(firstTokenAt - startedAt) : extra.ttftMs ?? null,
+      totalMs: Math.round(now - startedAt),
+      tokPerSec: Number(tokPerSec.toFixed(1)),
+      inputTokens: estIn,
+      outputTokens: estOut,
+      error: null,
+      ...extra,
+    });
+  };
+
+  emit(true);
+
+  const response = await fetch("/agentcc/models/try-it", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}: ${errText.slice(0, 200) || "Request failed"}`);
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    const data = await response.json();
+    firstTokenAt = performance.now();
+    const msg = data?.choices?.[0]?.message || {};
+    content = msg.content || data?.output || "";
+    if (Array.isArray(msg.tool_calls)) {
+      msg.tool_calls.forEach((tc, i) => toolCallsMap.set(i, tc));
+    }
+    usage = data?.usage || null;
+    emit(false);
+    return;
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error("Streaming reader unavailable.");
+  }
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const processLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const raw = trimmed.slice(5).trim();
+    if (!raw || raw === "[DONE]") return;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (parsed.type === "meta") {
+      if (parsed.model) actualModel = parsed.model;
+      if (parsed.ttft_ms && !firstTokenAt) {
+        firstTokenAt = startedAt + Number(parsed.ttft_ms);
+      }
+      emit(true, { ttftMs: parsed.ttft_ms });
+      return;
+    }
+    if (parsed.error) {
+      throw new Error(parsed.error.message || String(parsed.error));
+    }
+    if (parsed.usage) {
+      usage = parsed.usage;
+    }
+    const delta = parsed.choices?.[0]?.delta;
+    if (delta?.content) {
+      if (!firstTokenAt) firstTokenAt = performance.now();
+      content += delta.content;
+      emit(true);
+    }
+    if (Array.isArray(delta?.tool_calls)) {
+      if (!firstTokenAt) firstTokenAt = performance.now();
+      delta.tool_calls.forEach((tc) => {
+        const idx = tc.index ?? 0;
+        const prev = toolCallsMap.get(idx) || {
+          id: tc.id || `call_${idx}`,
+          type: "function",
+          function: { name: "", arguments: "" },
+        };
+        if (tc.id) prev.id = tc.id;
+        if (tc.function?.name) prev.function.name += tc.function.name;
+        if (tc.function?.arguments) prev.function.arguments += tc.function.arguments;
+        toolCallsMap.set(idx, prev);
+      });
+      emit(true);
+    }
+  };
+
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    lines.forEach(processLine);
+  }
+  if (buffer.trim()) processLine(buffer);
+  emit(false);
+}
+
+function TelemetryBar({ run, inputPerM, outputPerM }) {
+  if (!run) return null;
+  const cost = estimateCost(run.inputTokens || 0, run.outputTokens || 0, inputPerM, outputPerM);
+  const items = [
+    { label: "TTFT", value: run.ttftMs != null ? `${run.ttftMs} ms` : "…" },
+    { label: "Speed", value: run.tokPerSec ? `${run.tokPerSec} tok/s` : "…" },
+    { label: "Tokens", value: `${run.inputTokens ?? 0} in / ${run.outputTokens ?? 0} out` },
+    { label: "Est. Cost", value: cost },
+  ];
+  return (
+    <Box
+      data-testid="try-telemetry-bar"
+      sx={{
+        px: 1.5,
+        py: 0.75,
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 2,
+        borderTop: "1px solid",
+        borderColor: "divider",
+        bgcolor: (theme) =>
+          theme.palette.mode === "dark" ? "rgba(255,255,255,0.03)" : "rgba(15,23,42,0.03)",
+      }}
+    >
+      {items.map((item) => (
+        <Box key={item.label} sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.6 }}>
+          <Typography typography="s3" color="text.secondary">
+            {item.label}
+          </Typography>
+          <Typography
+            typography="s3"
+            fontWeight={700}
+            color="text.primary"
+            sx={{ fontFamily: GATEWAY_MONO, fontVariantNumeric: "tabular-nums" }}
+          >
+            {item.value}
+          </Typography>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+TelemetryBar.propTypes = {
+  run: PropTypes.object,
+  inputPerM: PropTypes.number,
+  outputPerM: PropTypes.number,
+};
+
+function ResponsePane({
+  modelId,
+  modelName,
+  vendor,
+  run,
+  inputPerM,
+  outputPerM,
+  winnerBadge,
+  testId,
+}) {
+  return (
+    <Box
+      data-testid={testId}
+      sx={{
+        border: "1px solid",
+        borderColor: run?.streaming ? "primary.main" : "divider",
+        borderRadius: 1.5,
+        overflow: "hidden",
+        bgcolor: "background.paper",
+        display: "flex",
+        flexDirection: "column",
+        minHeight: 240,
+      }}
+    >
+      {/* Model pane header */}
+      <Box
+        sx={{
+          px: 1.75,
+          py: 1.125,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
+        }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+          <ProviderLogoBadge vendor={vendor} modelId={modelId} size={26} />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography typography="s2" fontWeight={600} noWrap>
+              {modelName || modelId}
+            </Typography>
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              sx={{ fontFamily: GATEWAY_MONO, fontSize: 11 }}
+              noWrap
+            >
+              {run?.model && run.model !== modelId ? `${modelId} → ${run.model}` : modelId}
+            </Typography>
+          </Box>
+        </Box>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
+          {winnerBadge && (
+            <Chip size="small" color="success" label={winnerBadge} />
+          )}
+          {run?.streaming && (
+            <Chip
+              size="small"
+              color="primary"
+              variant="outlined"
+              label="Streaming…"
+            />
+          )}
+          {run && !run.streaming && !run.error && (
+            <Chip
+              size="small"
+              color="success"
+              variant="outlined"
+              label={`${run.totalMs} ms`}
+              sx={{ fontFamily: GATEWAY_MONO }}
+            />
+          )}
+        </Box>
+      </Box>
+
+      {/* Body */}
+      <Box sx={{ p: 2, flex: 1, overflowY: "auto", maxHeight: 420 }}>
+        {!run ? (
+          <Box
+            sx={{
+              height: "100%",
+              minHeight: 140,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              textAlign: "center",
+            }}
+          >
+            <Typography typography="s2" color="text.secondary">
+              Click any starter prompt above or type a message below to stream a live response.
+            </Typography>
+          </Box>
+        ) : run.error ? (
+          <Alert severity="error">{run.error}</Alert>
+        ) : (
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            {run.content ? (
+              <Typography
+                typography="s1"
+                sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.65 }}
+              >
+                {run.content}
+                {run.streaming && (
+                  <Box
+                    component="span"
+                    sx={{
+                      display: "inline-block",
+                      width: 7,
+                      height: 15,
+                      ml: 0.5,
+                      verticalAlign: "text-bottom",
+                      bgcolor: "primary.main",
+                    }}
+                  />
+                )}
+              </Typography>
+            ) : run.streaming ? (
+              <Typography typography="s2" color="text.secondary">
+                Connecting to Gateway & waiting for first token…
+              </Typography>
+            ) : null}
+
+            {Array.isArray(run.toolCalls) && run.toolCalls.length > 0 && (
+              <Box
+                data-testid="try-tool-calls"
+                sx={{
+                  borderRadius: 1.25,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  overflow: "hidden",
+                }}
+              >
+                <Box
+                  sx={{
+                    px: 1.5,
+                    py: 0.75,
+                    bgcolor: (theme) => alpha(theme.palette.primary.main, 0.1),
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  <Typography typography="s3" fontWeight={600} color="primary.main">
+                    🔧 Parsed tool_calls ({run.toolCalls.length})
+                  </Typography>
+                </Box>
+                <Box
+                  component="pre"
+                  sx={{
+                    m: 0,
+                    p: 1.5,
+                    bgcolor: "background.neutral",
+                    color: "text.primary",
+                    fontFamily: GATEWAY_MONO,
+                    fontSize: 12,
+                    overflowX: "auto",
+                  }}
+                >
+                  {JSON.stringify(
+                    run.toolCalls.map((tc) => {
+                      let parsedArgs = tc.function?.arguments;
+                      try {
+                        parsedArgs = JSON.parse(tc.function?.arguments || "{}");
+                      } catch {
+                        // keep partial JSON while streaming
+                      }
+                      return {
+                        id: tc.id,
+                        name: tc.function?.name,
+                        arguments: parsedArgs,
+                      };
+                    }),
+                    null,
+                    2,
+                  )}
+                </Box>
+              </Box>
+            )}
+          </Box>
+        )}
+      </Box>
+
+      <TelemetryBar run={run} inputPerM={inputPerM} outputPerM={outputPerM} />
+    </Box>
+  );
+}
+
+ResponsePane.propTypes = {
+  modelId: PropTypes.string.isRequired,
+  modelName: PropTypes.string,
+  vendor: PropTypes.string,
+  run: PropTypes.object,
+  inputPerM: PropTypes.number,
+  outputPerM: PropTypes.number,
+  winnerBadge: PropTypes.string,
+  testId: PropTypes.string,
+};
+
+function ViewApiModal({ open, onClose, modelId, prompt, system, temperature, maxTokens, toolsEnabled }) {
+  const [lang, setLang] = useState("curl");
+  const [copied, setCopied] = useState(false);
+  const snippets = buildModelQuickstartSnippets({
+    modelId,
+    prompt: prompt || STARTER_PROMPTS[0].prompt,
+    systemPrompt: system,
+    temperature,
+    maxTokens,
+    tools: toolsEnabled ? SAMPLE_TOOLS : null,
+  });
+  const current = snippets[lang] || snippets.curl;
+
+  const copy = () => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(current.code).catch(() => {});
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <ClosableDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>
+        <Typography typography="m1" fontWeight={600}>
+          View API Request
+        </Typography>
+        <Typography typography="s3" color="text.secondary">
+          Exact runnable request matching your current Playground prompt and controls.
+        </Typography>
+      </DialogTitle>
+      <DialogContent sx={{ pt: 0 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            mb: 1.5,
+          }}
+        >
+          <Tabs value={lang} onChange={(_, v) => setLang(v)}>
+            <Tab value="curl" label="cURL" />
+            <Tab value="python" label="Python" />
+            <Tab value="typescript" label="TypeScript" />
+          </Tabs>
+          <Button size="small" variant="outlined" onClick={copy}>
+            {copied ? "Copied!" : "Copy"}
+          </Button>
+        </Box>
+        <Box
+          component="pre"
+          sx={{
+            m: 0,
+            p: 2,
+            borderRadius: 1.25,
+            bgcolor: "background.neutral",
+            color: "text.primary",
+            fontFamily: GATEWAY_MONO,
+            fontSize: 12.5,
+            lineHeight: 1.6,
+            overflowX: "auto",
+            maxHeight: 400,
+          }}
+        >
+          {current.code}
+        </Box>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button onClick={onClose} variant="contained" size="small">
+          Close
+        </Button>
+      </DialogActions>
+    </ClosableDialog>
+  );
+}
+
+ViewApiModal.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  modelId: PropTypes.string.isRequired,
+  prompt: PropTypes.string,
+  system: PropTypes.string,
+  temperature: PropTypes.number,
+  maxTokens: PropTypes.number,
+  toolsEnabled: PropTypes.bool,
+};
+
+export default function ModelTryIt({
+  row,
+  state,
+  onStateChange,
+  catalogRows = [],
+}) {
+  const [localState, setLocalState] = useState(createTryState);
+  const current = state || localState;
+  const setState = onStateChange || setLocalState;
+  const patch = useCallback(
+    (next) => setState((prev) => ({ ...prev, ...next })),
+    [setState],
+  );
+
+  const [apiModalOpen, setApiModalOpen] = useState(false);
+  const [lastPrompt, setLastPrompt] = useState("");
+  const controllersRef = useRef([]);
+
+  const compareOptions = useMemo(() => {
+    const map = new Map();
+    DEFAULT_COMPARE_MODELS.forEach((m) => map.set(m.id, m));
+    (Array.isArray(catalogRows) ? catalogRows : []).forEach((r) => {
+      if (r?.id && r.id !== row.id && !map.has(r.id)) {
+        map.set(r.id, {
+          id: r.id,
+          name: r.name || r.id,
+          vendor: r.vendorName || r.id.split("/")[0],
+          inputPerM: Number(r.model?.input_per_mtok ?? 1.0),
+          outputPerM: Number(r.model?.output_per_mtok ?? 5.0),
+        });
+      }
+    });
+    map.delete(row.id);
+    return [...map.values()];
+  }, [catalogRows, row.id]);
+
+  const compareModel =
+    compareOptions.find((m) => m.id === current.compareModelId) || compareOptions[0];
+
+  const primaryRun = current.runs?.[row.id] || null;
+  const compareRun = compareModel ? current.runs?.[compareModel.id] || null : null;
+  const isRunning = Boolean(primaryRun?.streaming || compareRun?.streaming);
+
+  const stopAll = useCallback(() => {
+    controllersRef.current.forEach((c) => c.abort());
+    controllersRef.current = [];
+    setState((prev) => {
+      const updated = { ...prev.runs };
+      Object.keys(updated).forEach((k) => {
+        if (updated[k]?.streaming) {
+          updated[k] = { ...updated[k], streaming: false };
+        }
+      });
+      return { ...prev, runs: updated };
+    });
+  }, [setState]);
+
+  useEffect(() => () => controllersRef.current.forEach((c) => c.abort()), []);
+
+  const executePrompt = useCallback(
+    async (promptText, overrideOpts = {}) => {
+      const text = String(promptText ?? current.prompt).trim();
+      if (!text) return;
+      stopAll();
+      setLastPrompt(text);
+
+      const useTools =
+        overrideOpts.toolsEnabled !== undefined ? overrideOpts.toolsEnabled : current.toolsEnabled;
+      const useCompare =
+        overrideOpts.compareEnabled !== undefined ? overrideOpts.compareEnabled : current.compareEnabled;
+
+      const targets = [row.id, ...(useCompare && compareModel ? [compareModel.id] : [])];
+
+      const controllers = targets.map(() => new AbortController());
+      controllersRef.current = controllers;
+
+      await Promise.all(
+        targets.map((targetId, idx) =>
+          streamModelResponse({
+            modelId: targetId,
+            prompt: text,
+            system: current.system,
+            temperature: current.temperature,
+            maxTokens: current.maxTokens,
+            toolsEnabled: useTools,
+            signal: controllers[idx].signal,
+            onUpdate: (runData) => {
+              setState((prev) => ({
+                ...prev,
+                runs: { ...prev.runs, [targetId]: runData },
+              }));
+            },
+          }).catch((err) => {
+            if (err?.name === "AbortError") return;
+            setState((prev) => ({
+              ...prev,
+              runs: {
+                ...prev.runs,
+                [targetId]: {
+                  ...(prev.runs?.[targetId] || {}),
+                  streaming: false,
+                  error: err?.message || "Request failed.",
+                },
+              },
+            }));
+          }),
+        ),
+      );
+    },
+    [
+      compareModel,
+      current.compareEnabled,
+      current.maxTokens,
+      current.prompt,
+      current.system,
+      current.temperature,
+      current.toolsEnabled,
+      row.id,
+      setState,
+      stopAll,
+    ],
+  );
+
+  const handleStarterClick = (starter) => {
+    patch({ prompt: starter.prompt, toolsEnabled: starter.tools });
+    executePrompt(starter.prompt, { toolsEnabled: starter.tools });
+  };
+
+  // Determine comparison badge when both finish
+  let primaryBadge = "";
+  let compareBadge = "";
+  if (
+    current.compareEnabled &&
+    primaryRun &&
+    compareRun &&
+    !primaryRun.streaming &&
+    !compareRun.streaming &&
+    !primaryRun.error &&
+    !compareRun.error
+  ) {
+    if ((primaryRun.ttftMs ?? 99999) < (compareRun.ttftMs ?? 99999)) {
+      primaryBadge = "⚡ Lower TTFT";
+    } else if ((compareRun.ttftMs ?? 99999) < (primaryRun.ttftMs ?? 99999)) {
+      compareBadge = "⚡ Lower TTFT";
+    }
+  }
+
+  const primaryInM = Number(row.model?.input_per_mtok ?? 3.0);
+  const primaryOutM = Number(row.model?.output_per_mtok ?? 15.0);
+
+  return (
+    <Box
+      data-testid="model-try-playground"
+      sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+    >
+      {/* Top Toolbar: Compare Toggle + Controls + View API */}
+      <Box
+        sx={{
+          p: 1.5,
+          borderRadius: 1.5,
+          border: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.paper",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 1.5,
+        }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+          <FormControlLabel
+            sx={{ m: 0 }}
+            control={
+              <Switch
+                size="small"
+                checked={Boolean(current.compareEnabled)}
+                onChange={(e) => patch({ compareEnabled: e.target.checked })}
+                inputProps={{ "data-testid": "compare-mode-toggle" }}
+              />
+            }
+            label={
+              <Typography typography="s2" fontWeight={600}>
+                Compare Model
+              </Typography>
+            }
+          />
+          {current.compareEnabled && compareModel && (
+            <TextField
+              select
+              size="small"
+              value={compareModel.id}
+              onChange={(e) => patch({ compareModelId: e.target.value })}
+              sx={{ minWidth: 230 }}
+              inputProps={{ "data-testid": "compare-model-select" }}
+            >
+              {compareOptions.map((m) => (
+                <MenuItem key={m.id} value={m.id}>
+                  {m.name} ({m.id})
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+          <FormControlLabel
+            sx={{ m: 0 }}
+            control={
+              <Switch
+                size="small"
+                checked={Boolean(current.toolsEnabled)}
+                onChange={(e) => patch({ toolsEnabled: e.target.checked })}
+                inputProps={{ "data-testid": "tools-mode-toggle" }}
+              />
+            }
+            label={
+              <Typography typography="s2" fontWeight={500}>
+                Tool Calling
+              </Typography>
+            }
+          />
+        </Box>
+
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Button
+            size="small"
+            variant={current.showControls ? "contained" : "outlined"}
+            color={current.showControls ? "primary" : "inherit"}
+            onClick={() => patch({ showControls: !current.showControls })}
+            data-testid="toggle-controls-btn"
+          >
+            {current.showControls ? "Hide Controls" : "Controls"}
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => setApiModalOpen(true)}
+            data-testid="view-api-request-btn"
+          >
+            View API Request
+          </Button>
+        </Box>
+      </Box>
+
+      {/* Collapsible Controls Drawer/Panel */}
+      <Collapse in={Boolean(current.showControls)}>
+        <Box
+          data-testid="try-controls-panel"
+          sx={{
+            p: 2,
+            borderRadius: 1.5,
+            border: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", md: "1.4fr 1fr" },
+            gap: 2.5,
+          }}
+        >
+          <TextField
+            label="System Prompt"
+            size="small"
+            multiline
+            minRows={3}
+            value={current.system}
+            onChange={(e) => patch({ system: e.target.value })}
+            fullWidth
+          />
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            <Box>
+              <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+                <Typography typography="s3" color="text.secondary" fontWeight={600}>
+                  Temperature
+                </Typography>
+                <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
+                  {Number(current.temperature ?? 0.7).toFixed(2)}
+                </Typography>
+              </Box>
+              <Slider
+                size="small"
+                min={0}
+                max={2}
+                step={0.05}
+                value={Number(current.temperature ?? 0.7)}
+                onChange={(_, v) => patch({ temperature: v })}
+              />
+            </Box>
+            <Box>
+              <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+                <Typography typography="s3" color="text.secondary" fontWeight={600}>
+                  Max Tokens
+                </Typography>
+                <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
+                  {current.maxTokens ?? 1024}
+                </Typography>
+              </Box>
+              <Slider
+                size="small"
+                min={64}
+                max={4096}
+                step={64}
+                value={Number(current.maxTokens ?? 1024)}
+                onChange={(_, v) => patch({ maxTokens: v })}
+              />
+            </Box>
+          </Box>
+        </Box>
+      </Collapse>
+
+      {/* 1-Click Starter Prompt Pills */}
+      <Box
+        data-testid="starter-prompt-pills"
+        sx={{ display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}
+      >
+        <Typography typography="s3" color="text.secondary" fontWeight={600} sx={{ mr: 0.5 }}>
+          Quick try:
+        </Typography>
+        {STARTER_PROMPTS.map((starter) => (
+          <Chip
+            key={starter.id}
+            label={starter.label}
+            size="small"
+            variant="outlined"
+            disabled={isRunning}
+            onClick={() => handleStarterClick(starter)}
+            data-testid={`starter-pill-${starter.id}`}
+            sx={(theme) => ({
+              cursor: "pointer",
+              fontWeight: 600,
+              px: 0.5,
+              borderColor: alpha(theme.palette.primary.main, 0.35),
+              "&:hover": {
+                bgcolor: alpha(theme.palette.primary.main, 0.1),
+                borderColor: theme.palette.primary.main,
+              },
+            })}
+          />
+        ))}
+      </Box>
+
+      {/* Prompt Composer */}
+      <Box
+        component="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          executePrompt();
+        }}
+        sx={{
+          p: 1.5,
+          borderRadius: 1.5,
+          border: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.paper",
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.25,
+        }}
+      >
+        <TextField
+          multiline
+          minRows={3}
+          maxRows={8}
+          size="small"
+          placeholder={`Ask ${row.name} anything… (⌘/Ctrl + Enter to stream live)`}
+          value={current.prompt}
+          onChange={(e) => patch({ prompt: e.target.value })}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              e.preventDefault();
+              executePrompt();
+            }
+          }}
+          inputProps={{ "data-testid": "try-prompt-input" }}
+          fullWidth
+        />
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 1,
+          }}
+        >
+          <Typography typography="s3" color="text.secondary">
+            {current.toolsEnabled
+              ? "Tools attached: get_weather, calculate_metrics · Live Gateway SSE"
+              : "Live streaming via Future AGI AI Gateway (:8090)"}
+          </Typography>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            {(primaryRun || compareRun) && !isRunning && (
+              <>
+                <Button
+                  size="small"
+                  variant="text"
+                  color="inherit"
+                  onClick={() => patch({ runs: {} })}
+                  data-testid="try-clear-btn"
+                >
+                  Clear
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => executePrompt(lastPrompt || current.prompt)}
+                  data-testid="try-regenerate-btn"
+                >
+                  Regenerate
+                </Button>
+              </>
+            )}
+            {isRunning ? (
+              <Button
+                size="small"
+                variant="contained"
+                color="error"
+                onClick={stopAll}
+                data-testid="try-stop-btn"
+              >
+                Stop
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                size="small"
+                variant="contained"
+                color="primary"
+                disabled={!current.prompt.trim()}
+                data-testid="try-run-btn"
+                sx={{ px: 2.5 }}
+              >
+                {current.compareEnabled ? "Run Both Live →" : "Stream Live →"}
+              </Button>
+            )}
+          </Box>
+        </Box>
+      </Box>
+
+      {/* Live Streaming Output: Single or Side-by-Side Compare */}
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          gridTemplateColumns: current.compareEnabled
+            ? { xs: "1fr", md: "1fr 1fr" }
+            : "1fr",
+        }}
+      >
+        <ResponsePane
+          modelId={row.id}
+          modelName={row.name}
+          vendor={row.vendorName || row.model?.provider}
+          run={primaryRun}
+          inputPerM={primaryInM}
+          outputPerM={primaryOutM}
+          winnerBadge={primaryBadge}
+          testId="try-pane-primary"
+        />
+        {current.compareEnabled && compareModel && (
+          <ResponsePane
+            modelId={compareModel.id}
+            modelName={compareModel.name}
+            vendor={compareModel.vendor}
+            run={compareRun}
+            inputPerM={compareModel.inputPerM}
+            outputPerM={compareModel.outputPerM}
+            winnerBadge={compareBadge}
+            testId="try-pane-compare"
+          />
+        )}
+      </Box>
+
+      <ViewApiModal
+        open={apiModalOpen}
+        onClose={() => setApiModalOpen(false)}
+        modelId={row.id}
+        prompt={current.prompt}
+        system={current.system}
+        temperature={current.temperature}
+        maxTokens={current.maxTokens}
+        toolsEnabled={current.toolsEnabled}
+      />
+    </Box>
+  );
+}
+
+ModelTryIt.propTypes = {
+  row: PropTypes.object.isRequired,
+  gatewayId: PropTypes.string,
+  state: PropTypes.object,
+  onStateChange: PropTypes.func,
+  onOpenApi: PropTypes.func,
+  onUseRequest: PropTypes.func,
+  delegatedPlaygroundAvailable: PropTypes.bool,
+  catalogRows: PropTypes.array,
+};

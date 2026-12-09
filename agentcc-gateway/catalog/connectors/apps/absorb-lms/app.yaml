@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "absorb-lms"
+version: "1.0.0"
+name: "Absorb LMS"
+description: "Deliver enterprise L&D courses, curricula, instructor-led sessions, and certs in Absorb LMS."
+vendor:
+  name: "Absorb Software"
+  domains:
+    - "absorblms.com"
+    - "myabsorb.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "edtech"
+  - "corporate-lms"
+  - "training"
+tags:
+  - "absorb"
+  - "elearning"
+  - "curricula"
+  - "scorm"
+docsUrl: "https://support.absorblms.com/hc/en-us/articles/360004626053"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.absorblms.com/hc/en-us/articles/360004626053"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

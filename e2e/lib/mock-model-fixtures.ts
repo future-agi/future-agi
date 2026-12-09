@@ -21,7 +21,7 @@ export const test = base.extend<{
       expect(inspectManagedMock({ evalBackground }), 'STOP: managed stack changed during the test').toEqual(initial);
     });
   },
-  actor: async ({ managedMock }, use, testInfo) => {
+  actor: [async ({ managedMock }, use, testInfo) => {
     await managedMock(); // Including background capability BEFORE public identity provisioning.
     const req = await request.newContext({ baseURL: E2E.apiUrl });
     try {
@@ -30,7 +30,8 @@ export const test = base.extend<{
         email: actor.email, organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
       await use(actor);
     } finally { await req.dispose(); }
-  },
+  // As lib/fixtures.ts: room for the demo seed provisionActor runs on local Standalone.
+  }, { timeout: 300_000 }],
   context: async ({ context, actor }, use) => {
     await context.addInitScript(authInitScript, { access: actor.tokens.access, refresh: actor.tokens.refresh,
       organizationId: actor.organizationId, workspaceId: actor.workspaceId });

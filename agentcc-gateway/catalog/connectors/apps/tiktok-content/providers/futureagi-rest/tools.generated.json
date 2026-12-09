@@ -1,0 +1,629 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.tiktok.com/doc/content-posting-api-get-started",
+    "sha256": "81aade0bd464ba23c975ca9e527f14f9634363033f9896f2d79e59a2bb04074c"
+  },
+  "tools": [
+    {
+      "name": "list_tiktok_videos",
+      "title": "List TikTok Content tiktok videos",
+      "description": "Retrieve a paginated list of tiktok videos from TikTok Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/video/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tiktok videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tiktok_video",
+      "title": "Get TikTok Content tiktok video",
+      "description": "Fetch full details for one TikTok Content tiktok video by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/video/list/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "TikTok Content tiktok video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tiktok_video",
+      "title": "Create TikTok Content tiktok video",
+      "description": "Create a new tiktok video record in TikTok Content.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/video/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Video caption and hashtags"
+          },
+          "privacy_level": {
+            "type": "string",
+            "description": "PUBLIC_TO_EVERYONE or SELF_ONLY"
+          },
+          "video_url": {
+            "type": "string",
+            "description": "Verified pull video URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "title",
+          "privacy_level"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tiktok_video",
+      "title": "Delete TikTok Content tiktok video",
+      "description": "Permanently delete a tiktok video from TikTok Content.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/video/list/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "TikTok Content tiktok video identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_photo_posts",
+      "title": "List TikTok Content photo posts",
+      "description": "Retrieve a paginated list of photo posts from TikTok Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/post/publish/content/init"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum photo posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_photo_post",
+      "title": "Get TikTok Content photo post",
+      "description": "Fetch full details for one TikTok Content photo post by publish_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/post/publish/content/init/{publish_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publish_id": {
+            "type": "string",
+            "description": "TikTok Content photo post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "publish_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_photo_post",
+      "title": "Create TikTok Content photo post",
+      "description": "Create a new photo post record in TikTok Content.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/post/publish/content/init"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Carousel title"
+          },
+          "photo_images": {
+            "type": "array",
+            "description": "Image URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "title",
+          "photo_images"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_photo_post",
+      "title": "Delete TikTok Content photo post",
+      "description": "Permanently delete a photo post from TikTok Content.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/post/publish/content/init/{publish_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publish_id": {
+            "type": "string",
+            "description": "TikTok Content photo post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "publish_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_creator_profiles",
+      "title": "List TikTok Content creator profiles",
+      "description": "Retrieve a paginated list of creator profiles from TikTok Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user/info"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum creator profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_creator_profile",
+      "title": "Get TikTok Content creator profile",
+      "description": "Fetch full details for one TikTok Content creator profile by open_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user/info/{open_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "description": "TikTok Content creator profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "open_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_creator_profiles",
+      "title": "Search TikTok Content creator profiles",
+      "description": "Search and filter TikTok Content creator profiles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user/info/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for creator profiles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_creator_profile",
+      "title": "Update TikTok Content creator profile",
+      "description": "Update fields on an existing TikTok Content creator profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/user/info/{open_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "description": "TikTok Content creator profile identifier"
+          },
+          "fields": {
+            "type": "string",
+            "description": "display_name,follower_count,likes_count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "open_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_research_videos",
+      "title": "List TikTok Content research videos",
+      "description": "Retrieve a paginated list of research videos from TikTok Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/research/video/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum research videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_research_video",
+      "title": "Get TikTok Content research video",
+      "description": "Fetch full details for one TikTok Content research video by video_ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/research/video/query/{video_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_ref": {
+            "type": "string",
+            "description": "TikTok Content research video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "video_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_research_videos",
+      "title": "Search TikTok Content research videos",
+      "description": "Search and filter TikTok Content research videos by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/research/video/query/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for research videos"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_research_video",
+      "title": "Update TikTok Content research video",
+      "description": "Update fields on an existing TikTok Content research video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/research/video/query/{video_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_ref": {
+            "type": "string",
+            "description": "TikTok Content research video identifier"
+          },
+          "query": {
+            "type": "object",
+            "description": "Hashtag or region filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "video_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "init_tiktok_video_publish",
+      "title": "Initialize TikTok direct video post",
+      "description": "Start a direct TikTok video upload or pull-from-URL publishing flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/post/publish/video/init/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_info": {
+            "type": "object",
+            "description": "Caption, privacy, and duet settings"
+          },
+          "source_info": {
+            "type": "object",
+            "description": "PULL_FROM_URL or FILE_UPLOAD spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "post_info",
+          "source_info"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_tiktok_publish_status",
+      "title": "Check TikTok video publish status",
+      "description": "Poll processing and publication status for an initialized TikTok post.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/post/publish/status/fetch/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publish_id": {
+            "type": "string",
+            "description": "Publish job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.tiktokapis.com",
+        "required": [
+          "publish_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

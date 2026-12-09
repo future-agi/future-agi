@@ -191,6 +191,43 @@ func TestCheckUsageBudgetPause(t *testing.T) {
 	}
 }
 
+func TestCheckUsageTotalSpendPause(t *testing.T) {
+	m := newTestMetering(t)
+	ctx := context.Background()
+
+	orgID := "test-org-total-spend-pause"
+	planKey := "plan:" + orgID
+	totalPauseKey := "pause:" + orgID + ":total_spend"
+
+	m.rdb.Set(ctx, planKey, "payg", time.Minute)
+	m.rdb.Set(ctx, totalPauseKey, "1", time.Minute)
+	defer m.rdb.Del(ctx, planKey, totalPauseKey)
+
+	for _, eventType := range []string{"tracing_event", "observe_add"} {
+		r := m.CheckUsage(ctx, orgID, eventType, 1)
+		if r.Allowed {
+			t.Fatalf("%s should be blocked when pause:%s:total_spend is set", eventType, orgID)
+		}
+		if r.ErrorCode != "BUDGET_PAUSED" {
+			t.Errorf("%s error_code = %q, want BUDGET_PAUSED", eventType, r.ErrorCode)
+		}
+		if r.Dimension != "total_spend" {
+			t.Errorf("%s dimension = %q, want total_spend", eventType, r.Dimension)
+		}
+		if !strings.Contains(strings.ToLower(r.Reason), "total spend cap") {
+			t.Errorf("%s reason = %q, want mention of total spend cap", eventType, r.Reason)
+		}
+	}
+
+	// Clearing pause:{org}:total_spend unblocks ingestion.
+	m.rdb.Del(ctx, totalPauseKey)
+	for _, eventType := range []string{"tracing_event", "observe_add"} {
+		if r := m.CheckUsage(ctx, orgID, eventType, 1); !r.Allowed {
+			t.Fatalf("%s should be allowed after clearing total_spend pause: %+v", eventType, r)
+		}
+	}
+}
+
 func TestCheckUsageBudgetPauseAndFreeTier(t *testing.T) {
 	m := newTestMetering(t)
 

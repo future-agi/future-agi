@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "google-gemini"
+version: "1.0.0"
+name: "Google Gemini API"
+description: "Generate multimodal content, count tokens, compute text embeddings, and list uploaded files via."
+vendor:
+  name: "Google Gemini API"
+  domains:
+    - "googleapis.com"
+    - "ai.google.dev"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-models"
+tags:
+  - "ai-models"
+  - "ai-search"
+docsUrl: "https://ai.google.dev/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ai.google.dev/api"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://ai.google.dev/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

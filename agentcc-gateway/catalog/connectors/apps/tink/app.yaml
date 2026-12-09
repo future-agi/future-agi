@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tink"
+version: "1.0.0"
+name: "Tink Open Banking"
+description: "Visa's European open banking platform providing bank account aggregation, risk insights, and PIS."
+vendor:
+  name: "Visa"
+  domains:
+    - "tink.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "open-banking"
+  - "fintech"
+  - "data"
+tags:
+  - "tink"
+  - "visa"
+  - "psd2"
+  - "income-check"
+  - "risk"
+docsUrl: "https://docs.tink.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tink.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

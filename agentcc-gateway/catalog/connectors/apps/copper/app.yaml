@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "copper"
+version: "1.0.0"
+name: "Copper CRM"
+description: "Google Workspace native CRM for managing leads, people, companies, and deals."
+vendor:
+  name: "Copper"
+  domains:
+    - "copper.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales"
+  - "google-workspace"
+tags:
+  - "crm"
+  - "gmail"
+  - "pipeline"
+  - "b2b"
+docsUrl: "https://developer.copper.com/introduction/overview.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.copper.com/introduction/overview.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,65 @@
+# Algolia's hosted Productivity MCP server (read-only). Its authorization
+# server advertises a registration endpoint for public clients, so clients
+# register dynamically, with PKCE S256 and the one scope public. The per-
+# application Public MCP server is not modelled. EE cannot register a
+# client, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: algolia
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.algolia.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://dashboard.algolia.com/2/oauth/authorize
+    tokenUrl: https://dashboard.algolia.com/2/oauth/token
+    scopes: [public]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.algolia.com/doc/guides/model-context-protocol/productivity-mcp
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.algolia.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://www.algolia.com/doc/guides/model-context-protocol/productivity-mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.algolia.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.algolia.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.algolia.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://mcp.algolia.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp.algolia.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://mcp.algolia.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://mcp.algolia.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

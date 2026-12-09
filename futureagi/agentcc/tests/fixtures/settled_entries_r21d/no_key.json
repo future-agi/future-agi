@@ -1,0 +1,36 @@
+{
+  "schema": "omega-ee/one-key-settled-entry/v2.1d",
+  "faOrgId": "00000000-0000-4000-8000-0000000000a1",
+  "requestId": "req-demo-3",
+  "entryId": "00000000-0000-4000-8000-000000000103",
+  "sequence": "3",
+  "reservationId": "spend:req-demo-3",
+  "settlementId": "spend:req-demo-3",
+  "settledAtMs": 1790000000003,
+  "reservedMax": {
+    "unit": "usd_micros",
+    "micros": 1250
+  },
+  "actual": {
+    "unit": "usd_micros",
+    "micros": 1250
+  },
+  "released": {
+    "unit": "usd_micros",
+    "micros": 0
+  },
+  "chargePolicy": {
+    "mode": "charged",
+    "policyRef": "fa-managed-credits"
+  },
+  "provenance": {
+    "kind": "workspace",
+    "binding": {
+      "orgId": "ee-org-1",
+      "faOrgId": "00000000-0000-4000-8000-0000000000a1",
+      "workspaceId": "ee-ws-1",
+      "faWorkspaceId": "00000000-0000-4000-8000-0000000000b1"
+    },
+    "evidenceRef": "fa-ledger-entry:00000000-0000-4000-8000-000000000103"
+  }
+}

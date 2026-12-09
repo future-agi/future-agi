@@ -4,7 +4,7 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Test fixtures and documented placeholders"
 
 # Paths that contain only test fixtures / example values.
@@ -16,6 +16,12 @@ paths = [
     '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
     '''docs/.*\.md$''',                   # documentation examples
     '''\.env\.example$''',
+    '''^agentcc-gateway/scripts/scenarios/00_baseline\.sh$''', # local scenario curl probe with env var token
+    '''^futureagi/tfc/tests/fixtures/c26_prebridge_applied_migrations_head35\.json$''', # migration SHA hashes fixture
+    '''^futureagi/webhooks/core/conformance/''', # webhook signing conformance test vectors
+    '''^e2e/''',                          # end-to-end test harnesses and fixtures
+    '''\.test\.(js|jsx|ts|tsx|mjs|cjs)$''', # frontend and JS/TS unit test fixtures
+    '''/e2e/serve-harness\.cjs$''',       # local e2e dev harness with zeroed placeholder env
 ]
 
 # Specific stopwords that are clearly placeholder values anywhere they appear.
@@ -40,4 +46,20 @@ regexes = [
     '''glpat-ABCDEFGHIJKLMNOPQRST''',     # literal test input for secret-detection guardrail
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
+    '''scn-test-key-[a-z0-9-]+''',        # synthetic gateway scenario harness keys
+    '''scn-test-byok-g18''',              # synthetic gateway scenario BYOK fixture
+    '''scn-m5-env-9d2f6a1c8e4b7f3a0c5e2d9b6f1a8c''', # synthetic gateway M5 stdio test token
+    '''key_3c9f1a7e5b2d8c4f6a0e1b9d''',   # synthetic gateway attach contract fixture key ID
+    '''NRJS-0{19}''',                     # zeroed placeholder New Relic key in e2e harness
+    '''KEYS-ROTATE-\d+''',                # UI wording binding comment IDs in rotate.js
+    '''REASON_KEY_REVOKED''',             # revocation reason constant in deployment_grants.py
+    '''revoked_at__isnull''',             # Django ORM filter kwarg next to api_key_id in deployment_grants.py
+]
+
+[[allowlists]]
+description = "Connector catalog generated bundle git commit SHA metadata"
+regexTarget = "line"
+regexes = [
+    '''"sourceCommit":\s*"[0-9a-f]{40}"''',
+    '''built from commit `[0-9a-f]{40}`''',
 ]

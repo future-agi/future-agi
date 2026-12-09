@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.charliehr.com",
+    "sha256": "68162a1e144aed398e3f17dcea70b4903797a91073129078e49ca906830905f8"
+  },
+  "tools": [
+    {
+      "name": "list_charlie_members",
+      "title": "List CharlieHR charlie members",
+      "description": "Retrieve a paginated list of charlie members from CharlieHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/team_members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charlie members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charlie_member",
+      "title": "Get CharlieHR charlie member",
+      "description": "Fetch full details for one CharlieHR charlie member by charlie_member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/team_members/{charlie_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_member_id": {
+            "type": "string",
+            "description": "CharlieHR charlie member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_charlie_member",
+      "title": "Create CharlieHR charlie member",
+      "description": "Create a new charlie member record in CharlieHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/team_members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_charlie_member",
+      "title": "Update CharlieHR charlie member",
+      "description": "Update fields on an existing CharlieHR charlie member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/team_members/{charlie_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_member_id": {
+            "type": "string",
+            "description": "CharlieHR charlie member identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_charlie_member",
+      "title": "Delete CharlieHR charlie member",
+      "description": "Permanently delete a charlie member from CharlieHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/team_members/{charlie_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_member_id": {
+            "type": "string",
+            "description": "CharlieHR charlie member identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_charlie_time_offs",
+      "title": "List CharlieHR charlie time offs",
+      "description": "Retrieve a paginated list of charlie time offs from CharlieHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/time_offs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charlie time offs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charlie_time_off",
+      "title": "Get CharlieHR charlie time off",
+      "description": "Fetch full details for one CharlieHR charlie time off by charlie_time_off_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/time_offs/{charlie_time_off_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_time_off_id": {
+            "type": "string",
+            "description": "CharlieHR charlie time off identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_time_off_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_charlie_time_off",
+      "title": "Create CharlieHR charlie time off",
+      "description": "Create a new charlie time off record in CharlieHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/time_offs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_member_id": {
+            "type": "integer",
+            "description": "Member ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          },
+          "category": {
+            "type": "string",
+            "description": "holiday or sick"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "team_member_id",
+          "start_date",
+          "end_date",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_charlie_time_off",
+      "title": "Update CharlieHR charlie time off",
+      "description": "Update fields on an existing CharlieHR charlie time off.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/time_offs/{charlie_time_off_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_time_off_id": {
+            "type": "string",
+            "description": "CharlieHR charlie time off identifier"
+          },
+          "team_member_id": {
+            "type": "integer",
+            "description": "Member ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          },
+          "category": {
+            "type": "string",
+            "description": "holiday or sick"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_time_off_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_charlie_teams",
+      "title": "List CharlieHR charlie teams",
+      "description": "Retrieve a paginated list of charlie teams from CharlieHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charlie teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charlie_team",
+      "title": "Get CharlieHR charlie team",
+      "description": "Fetch full details for one CharlieHR charlie team by charlie_team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{charlie_team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_team_id": {
+            "type": "string",
+            "description": "CharlieHR charlie team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_charlie_team",
+      "title": "Create CharlieHR charlie team",
+      "description": "Create a new charlie team record in CharlieHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Team name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_charlie_team",
+      "title": "Update CharlieHR charlie team",
+      "description": "Update fields on an existing CharlieHR charlie team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/teams/{charlie_team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_team_id": {
+            "type": "string",
+            "description": "CharlieHR charlie team identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Team name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_charlie_checklists",
+      "title": "List CharlieHR charlie checklists",
+      "description": "Retrieve a paginated list of charlie checklists from CharlieHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/onboarding_checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charlie checklists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charlie_checklist",
+      "title": "Get CharlieHR charlie checklist",
+      "description": "Fetch full details for one CharlieHR charlie checklist by charlie_checklist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/onboarding_checklists/{charlie_checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charlie_checklist_id": {
+            "type": "string",
+            "description": "CharlieHR charlie checklist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "charlie_checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_charlie_checklist",
+      "title": "Create CharlieHR charlie checklist",
+      "description": "Create a new charlie checklist record in CharlieHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/onboarding_checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_member_id": {
+            "type": "integer",
+            "description": "Member ID"
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Checklist template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "team_member_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_charlie_leave",
+      "title": "Approve CharlieHR time off",
+      "description": "Approve a pending holiday or leave booking in CharlieHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/time_offs/{time_off_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "time_off_id": {
+            "type": "integer",
+            "description": "Time-off ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com",
+        "required": [
+          "time_off_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_whos_out_charlie",
+      "title": "Fetch CharlieHR out-of-office roster",
+      "description": "List all team members currently on approved holiday or leave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/time_offs/out_today"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charliehr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

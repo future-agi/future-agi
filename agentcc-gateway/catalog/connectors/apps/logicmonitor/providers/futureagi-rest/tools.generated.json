@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.logicmonitor.com/support/rest-api-developers-guide",
+    "sha256": "5691d277daea02b2951cc71508c51c433938c7ae552b31c84416f1d2f27d0c2c"
+  },
+  "tools": [
+    {
+      "name": "list_lm_devices",
+      "title": "List LogicMonitor lm devices",
+      "description": "Retrieve a paginated list of lm devices from LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/device/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lm devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lm_device",
+      "title": "Get LogicMonitor lm device",
+      "description": "Fetch full details for one LogicMonitor lm device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/device/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "LogicMonitor lm device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lm_device",
+      "title": "Create LogicMonitor lm device",
+      "description": "Create a new lm device record in LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/santaba/rest/device/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Device FQDN or IP"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display label"
+          },
+          "preferredCollectorId": {
+            "type": "integer",
+            "description": "Collector ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "name",
+          "displayName",
+          "preferredCollectorId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lm_device",
+      "title": "Update LogicMonitor lm device",
+      "description": "Update fields on an existing LogicMonitor lm device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/santaba/rest/device/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "LogicMonitor lm device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Device FQDN or IP"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display label"
+          },
+          "preferredCollectorId": {
+            "type": "integer",
+            "description": "Collector ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lm_device",
+      "title": "Delete LogicMonitor lm device",
+      "description": "Permanently delete a lm device from LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/santaba/rest/device/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "LogicMonitor lm device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lm_device_groups",
+      "title": "List LogicMonitor lm device groups",
+      "description": "Retrieve a paginated list of lm device groups from LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/device/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lm device groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lm_device_group",
+      "title": "Get LogicMonitor lm device group",
+      "description": "Fetch full details for one LogicMonitor lm device group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/device/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "LogicMonitor lm device group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lm_device_group",
+      "title": "Create LogicMonitor lm device group",
+      "description": "Create a new lm device group record in LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/santaba/rest/device/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Device group name"
+          },
+          "parentId": {
+            "type": "integer",
+            "description": "Parent group ID"
+          },
+          "appliesTo": {
+            "type": "string",
+            "description": "Dynamic AppliesTo filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "name",
+          "parentId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lm_device_group",
+      "title": "Delete LogicMonitor lm device group",
+      "description": "Permanently delete a lm device group from LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/santaba/rest/device/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "LogicMonitor lm device group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lm_sdts",
+      "title": "List LogicMonitor lm sdts",
+      "description": "Retrieve a paginated list of lm sdts from LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/sdt/sdts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lm sdts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lm_sdt",
+      "title": "Get LogicMonitor lm sdt",
+      "description": "Fetch full details for one LogicMonitor lm sdt by sdt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/sdt/sdts/{sdt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sdt_id": {
+            "type": "string",
+            "description": "LogicMonitor lm sdt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "sdt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lm_sdt",
+      "title": "Create LogicMonitor lm sdt",
+      "description": "Create a new lm sdt record in LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/santaba/rest/sdt/sdts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "DeviceSDT or ResourceGroupSDT"
+          },
+          "startDateTime": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          },
+          "endDateTime": {
+            "type": "integer",
+            "description": "End epoch ms"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Maintenance note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "type",
+          "startDateTime",
+          "endDateTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lm_sdt",
+      "title": "Delete LogicMonitor lm sdt",
+      "description": "Permanently delete a lm sdt from LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/santaba/rest/sdt/sdts/{sdt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sdt_id": {
+            "type": "string",
+            "description": "LogicMonitor lm sdt identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "sdt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lm_alerts",
+      "title": "List LogicMonitor lm alerts",
+      "description": "Retrieve a paginated list of lm alerts from LogicMonitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/alert/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lm alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lm_alert",
+      "title": "Get LogicMonitor lm alert",
+      "description": "Fetch full details for one LogicMonitor lm alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/alert/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "LogicMonitor lm alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ack_lm_alert",
+      "title": "Acknowledge LogicMonitor alert",
+      "description": "Acknowledge an active LogicMonitor alert with an operator note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/santaba/rest/alert/alerts/{alert_id}/ack"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Alert ID"
+          },
+          "ackComment": {
+            "type": "string",
+            "description": "Acknowledgment comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "alert_id",
+          "ackComment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lm_datasource_data",
+      "title": "Fetch LogicMonitor DataSource metrics",
+      "description": "Retrieve polled time-series points for a device DataSource instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/santaba/rest/device/devices/{device_id}/devicedatasources/{dds_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "integer",
+            "description": "Device ID"
+          },
+          "dds_id": {
+            "type": "integer",
+            "description": "DeviceDataSource ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "device_id",
+          "dds_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_lm_netscan",
+      "title": "Run LogicMonitor NetScan",
+      "description": "Start an on-demand network discovery scan across configured subnets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/santaba/rest/setting/netscans/{netscan_id}/executenow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "netscan_id": {
+            "type": "integer",
+            "description": "NetScan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicmonitor.com",
+        "required": [
+          "netscan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

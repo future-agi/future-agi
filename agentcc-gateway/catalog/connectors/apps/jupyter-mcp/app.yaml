@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jupyter-mcp"
+version: "1.0.0"
+name: "Jupyter Notebook MCP"
+description: "Local stdio MCP server executing cells and inspecting outputs in Jupyter kernels."
+vendor:
+  name: "Project Jupyter"
+  domains:
+    - "jupyter.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "notebooks"
+  - "data-science"
+  - "python"
+tags:
+  - "jupyter"
+  - "notebooks"
+  - "kernels"
+  - "data-science"
+docsUrl: "https://docs.jupyter.org"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.jupyter.org"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

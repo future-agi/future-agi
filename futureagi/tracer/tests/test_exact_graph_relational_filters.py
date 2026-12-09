@@ -14,6 +14,7 @@ import pytest
 from tracer.services.clickhouse.query_builders.agent_graph import AgentGraphQueryBuilder
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
+    strip_bounded_eval_late_span_lookups,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
@@ -123,7 +124,11 @@ def test_eval_metric_filter_reads_only_eval_relation(observe_type, identity_sql)
     assert "FROM tracer_eval_logger" in predicate
     assert "AS eval_scan" in predicate
     assert "LIMIT 1 BY eval_scan.id" in predicate
-    assert "FROM spans" not in predicate
+    # The late rule adds one bounded, project-scoped spans lookup on purpose.
+    assert predicate.count("FROM spans") == 1
+    assert predicate.count("FROM spans FINAL WHERE project_id = toUUID(") == 1
+    assert "%(graph_filter_1_eval_scope_project_id)s" in predicate
+    assert plan.params["graph_filter_1_eval_scope_project_id"] == PROJECT_ID
     assert plan.required_matches == (True,)
     assert plan.output_window_only == (False,)
     assert plan.params["graph_filter_1_eval_cfg_1"] == (EVAL_CONFIG_ID,)
@@ -495,12 +500,21 @@ def test_combined_relations_and_attributes_keep_one_compact_spans_source():
             end_date=END,
         ).build()
 
-    assert query.count("FROM spans") == 1
-    assert "FROM spans FINAL" not in query
+    # One compact graph source, plus the eval late rule's bounded,
+    # project-scoped lookup (added on purpose); nothing else reads spans.
+    assert query.count("FROM spans") == 2
+    assert query.count("FROM spans FINAL") == 1
+    assert "FROM spans FINAL WHERE project_id = toUUID(" in query
     assert "argMax(" in query
     assert "AS graph_physical_versions" in query
-    assert query.count("FROM tracer_eval_logger") == 1
-    assert query.count("AS eval_scan") == 1
+    # The bounded late-span lookup reads the eval rows' own ids a second time;
+    # outside that one lookup the eval relation is read exactly once.
+    unbounded, eval_lookups = strip_bounded_eval_late_span_lookups(
+        query, scope_param="graph_filter_1_eval_scope_project_id"
+    )
+    assert eval_lookups == 1
+    assert unbounded.count("FROM tracer_eval_logger") == 1
+    assert unbounded.count("AS eval_scan") == 1
     assert query.count("FROM model_hub_score AS s FINAL") == 1
     assert query.count("FROM end_users AS eu FINAL") == 1
     assert "additional_table_filters" not in query
@@ -515,7 +529,8 @@ def test_combined_relations_and_attributes_keep_one_compact_spans_source():
     prewhere = query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
     assert "project_id" in prewhere and "start_time" in prewhere
     assert "attrs_" not in prewhere
-    compact_suffix = query.split(") AS graph_physical_versions", 1)[1]
+    # The attribute checks read the query with the one bounded lookup removed.
+    compact_suffix = unbounded.split(") AS graph_physical_versions", 1)[1]
     assert "attrs_string" not in compact_suffix
     assert "attrs_number" not in compact_suffix
     assert "attrs_bool" not in compact_suffix
@@ -607,3 +622,199 @@ def test_span_witness_keeps_relation_siblings_and_requires_value_proof(
     assert ("graph_filter_span_seed_" in sql) == proven
     assert "FROM tracer_eval_logger" in sql and "FROM model_hub_score" in sql
     assert all(f"graph_row_match_{i} = 1" in sql for i in range(3))
+
+
+_EVAL_WINDOW_SQL = (
+    "SELECT toString(eval_scan.trace_id), ifNull(eval_scan.observation_span_id, '') "
+    "FROM tracer_eval_logger AS eval_scan WHERE eval_scan.custom_eval_config_id "
+    "IN %(eval_cfg_1)s"
+)
+
+
+def _eval_like_predicate(*, window_sql=_EVAL_WINDOW_SQL, extra="", **scope):
+    from tracer.services.eval_quality import ch_eval_not_assessed_expr
+
+    not_assessed, params = ch_eval_not_assessed_expr(
+        "latest_eval", window_sql, **(scope or {"project_param": "project_id"})
+    )
+    return (
+        "trace_id IN (SELECT toString(latest_eval.trace_id) "
+        "FROM tracer_eval_logger AS latest_eval "
+        f"WHERE NOT {not_assessed}{extra})",
+        {**params, "eval_cfg_1": (EVAL_CONFIG_ID,)},
+    )
+
+
+def _compile_with_translated(predicate, params):
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ClickHouseFilterBuilderV2,
+    )
+
+    with mock.patch.object(
+        ClickHouseFilterBuilderV2, "translate", return_value=(predicate, params)
+    ):
+        return compile_exact_graph_row_predicates(
+            [_time_filter(), _eval_filter()],
+            project_id=PROJECT_ID,
+            observe_type="trace",
+        )
+
+
+@pytest.mark.unit
+def test_guard_allows_exactly_the_bounded_project_scoped_eval_lookup():
+    plan = _compile_with_translated(*_eval_like_predicate())
+
+    predicate = plan.predicates[0]
+    assert predicate.count("FROM spans FINAL") == 1
+    assert "project_id = toUUID(%(graph_filter_1_eval_scope_project_id)s)" in predicate
+    assert "%(project_id)s" not in predicate
+    assert plan.params["graph_filter_1_eval_scope_project_id"] == PROJECT_ID
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "predicate_factory",
+    [
+        # A second, unbounded spans read next to the allowed lookup.
+        lambda: _eval_like_predicate(
+            extra=" AND trace_id IN (SELECT trace_id FROM spans WHERE 1)"
+        ),
+        # The lookup's own window reads spans instead of the eval rows.
+        lambda: _eval_like_predicate(
+            window_sql="SELECT toString(trace_id), id FROM spans"
+        ),
+        # An org-wide scope is not the eval's own project scope.
+        lambda: _eval_like_predicate(project_ids_param="project_ids"),
+    ],
+    ids=["extra-spans-read", "window-reads-spans", "not-project-scoped"],
+)
+def test_guard_refuses_eval_predicates_beyond_the_bounded_lookup(predicate_factory):
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+
+    with pytest.raises(UnsupportedFilterShapeError, match="another spans read"):
+        _compile_with_translated(*predicate_factory())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("observe_type", ["trace", "span"])
+def test_eval_value_filter_applies_the_late_rule_in_the_graph(observe_type):
+    from tracer.utils.late_span import LATE_SPAN_KEY
+
+    patch_configs, patch_templates = _patch_eval_resolution()
+    with patch_configs, patch_templates:
+        plan = compile_exact_graph_row_predicates(
+            [_time_filter(), _eval_filter()],
+            project_id=PROJECT_ID,
+            observe_type=observe_type,
+        )
+
+    predicate = plan.predicates[0]
+    # A matching eval row is kept only when it is NOT "not assessed": an eval
+    # whose span carries the late marker is excluded, a scored one matches.
+    assert "AND NOT ifNull((latest_eval.target_type = 'span'" in predicate
+    assert "late_span.is_deleted = 0" in predicate
+    assert plan.params["graph_filter_1_late_key"] == LATE_SPAN_KEY
+    # The marker lookup covers only the eval rows' own (trace, span) ids.
+    assert (
+        "(toString(trace_id), id) IN (SELECT toString(eval_scan.trace_id), "
+        "ifNull(eval_scan.observation_span_id, '') FROM tracer_eval_logger AS eval_scan"
+    ) in predicate
+
+
+def _has_eval_leaf() -> dict:
+    return {
+        "column_id": "has_eval",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": True,
+        },
+    }
+
+
+def _compile_has_eval_with(predicate, params):
+    with mock.patch(
+        "tracer.services.clickhouse.query_builders.exact_graph_predicates."
+        "_compile_has_eval_filter",
+        return_value=(predicate, True, params),
+    ):
+        return compile_exact_graph_row_predicates(
+            [_time_filter(), _has_eval_leaf()],
+            project_id=PROJECT_ID,
+            observe_type="trace",
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("observe_type", ["trace", "span"])
+def test_has_eval_leaf_keeps_exactly_its_bounded_lookup(observe_type):
+    patch_configs, patch_templates = _patch_eval_resolution()
+    with patch_configs, patch_templates:
+        plan = compile_exact_graph_row_predicates(
+            [_time_filter(), _has_eval_leaf()],
+            project_id=PROJECT_ID,
+            observe_type=observe_type,
+        )
+
+    predicate = plan.predicates[0]
+    assert predicate.count("FROM spans FINAL") == 1
+    assert "%(project_id)s" not in predicate
+    assert plan.params["graph_filter_1_eval_scope_project_id"] == PROJECT_ID
+    unbounded, lookups = strip_bounded_eval_late_span_lookups(
+        predicate, scope_param="graph_filter_1_eval_scope_project_id"
+    )
+    assert lookups == 1
+    assert "FROM spans" not in unbounded
+
+
+@pytest.mark.unit
+def test_has_eval_guard_allows_the_bounded_eval_scoped_lookup():
+    predicate, params = _eval_like_predicate(project_param="eval_scope_project_id")
+    plan = _compile_has_eval_with(
+        predicate, {**params, "eval_scope_project_id": PROJECT_ID}
+    )
+
+    predicate = plan.predicates[0]
+    assert predicate.count("FROM spans FINAL") == 1
+    assert "project_id = toUUID(%(graph_filter_1_eval_scope_project_id)s)" in predicate
+    assert plan.params["graph_filter_1_eval_scope_project_id"] == PROJECT_ID
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "predicate_factory",
+    [
+        # A second, unbounded spans read next to the allowed lookup.
+        lambda: _eval_like_predicate(
+            extra=" AND trace_id IN (SELECT trace_id FROM spans WHERE 1)",
+            project_param="eval_scope_project_id",
+        ),
+        # The lookup's own window reads spans instead of the eval rows.
+        lambda: _eval_like_predicate(
+            window_sql="SELECT toString(trace_id), id FROM spans",
+            project_param="eval_scope_project_id",
+        ),
+        # An org-wide scope is not the leaf's own project scope.
+        lambda: _eval_like_predicate(project_ids_param="eval_scope_project_ids"),
+        # A scope bound under a name the leaf does not own.
+        lambda: _eval_like_predicate(project_param="project_id"),
+    ],
+    ids=[
+        "extra-spans-read",
+        "window-reads-spans",
+        "not-project-scoped",
+        "foreign-scope-param",
+    ],
+)
+def test_has_eval_guard_refuses_spans_reads_beyond_the_bounded_lookup(
+    predicate_factory,
+):
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+
+    with pytest.raises(UnsupportedFilterShapeError, match="another spans read"):
+        _compile_has_eval_with(*predicate_factory())

@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.navan.com/docs",
+    "sha256": "532c380acfe75c894b32c637a6c763cc4d170a81f2dbd9976fa84b75fa8b4d77"
+  },
+  "tools": [
+    {
+      "name": "list_navan_transactions",
+      "title": "List Navan Expense navan transactions",
+      "description": "Retrieve a paginated list of navan transactions from Navan Expense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/FLAGGED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navan transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navan_transaction",
+      "title": "Get Navan Expense navan transaction",
+      "description": "Fetch full details for one Navan Expense navan transaction by navan_transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/transactions/{navan_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/FLAGGED"
+          },
+          "navan_transaction_id": {
+            "type": "string",
+            "description": "Navan Expense navan transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "navan_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_navan_transactions",
+      "title": "Search Navan Expense navan transactions",
+      "description": "Search and filter Navan Expense navan transactions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/FLAGGED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for navan transactions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_navan_policies",
+      "title": "List Navan Expense navan policies",
+      "description": "Retrieve a paginated list of navan policies from Navan Expense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navan policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navan_policy",
+      "title": "Get Navan Expense navan policy",
+      "description": "Fetch full details for one Navan Expense navan policy by navan_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/policies/{navan_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "navan_policy_id": {
+            "type": "string",
+            "description": "Navan Expense navan policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "navan_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_navan_policy",
+      "title": "Create Navan Expense navan policy",
+      "description": "Create a new navan policy record in Navan Expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expense/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "name": {
+            "type": "string",
+            "description": "Spend policy name"
+          },
+          "daily_limit": {
+            "type": "number",
+            "description": "Per-diem cap USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "name",
+          "daily_limit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_navan_policy",
+      "title": "Delete Navan Expense navan policy",
+      "description": "Permanently delete a navan policy from Navan Expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/expense/policies/{navan_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "navan_policy_id": {
+            "type": "string",
+            "description": "Navan Expense navan policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "navan_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_navan_cost_centers",
+      "title": "List Navan Expense navan cost centers",
+      "description": "Retrieve a paginated list of navan cost centers from Navan Expense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organization/cost-centers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active codes"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navan cost centers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navan_cost_center",
+      "title": "Get Navan Expense navan cost center",
+      "description": "Fetch full details for one Navan Expense navan cost center by navan_cost_center_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organization/cost-centers/{navan_cost_center_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active codes"
+          },
+          "navan_cost_center_id": {
+            "type": "string",
+            "description": "Navan Expense navan cost center identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "navan_cost_center_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_navan_cost_center",
+      "title": "Create Navan Expense navan cost center",
+      "description": "Create a new navan cost center record in Navan Expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organization/cost-centers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active codes"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cost center name"
+          },
+          "code": {
+            "type": "string",
+            "description": "ERP code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "name",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_navan_cost_center",
+      "title": "Delete Navan Expense navan cost center",
+      "description": "Permanently delete a navan cost center from Navan Expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/organization/cost-centers/{navan_cost_center_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active codes"
+          },
+          "navan_cost_center_id": {
+            "type": "string",
+            "description": "Navan Expense navan cost center identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "navan_cost_center_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_navan_reimbursements",
+      "title": "List Navan Expense navan reimbursements",
+      "description": "Retrieve a paginated list of navan reimbursements from Navan Expense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/reimbursements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navan reimbursements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navan_reimbursement",
+      "title": "Get Navan Expense navan reimbursement",
+      "description": "Fetch full details for one Navan Expense navan reimbursement by navan_reimbursement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/reimbursements/{navan_reimbursement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/PAID"
+          },
+          "navan_reimbursement_id": {
+            "type": "string",
+            "description": "Navan Expense navan reimbursement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "navan_reimbursement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_navan_reimbursement",
+      "title": "Create Navan Expense navan reimbursement",
+      "description": "Create a new navan reimbursement record in Navan Expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expense/reimbursements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/PAID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Reimbursement total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "user_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_navan_reimbursement",
+      "title": "Update Navan Expense navan reimbursement",
+      "description": "Update fields on an existing Navan Expense navan reimbursement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/expense/reimbursements/{navan_reimbursement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/PAID"
+          },
+          "navan_reimbursement_id": {
+            "type": "string",
+            "description": "Navan Expense navan reimbursement identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Reimbursement total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "navan_reimbursement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flag_navan_transaction",
+      "title": "Flag Out-of-Policy Navan Expense",
+      "description": "Flag an expense transaction for receipt audit or manager review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expense/transactions/{tx_id}/flag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_id": {
+            "type": "string",
+            "description": "Navan transaction UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Policy violation note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "tx_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_navan_gl_feed",
+      "title": "Fetch Navan GL Accounting Feed",
+      "description": "Pull reconciled card and reimbursement entries for ERP upload.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expense/accounting/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "End ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navan.com",
+        "required": [
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

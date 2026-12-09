@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "carto-spatial"
+version: "1.0.0"
+name: "CARTO"
+description: "Run cloud-native spatial SQL, H3 hexagonal tilesets, and site-selection workflows on CARTO."
+vendor:
+  name: "CARTO"
+  domains:
+    - "carto.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "geospatial"
+  - "spatial-analytics"
+  - "cloud-gis"
+tags:
+  - "carto"
+  - "h3"
+  - "tilesets"
+  - "location-intelligence"
+docsUrl: "https://api-docs.carto.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.carto.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

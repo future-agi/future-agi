@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.backblaze.com/apidocs/introduction-to-the-b2-native-api",
+    "sha256": "f1e86321eeb8d6d64be6e738f0f59c74ec1e79914332d5fad14ae11e9b93c0f0"
+  },
+  "tools": [
+    {
+      "name": "list_b2_buckets",
+      "title": "List Backblaze B2 b2 buckets",
+      "description": "Retrieve a paginated list of b2 buckets from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b2api/v3/b2_buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b2 buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_b2_bucket",
+      "title": "Get Backblaze B2 b2 bucket",
+      "description": "Fetch full details for one Backblaze B2 b2 bucket by bucket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b2api/v3/b2_buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "Backblaze B2 b2 bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_b2_bucket",
+      "title": "Create Backblaze B2 b2 bucket",
+      "description": "Create a new b2 bucket record in Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b2api/v3/b2_buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Backblaze account ID"
+          },
+          "bucketName": {
+            "type": "string",
+            "description": "Globally unique bucket name"
+          },
+          "bucketType": {
+            "type": "string",
+            "description": "allPublic or allPrivate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "accountId",
+          "bucketName",
+          "bucketType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_b2_bucket",
+      "title": "Update Backblaze B2 b2 bucket",
+      "description": "Update fields on an existing Backblaze B2 b2 bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/b2api/v3/b2_buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "Backblaze B2 b2 bucket identifier"
+          },
+          "accountId": {
+            "type": "string",
+            "description": "Backblaze account ID"
+          },
+          "bucketName": {
+            "type": "string",
+            "description": "Globally unique bucket name"
+          },
+          "bucketType": {
+            "type": "string",
+            "description": "allPublic or allPrivate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_b2_bucket",
+      "title": "Delete Backblaze B2 b2 bucket",
+      "description": "Permanently delete a b2 bucket from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/b2api/v3/b2_buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "Backblaze B2 b2 bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_b2_app_keys",
+      "title": "List Backblaze B2 b2 app keys",
+      "description": "Retrieve a paginated list of b2 app keys from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b2api/v3/b2_keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b2 app keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_b2_app_key",
+      "title": "Create Backblaze B2 b2 app key",
+      "description": "Create a new b2 app key record in Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b2api/v3/b2_keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "keyName": {
+            "type": "string",
+            "description": "Application key name"
+          },
+          "capabilities": {
+            "type": "array",
+            "description": "Permitted B2 actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "accountId",
+          "keyName",
+          "capabilities"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_b2_app_key",
+      "title": "Delete Backblaze B2 b2 app key",
+      "description": "Permanently delete a b2 app key from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/b2api/v3/b2_keys/{app_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_key_id": {
+            "type": "string",
+            "description": "Backblaze B2 b2 app key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "app_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_b2_file_versions",
+      "title": "List Backblaze B2 b2 file versions",
+      "description": "Retrieve a paginated list of b2 file versions from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b2api/v3/b2_file_versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b2 file versions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_b2_file_version",
+      "title": "Get Backblaze B2 b2 file version",
+      "description": "Fetch full details for one Backblaze B2 b2 file version by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b2api/v3/b2_file_versions/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Backblaze B2 b2 file version identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_b2_file_version",
+      "title": "Delete Backblaze B2 b2 file version",
+      "description": "Permanently delete a b2 file version from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/b2api/v3/b2_file_versions/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Backblaze B2 b2 file version identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_b2_large_files",
+      "title": "List Backblaze B2 b2 large files",
+      "description": "Retrieve a paginated list of b2 large files from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b2api/v3/b2_large_files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b2 large files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_b2_large_file",
+      "title": "Create Backblaze B2 b2 large file",
+      "description": "Create a new b2 large file record in Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b2api/v3/b2_large_files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucketId": {
+            "type": "string",
+            "description": "Target bucket ID"
+          },
+          "fileName": {
+            "type": "string",
+            "description": "Object key path"
+          },
+          "contentType": {
+            "type": "string",
+            "description": "MIME type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "bucketId",
+          "fileName",
+          "contentType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_b2_large_file",
+      "title": "Delete Backblaze B2 b2 large file",
+      "description": "Permanently delete a b2 large file from Backblaze B2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/b2api/v3/b2_large_files/{large_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "large_file_id": {
+            "type": "string",
+            "description": "Backblaze B2 b2 large file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "large_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_b2_upload_url",
+      "title": "Get Backblaze B2 upload URL",
+      "description": "Acquire a scoped upload URL and authorization token for a B2 bucket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/b2api/v3/b2_get_upload_url"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucketId": {
+            "type": "string",
+            "description": "Target bucket ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "bucketId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "copy_b2_file",
+      "title": "Server-side copy B2 object",
+      "description": "Copy an object between Backblaze B2 buckets without downloading bytes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b2api/v3/b2_copy_file"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourceFileId": {
+            "type": "string",
+            "description": "Source file ID"
+          },
+          "fileName": {
+            "type": "string",
+            "description": "Destination object name"
+          },
+          "destinationBucketId": {
+            "type": "string",
+            "description": "Destination bucket ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "sourceFileId",
+          "fileName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_b2_legal_hold",
+      "title": "Set B2 object legal hold",
+      "description": "Enable or release WORM legal hold protection on a Backblaze B2 object.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b2api/v3/b2_update_file_legal_hold"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "description": "Object key"
+          },
+          "fileId": {
+            "type": "string",
+            "description": "File version ID"
+          },
+          "legalHold": {
+            "type": "string",
+            "description": "on or off"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.backblazeb2.com",
+        "required": [
+          "fileName",
+          "fileId",
+          "legalHold"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

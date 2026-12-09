@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "arango-oasis"
+version: "1.0.0"
+name: "ArangoGraph"
+description: "Manage ArangoGraph managed multi-model graph deployments, backups, IP allowlists, and CA certs."
+vendor:
+  name: "ArangoDB"
+  domains:
+    - "arangodb.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "graph-db"
+  - "multi-model"
+  - "databases"
+tags:
+  - "arangodb"
+  - "aql"
+  - "graph"
+  - "document"
+docsUrl: "https://docs.arangodb.com/stable/arangograph/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.arangodb.com/stable/arangograph/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,310 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+
+import { renderMcp } from "../testing/renderMcp";
+import RunGuardControl from "./RunGuardControl";
+import { RUN_GUARD_ADMIN_ONLY } from "./runGuard";
+
+// A run's guard on MCP > Tool calls (Gateway fix 1, item f): its state
+// (Running, Paused with calls of max, Stopped with the reason) and Stop and
+// Resume through the Django run endpoints, for an Owner or Admin only.
+
+const state = vi.hoisted(() => ({ level: 8, get: vi.fn(), post: vi.fn() }));
+
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: state.level }),
+}));
+
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: { ...actual.default, get: state.get, post: state.post },
+  };
+});
+
+const RUN = "run-7";
+const GUARD_URL = `/agentcc/mcp/runs/${RUN}/guard/`;
+const STOP_URL = `/agentcc/mcp/runs/${RUN}/stop/`;
+const RESUME_URL = `/agentcc/mcp/runs/${RUN}/resume/`;
+
+const guard = (overrides = {}) => ({
+  org_id: "org-1",
+  run_id: RUN,
+  stopped: false,
+  stop_reason: "",
+  calls: 3,
+  max_calls: 10,
+  on_breach: "pause",
+  paused: false,
+  ...overrides,
+});
+
+const httpError = (status, data = {}) => {
+  const error = new Error(`Request failed with status code ${status}`);
+  error.response = { status, data };
+  return error;
+};
+
+function routeGuard(body) {
+  state.get.mockImplementation(async (url) => {
+    if (url === GUARD_URL) {
+      if (body instanceof Error) throw body;
+      return { data: { status: true, result: body } };
+    }
+    throw new Error(`unexpected GET ${url}`);
+  });
+}
+
+const button = (name) => screen.getByRole("button", { name });
+
+beforeEach(() => {
+  state.level = 8;
+  state.get.mockReset();
+  state.post.mockReset();
+});
+
+describe("RunGuardControl state", () => {
+  it("reads the guard and shows a running run with calls of max", async () => {
+    routeGuard(guard());
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect(await screen.findByText("Running")).toBeInTheDocument();
+    expect(screen.getByText("3 of 10 tool calls used")).toBeInTheDocument();
+    expect(state.get).toHaveBeenCalledWith(GUARD_URL, expect.anything());
+  });
+
+  it("shows a paused run with the calls its envelope allows", async () => {
+    routeGuard(guard({ calls: 10, paused: true }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect(await screen.findByText("Paused")).toBeInTheDocument();
+    expect(screen.getByText("10 of 10 tool calls used")).toBeInTheDocument();
+  });
+
+  it("shows a stopped run with its reason", async () => {
+    routeGuard(guard({ stopped: true, stop_reason: "stopped_by_admin" }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect(await screen.findByText("Stopped")).toBeInTheDocument();
+    expect(screen.getByText("Reason: stopped_by_admin")).toBeInTheDocument();
+  });
+
+  it("says when the run has no call limit", async () => {
+    routeGuard(guard({ max_calls: null, calls: 4 }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect(await screen.findByText("Running")).toBeInTheDocument();
+    expect(
+      screen.getByText("4 tool calls, no envelope limit"),
+    ).toBeInTheDocument();
+  });
+
+  it("says another organization's or an unknown run was not found", async () => {
+    routeGuard(httpError(404, { detail: "Not found." }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No tool call in this organization belongs to run run-7.",
+    );
+  });
+
+  it("says when the gateway does not answer the read", async () => {
+    routeGuard(httpError(502, {}));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The gateway did not answer, so the run's guard state is not known. Try again.",
+    );
+  });
+});
+
+describe("RunGuardControl for an Owner or Admin", () => {
+  it("resumes a paused run through the resume endpoint", async () => {
+    routeGuard(guard({ calls: 10, paused: true }));
+    state.post.mockResolvedValue({
+      data: { status: true, result: guard({ calls: 0, paused: false }) },
+    });
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Paused");
+    expect(button("Stop run")).toBeEnabled();
+    fireEvent.click(button("Resume run"));
+    await waitFor(() => expect(state.post).toHaveBeenCalledTimes(1));
+    expect(state.post).toHaveBeenCalledWith(RESUME_URL);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Run resumed. It has a fresh allowance of 10 tool calls.",
+    );
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.getByText("0 of 10 tool calls used")).toBeInTheDocument();
+  });
+
+  it("asks before it stops a run and sends no reason by default", async () => {
+    routeGuard(guard());
+    state.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: guard({ stopped: true, stop_reason: "stopped_by_admin" }),
+      },
+    });
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Running");
+    expect(button("Resume run")).toBeDisabled();
+    fireEvent.click(button("Stop run"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Stop this run?",
+    });
+    expect(state.post).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+    await waitFor(() => expect(state.post).toHaveBeenCalledTimes(1));
+    expect(state.post).toHaveBeenCalledWith(STOP_URL, {});
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Run stopped. Its model calls and tool calls are refused until it is resumed.",
+    );
+    expect(screen.getByText("Stopped")).toBeInTheDocument();
+    expect(screen.getByText("Reason: stopped_by_admin")).toBeInTheDocument();
+  });
+
+  it("sends a typed reason and refuses one the gateway would reject", async () => {
+    routeGuard(guard());
+    state.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: guard({ stopped: true, stop_reason: "loop:detected" }),
+      },
+    });
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Running");
+    fireEvent.click(button("Stop run"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Stop this run?",
+    });
+    const reason = within(dialog).getByRole("textbox", {
+      name: "Reason (optional)",
+    });
+    fireEvent.change(reason, { target: { value: "looping agent!" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+    expect(
+      within(dialog).getByText(
+        "Use up to 64 letters, digits and _ . : - with no spaces.",
+      ),
+    ).toBeInTheDocument();
+    expect(state.post).not.toHaveBeenCalled();
+    fireEvent.change(reason, { target: { value: "loop:detected" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+    await waitFor(() =>
+      expect(state.post).toHaveBeenCalledWith(STOP_URL, {
+        reason: "loop:detected",
+      }),
+    );
+  });
+
+  it("cancelling the confirmation stops nothing", async () => {
+    routeGuard(guard());
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Running");
+    fireEvent.click(button("Stop run"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Stop this run?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Stop this run?" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(state.post).not.toHaveBeenCalled();
+  });
+
+  it("an Owner resumes a stopped run", async () => {
+    state.level = 15;
+    routeGuard(guard({ stopped: true, stop_reason: "stopped_by_admin" }));
+    state.post.mockResolvedValue({ data: { status: true, result: guard() } });
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Stopped");
+    expect(button("Stop run")).toBeDisabled();
+    fireEvent.click(button("Resume run"));
+    await waitFor(() => expect(state.post).toHaveBeenCalledWith(RESUME_URL));
+    expect(await screen.findByText("Running")).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      403,
+      {
+        detail:
+          "Only an organization Owner or Admin can change the gateway's configuration.",
+      },
+      "Only an organization Owner or Admin can change the gateway's configuration.",
+    ],
+    [
+      403,
+      {},
+      "Only an Owner or Admin can stop or resume a run. Ask an Owner or Admin of this organization.",
+    ],
+    [
+      404,
+      { detail: "Not found." },
+      "No tool call in this organization belongs to run run-7.",
+    ],
+    [
+      502,
+      {
+        status: false,
+        result: "Gateway request failed. (upstream_5xx)",
+      },
+      "It is not known whether the run was resumed: the answer did not arrive. The run's state is read again below; check it before trying again.",
+    ],
+    [
+      502,
+      {},
+      "It is not known whether the run was resumed: the answer did not arrive. The run's state is read again below; check it before trying again.",
+    ],
+  ])("a %s on resume reads as text", async (status, data, text) => {
+    routeGuard(guard({ calls: 10, paused: true }));
+    state.post.mockRejectedValue(httpError(status, data));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Paused");
+    fireEvent.click(button("Resume run"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+  });
+
+  it("a stop with no answer says its outcome is not known", async () => {
+    routeGuard(guard());
+    state.post.mockRejectedValue(httpError(502, {}));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Running");
+    fireEvent.click(button("Stop run"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Stop this run?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "It is not known whether the run was stopped: the answer did not arrive. The run's state is read again below; check it before trying again.",
+    );
+    expect(screen.getByText("Running")).toBeInTheDocument();
+  });
+});
+
+describe("RunGuardControl for a Member", () => {
+  it("shows the actions disabled with a visible line saying why", async () => {
+    state.level = 3;
+    routeGuard(guard({ calls: 10, paused: true }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Paused");
+    expect(button("Resume run")).toBeDisabled();
+    expect(button("Stop run")).toBeDisabled();
+    expect(screen.getByText(RUN_GUARD_ADMIN_ONLY)).toBeVisible();
+    expect(RUN_GUARD_ADMIN_ONLY).toBe(
+      "Only an Owner or Admin can stop or resume a run. Ask an Owner or Admin of this organization.",
+    );
+    fireEvent.click(button("Resume run"));
+    fireEvent.click(button("Stop run"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(state.post).not.toHaveBeenCalled();
+  });
+
+  it("a Viewer or an unloaded role sees the same", async () => {
+    state.level = null;
+    routeGuard(guard({ stopped: true, stop_reason: "stopped_by_admin" }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("Stopped");
+    expect(button("Resume run")).toBeDisabled();
+    expect(screen.getByText(RUN_GUARD_ADMIN_ONLY)).toBeInTheDocument();
+  });
+});

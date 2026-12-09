@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "scylladb-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/scylladb-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "ScyllaDB Cloud API key"
+      help: "API credential from your ScyllaDB Cloud developer settings."
+      helpUrl: "https://cloud.docs.scylladb.com/stable/cloud-api/"
+  verify:
+    tool: "list_scylla_clusters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://cloud.docs.scylladb.com/stable/cloud-api/"
+    format: "openapi-3"
+    sha256: "0fdc6738ff6160fdffaf28416df9eec8f28373ab384ff6654d186f2b25a90122"
+    licence: "Vendor API specification at scylladb.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://cloud.docs.scylladb.com/stable/cloud-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

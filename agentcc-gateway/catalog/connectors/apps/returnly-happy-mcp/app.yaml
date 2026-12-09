@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "returnly-happy-mcp"
+version: "1.0.0"
+name: "Happy Returns MCP"
+description: "Locate boxless Return Bar kiosks and process instant e-commerce return exchanges via MCP."
+vendor:
+  name: "UPS Happy Returns"
+  domains:
+    - "happyreturns.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "returns"
+  - "reverse-logistics"
+  - "mcp"
+tags:
+  - "happy-returns"
+  - "return-bars"
+  - "boxless"
+  - "mcp"
+docsUrl: "https://www.happyreturns.com/integrations"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.happyreturns.com/integrations"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

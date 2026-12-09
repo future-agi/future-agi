@@ -68,7 +68,8 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
-from tracer.services.clickhouse.skill_replay_errors import is_skill_replay_overflow
+from tracer.services.eval_quality import ch_eval_not_assessed_expr
+from tracer.services.eval_quality import not_assessed_count as eval_not_assessed_count
 from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
@@ -263,10 +264,7 @@ _TRACE_TRAFFIC_ROOT_FILTER = {
 
 
 def _trace_traffic_filters(
-    filters: list[dict[str, Any]],
-    *,
-    metric_id: str,
-    observe_type: str,
+    filters: list[dict[str, Any]], *, metric_id: str, observe_type: str,
 ) -> list[dict[str, Any]]:
     if (
         str(observe_type or "").strip().lower() != "trace"
@@ -540,10 +538,8 @@ def degraded_graph_response(
         error_code = "read_budget_exceeded"
     elif explicit_code == "sample_limit":
         error_code = "sample_limit"
-    elif explicit_code == "runtime_read_too_large" or is_skill_replay_overflow(exc):
-        # The contract's code for "this read is too large; narrow it". The
-        # Skills key budget is a fixed size, so retrying cannot help either.
-        error_code = "read_budget_exceeded"
+    elif explicit_code == "eval_lifecycle_unavailable":
+        error_code = "eval_lifecycle_unavailable"
     elif is_read_budget_error(exc):
         error_code = "read_budget_exceeded"
     else:
@@ -1627,15 +1623,12 @@ def _fetch_direct_raw_system_metric_graph(
 
     started = monotonic()
     filters = _trace_traffic_filters(
-        filters,
-        metric_id=metric_id,
-        observe_type=observe_type,
+        filters, metric_id=metric_id, observe_type=observe_type,
     )
-    root_traffic_only = str(
-        metric_id or ""
-    ).strip().lower() == "traffic" and _active_filters(filters) == [
-        _TRACE_TRAFFIC_ROOT_FILTER
-    ]
+    root_traffic_only = (
+        str(metric_id or "").strip().lower() == "traffic"
+        and _active_filters(filters) == [_TRACE_TRAFFIC_ROOT_FILTER]
+    )
     start_date, end_date = BaseQueryBuilder.parse_time_range(filters, strict=True)
     if start_date is None or end_date is None:
         raise ValueError("filtered graph requires a bounded time range")
@@ -1848,8 +1841,7 @@ def _affordable_raw_graph_seed(
     if scan_window is None:
         return None
     root_traffic_only = _active_filters(filters) == [_TRACE_TRAFFIC_ROOT_FILTER]
-    # raw_graph_scan_window returned a window, so both dates are set.
-    if root_traffic_only and start_date is not None and end_date is not None:
+    if root_traffic_only:
         scan_window = (start_date, end_date)
     # Refuse a series the graph contract cannot carry before routing it: a
     # scheduled request would otherwise wait for a worker that raises the
@@ -2058,9 +2050,7 @@ def fetch_background_raw_system_metric_graph(
     """
 
     filters = _trace_traffic_filters(
-        filters,
-        metric_id=metric_id,
-        observe_type=observe_type,
+        filters, metric_id=metric_id, observe_type=observe_type,
     )
     bounded_analytics = _BackgroundWallGraphAnalytics(
         analytics,
@@ -2137,9 +2127,7 @@ def fetch_system_metric_graph_ch(
     # span-grained snapshots must not satisfy a root-grained Traffic request;
     # existing workers understand this private leaf during rolling deploys.
     filters = _trace_traffic_filters(
-        filters,
-        metric_id=metric_id,
-        observe_type=normalized_observe_type,
+        filters, metric_id=metric_id, observe_type=normalized_observe_type,
     )
     # Hourly states contain neither current-row cost flags nor a latest winner.
     # Monetary series use the existing bounded/cached path, just like latency.
@@ -2726,6 +2714,7 @@ def _finite_eval_rows(
     sample: GraphCandidateSample,
     observe_type: str,
     eval_config_id: str,
+    project_id: str,
     started: float,
 ) -> tuple[list[dict[str, Any]], bool, int, int]:
     table, _ = eval_logger_source()
@@ -2733,6 +2722,13 @@ def _finite_eval_rows(
     if table.endswith("_v2"):
         deleted_projection = "is_deleted AS graph_is_deleted"
         live_predicate = "graph_is_deleted = 0"
+        # 011_eval_logger_v2 has neither status nor skipped_reason: synthesize
+        # them (the eval_quality v2 shape) so the late-span branch still
+        # applies and the late-skip branch is inert.
+        lifecycle_projection = (
+            "'completed' AS status, "
+            "CAST(NULL AS Nullable(String)) AS skipped_reason"
+        )
     else:
         deleted_projection = (
             "_peerdb_is_deleted AS graph_is_deleted, deleted AS graph_soft_deleted"
@@ -2741,19 +2737,37 @@ def _finite_eval_rows(
             "graph_is_deleted = 0 AND "
             "(graph_soft_deleted = 0 OR graph_soft_deleted IS NULL)"
         )
+        lifecycle_projection = "status, skipped_reason"
     # Neither eval-logger schema has a tracer project column. Project and
     # window ownership are therefore proven by the finite CH25 span/trace
     # identities in ``sample`` before this config-scoped logger read runs.
     entity_predicate, entity_params = _eval_entity_scope(sample, observe_type)
     if not entity_params or not any(entity_params.values()):
         return [], False, 0, 0
+    # The late-span lookup is bounded by the eval rows this read scores (same
+    # config, entity scope and output window), never by a project-wide scan.
+    window_sql = f"""
+        SELECT toString(trace_id), ifNull(observation_span_id, '')
+        FROM {table}
+        WHERE custom_eval_config_id = toUUID(%(graph_eval_config_id)s)
+          AND created_at >= %(graph_start_date)s
+          AND created_at < %(graph_end_date)s
+          AND {entity_predicate}
+    """
+    not_assessed_sql, not_assessed_params = ch_eval_not_assessed_expr(
+        "graph_eval", window_sql, project_param="graph_project_id"
+    )
     query = f"""
-    SELECT created_at, output_bool, output_float, output_str, output_str_list, error
+    SELECT created_at, output_bool, output_float, output_str, output_str_list, error,
+        trace_id, observation_span_id, target_type,
+        {not_assessed_sql} AS graph_not_assessed
     FROM (
         SELECT
             created_at,
             trace_id,
             observation_span_id,
+            target_type,
+            {lifecycle_projection},
             output_bool,
             output_float,
             output_str,
@@ -2767,7 +2781,7 @@ def _finite_eval_rows(
         WHERE {entity_predicate}
         ORDER BY {version} DESC
         LIMIT 1 BY id
-    )
+    ) AS graph_eval
     WHERE {live_predicate}
       AND created_at >= %(graph_start_date)s
       AND created_at < %(graph_end_date)s
@@ -2777,6 +2791,8 @@ def _finite_eval_rows(
     """
     params = {
         **entity_params,
+        "graph_project_id": str(project_id),
+        **not_assessed_params,
         "graph_eval_config_id": str(eval_config_id),
         "graph_start_date": sample.window_start,
         "graph_end_date": sample.window_end,
@@ -2845,6 +2861,9 @@ def _eval_bucket_values(
     states: dict[datetime, dict[str, Any]] = {}
     selected_choice = str(selected) if selected not in (None, "") else None
     for row in rows:
+        if row.get("graph_not_assessed"):
+            # Not assessed: no score, no count, no bucket (never a 0).
+            continue
         if row.get("error") or str(row.get("output_str") or "") == "ERROR":
             continue
         created_at = row.get("created_at")
@@ -2910,6 +2929,7 @@ def _finite_eval_graph(
     observe_type: str,
     interval: str,
     req_data_config: dict[str, Any],
+    project_id: str,
     started: float,
 ) -> dict[str, Any]:
     if str(observe_type or "").strip().lower() == "trace":
@@ -2927,8 +2947,12 @@ def _finite_eval_graph(
         sample=sample,
         observe_type=observe_type,
         eval_config_id=metric_id,
+        project_id=project_id,
         started=started,
     )
+    # Same definition as the Python projection: distinct omitted targets for
+    # this config, never retry rows.
+    not_assessed = eval_not_assessed_count(rows, flag="graph_not_assessed")
     values = _eval_bucket_values(
         rows,
         interval=interval,
@@ -2950,6 +2974,7 @@ def _finite_eval_graph(
                 interval=interval,
                 values=values,
             ),
+            "not_assessed_count": not_assessed,
             **metadata,
         }
     )
@@ -3008,7 +3033,7 @@ def fetch_eval_graph_ch(
             refresh=refresh,
             organization_id=organization_id,
             workspace_id=workspace_id,
-            namespace="observe-eval-graph",
+            namespace="observe-eval-graph-nk20-v1",
             fits_wall=raw_log_membership_fits_wall,
         )
     try:
@@ -3053,7 +3078,11 @@ def fetch_eval_chart_series_ch(
     organization_id: str | None = None,
     workspace_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Return a cached complete exact eval-chart series bundle."""
+    """Return exact quality series in a new cache namespace.
+
+    Old workers cannot service this namespace, so a rolling deploy cannot
+    refill it with zero-coerced payloads from before the exact series.
+    """
 
     project_id = _validated_project_id(project_id)
     filters = list(filters or [])
@@ -3065,7 +3094,7 @@ def fetch_eval_chart_series_ch(
         "eval_name": eval_name,
     }
     return _read_or_refresh_exact_graph(
-        namespace="observe-eval-chart-series",
+        namespace="observe-eval-chart-series-nk20-v1",
         identity=identity,
         refresh=bool(refresh),
         pending_payload=[

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "belvo"
+version: "1.0.0"
+name: "Belvo"
+description: "LatAm open finance API connecting banks, fiscal agencies, and payroll in MX, BR, and CO."
+vendor:
+  name: "Belvo"
+  domains:
+    - "belvo.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "open-finance"
+  - "latam"
+  - "banking"
+tags:
+  - "belvo"
+  - "open-banking"
+  - "latam"
+  - "fiscal-data"
+  - "pix"
+docsUrl: "https://developers.belvo.com/reference/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.belvo.com/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

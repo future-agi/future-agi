@@ -1,6 +1,10 @@
 /* eslint-disable react/prop-types */
+import {
+  LIST_PAGE_PX,
+  LIST_PAGE_PT,
+} from "src/sections/common/ux/listPageLayout";
 import { ROW_HEIGHT } from "src/theme/sizes";
-import { Box, Button, Typography } from "@mui/material";
+import { Box, Button, Tooltip, Typography } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -17,6 +21,7 @@ import EditScenarioDialog from "src/components/scenarios/EditScenarioDialog";
 import ScenarioActionMenu from "src/components/scenarios/ScenariosActionMenu";
 import { getChipConfig } from "src/components/scenarios/CustomCellRenderers/ChipCellRenderer";
 import ScenarioStatusChip from "src/components/scenarios/CustomCellRenderers/ScenarioStatusCellRenderer";
+import ListLoadError from "src/sections/common/ux/ListLoadError";
 import { isScenarioInProgress } from "src/utils/scenarioStatus";
 
 import { useAuthContext } from "src/auth/hooks";
@@ -104,7 +109,7 @@ function Scenarios() {
 
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["scenarios", page, pageSize, debouncedSearchQuery],
     queryFn: () =>
       axios.get(endpoints.scenarios.list, {
@@ -116,6 +121,8 @@ function Scenarios() {
       }),
     select: (d) => d.data,
     keepPreviousData: true,
+    // The page shows its own error with Try again: no second toast.
+    meta: { errorHandled: true },
     refetchInterval: (query) => {
       const results = query?.state?.data?.data?.results ?? [];
       const hasInProgress = results.some((s) =>
@@ -263,7 +270,10 @@ function Scenarios() {
         sx={{
           backgroundColor: "background.paper",
           height: "100%",
-          p: 2,
+          // The Agents page's 24 px gutter.
+          px: LIST_PAGE_PX,
+          pt: LIST_PAGE_PT,
+          pb: 3,
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
@@ -271,89 +281,109 @@ function Scenarios() {
           minHeight: 0,
         }}
       >
+        <PageHeader
+          title="Scenarios"
+          description="Write or generate the conversations your agent is tested on: who calls, what they want and how it can go."
+          sx={{ mb: 0 }}
+          actions={
+            <>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<SvgColor src="/assets/icons/ic_docs_single.svg" />}
+                component="a"
+                href="https://docs.futureagi.com/docs/simulation/concepts/scenarios"
+                target="_blank"
+              >
+                View docs
+              </Button>
+              {!showEmptyScreen && (
+                <Tooltip
+                  title={isError ? "The scenarios list didn't load." : ""}
+                >
+                  <span>
+                    <Button
+                      variant="contained"
+                      color="primary"
+                      size="small"
+                      startIcon={<Iconify width={16} icon="solar:add-linear" />}
+                      disabled={
+                        isError ||
+                        !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][
+                          role
+                        ]
+                      }
+                      onClick={handleAddScenario}
+                    >
+                      Add scenario
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+            </>
+          }
+        />
         {showEmptyScreen ? (
-          <SimulationScenarioEmptyScreen />
+          <SimulationScenarioEmptyScreen underHeader />
         ) : (
           <>
-            <PageHeader
-              title="Scenarios"
-              description="Write or generate the conversations your agent is tested on: who calls, what they want and how it can go."
-              sx={{ mb: 0 }}
-              actions={
-                <>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    startIcon={
-                      <SvgColor src="/assets/icons/ic_docs_single.svg" />
-                    }
-                    component="a"
-                    href="https://docs.futureagi.com/docs/simulation/concepts/scenarios"
-                    target="_blank"
-                  >
-                    View docs
-                  </Button>
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    size="small"
-                    startIcon={<Iconify width={16} icon="solar:add-linear" />}
-                    disabled={
-                      !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
-                    }
-                    onClick={handleAddScenario}
-                  >
-                    Add scenario
-                  </Button>
-                </>
-              }
-            />
-
-            {/* Search */}
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <FormSearchField
-                size="small"
-                placeholder="Search"
+            {/* Search: not while the read failed (it would read as an empty result) */}
+            {!isError && (
+              <Box
                 sx={{
-                  minWidth: "250px",
-                  "& .MuiOutlinedInput-root": { height: "30px" },
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
                 }}
-                searchQuery={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(0);
-                }}
-              />
-            </Box>
+              >
+                <FormSearchField
+                  size="small"
+                  placeholder="Search"
+                  sx={{
+                    minWidth: "250px",
+                    "& .MuiOutlinedInput-root": { height: "30px" },
+                  }}
+                  searchQuery={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(0);
+                  }}
+                />
+              </Box>
+            )}
 
             {/* Table */}
-            <DataTable
-              columns={columns}
-              data={items}
-              isLoading={isLoading}
-              rowCount={total}
-              onRowClick={handleRowClick}
-              getRowId={(row) => row.id}
-              rowHeight={ROW_HEIGHT.default}
-              emptyMessage="No scenarios found"
-            />
+            {isError ? (
+              <ListLoadError
+                thing="scenarios"
+                error={error}
+                onRetry={() => refetch()}
+              />
+            ) : (
+              <>
+                <DataTable
+                  columns={columns}
+                  data={items}
+                  isLoading={isLoading}
+                  rowCount={total}
+                  onRowClick={handleRowClick}
+                  getRowId={(row) => row.id}
+                  rowHeight={ROW_HEIGHT.default}
+                  emptyMessage="No scenarios found"
+                />
 
-            <DataTablePagination
-              page={page}
-              pageSize={pageSize}
-              total={total}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(0);
-              }}
-            />
+                <DataTablePagination
+                  page={page}
+                  pageSize={pageSize}
+                  total={total}
+                  onPageChange={setPage}
+                  onPageSizeChange={(size) => {
+                    setPageSize(size);
+                    setPage(0);
+                  }}
+                />
+              </>
+            )}
           </>
         )}
       </Box>

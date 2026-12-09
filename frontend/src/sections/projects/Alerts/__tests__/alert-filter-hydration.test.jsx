@@ -320,9 +320,8 @@ describe("saved alert reopens in the settings form", () => {
     );
 
     expect(checkedRadio("notification.method")).toBe("slack");
-    expect(
-      screen.getByDisplayValue(savedAlert.slack_webhook_url),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Webhook URL/)).toHaveValue("");
+    expect(screen.getByText("Leave blank to keep the saved value")).toBeInTheDocument();
     expect(
       screen.getByDisplayValue(savedAlert.slack_notes),
     ).toBeInTheDocument();
@@ -394,11 +393,11 @@ describe("saved alert reopens in the settings form", () => {
         threshold_metric_value: savedAlert.threshold_metric_value,
         critical_threshold_value: savedAlert.critical_threshold_value,
         warning_threshold_value: savedAlert.warning_threshold_value,
-        slack_webhook_url: savedAlert.slack_webhook_url,
         slack_notes: savedAlert.slack_notes,
       }),
     );
 
+    expect(patch.mock.calls[0][1]).not.toHaveProperty("slack_webhook_url");
     await waitFor(() => expect(onUpdated).toHaveBeenCalled());
     await act(async () => {
       await new Promise((r) => setTimeout(r, 400));

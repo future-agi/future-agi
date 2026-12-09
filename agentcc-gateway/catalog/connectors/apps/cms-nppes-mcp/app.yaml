@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cms-nppes-mcp"
+version: "1.0.0"
+name: "CMS NPPES Registry MCP"
+description: "Verify US healthcare provider NPI numbers, taxonomy codes, and practice sites via CMS NPPES MCP."
+vendor:
+  name: "Centers for Medicare & Medicaid"
+  domains:
+    - "cms.gov"
+    - "hhs.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "provider-directory"
+  - "healthcare"
+  - "mcp"
+tags:
+  - "nppes"
+  - "npi"
+  - "medicare"
+  - "mcp"
+docsUrl: "https://npiregistry.cms.hhs.gov/api-page"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://npiregistry.cms.hhs.gov/api-page"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

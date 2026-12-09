@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.lemonsqueezy.com/api",
+    "sha256": "bd97262f94545105b70ed5ed5ac32501a53f6e9a1ba373ff1858b034e6b2e7a9"
+  },
+  "tools": [
+    {
+      "name": "list_ls_orders",
+      "title": "List Lemon Squeezy ls orders",
+      "description": "Retrieve a paginated list of ls orders from Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_email": {
+            "type": "string",
+            "description": "Filter by customer email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ls orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ls_order",
+      "title": "Get Lemon Squeezy ls order",
+      "description": "Fetch full details for one Lemon Squeezy ls order by ls_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{ls_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_email": {
+            "type": "string",
+            "description": "Filter by customer email"
+          },
+          "ls_order_id": {
+            "type": "string",
+            "description": "Lemon Squeezy ls order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "ls_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ls_orders",
+      "title": "Search Lemon Squeezy ls orders",
+      "description": "Search and filter Lemon Squeezy ls orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_email": {
+            "type": "string",
+            "description": "Filter by customer email"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ls orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ls_subscriptions",
+      "title": "List Lemon Squeezy ls subscriptions",
+      "description": "Retrieve a paginated list of ls subscriptions from Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/past_due/cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ls subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ls_subscription",
+      "title": "Get Lemon Squeezy ls subscription",
+      "description": "Fetch full details for one Lemon Squeezy ls subscription by ls_subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{ls_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/past_due/cancelled"
+          },
+          "ls_subscription_id": {
+            "type": "string",
+            "description": "Lemon Squeezy ls subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "ls_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ls_subscription",
+      "title": "Create Lemon Squeezy ls subscription",
+      "description": "Create a new ls subscription record in Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/past_due/cancelled"
+          },
+          "variant_id": {
+            "type": "integer",
+            "description": "Product variant ID"
+          },
+          "pause": {
+            "type": "object",
+            "description": "Optional pause settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "variant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ls_subscription",
+      "title": "Update Lemon Squeezy ls subscription",
+      "description": "Update fields on an existing Lemon Squeezy ls subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscriptions/{ls_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/past_due/cancelled"
+          },
+          "ls_subscription_id": {
+            "type": "string",
+            "description": "Lemon Squeezy ls subscription identifier"
+          },
+          "variant_id": {
+            "type": "integer",
+            "description": "Product variant ID"
+          },
+          "pause": {
+            "type": "object",
+            "description": "Optional pause settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "ls_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ls_discounts",
+      "title": "List Lemon Squeezy ls discounts",
+      "description": "Retrieve a paginated list of ls discounts from Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Filter by store"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ls discounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ls_discount",
+      "title": "Get Lemon Squeezy ls discount",
+      "description": "Fetch full details for one Lemon Squeezy ls discount by ls_discount_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/discounts/{ls_discount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Filter by store"
+          },
+          "ls_discount_id": {
+            "type": "string",
+            "description": "Lemon Squeezy ls discount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "ls_discount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ls_discount",
+      "title": "Create Lemon Squeezy ls discount",
+      "description": "Create a new ls discount record in Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Filter by store"
+          },
+          "name": {
+            "type": "string",
+            "description": "Promo code label"
+          },
+          "code": {
+            "type": "string",
+            "description": "Coupon code string"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Discount percent or cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "name",
+          "code",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ls_discount",
+      "title": "Delete Lemon Squeezy ls discount",
+      "description": "Permanently delete a ls discount from Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/discounts/{ls_discount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Filter by store"
+          },
+          "ls_discount_id": {
+            "type": "string",
+            "description": "Lemon Squeezy ls discount identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "ls_discount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ls_license_keys",
+      "title": "List Lemon Squeezy ls license keys",
+      "description": "Retrieve a paginated list of ls license keys from Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/license-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/inactive/expired"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ls license keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ls_license_key",
+      "title": "Get Lemon Squeezy ls license key",
+      "description": "Fetch full details for one Lemon Squeezy ls license key by ls_license_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/license-keys/{ls_license_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/inactive/expired"
+          },
+          "ls_license_key_id": {
+            "type": "string",
+            "description": "Lemon Squeezy ls license key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "ls_license_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ls_license_key",
+      "title": "Create Lemon Squeezy ls license key",
+      "description": "Create a new ls license key record in Lemon Squeezy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/license-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/inactive/expired"
+          },
+          "activation_limit": {
+            "type": "integer",
+            "description": "Max activations allowed"
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Disable license key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "activation_limit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ls_license_key",
+      "title": "Update Lemon Squeezy ls license key",
+      "description": "Update fields on an existing Lemon Squeezy ls license key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/license-keys/{ls_license_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/inactive/expired"
+          },
+          "ls_license_key_id": {
+            "type": "string",
+            "description": "Lemon Squeezy ls license key identifier"
+          },
+          "activation_limit": {
+            "type": "integer",
+            "description": "Max activations allowed"
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Disable license key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "ls_license_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_ls_license",
+      "title": "Activate Lemon Squeezy License",
+      "description": "Activate a software license key for a specific machine instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/licenses/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "license_key": {
+            "type": "string",
+            "description": "Software license key"
+          },
+          "instance_name": {
+            "type": "string",
+            "description": "Machine or domain label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "license_key",
+          "instance_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_ls_license",
+      "title": "Validate Lemon Squeezy License",
+      "description": "Verify active status and activation count of a license key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/licenses/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "license_key": {
+            "type": "string",
+            "description": "Software license key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "license_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_ls_order_refund",
+      "title": "Refund Lemon Squeezy Order",
+      "description": "Issue a full or partial merchant-of-record refund for an order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders/{order_id}/refund"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Refund amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lemonsqueezy.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,6 +1,5 @@
 import ast
 import io
-import json
 import statistics
 
 import pandas as pd
@@ -26,9 +25,11 @@ from django.db.models.functions import Cast, Coalesce, Concat, JSONObject, Round
 from django.http import FileResponse
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.page_limits import enforce_page_size, page_bounds
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -52,7 +53,7 @@ from tracer.serializers.project_version import (
     ProjectVersionSerializer,
 )
 from tracer.services.clickhouse.v2 import get_reader
-from tracer.utils.bounded_csv import escape_csv_formula
+from tracer.services.eval_quality import pg_scored_q
 from tracer.utils.filters import ColType, FilterEngine
 from tracer.utils.helper import (
     get_default_project_version_config,
@@ -74,7 +75,9 @@ def _get_request_organization(request):
 def _project_workspace_scope_q(request, project_prefix="project__"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        from tfc.utils.workspace_scope import empty_workspace_filter
+
+        return empty_workspace_filter()
 
     workspace_field = f"{project_prefix}workspace"
     organization_field = f"{project_prefix}organization_id"
@@ -281,6 +284,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
                 metric_subquery = (
                     EvalLogger.objects.filter(
+                        pg_scored_q("observation_span__"),
                         trace__project_version_id=OuterRef("project_version_id"),
                         custom_eval_config_id=config.id,
                     )
@@ -331,6 +335,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -347,6 +352,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -361,6 +367,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -483,6 +490,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
         try:
+            enforce_page_size(request.query_params.get("page_size"))
             serializer = ProjectVersionExportSerializer(data=request.data)
             if serializer.is_valid():
                 validated_data = serializer.validated_data
@@ -561,6 +569,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
                 metric_subquery = (
                     EvalLogger.objects.filter(
+                        pg_scored_q("observation_span__"),
                         trace__project_version_id=OuterRef("project_version_id"),
                         custom_eval_config_id=config.id,
                     )
@@ -611,6 +620,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -627,6 +637,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -641,6 +652,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -963,11 +975,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # Apply pagination
             page_number = int(self.request.query_params.get("page_number", 0))
             page_size = int(self.request.query_params.get("page_size", 30))
-            start = page_number * page_size
-            end = start + page_size
-
-            # Get total count and paginated results
-            base_query.count()
+            start, end = page_bounds(page_number, page_size, base_query.count())
 
             # # Log all available columns for sorting
             # if results := base_query.order_by('project_version_id').first():
@@ -1057,6 +1065,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
             return response
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in fetching the export data: {str(e)}")
             return self._gm.bad_request(
@@ -1130,24 +1140,20 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
     )
     def get_project_version_ids(self, request, *args, **kwargs):
         try:
-            # KNOWN PERF BUG (independent of routing): this paginates in
-            # memory after serializing the entire queryset. Worth fixing
-            # separately to push pagination down to SQL.
+            enforce_page_size(request.query_params.get("page_size"))
+            page_number = int(request.query_params.get("page_number", 0))
+            page_size = int(request.query_params.get("page_size", 30))
             queryset = self.get_queryset().using(DATABASE_FOR_PROJECT_VERSION_IDS)
-            serializer = self.get_serializer(queryset, many=True)
+            total = queryset.count()
+            start, end = page_bounds(page_number, page_size, total)
+            # Slice the database read before the serializer can materialize it.
+            serializer = self.get_serializer(queryset[start:end], many=True)
 
             project_version_ids = [
                 {"id": project_version["id"], "name": project_version["name"]}
                 for project_version in serializer.data
             ]
 
-            page_number = self.request.query_params.get("page_number", 0)
-            page_size = self.request.query_params.get("page_size", 30)
-            start = int(page_number) * int(page_size)
-            end = start + int(page_size)
-            total = len(project_version_ids)
-
-            project_version_ids = project_version_ids[start:end]
             return self._gm.success_response(
                 {
                     "project_version_ids": project_version_ids,
@@ -1155,6 +1161,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     "next": end < total,
                 }
             )
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in fetching project version ids: {str(e)}")
 
@@ -1359,6 +1367,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     avg_bool_fail_score = row[5] * 100 if row[5] is not None else row[5]
                     avg_bool_pass_score = row[6] * 100 if row[6] is not None else row[6]
                     total_errors_count = row[8]
+                    # Late-span evals: out of every score above, counted here.
+                    not_assessed_count = row[10] if len(row) > 10 else 0
 
                     try:
                         str_list_score = (
@@ -1404,6 +1414,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     if total_errors_count is not None and total_errors_count > 0:
                         eval_logger_error = (
                             EvalLogger.objects.filter(
+                                pg_scored_q("observation_span__"),
                                 trace__project_version_id=project_version_id,
                                 custom_eval_config_id=custom_eval_config_id,
                             )
@@ -1435,6 +1446,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                         "failed_trace_ids": failed_trace_ids,
                         "eval_type": eval_type,
                         "error_message": parsed_error_message,
+                        "not_assessed_count": not_assessed_count,
                     }
                 except Exception as e:
                     logger.exception(
@@ -1581,6 +1593,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
                 metric_subquery = (
                     EvalLogger.objects.filter(
+                        pg_scored_q("observation_span__"),
                         trace__project_version_id=OuterRef("project_version_id"),
                         custom_eval_config_id=config.id,
                     )
@@ -1637,6 +1650,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -1653,6 +1667,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),
@@ -1667,6 +1682,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             When(
                                 Exists(
                                     EvalLogger.objects.filter(
+                                        pg_scored_q("observation_span__"),
                                         trace__project_version_id=OuterRef(
                                             "project_version_id"
                                         ),

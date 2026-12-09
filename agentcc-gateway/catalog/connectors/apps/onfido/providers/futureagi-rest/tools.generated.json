@@ -1,0 +1,672 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.onfido.com/api/latest/",
+    "sha256": "37925c82472334bec4d6f168538660cf1ad86fabb8303fd949492faf5b183a73"
+  },
+  "tools": [
+    {
+      "name": "list_onfido_applicants",
+      "title": "List Entrust Onfido onfido applicants",
+      "description": "Retrieve a paginated list of onfido applicants from Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/applicants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_deleted": {
+            "type": "boolean",
+            "description": "Include scheduled deletions"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum onfido applicants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onfido_applicant",
+      "title": "Get Entrust Onfido onfido applicant",
+      "description": "Fetch full details for one Entrust Onfido onfido applicant by onfido_applicant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/applicants/{onfido_applicant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_deleted": {
+            "type": "boolean",
+            "description": "Include scheduled deletions"
+          },
+          "onfido_applicant_id": {
+            "type": "string",
+            "description": "Entrust Onfido onfido applicant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "onfido_applicant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_onfido_applicant",
+      "title": "Create Entrust Onfido onfido applicant",
+      "description": "Create a new onfido applicant record in Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.6/applicants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_deleted": {
+            "type": "boolean",
+            "description": "Include scheduled deletions"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Applicant first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Applicant last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Applicant email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_onfido_applicant",
+      "title": "Delete Entrust Onfido onfido applicant",
+      "description": "Permanently delete a onfido applicant from Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.6/applicants/{onfido_applicant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_deleted": {
+            "type": "boolean",
+            "description": "Include scheduled deletions"
+          },
+          "onfido_applicant_id": {
+            "type": "string",
+            "description": "Entrust Onfido onfido applicant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "onfido_applicant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_onfido_workflow_runs",
+      "title": "List Entrust Onfido onfido workflow runs",
+      "description": "Retrieve a paginated list of onfido workflow runs from Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/workflow_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_input/processing/approved/declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum onfido workflow runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onfido_workflow_run",
+      "title": "Get Entrust Onfido onfido workflow run",
+      "description": "Fetch full details for one Entrust Onfido onfido workflow run by onfido_workflow_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/workflow_runs/{onfido_workflow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_input/processing/approved/declined"
+          },
+          "onfido_workflow_run_id": {
+            "type": "string",
+            "description": "Entrust Onfido onfido workflow run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "onfido_workflow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_onfido_workflow_run",
+      "title": "Create Entrust Onfido onfido workflow run",
+      "description": "Create a new onfido workflow run record in Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.6/workflow_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_input/processing/approved/declined"
+          },
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant UUID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Onfido Studio workflow UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "applicant_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_onfido_workflow_run",
+      "title": "Update Entrust Onfido onfido workflow run",
+      "description": "Update fields on an existing Entrust Onfido onfido workflow run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.6/workflow_runs/{onfido_workflow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_input/processing/approved/declined"
+          },
+          "onfido_workflow_run_id": {
+            "type": "string",
+            "description": "Entrust Onfido onfido workflow run identifier"
+          },
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant UUID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Onfido Studio workflow UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "onfido_workflow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_onfido_checks",
+      "title": "List Entrust Onfido onfido checks",
+      "description": "Retrieve a paginated list of onfido checks from Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "clear/consider"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum onfido checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onfido_check",
+      "title": "Get Entrust Onfido onfido check",
+      "description": "Fetch full details for one Entrust Onfido onfido check by onfido_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/checks/{onfido_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "clear/consider"
+          },
+          "onfido_check_id": {
+            "type": "string",
+            "description": "Entrust Onfido onfido check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "onfido_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_onfido_check",
+      "title": "Create Entrust Onfido onfido check",
+      "description": "Create a new onfido check record in Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.6/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "clear/consider"
+          },
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant UUID"
+          },
+          "report_names": {
+            "type": "array",
+            "description": "document/facial_similarity_photo/watchlist_aml",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "applicant_id",
+          "report_names"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_onfido_check",
+      "title": "Update Entrust Onfido onfido check",
+      "description": "Update fields on an existing Entrust Onfido onfido check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.6/checks/{onfido_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "clear/consider"
+          },
+          "onfido_check_id": {
+            "type": "string",
+            "description": "Entrust Onfido onfido check identifier"
+          },
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant UUID"
+          },
+          "report_names": {
+            "type": "array",
+            "description": "document/facial_similarity_photo/watchlist_aml",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "onfido_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_onfido_documents",
+      "title": "List Entrust Onfido onfido documents",
+      "description": "Retrieve a paginated list of onfido documents from Entrust Onfido.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "passport/driving_licence/national_identity_card"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum onfido documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_onfido_document",
+      "title": "Get Entrust Onfido onfido document",
+      "description": "Fetch full details for one Entrust Onfido onfido document by onfido_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/documents/{onfido_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "passport/driving_licence/national_identity_card"
+          },
+          "onfido_document_id": {
+            "type": "string",
+            "description": "Entrust Onfido onfido document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "onfido_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_onfido_documents",
+      "title": "Search Entrust Onfido onfido documents",
+      "description": "Search and filter Entrust Onfido onfido documents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/documents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "passport/driving_licence/national_identity_card"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for onfido documents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_onfido_sdk_token",
+      "title": "Mint Onfido Client SDK Token",
+      "description": "Issue a short-lived SDK token to capture ID and selfie in browser/app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.6/sdk_token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant UUID"
+          },
+          "referrer": {
+            "type": "string",
+            "description": "Allowed web referrer origin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "applicant_id",
+          "referrer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_onfido_check_reports",
+      "title": "Fetch Onfido Check Breakdown",
+      "description": "Retrieve granular sub-checks for document authenticity and watchlist hits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.6/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Onfido check UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onfido.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

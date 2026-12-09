@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "disco-edisc-mcp"
+version: "1.0.0"
+name: "CS DISCO eDiscovery MCP"
+description: "Search litigation review sets, privilege logs, and legal hold statuses via CS DISCO MCP."
+vendor:
+  name: "CS DISCO"
+  domains:
+    - "csdisco.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ediscovery"
+  - "litigation"
+  - "mcp"
+tags:
+  - "disco"
+  - "cecilia-ai"
+  - "document-review"
+  - "mcp"
+docsUrl: "https://www.csdisco.com/platform"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.csdisco.com/platform"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

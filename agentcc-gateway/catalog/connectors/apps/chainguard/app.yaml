@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "chainguard"
+version: "1.0.0"
+name: "Chainguard"
+description: "Supply chain security delivering minimal zero-CVE container images and signed provenance."
+vendor:
+  name: "Chainguard"
+  domains:
+    - "chainguard.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "supply-chain"
+  - "container-security"
+  - "security"
+tags:
+  - "chainguard"
+  - "wolfi"
+  - "zero-cve"
+  - "sigstore"
+docsUrl: "https://edu.chainguard.dev/chainguard/administration/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://edu.chainguard.dev/chainguard/administration/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

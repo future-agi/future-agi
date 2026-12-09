@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "didww"
+version: "1.0.0"
+name: "DIDWW"
+description: "Global carrier SIP trunking and instant local/toll-free DID number provisioning API."
+vendor:
+  name: "DIDWW"
+  domains:
+    - "didww.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "sip-trunking"
+  - "telecom"
+  - "did-numbers"
+tags:
+  - "sip-trunks"
+  - "global-dids"
+  - "two-way-sms"
+  - "carrier"
+docsUrl: "https://doc.didww.com/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://doc.didww.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
